@@ -1,5 +1,5 @@
 16
-29b7eef9687012ef624
+478786e2aba73c48624
 8
 f_digits29
 uint32_t f_digits(uint8_t a0)576
@@ -9,7 +9,7 @@ uint32_t f_digits(uint8_t a0) {
 }
 0
 16
-f189bc7de3477c60618
+304a08921ac27d01618
 6
 f_main17
 void f_main(void)584

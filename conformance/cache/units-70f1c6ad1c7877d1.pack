@@ -1,5 +1,5 @@
 16
-4447ae03a619960b203
+0629349d966d4a79203
 10
 f_Foo__bar44
 int64_t f_Foo__bar(S_Foo v_self, int64_t a0)137
@@ -9,7 +9,7 @@ int64_t f_Foo__bar(S_Foo v_self, int64_t a0) {
 }
 0
 16
-8504b7a28a9f8183203
+311e73efca22932c203
 10
 f_Foo__baz44
 int64_t f_Foo__baz(S_Foo v_self, int64_t a0)137
@@ -19,7 +19,7 @@ int64_t f_Foo__baz(S_Foo v_self, int64_t a0) {
 }
 0
 16
-3e298123bc107c0c203
+3c8bc8a7e0c5f24a203
 10
 f_Foo__foo44
 int64_t f_Foo__foo(S_Foo v_self, int64_t a0)137
@@ -29,7 +29,7 @@ int64_t f_Foo__foo(S_Foo v_self, int64_t a0) {
 }
 0
 16
-1afc9091afa9bb902605
+5a6f9f1bd2556c442605
 6
 f_main17
 void f_main(void)2408
@@ -64,7 +64,7 @@ Bar::bar14
 [Int("isize")]8
 Bar::baz14
 [Int("isize")]16
-9609b7201900917d399
+22ae83ac63ac500a399
 19
 f_Bar__baz__int64_t262
 #ifndef F_S_Bar__int64_t
@@ -82,7 +82,7 @@ int64_t f_Bar__baz__int64_t(S_Bar__int64_t v_self, int64_t a0) {
 }
 0
 16
-26ac3b78d501ace5399
+ea519aa9859eb5b4399
 19
 f_Bar__bar__int64_t262
 #ifndef F_S_Bar__int64_t
@@ -100,7 +100,7 @@ int64_t f_Bar__bar__int64_t(S_Bar__int64_t v_self, int64_t a0) {
 }
 0
 16
-50aed7c6259373f5399
+855ffeefbf141cd7399
 19
 f_Bar__foo__int64_t262
 #ifndef F_S_Bar__int64_t

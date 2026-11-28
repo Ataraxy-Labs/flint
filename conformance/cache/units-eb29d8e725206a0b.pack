@@ -1,5 +1,5 @@
 16
-f871188b70467cda55
+e18328354c3146b555
 5
 f_foo16
 void f_foo(void)24
@@ -8,7 +8,7 @@ void f_foo(void) {
 }
 0
 16
-5c7e0df6b738f82b58
+d42bd2061045982c58
 6
 f_main17
 void f_main(void)25

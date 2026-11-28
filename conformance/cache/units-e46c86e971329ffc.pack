@@ -1,5 +1,5 @@
 16
-67c9579ed1020a82160
+9f8385ac1909d489160
 6
 f_main17
 void f_main(void)126
@@ -12,7 +12,7 @@ void f_main(void) {
 }
 0
 16
-6ffcfb8ed69296b6743
+45fe86483bc406ad743
 22
 f_test_alt_as_alt_head33
 void f_test_alt_as_alt_head(void)676
@@ -23,7 +23,7 @@ void f_test_alt_as_alt_head(void) {
 }
 0
 16
-9a1d70a07ede7dff755
+7ba9dcdd618d49c6755
 26
 f_test_alt_as_block_result37
 void f_test_alt_as_block_result(void)680
@@ -34,7 +34,7 @@ void f_test_alt_as_block_result(void) {
 }
 0
 16
-6c9389a39ed8b447790
+25fff5bc83e45ea4790
 12
 f_test_basic23
 void f_test_basic(void)743
@@ -47,7 +47,7 @@ void f_test_basic(void) {
 }
 0
 16
-f5d6b177e6da9e1d450
+5a46193ba34294f7450
 17
 f_test_inferrence28
 void f_test_inferrence(void)393

@@ -1,5 +1,5 @@
 16
-25c54114b481e39395
+9b1a12872563b2ad95
 12
 f_Bar__dummy32
 void f_Bar__dummy(S_Bar* v_self)40
@@ -8,7 +8,7 @@ void f_Bar__dummy(S_Bar* v_self) {
 }
 0
 16
-fb556b6114f7ebe8149
+973a5d8f246d1db1149
 16
 f_Foo__get_immut38
 fl_dyn f_Foo__get_immut(S_Foo* v_self)84
@@ -17,7 +17,7 @@ fl_dyn f_Foo__get_immut(S_Foo* v_self) {
 }
 0
 16
-93fb6ddc6baa598e143
+d67b2569f7edb50f143
 14
 f_Foo__get_mut36
 fl_dyn f_Foo__get_mut(S_Foo* v_self)82
@@ -26,7 +26,7 @@ fl_dyn f_Foo__get_mut(S_Foo* v_self) {
 }
 0
 16
-3831d26ee0c96025263
+65cdac12fc52b3aa263
 6
 f_main17
 void f_main(void)229

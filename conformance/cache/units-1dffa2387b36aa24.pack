@@ -1,5 +1,5 @@
 16
-733eb3c411057fd9219
+02f76fe20ee576bf219
 6
 f_main17
 void f_main(void)101
@@ -14,7 +14,7 @@ test_trait22
 [Dyn("TraitWithSend")]10
 test_trait30
 [Dyn("IndirectTraitWithSend")]16
-bc62bd760d8486bb188
+8e93d3348d016625188
 36
 f_test_trait__DIndirectTraitWithSend47
 void f_test_trait__DIndirectTraitWithSend(void)94
@@ -24,7 +24,7 @@ void f_test_trait__DIndirectTraitWithSend(void) {
 }
 0
 16
-6d27db1e4a75395b164
+84c990ffc91ac64e164
 28
 f_test_trait__DTraitWithSend39
 void f_test_trait__DTraitWithSend(void)86

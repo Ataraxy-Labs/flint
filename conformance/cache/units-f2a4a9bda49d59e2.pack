@@ -1,5 +1,5 @@
 16
-731ea4fc029a4227312
+c6546f951f6b294f312
 6
 f_main17
 void f_main(void)204
@@ -17,7 +17,7 @@ impls_my_trait_val14
 [Named("Foo")]14
 impls_my_trait16
 [App("Foo", [])]16
-5d27f53cf682b408116
+9b7aefbabd21e93f116
 25
 f_impls_my_trait__AFoo__e36
 void f_impls_my_trait__AFoo__e(void)44
@@ -26,7 +26,7 @@ void f_impls_my_trait__AFoo__e(void) {
 }
 0
 16
-69389f0bae66be49189
+cdcb73f183e92ae5189
 26
 f_impls_my_trait_val__NFoo41
 void f_impls_my_trait_val__NFoo(S_Foo a0)77
@@ -38,7 +38,7 @@ void f_impls_my_trait_val__NFoo(S_Foo a0) {
 14
 impls_my_trait14
 [Named("Foo")]16
-07ccecda0c043691107
+38924cd1900fcdd2107
 22
 f_impls_my_trait__NFoo33
 void f_impls_my_trait__NFoo(void)41
@@ -47,7 +47,7 @@ void f_impls_my_trait__NFoo(void) {
 }
 0
 16
-c21012a417bef4f2104
+40156102d1dc0c17104
 21
 f_random_where_clause32
 void f_random_where_clause(void)40

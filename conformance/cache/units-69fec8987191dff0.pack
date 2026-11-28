@@ -1,5 +1,5 @@
 16
-57a8b85fbb10cbcd149
+e1cbe71307005af8149
 16
 f_AddFlags__bits45
 uint64_t f_AddFlags__bits(S_AddFlags* v_self)77
@@ -8,7 +8,7 @@ uint64_t f_AddFlags__bits(S_AddFlags* v_self) {
 }
 0
 16
-7424ac8cfd46df85254
+139516a622c938ee254
 23
 f_AddFlags__check_flags68
 S_AddFlags* f_AddFlags__check_flags(S_AddFlags* v_self, uint64_t a0)151
@@ -19,7 +19,7 @@ S_AddFlags* f_AddFlags__check_flags(S_AddFlags* v_self, uint64_t a0) {
 }
 0
 16
-6b80b6110ff02159181
+5443d81066cbed7e181
 16
 f_AddFlags__drop41
 void f_AddFlags__drop(S_AddFlags* v_self)112
@@ -29,7 +29,7 @@ void f_AddFlags__drop(S_AddFlags* v_self) {
 }
 0
 16
-b6b48a2cdb9f47ef171
+b356828eb82fa6bd171
 11
 f_add_flags35
 S_AddFlags f_add_flags(uint64_t a0)113
@@ -39,7 +39,7 @@ S_AddFlags f_add_flags(uint64_t a0) {
 }
 0
 16
-46742a0799298306190
+c2f615113bbdebce190
 5
 f_arg39
 void f_arg(uint64_t a0, S_AddFlags* a1)135
@@ -51,7 +51,7 @@ void f_arg(uint64_t a0, S_AddFlags* a1) {
 }
 0
 16
-f405a223ac4343751103
+49bd36e81de20b721103
 13
 f_check_flags31
 void f_check_flags(uint64_t a0)1046
@@ -62,7 +62,7 @@ void f_check_flags(uint64_t a0) {
 }
 0
 16
-005d272febd775004459
+7b0cdc4e7b4ffd124459
 6
 f_main17
 void f_main(void)4396
@@ -123,7 +123,7 @@ void f_main(void) {
 4
 pass19
 [Named("AddFlags")]16
-c9f2fe4fe36b4c7c160
+25934a614ef5e576160
 17
 f_pass__NAddFlags43
 S_AddFlags f_pass__NAddFlags(S_AddFlags a0)89

@@ -1,5 +1,5 @@
 16
-ce47d11b275c04a0130
+8c07c75196da9146130
 6
 f_cbar25
 S_cbar f_cbar(int64_t a0)89
@@ -9,7 +9,7 @@ S_cbar f_cbar(int64_t a0) {
 }
 0
 16
-978f2a52268b143f133
+52a9b37464ff2b94133
 15
 f_cbar__get_bar39
 int64_t f_cbar__get_bar(S_cbar* v_self)68
@@ -18,7 +18,7 @@ int64_t f_cbar__get_bar(S_cbar* v_self) {
 }
 0
 16
-a15282ae155ea003677
+e4a6a941c9441039677
 6
 f_main17
 void f_main(void)606
@@ -31,7 +31,7 @@ void f_main(void) {
 3
 foo29
 [Int("isize"), Named("cbar")]16
-f56de85935ebeab6172
+b51335667b738ca5172
 20
 f_foo__int64_t_Ncbar39
 int64_t f_foo__int64_t_Ncbar(S_cbar a0)101

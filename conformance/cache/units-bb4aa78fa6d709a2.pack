@@ -1,5 +1,5 @@
 16
-4ac6ad2056af1f3258
+f82202fbad2eec7758
 6
 f_main17
 void f_main(void)25
@@ -8,7 +8,7 @@ void f_main(void) {
 }
 0
 16
-e85fa60da8726608146
+9479a984dfb7c0c7146
 8
 f_negate29
 int64_t f_negate(int64_t* a0)99
@@ -18,7 +18,7 @@ int64_t f_negate(int64_t* a0) {
 }
 0
 16
-111a13f93e0efa6a143
+b89b3ced9e9c5c83143
 12
 f_negate_imm33
 int64_t f_negate_imm(int64_t* a0)87
@@ -28,7 +28,7 @@ int64_t f_negate_imm(int64_t* a0) {
 }
 0
 16
-000abc7d99145258143
+2638542595badcc7143
 12
 f_negate_mut33
 int64_t f_negate_mut(int64_t* a0)87

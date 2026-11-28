@@ -1,5 +1,5 @@
 16
-cd6d6c6fb43e22a7113
+c495a8d13c6445c3113
 6
 f_main17
 void f_main(void)60
@@ -11,7 +11,7 @@ void f_main(void) {
 3
 foo12
 [Int("i32")]16
-d4640e36dd3e1847177
+f38926b9251dc806177
 14
 f_foo__int32_t31
 void f_foo__int32_t(int32_t a0)93
@@ -24,7 +24,7 @@ void f_foo__int32_t(int32_t a0) {
 10
 __any::uvw12
 [Int("i32")]16
-d97b25e0b15b2450185
+3fe9df5f4158e79f185
 21
 f___any__uvw__int32_t42
 void f___any__uvw__int32_t(int32_t v_self)83
@@ -36,7 +36,7 @@ void f___any__uvw__int32_t(int32_t v_self) {
 10
 __any::xyz12
 [Int("i32")]16
-4665f8461c3743dc124
+5f175a9e518b1319124
 21
 f___any__xyz__int32_t42
 void f___any__xyz__int32_t(int32_t v_self)50

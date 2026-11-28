@@ -1,5 +1,5 @@
 16
-c5bb4e9504175237116
+598f5d1027654264116
 10
 f_i32__get35
 int32_t f_i32__get(int32_t* v_self)60
@@ -8,7 +8,7 @@ int32_t f_i32__get(int32_t* v_self) {
 }
 0
 16
-65218eb3804ce003125
+133a98f123f8c7c6125
 13
 f_i32__to_i3238
 int32_t f_i32__to_i32(int32_t* v_self)63
@@ -17,7 +17,7 @@ int32_t f_i32__to_i32(int32_t* v_self) {
 }
 0
 16
-b340a6dbc96ea3c71190
+0d9f1bb1dc6fec4e1190
 6
 f_main17
 void f_main(void)1115
@@ -32,7 +32,7 @@ foo12
 [Int("i32")]3
 foo12
 [Int("u32")]16
-c6c66ae27aadbe05198
+37cc26f0470f66ad198
 15
 f_foo__uint32_t36
 int32_t f_foo__uint32_t(uint32_t a0)135
@@ -42,7 +42,7 @@ int32_t f_foo__uint32_t(uint32_t a0) {
 }
 0
 16
-35a258c9ca45a5f5191
+1c0552d26fd49b60191
 14
 f_foo__int32_t34
 int32_t f_foo__int32_t(int32_t a0)131
@@ -52,7 +52,7 @@ int32_t f_foo__int32_t(int32_t a0) {
 }
 0
 16
-ce62c50134d92bf7120
+5d2c90a1df9b0fd8120
 10
 f_u32__get37
 uint32_t f_u32__get(uint32_t* v_self)62
@@ -61,7 +61,7 @@ uint32_t f_u32__get(uint32_t* v_self) {
 }
 0
 16
-9783d30b0f460d88140
+92f12d10673b0059140
 13
 f_u32__to_i3239
 int32_t f_u32__to_i32(uint32_t* v_self)77

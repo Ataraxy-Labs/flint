@@ -1,5 +1,5 @@
 16
-46527d6c21f321f41317
+0885e6690ad18be31317
 5
 f_foo17
 void* f_foo(void)1283
@@ -35,7 +35,7 @@ void* f_foo(void) {
 }
 0
 16
-a14da1afff88fe7c200
+b91f9439733525db200
 11
 f_init_hash134
 #ifndef F_T_a20_uint8_t
@@ -48,7 +48,7 @@ void f_init_hash(T_a20_uint8_t* a0) {
 }
 0
 16
-2f2482144880d47169
+119f9d42034918ec69
 6
 f_main17
 void f_main(void)36

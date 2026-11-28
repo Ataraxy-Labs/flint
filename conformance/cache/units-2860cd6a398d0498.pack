@@ -1,5 +1,5 @@
 16
-4f6b313b4700ef692464
+47bdb1a86f28aa912464
 6
 f_main17
 void f_main(void)2372
@@ -31,7 +31,7 @@ id6
 [Char]2
 id17
 [Named("Triple")]16
-d7bcacdd4b756621145
+3bd6c20c7974a083145
 13
 f_id__NTriple35
 S_Triple f_id__NTriple(S_Triple a0)86
@@ -41,7 +41,7 @@ S_Triple f_id__NTriple(S_Triple a0) {
 }
 0
 16
-7180ebeaa46ae5aa126
+b51f17a3477ff337126
 7
 f_id__c29
 uint32_t f_id__c(uint32_t a0)80
@@ -51,7 +51,7 @@ uint32_t f_id__c(uint32_t a0) {
 }
 0
 16
-8b29a642e62bccc7140
+6ec5d22f8b9b525d140
 13
 f_id__int64_t33
 int64_t f_id__int64_t(int64_t a0)83

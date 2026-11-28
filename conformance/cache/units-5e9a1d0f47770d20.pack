@@ -1,5 +1,5 @@
 16
-8127ea297f552c00981
+b1f2b994f27982d6981
 10
 f_abs_diff45
 uint32_t f_abs_diff(uint32_t a0, uint32_t a1)914
@@ -18,7 +18,7 @@ uint32_t f_abs_diff(uint32_t a0, uint32_t a1) {
 }
 0
 16
-20415dc87904f2a5915
+12d19f5df96c4e75915
 5
 f_fib27
 uint64_t f_fib(uint64_t a0)872
@@ -40,7 +40,7 @@ uint64_t f_fib(uint64_t a0) {
 }
 0
 16
-74c4b7752c07f020405
+7ddb85deedb7e8d3405
 5
 f_gcd40
 uint32_t f_gcd(uint32_t a0, uint32_t a1)349
@@ -52,7 +52,7 @@ uint32_t f_gcd(uint32_t a0, uint32_t a1) {
 }
 0
 16
-47206ac65c995d81819
+68102f0ac789eb8e819
 10
 f_is_prime28
 bool f_is_prime(uint64_t a0)769
@@ -64,7 +64,7 @@ bool f_is_prime(uint64_t a0) {
 }
 0
 16
-3e6f81439290cbe9975
+96804ecdcaa4a9f8975
 6
 f_main17
 void f_main(void)941

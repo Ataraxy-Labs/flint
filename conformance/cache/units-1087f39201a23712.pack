@@ -1,5 +1,5 @@
 16
-aa042f391392107b467
+4200c00bc326b544467
 5
 f_foo419
 #ifndef F_S_Foo__ru
@@ -24,7 +24,7 @@ void f_foo(S_Foo__ru a0) {
 }
 0
 16
-712c3c567ce8841858
+7a7c90440af89e9858
 6
 f_main17
 void f_main(void)25

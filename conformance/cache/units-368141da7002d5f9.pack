@@ -1,5 +1,5 @@
 16
-af82030bdcbb26cf126
+016b3f1034992b28126
 8
 f_follow33
 uint64_t f_follow(const char* a0)75
@@ -8,7 +8,7 @@ uint64_t f_follow(const char* a0) {
 }
 0
 16
-18afc5512b48c130264
+b6b2159ebb8c9ac7264
 6
 f_main17
 void f_main(void)191
@@ -24,7 +24,7 @@ void f_main(void) {
 6
 parser28
 [FnPtr([Str], Int("usize"))]16
-2bf1c58b3de8e6a1288
+144354954cb3d522288
 28
 f_parser__fp1_s_r_uint64_t_e182
 #ifndef D_T_fp1_s_r_uint64_t_e

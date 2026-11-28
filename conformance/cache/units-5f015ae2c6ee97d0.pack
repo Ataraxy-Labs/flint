@@ -1,5 +1,5 @@
 16
-2ef543955d5bf60b104
+6704abac20c185a8104
 8
 f_Foo__x30
 int32_t f_Foo__x(S_Foo v_self)56
@@ -8,7 +8,7 @@ int32_t f_Foo__x(S_Foo v_self) {
 }
 0
 16
-f8539eda26d816c1104
+6126f07b329f741c104
 8
 f_Foo__y30
 int32_t f_Foo__y(S_Foo v_self)56
@@ -17,7 +17,7 @@ int32_t f_Foo__y(S_Foo v_self) {
 }
 0
 16
-2c4951237d669ca01277
+3436bc22e0970a021277
 6
 f_main17
 void f_main(void)1242

@@ -1,5 +1,5 @@
 16
-bcc1661c6f881d87377
+4e8a23f074535cba377
 5
 f_foo24
 bool f_foo(uint64_t* a0)337
@@ -9,7 +9,7 @@ bool f_foo(uint64_t* a0) {
 }
 0
 16
-928d7a25fa0043aa262
+0f4a26ceaa6eb80c262
 6
 f_main17
 void f_main(void)228

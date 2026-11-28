@@ -402,6 +402,7 @@ pub struct Program {
     pub impl_targs: Vec<Vec<Ty>>,                      // the trait's type arguments, per impl (parallel to impls)
     pub statics: Vec<(String, Ty, Expr)>,              // `static` items: real global variables
     pub assoc: Vec<(String, String, Ty, Vec<String>, Ty)>, // (type key, name, type, impl generics, impl target)
+    pub uses: Vec<(String, String)>, // (local name, full path); local name "*" is a glob of the path
 }
 
 #[derive(Debug, Clone)]
@@ -435,6 +436,7 @@ pub struct Parser<'a> {
     derives: Vec<String>,
     in_ret: bool,
     cfg_off: bool, // the item after the last attribute is configured out
+    pub local_uses: Vec<(String, String)>,
     const_generics: std::collections::HashSet<String>,
     struct_names: std::collections::HashSet<String>,
 }
@@ -455,8 +457,8 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect() };
-    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![] };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect() };
+    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
         p.vis();
@@ -625,9 +627,11 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.gparams.clear();
             prog.traits.push(tr);
         } else if p.is_kw("use") {
-            while !p.eat(";") {
-                p.i += 1;
-            }
+            p.i += 1;
+            let mut out = Vec::new();
+            p.use_tree(String::new(), &mut out);
+            p.eat(";");
+            prog.uses.extend(out);
         } else if p.is_kw("mod") && matches!(p.peek_at(2), Tok::P("{")) {
             p.i += 3; // mod NAME {  ... the closing brace is skipped below
             p.mod_depth += 1;
@@ -669,6 +673,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             return Err(p.err("expected an item (fn, struct, enum, impl, const)"));
         }
     }
+    prog.uses.extend(std::mem::take(&mut p.local_uses));
     Ok(prog)
 }
 
@@ -1113,6 +1118,65 @@ impl<'a> Parser<'a> {
             "extern" => matches!(self.peek_at(1), Tok::Str(_)) && (k(2) == "fn" || matches!(self.peek_at(2), Tok::P("{"))),
             "pub" => true,
             _ => false,
+        }
+    }
+
+    // a `use` tree: a::b::{c, d as e, f::*}
+    fn use_tree(&mut self, prefix: String, out: &mut Vec<(String, String)>) {
+        self.eat("::");
+        let mut path = prefix;
+        loop {
+            match self.peek().clone() {
+                Tok::P("{") => {
+                    self.i += 1;
+                    while !self.eat("}") {
+                        if matches!(self.peek(), Tok::Eof) {
+                            return;
+                        }
+                        self.use_tree(path.clone(), out);
+                        self.eat(",");
+                    }
+                    return;
+                }
+                Tok::P("*") => {
+                    self.i += 1;
+                    out.push(("*".into(), path));
+                    return;
+                }
+                Tok::Ident(n) => {
+                    self.i += 1;
+                    let full = if path.is_empty() { n.clone() } else { format!("{}::{}", path, n) };
+                    if self.eat("::") {
+                        path = full;
+                        continue;
+                    }
+                    let local = if self.eat_kw("as") {
+                        match self.peek().clone() {
+                            Tok::Ident(a) => {
+                                self.i += 1;
+                                a
+                            }
+                            _ => n.clone(),
+                        }
+                    } else {
+                        n.clone()
+                    };
+                    if local != "_" && local != "self" {
+                        out.push((local, full));
+                    } else if n == "self" && !path.is_empty() {
+                        let last = path.rsplit("::").next().unwrap_or("").to_string();
+                        out.push((last, path.clone()));
+                    }
+                    return;
+                }
+                _ => {
+                    // unexpected: skip to the end of the declaration
+                    while !matches!(self.peek(), Tok::P(";") | Tok::Eof) {
+                        self.i += 1;
+                    }
+                    return;
+                }
+            }
         }
     }
 
@@ -1878,9 +1942,11 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if self.is_kw("use") {
-                while !self.eat(";") {
-                    self.i += 1;
-                }
+                self.i += 1;
+                let mut out = Vec::new();
+                self.use_tree(String::new(), &mut out);
+                self.eat(";");
+                self.local_uses.extend(out);
                 continue;
             }
             if self.is_kw("macro_rules") && matches!(self.peek_at(1), Tok::P("!")) {

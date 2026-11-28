@@ -1,5 +1,5 @@
 16
-0723b607e31997c21018
+15f15e09bfa46e871018
 8
 f_if_let19
 void f_if_let(void)980
@@ -18,7 +18,7 @@ void f_if_let(void) {
 }
 0
 16
-b5cc2e8885075ac0918
+7216ef00da3dbf18918
 10
 f_let_else21
 void f_let_else(void)875
@@ -37,7 +37,7 @@ void f_let_else(void) {
 }
 0
 16
-a95bfbeecc61e63188
+452bf3545f584e3688
 6
 f_main17
 void f_main(void)55

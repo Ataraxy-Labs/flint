@@ -1,5 +1,5 @@
 16
-83ee0f3924a40c1f651
+4ad454faa8030b60651
 3
 f_f21
 void f_f(int64_t* a0)616
@@ -11,7 +11,7 @@ void f_f(int64_t* a0) {
 }
 0
 16
-f79eeab45f2bda45784
+e7ac4ad339e5977e784
 3
 f_g14
 void f_g(void)756
@@ -23,7 +23,7 @@ void f_g(void) {
 }
 0
 16
-aed27b506417cfe3200
+2df90f9323c55bbe200
 6
 f_main17
 void f_main(void)166

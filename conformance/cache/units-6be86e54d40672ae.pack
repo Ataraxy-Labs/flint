@@ -1,5 +1,5 @@
 16
-6d0a381449f79d51324
+92559ed1ba5dc040324
 6
 f_even24
 bool f_even(uint64_t a0)283
@@ -9,7 +9,7 @@ bool f_even(uint64_t a0) {
 }
 0
 16
-a44ae28628d76566358
+fd82f32a3c59d6f9358
 5
 f_foo23
 void f_foo(uint64_t a0)319
@@ -20,7 +20,7 @@ void f_foo(uint64_t a0) {
 }
 0
 16
-3d41911eccfae73285
+b979af86b12b89c085
 6
 f_main17
 void f_main(void)52

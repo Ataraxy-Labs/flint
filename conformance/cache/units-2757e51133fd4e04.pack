@@ -1,5 +1,5 @@
 16
-ed3b97c513e8ff64690
+6e3c02a5768388b8690
 8
 f_altlit28
 int64_t f_altlit(int64_t a0)643
@@ -9,7 +9,7 @@ int64_t f_altlit(int64_t a0) {
 }
 0
 16
-cc9aee18762b30aa1136
+f98fdc45fc3abfc31136
 6
 f_main17
 void f_main(void)1101

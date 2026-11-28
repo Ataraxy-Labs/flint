@@ -1,5 +1,5 @@
 16
-96d1b6102cd6a352181
+ad94a43e7404f6ab181
 6
 f_main17
 void f_main(void)147
@@ -13,7 +13,7 @@ void f_main(void) {
 }
 0
 16
-2829d2ef6bd56808750
+6c11b5d84dc950c5750
 6
 f_test17
 void f_test(void)661
@@ -38,7 +38,7 @@ void f_test(void) {
 3
 foo47
 [FnBox([Tuple([Int("i8")]), Int("i16")], Unit)]16
-48acec6ca319bca6674
+64854110086a540a674
 36
 f_foo__fb2_t1_int8_t_e_int16_t_r_u_e494
 #ifndef F_T_t1_int8_t_e
