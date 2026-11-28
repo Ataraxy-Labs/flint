@@ -1,0 +1,19 @@
+16
+69bc2f46537439c8120
+10
+f_Point__x35
+int32_t f_Point__x(S_Point* v_self)64
+int32_t f_Point__x(S_Point* v_self) {
+  return (*v_self).m_x;
+}
+0
+16
+0f925de317af325e667
+6
+f_main17
+void f_main(void)633
+void f_main(void) {
+  ({ int32_t v_l_1 = f_Point__x((&((S_Point[1]){ ((S_Point){ .m_x = ((int32_t)1ULL), .m_y = ((int32_t)3ULL) }) })[0])); int32_t v_r_2 = ((int32_t)1ULL); if (!((v_l_1 == v_r_2))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_1)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

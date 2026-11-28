@@ -1,0 +1,21 @@
+16
+8fe601d4085388281180
+6
+f_main17
+void f_main(void)1145
+#ifndef F_T_v_s
+#define F_T_v_s
+typedef struct T_v_s T_v_s;
+#endif
+#ifndef D_T_v_s
+#define D_T_v_s
+struct T_v_s { const char** p; uint64_t len, cap; };
+#endif
+void f_main(void) {
+  fl_string v_foo_1 = ({ const char* __t = "hello"; fl_str_from(__t, strlen(__t)); });
+  T_v_s v_foo_9 = ({ fl_strs v_src_6 = fl_split_ws((v_foo_1).p); T_v_s v_acc_8 = { 0 }; for (uint64_t v_k_5 = 0; v_k_5 < v_src_6.len; v_k_5++) { const char* v_el_7 = v_src_6.p[v_k_5]; v_acc_8.p = fl_grow(v_acc_8.p, &v_acc_8.cap, v_acc_8.len + 1, sizeof *v_acc_8.p); v_acc_8.p[v_acc_8.len++] = v_el_7; v_cont_3: ; } v_brk_2: ; v_acc_8; });
+  const char** v_invalid_string_10 = (&v_foo_9.p[fl_idx(((uint64_t)0ULL), v_foo_9.len)]);
+  ({ const char* v_l_11 = (*v_invalid_string_10); const char* v_r_12 = "hello"; if (!((strcmp(v_l_11, v_r_12) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_11); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_12); fclose(__ms); fl_panic(__mb); } });
+  free((v_foo_9).p); if ((v_foo_1).cap) free((v_foo_1).p); 
+}
+0

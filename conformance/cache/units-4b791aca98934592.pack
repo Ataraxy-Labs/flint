@@ -1,0 +1,35 @@
+16
+262ad18344ebf37a677
+5
+f_foo583
+#ifndef F_S_Receipt__NComplete
+#define F_S_Receipt__NComplete
+typedef struct S_Receipt__NComplete S_Receipt__NComplete;
+#endif
+#ifndef F_S_PhantomData__NComplete
+#define F_S_PhantomData__NComplete
+typedef struct S_PhantomData__NComplete S_PhantomData__NComplete;
+#endif
+#ifndef D_S_PhantomData__NComplete
+#define D_S_PhantomData__NComplete
+struct S_PhantomData__NComplete { uint32_t tag; union { } u; };
+#endif
+#ifndef D_S_Receipt__NComplete
+#define D_S_Receipt__NComplete
+struct S_Receipt__NComplete { S_PhantomData__NComplete m_marker; };
+#endif
+void f_foo(S_Receipt__NComplete a0)78
+void f_foo(S_Receipt__NComplete a0) {
+  S_Receipt__NComplete v_r_1 = a0;
+  
+}
+0
+16
+8953d87aa513b6cf58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

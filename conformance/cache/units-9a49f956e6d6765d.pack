@@ -1,0 +1,22 @@
+16
+6691f81399859d0d70
+6
+f_main17
+void f_main(void)37
+void f_main(void) {
+  f_test();
+  
+}
+0
+16
+7484b5bb15491cd6343
+6
+f_test17
+void f_test(void)309
+void f_test(void) {
+  int32_t v_v_1;
+  ({ for (;;) { ({ (v_v_1 = ((int32_t)3ULL)); ({ goto v_brk_2; }); }); v_cont_3: ; } v_brk_2: ; });
+  ({ { int32_t v_fa_5 = v_v_1; { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_5)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); });
+  
+}
+0

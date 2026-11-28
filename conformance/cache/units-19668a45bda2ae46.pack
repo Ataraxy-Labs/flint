@@ -1,0 +1,33 @@
+16
+e7b6d36db29033ab319
+6
+f_main17
+void f_main(void)253
+void f_main(void) {
+  int32_t v_a_1 = ((int32_t)0ULL);
+  int32_t v_b_2 = ((int32_t)0ULL);
+  int32_t* v_p_4 = ({ int32_t* v_if_3; if (f_maybe()) { v_if_3 = ({ (&v_a_1); }); } else { v_if_3 = ({ (&v_b_2); }); } v_if_3; });
+  f_use___rint32_t(v_p_4);
+  
+}
+1
+4
+use_23
+[Ref(Int("i32"), true)]16
+3bdc19e039603ee2103
+16
+f_use___rint32_t34
+void f_use___rint32_t(int32_t* a0)42
+void f_use___rint32_t(int32_t* a0) {
+  
+}
+0
+16
+210de3f6b4245b2074
+7
+f_maybe18
+bool f_maybe(void)39
+bool f_maybe(void) {
+  return false;
+}
+0

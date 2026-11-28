@@ -1,0 +1,46 @@
+16
+7af9b06608060d1a199
+5
+f_bar27
+uint64_t f_bar(uint64_t a0)156
+uint64_t f_bar(uint64_t a0) {
+  uint64_t v_i_1 = a0;
+  (v_i_1 = ((uint64_t)(v_i_1 + ((uint64_t)8ULL))));
+  uint64_t* v_x_2 = (&v_i_1);
+  return (*v_x_2);
+}
+0
+16
+fe683f600e3a7c96215
+5
+f_boo27
+uint64_t f_boo(uint64_t a0)172
+uint64_t f_boo(uint64_t a0) {
+  uint64_t v_i_1 = a0;
+  ({ uint64_t v_x_2 = v_i_1; (v_x_2 = ((uint64_t)(v_x_2 + ((uint64_t)10ULL)))); (v_i_1 = v_x_2); });
+  return v_i_1;
+}
+0
+16
+20b42d5cfa1fa986139
+5
+f_foo27
+uint64_t f_foo(uint64_t a0)97
+uint64_t f_foo(uint64_t a0) {
+  uint64_t v_i_1 = a0;
+  uint64_t v_x_2 = v_i_1;
+  return v_x_2;
+}
+0
+16
+b286648c69db1971299
+6
+f_main17
+void f_main(void)265
+void f_main(void) {
+  ({ if (!((c_FOO == ((uint64_t)42ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((c_BAR == ((uint64_t)50ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((c_BOO == ((uint64_t)52ULL)))) { fl_panic("assertion failed"); } });
+  
+}
+0

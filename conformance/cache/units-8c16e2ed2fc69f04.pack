@@ -1,0 +1,22 @@
+16
+b9bfda18197ec75f719
+5
+f_foo31
+void f_foo(S_meal* a0, bool a1)672
+void f_foo(S_meal* a0, bool a1) {
+  S_meal* v_m_1 = a0;
+  bool v_cond_2 = a1;
+  ({ S_meal v_m_3 = (*v_m_1); if ((v_m_3.tag == 0)) { if (1) { ({ }); goto v_mend_4; } } if ((v_m_3.tag == 1)) { if (v_cond_2) { ({ }); goto v_mend_4; } } if ((v_m_3.tag == 1) && (v_m_3.u.v_for_here.m_0.tag == 0)) { if (1) { ({ }); goto v_mend_4; } } if ((v_m_3.tag == 1) && (v_m_3.u.v_for_here.m_0.tag == 1)) { S_side v__s_6 = v_m_3.u.v_for_here.m_0.u.v_fries.m_0; if (1) { ({ }); goto v_mend_4; } } if ((v_m_3.tag == 1) && (v_m_3.u.v_for_here.m_0.tag == 2)) { if (1) { ({ }); goto v_mend_4; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_4: ; });
+  
+}
+0
+16
+c392f10a3d143ee3221
+6
+f_main17
+void f_main(void)187
+void f_main(void) {
+  f_foo(({ S_meal* __b = malloc(sizeof(S_meal) ? sizeof(S_meal) : 1); *__b = ((S_meal){ .tag = 1, .u.v_for_here.m_0 = ((S_order){ .tag = 0 }) }); __b; }), true);
+  
+}
+0

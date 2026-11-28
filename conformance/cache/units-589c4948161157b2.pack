@@ -1,0 +1,29 @@
+16
+3a8082eefb411acd112
+9
+f_creator25
+S_DropGuy f_creator(void)68
+S_DropGuy f_creator(void) {
+  return ((S_DropGuy){ ._unit = 0 });
+}
+0
+16
+8856ac15c8c20bc5102
+9
+f_dropper20
+void f_dropper(void)63
+void f_dropper(void) {
+  S_DropGuy v_let_1 = f_creator();
+  
+}
+0
+16
+042936272f73660e73
+6
+f_main17
+void f_main(void)40
+void f_main(void) {
+  f_dropper();
+  
+}
+0

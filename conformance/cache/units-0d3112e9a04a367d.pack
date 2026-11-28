@@ -1,0 +1,18 @@
+16
+235d9f2fae9017733177
+6
+f_main17
+void f_main(void)3142
+void f_main(void) {
+  int32_t v_x_1 = ((int32_t)2ULL);
+  fl_string v_x_message_5 = ({ int32_t v_m_2 = v_x_1; fl_string v_mr_4; if ((v_m_2 >= ((int32_t)0ULL) && v_m_2 <= ((int32_t)1ULL))) { if (1) { v_mr_4 = ({ ({ const char* __t = "not many"; fl_str_from(__t, strlen(__t)); }); }); goto v_mend_3; } } if (1) { if (1) { v_mr_4 = ({ ({ const char* __t = "lots"; fl_str_from(__t, strlen(__t)); }); }); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+  ({ fl_string v_l_6 = v_x_message_5; fl_string v_r_7 = ({ const char* __t = "lots"; fl_str_from(__t, strlen(__t)); }); if (!((v_l_6.len == v_r_7.len && memcmp(v_l_6.p, v_r_7.p, v_l_6.len) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, (v_l_6).p); fputs("\n right: ", __ms); fl_dbg_str(__ms, (v_r_7).p); fclose(__ms); fl_panic(__mb); } });
+  int32_t v_y_8 = ((int32_t)2ULL);
+  fl_string v_y_message_12 = ({ int32_t v_m_9 = v_y_8; fl_string v_mr_11; if ((v_m_9 >= ((int32_t)0ULL) && v_m_9 <= ((int32_t)1ULL))) { if (1) { v_mr_11 = ({ ({ const char* __t = "not many"; fl_str_from(__t, strlen(__t)); }); }); goto v_mend_10; } } if (1) { if (1) { v_mr_11 = ({ ({ const char* __t = "lots"; fl_str_from(__t, strlen(__t)); }); }); goto v_mend_10; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_10: ; v_mr_11; });
+  ({ fl_string v_l_13 = v_y_message_12; fl_string v_r_14 = ({ const char* __t = "lots"; fl_str_from(__t, strlen(__t)); }); if (!((v_l_13.len == v_r_14.len && memcmp(v_l_13.p, v_r_14.p, v_l_13.len) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, (v_l_13).p); fputs("\n right: ", __ms); fl_dbg_str(__ms, (v_r_14).p); fclose(__ms); fl_panic(__mb); } });
+  uint64_t v_z_15 = ((uint64_t)1ULL);
+  fl_string v_z_message_19 = ({ uint64_t v_m_16 = v_z_15; fl_string v_mr_18; if ((v_m_16 >= ((uint64_t)0ULL) && v_m_16 <= ((uint64_t)1ULL))) { if (1) { v_mr_18 = ({ ({ const char* __t = "not many"; fl_str_from(__t, strlen(__t)); }); }); goto v_mend_17; } } if (1) { if (1) { v_mr_18 = ({ ({ const char* __t = "lots"; fl_str_from(__t, strlen(__t)); }); }); goto v_mend_17; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_17: ; v_mr_18; });
+  ({ fl_string v_l_20 = v_z_message_19; fl_string v_r_21 = ({ const char* __t = "not many"; fl_str_from(__t, strlen(__t)); }); if (!((v_l_20.len == v_r_21.len && memcmp(v_l_20.p, v_r_21.p, v_l_20.len) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, (v_l_20).p); fputs("\n right: ", __ms); fl_dbg_str(__ms, (v_r_21).p); fclose(__ms); fl_panic(__mb); } });
+  if ((v_z_message_19).cap) free((v_z_message_19).p); if ((v_y_message_12).cap) free((v_y_message_12).p); if ((v_x_message_5).cap) free((v_x_message_5).p); 
+}
+0

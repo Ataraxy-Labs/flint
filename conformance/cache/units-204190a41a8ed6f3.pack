@@ -1,0 +1,49 @@
+16
+ba37ef1d9052a88f1018
+8
+f_if_let19
+void f_if_let(void)980
+#ifndef F_T_v_NWrapper
+#define F_T_v_NWrapper
+typedef struct T_v_NWrapper T_v_NWrapper;
+#endif
+#ifndef D_T_v_NWrapper
+#define D_T_v_NWrapper
+struct T_v_NWrapper { S_Wrapper* p; uint64_t len, cap; };
+#endif
+void f_if_let(void) {
+  T_v_NWrapper v_vec_2 = ({ T_v_NWrapper v_vl_1; v_vl_1.len = v_vl_1.cap = 1; v_vl_1.p = malloc((1 ? 1 : 1) * sizeof *v_vl_1.p); v_vl_1.p[0] = ((S_Wrapper){ .m_field = ((S_NonCopy){ .tag = 0, .u.v_Thing.m_0 = ((S_Copyable){ ._unit = 0 }) }) }); v_vl_1; });
+  ({ T_v_NWrapper* v_src_7 = &(*(&v_vec_2)); for (uint64_t v_k_6 = 0; v_k_6 < v_src_7->len; v_k_6++) { S_Wrapper* v_el_8 = (&v_src_7->p[v_k_6]); S_Wrapper* v_item_9 = v_el_8; ({ S_Copyable v__copyable_13 = ({ S_NonCopy v_iflet_10 = (*v_item_9).m_field; S_Copyable v_r_12; if ((v_iflet_10.tag == 0)) { S_Copyable v_copyable_11 = v_iflet_10.u.v_Thing.m_0; v_r_12 = ({ v_copyable_11; }); } else { ({ ({ goto v_cont_4; }); }); } v_r_12; }); }); v_cont_4: ; } v_brk_3: ;  });
+  free((v_vec_2).p); 
+}
+0
+16
+800c7dba172fe67d918
+10
+f_let_else21
+void f_let_else(void)875
+#ifndef F_T_v_NWrapper
+#define F_T_v_NWrapper
+typedef struct T_v_NWrapper T_v_NWrapper;
+#endif
+#ifndef D_T_v_NWrapper
+#define D_T_v_NWrapper
+struct T_v_NWrapper { S_Wrapper* p; uint64_t len, cap; };
+#endif
+void f_let_else(void) {
+  T_v_NWrapper v_vec_2 = ({ T_v_NWrapper v_vl_1; v_vl_1.len = v_vl_1.cap = 1; v_vl_1.p = malloc((1 ? 1 : 1) * sizeof *v_vl_1.p); v_vl_1.p[0] = ((S_Wrapper){ .m_field = ((S_NonCopy){ .tag = 0, .u.v_Thing.m_0 = ((S_Copyable){ ._unit = 0 }) }) }); v_vl_1; });
+  ({ T_v_NWrapper* v_src_7 = &(*(&v_vec_2)); for (uint64_t v_k_6 = 0; v_k_6 < v_src_7->len; v_k_6++) { S_Wrapper* v_el_8 = (&v_src_7->p[v_k_6]); S_Wrapper* v_item_9 = v_el_8; ({ S_NonCopy v_le_10 = (*v_item_9).m_field; if (!((v_le_10.tag == 0))) { ({ ({ goto v_cont_4; }); }); } S_Copyable v__copyable_11 = v_le_10.u.v_Thing.m_0; }); v_cont_4: ; } v_brk_3: ;  });
+  free((v_vec_2).p); 
+}
+0
+16
+07ba23c932c3015288
+6
+f_main17
+void f_main(void)55
+void f_main(void) {
+  f_let_else();
+  f_if_let();
+  
+}
+0

@@ -1,0 +1,101 @@
+16
+0a038188642ea13e2604
+6
+f_main17
+void f_main(void)2545
+#ifndef F_S_List__int32_t
+#define F_S_List__int32_t
+typedef struct S_List__int32_t S_List__int32_t;
+#endif
+#ifndef F_T_o_B_AList_int32_t_e
+#define F_T_o_B_AList_int32_t_e
+typedef struct T_o_B_AList_int32_t_e T_o_B_AList_int32_t_e;
+#endif
+#ifndef D_T_o_B_AList_int32_t_e
+#define D_T_o_B_AList_int32_t_e
+struct T_o_B_AList_int32_t_e { uint8_t tag; S_List__int32_t* val; };
+#endif
+#ifndef D_S_List__int32_t
+#define D_S_List__int32_t
+struct S_List__int32_t { int32_t m_value; T_o_B_AList_int32_t_e m_next; };
+#endif
+#ifndef F_T_v_rint32_t
+#define F_T_v_rint32_t
+typedef struct T_v_rint32_t T_v_rint32_t;
+#endif
+#ifndef D_T_v_rint32_t
+#define D_T_v_rint32_t
+struct T_v_rint32_t { int32_t** p; uint64_t len, cap; };
+#endif
+#ifndef HP_fl_free_AList_int32_t_e
+#define HP_fl_free_AList_int32_t_e
+static void fl_free_AList_int32_t_e(S_List__int32_t* v);
+#endif
+#ifndef HB_fl_free_AList_int32_t_e
+#define HB_fl_free_AList_int32_t_e
+static void fl_free_AList_int32_t_e(S_List__int32_t* v) { if (((*v).m_next).tag) { fl_free_AList_int32_t_e(&(*((*v).m_next).val)); free(((*v).m_next).val); }  }
+#endif
+void f_main(void) {
+  S_List__int32_t v_list_1 = ((S_List__int32_t){ .m_value = ((int32_t)1ULL), .m_next = ((T_o_B_AList_int32_t_e){ .tag = 0 }) });
+  T_v_rint32_t v_vec_2 = f_to_refs__int32_t((&v_list_1));
+  ({ T_v_rint32_t v_l_4 = ({ T_v_rint32_t v_vl_3; v_vl_3.len = v_vl_3.cap = 1; v_vl_3.p = malloc((1 ? 1 : 1) * sizeof *v_vl_3.p); v_vl_3.p[0] = (&((int32_t[1]){ ((int32_t)1ULL) })[0]); v_vl_3; }); T_v_rint32_t v_r_5 = v_vec_2; if (!(({ bool __eq = v_l_4.len == v_r_5.len; for (uint64_t v_k_6 = 0; __eq && v_k_6 < v_l_4.len; v_k_6++) __eq = ((*v_l_4.p[v_k_6]) == (*v_r_5.p[v_k_6])); __eq; }))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_open(__ms, "[", "[", (v_l_4).len > 0); for (uint64_t v_k_7 = 0; v_k_7 < (v_l_4).len; v_k_7++) { if (v_k_7) fl_sep(__ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)((*(v_l_4).p[v_k_7]))); fl_out(__ms, __b, 0, 0, ' ', 1); } } fl_close(__ms, "]", "]", (v_l_4).len > 0); fputs("\n right: ", __ms); fl_open(__ms, "[", "[", (v_r_5).len > 0); for (uint64_t v_k_8 = 0; v_k_8 < (v_r_5).len; v_k_8++) { if (v_k_8) fl_sep(__ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)((*(v_r_5).p[v_k_8]))); fl_out(__ms, __b, 0, 0, ' ', 1); } } fl_close(__ms, "]", "]", (v_r_5).len > 0); fclose(__ms); fl_panic(__mb); } });
+  free((v_vec_2).p); fl_free_AList_int32_t_e(&v_list_1); 
+}
+1
+7
+to_refs12
+[Int("i32")]16
+18d3301ef7128c632224
+18
+f_to_refs__int32_t364
+#ifndef F_S_List__int32_t
+#define F_S_List__int32_t
+typedef struct S_List__int32_t S_List__int32_t;
+#endif
+#ifndef F_T_v_rint32_t
+#define F_T_v_rint32_t
+typedef struct T_v_rint32_t T_v_rint32_t;
+#endif
+#ifndef D_T_v_rint32_t
+#define D_T_v_rint32_t
+struct T_v_rint32_t { int32_t** p; uint64_t len, cap; };
+#endif
+T_v_rint32_t f_to_refs__int32_t(S_List__int32_t* a0)1828
+#ifndef F_T_v_rint32_t
+#define F_T_v_rint32_t
+typedef struct T_v_rint32_t T_v_rint32_t;
+#endif
+#ifndef D_T_v_rint32_t
+#define D_T_v_rint32_t
+struct T_v_rint32_t { int32_t** p; uint64_t len, cap; };
+#endif
+#ifndef F_S_List__int32_t
+#define F_S_List__int32_t
+typedef struct S_List__int32_t S_List__int32_t;
+#endif
+#ifndef F_T_o_B_AList_int32_t_e
+#define F_T_o_B_AList_int32_t_e
+typedef struct T_o_B_AList_int32_t_e T_o_B_AList_int32_t_e;
+#endif
+#ifndef D_T_o_B_AList_int32_t_e
+#define D_T_o_B_AList_int32_t_e
+struct T_o_B_AList_int32_t_e { uint8_t tag; S_List__int32_t* val; };
+#endif
+#ifndef D_S_List__int32_t
+#define D_S_List__int32_t
+struct S_List__int32_t { int32_t m_value; T_o_B_AList_int32_t_e m_next; };
+#endif
+#ifndef F_T_o_rB_AList_int32_t_e
+#define F_T_o_rB_AList_int32_t_e
+typedef struct T_o_rB_AList_int32_t_e T_o_rB_AList_int32_t_e;
+#endif
+#ifndef D_T_o_rB_AList_int32_t_e
+#define D_T_o_rB_AList_int32_t_e
+struct T_o_rB_AList_int32_t_e { uint8_t tag; S_List__int32_t** val; };
+#endif
+T_v_rint32_t f_to_refs__int32_t(S_List__int32_t* a0) {
+  S_List__int32_t* v_list_1 = a0;
+  T_v_rint32_t v_result_3 = ({ T_v_rint32_t v_vl_2; v_vl_2.len = v_vl_2.cap = 0; v_vl_2.p = malloc((0 ? 0 : 1) * sizeof *v_vl_2.p); v_vl_2; });
+  ({ for (;;) { ({ ({ int32_t* __x = (&(*v_list_1).m_value); T_v_rint32_t* v_sq_7 = &v_result_3; v_sq_7->p = fl_grow(v_sq_7->p, &v_sq_7->cap, v_sq_7->len + 1, sizeof *v_sq_7->p); v_sq_7->p[v_sq_7->len++] = __x; }); ({ T_o_rB_AList_int32_t_e v_iflet_8 = ({ T_o_B_AList_int32_t_e* __o = &(*v_list_1).m_next; __o->tag ? (T_o_rB_AList_int32_t_e){ .tag = 1, .val = &__o->val } : (T_o_rB_AList_int32_t_e){ .tag = 0 }; }); if ((v_iflet_8.tag)) { S_List__int32_t** v_n_9 = v_iflet_8.val; ({ (v_list_1 = (&(*(*v_n_9)))); }); } else { ({ ({ return v_result_3; }); }); } }); }); v_cont_5: ; } v_brk_4: ; });
+}
+0

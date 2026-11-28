@@ -1,0 +1,29 @@
+16
+8fa26127d5eae09855
+5
+f_baz16
+void f_baz(void)24
+void f_baz(void) {
+  
+}
+0
+16
+429d8a1b2d8622de81
+6
+f_main17
+void f_main(void)48
+void f_main(void) {
+  f_baz();
+  f_quux();
+  
+}
+0
+16
+d48d0bc2e924134958
+6
+f_quux17
+void f_quux(void)25
+void f_quux(void) {
+  
+}
+0

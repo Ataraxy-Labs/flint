@@ -1,0 +1,20 @@
+16
+4f9dd8ea42fd2a30298
+14
+f_dont_call_me25
+void f_dont_call_me(void)247
+void f_dont_call_me(void) {
+  ({ fl_panic("explicit panic"); });
+  ({ { int32_t v_fa_1 = ((int32_t)1ULL); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_1)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); });
+  
+}
+0
+16
+e030cf638ac60bcf58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

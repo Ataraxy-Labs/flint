@@ -1,0 +1,32 @@
+16
+824e93fee39044261983
+6
+f_main17
+void f_main(void)1948
+#ifndef HP_fl_clone_NS
+#define HP_fl_clone_NS
+static S_S fl_clone_NS(S_S* v);
+#endif
+#ifndef HP_fl_free_NS
+#define HP_fl_free_NS
+static void fl_free_NS(S_S* v);
+#endif
+#ifndef HB_fl_clone_NS
+#define HB_fl_clone_NS
+static S_S fl_clone_NS(S_S* v) { return ({ S_S v_cl_5 = (*v); v_cl_5.m_a = ({ fl_string __cs = v_cl_5.m_a; fl_str_from(__cs.p, __cs.len); }); v_cl_5.m_b = ({ fl_string __cs = v_cl_5.m_b; fl_str_from(__cs.p, __cs.len); }); v_cl_5; }); }
+#endif
+#ifndef HB_fl_free_NS
+#define HB_fl_free_NS
+static void fl_free_NS(S_S* v) { if (((*v).m_a).cap) free(((*v).m_a).p); if (((*v).m_b).cap) free(((*v).m_b).p);  }
+#endif
+void f_main(void) {
+  fl_string v_a_1 = fl_str_new();
+  fl_string v_b_2 = fl_str_new();
+  fl_string v_c_3 = fl_str_new();
+  S_S v_s_4 = ((S_S){ .m_a = v_a_1, .m_b = v_b_2 });
+  S_T v_t_7 = ((S_T){ .m_a = v_c_3, .m_s = ({ S_S v_cv_6 = v_s_4; fl_clone_NS(&v_cv_6); }) });
+  
+  ({ ({ S_S v_s2_9 = ({ S_S v_upd_8 = v_s_4; (S_S){ .m_a = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("New s2", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }), .m_b = v_upd_8.m_b }; }); S_S v_s3_11 = ({ S_S v_upd_10 = v_t_7.m_s; (S_S){ .m_a = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("New s3", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }), .m_b = v_upd_10.m_b }; }); ({ { fl_string v_fa_12 = v_s2_9.m_a; fl_out(stdout, (v_fa_12).p, 0, 0, ' ', 0); } fputs(" ", stdout); { fl_string v_fa_13 = v_s2_9.m_b; fl_out(stdout, (v_fa_13).p, 0, 0, ' ', 0); } fputs("\n", stdout); }); ({ { fl_string v_fa_14 = v_s3_11.m_a; fl_out(stdout, (v_fa_14).p, 0, 0, ' ', 0); } fputs(" ", stdout); { fl_string v_fa_15 = v_s3_11.m_b; fl_out(stdout, (v_fa_15).p, 0, 0, ' ', 0); } fputs(" ", stdout); { fl_string v_fa_16 = v_t_7.m_a; fl_out(stdout, (v_fa_16).p, 0, 0, ' ', 0); } fputs("\n", stdout); }); fl_free_NS(&v_s3_11); fl_free_NS(&v_s2_9); }); });
+  
+}
+0

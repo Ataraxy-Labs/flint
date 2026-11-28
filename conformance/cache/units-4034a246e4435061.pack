@@ -1,0 +1,27 @@
+16
+211f535a1f3f2f935333
+6
+f_main17
+void f_main(void)5298
+void f_main(void) {
+  ({ if (!((((uint8_t)0ULL) < ((uint8_t)255ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint8_t)0ULL) <= ((uint8_t)255ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint8_t)255ULL) > ((uint8_t)0ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint8_t)255ULL) >= ((uint8_t)0ULL)))) { fl_panic("assertion failed"); } });
+  ({ uint8_t v_l_2 = ({ uint8_t v_d_1 = ((uint8_t)10ULL); if (v_d_1 == 0) fl_panic("attempt to divide by zero"); (uint8_t)(((uint8_t)250ULL) / v_d_1); }); uint8_t v_r_3 = ((uint8_t)25ULL); if (!((v_l_2 == v_r_3))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ uint8_t v_l_5 = ({ uint8_t v_d_4 = ((uint8_t)10ULL); if (v_d_4 == 0) fl_panic("attempt to calculate the remainder with a divisor of zero"); (uint8_t)(((uint8_t)255ULL) % v_d_4); }); uint8_t v_r_6 = ((uint8_t)5ULL); if (!((v_l_5 == v_r_6))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_6)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ if (!((((uint16_t)0ULL) < ((uint16_t)60000ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint16_t)0ULL) <= ((uint16_t)60000ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint16_t)60000ULL) > ((uint16_t)0ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint16_t)60000ULL) >= ((uint16_t)0ULL)))) { fl_panic("assertion failed"); } });
+  ({ uint16_t v_l_8 = ({ uint16_t v_d_7 = ((uint16_t)10ULL); if (v_d_7 == 0) fl_panic("attempt to divide by zero"); (uint16_t)(((uint16_t)60000ULL) / v_d_7); }); uint16_t v_r_9 = ((uint16_t)6000ULL); if (!((v_l_8 == v_r_9))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_8)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_9)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ uint16_t v_l_11 = ({ uint16_t v_d_10 = ((uint16_t)10ULL); if (v_d_10 == 0) fl_panic("attempt to calculate the remainder with a divisor of zero"); (uint16_t)(((uint16_t)60005ULL) % v_d_10); }); uint16_t v_r_12 = ((uint16_t)5ULL); if (!((v_l_11 == v_r_12))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_11)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_12)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ if (!((((uint32_t)0ULL) < ((uint32_t)4000000000ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint32_t)0ULL) <= ((uint32_t)4000000000ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint32_t)4000000000ULL) > ((uint32_t)0ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint32_t)4000000000ULL) >= ((uint32_t)0ULL)))) { fl_panic("assertion failed"); } });
+  ({ uint32_t v_l_14 = ({ uint32_t v_d_13 = ((uint32_t)10ULL); if (v_d_13 == 0) fl_panic("attempt to divide by zero"); (uint32_t)(((uint32_t)4000000000ULL) / v_d_13); }); uint32_t v_r_15 = ((uint32_t)400000000ULL); if (!((v_l_14 == v_r_15))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_14)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_15)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ uint32_t v_l_17 = ({ uint32_t v_d_16 = ((uint32_t)10ULL); if (v_d_16 == 0) fl_panic("attempt to calculate the remainder with a divisor of zero"); (uint32_t)(((uint32_t)4000000005ULL) % v_d_16); }); uint32_t v_r_18 = ((uint32_t)5ULL); if (!((v_l_17 == v_r_18))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_17)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_18)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

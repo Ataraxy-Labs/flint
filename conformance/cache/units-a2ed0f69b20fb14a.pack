@@ -1,0 +1,19 @@
+16
+0e82a18bfe579230174
+6
+f_main17
+void f_main(void)140
+void f_main(void) {
+  f_multiple_elided_lifetimes((&((uint8_t[1]){ ((uint8_t)22ULL) })[0]), (&((uint8_t[1]){ ((uint8_t)44ULL) })[0]));
+  
+}
+0
+16
+aeae1d806ad80999162
+27
+f_multiple_elided_lifetimes58
+void f_multiple_elided_lifetimes(uint8_t* a0, uint8_t* a1)66
+void f_multiple_elided_lifetimes(uint8_t* a0, uint8_t* a1) {
+  
+}
+0

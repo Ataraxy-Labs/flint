@@ -1,0 +1,56 @@
+16
+915413a831329200114
+8
+f_Foo__a32
+uint64_t f_Foo__a(S_Foo* v_self)64
+uint64_t f_Foo__a(S_Foo* v_self) {
+  return ((uint64_t)1ULL);
+}
+0
+16
+45d66433c4101db6114
+8
+f_Foo__b32
+uint64_t f_Foo__b(S_Foo* v_self)64
+uint64_t f_Foo__b(S_Foo* v_self) {
+  return ((uint64_t)2ULL);
+}
+0
+16
+79f9eaa4b07eddec785
+6
+f_main17
+void f_main(void)713
+void f_main(void) {
+  S_Foo v_foo_1 = ((S_Foo){ ._unit = 0 });
+  S_Bar v_bar_2 = ((S_Bar){ ._unit = 0 });
+  uint64_t v_r_3 = f_use_c__NBar_NFoo((&v_bar_2), (&v_foo_1));
+  ({ uint64_t v_l_4 = v_r_3; uint64_t v_r_5 = ((uint64_t)102ULL); if (!((v_l_4 == v_r_5))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+1
+5
+use_c28
+[Named("Bar"), Named("Foo")]16
+64e5265411ab2d38252
+18
+f_use_c__NBar_NFoo49
+uint64_t f_use_c__NBar_NFoo(S_Bar* a0, S_Foo* a1)141
+uint64_t f_use_c__NBar_NFoo(S_Bar* a0, S_Foo* a1) {
+  S_Bar* v_s_1 = a0;
+  S_Foo* v_t_2 = a1;
+  return f_Bar__combine__NFoo(v_s_1, v_t_2);
+}
+1
+12
+Bar::combine14
+[Named("Foo")]16
+f49deebe0555a496261
+20
+f_Bar__combine__NFoo55
+uint64_t f_Bar__combine__NFoo(S_Bar* v_self, S_Foo* a0)174
+uint64_t f_Bar__combine__NFoo(S_Bar* v_self, S_Foo* a0) {
+  S_Foo* v_t_1 = a0;
+  return ((uint64_t)(((uint64_t)(f_Foo__a(v_t_1) * ((uint64_t)100ULL))) + f_Foo__b(v_t_1)));
+}
+0

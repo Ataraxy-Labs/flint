@@ -1,0 +1,69 @@
+16
+129bdd42d8b213e099
+6
+f_main17
+void f_main(void)66
+void f_main(void) {
+  f_mut_tuple();
+  f_mut_tuple_nested();
+  
+}
+0
+16
+1458f62669fd0b371116
+11
+f_mut_tuple22
+void f_mut_tuple(void)1070
+#ifndef F_T_t2_int32_t_int32_t_e
+#define F_T_t2_int32_t_int32_t_e
+typedef struct T_t2_int32_t_int32_t_e T_t2_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t2_int32_t_int32_t_e
+#define D_T_t2_int32_t_int32_t_e
+struct T_t2_int32_t_int32_t_e { int32_t m_0; int32_t m_1; };
+#endif
+#ifndef F_T_t2_rt2_int32_t_int32_t_e_int32_t_e
+#define F_T_t2_rt2_int32_t_int32_t_e_int32_t_e
+typedef struct T_t2_rt2_int32_t_int32_t_e_int32_t_e T_t2_rt2_int32_t_int32_t_e_int32_t_e;
+#endif
+#ifndef D_T_t2_rt2_int32_t_int32_t_e_int32_t_e
+#define D_T_t2_rt2_int32_t_int32_t_e_int32_t_e
+struct T_t2_rt2_int32_t_int32_t_e_int32_t_e { T_t2_int32_t_int32_t_e* m_0; int32_t m_1; };
+#endif
+void f_mut_tuple(void) {
+  T_t2_int32_t_int32_t_e v_t_1 = ((T_t2_int32_t_int32_t_e){ .m_0 = ((int32_t)10ULL), .m_1 = ((int32_t)10ULL) });
+  T_t2_rt2_int32_t_int32_t_e_int32_t_e v_t1_2 = ((T_t2_rt2_int32_t_int32_t_e_int32_t_e){ .m_0 = (&v_t_1), .m_1 = ((int32_t)10ULL) });
+  
+  ({ ({ ({ int32_t* v_pl_3 = &(*v_t1_2.m_0).m_0; *v_pl_3 = ((int32_t)((uint64_t)((*v_pl_3)) + (uint64_t)(((int32_t)10ULL)))); }); }); });
+  
+}
+0
+16
+4584eb16a7a902b41152
+18
+f_mut_tuple_nested29
+void f_mut_tuple_nested(void)1092
+#ifndef F_T_t2_int32_t_int32_t_e
+#define F_T_t2_int32_t_int32_t_e
+typedef struct T_t2_int32_t_int32_t_e T_t2_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t2_int32_t_int32_t_e
+#define D_T_t2_int32_t_int32_t_e
+struct T_t2_int32_t_int32_t_e { int32_t m_0; int32_t m_1; };
+#endif
+#ifndef F_T_t2_rt2_int32_t_int32_t_e_int32_t_e
+#define F_T_t2_rt2_int32_t_int32_t_e_int32_t_e
+typedef struct T_t2_rt2_int32_t_int32_t_e_int32_t_e T_t2_rt2_int32_t_int32_t_e_int32_t_e;
+#endif
+#ifndef D_T_t2_rt2_int32_t_int32_t_e_int32_t_e
+#define D_T_t2_rt2_int32_t_int32_t_e_int32_t_e
+struct T_t2_rt2_int32_t_int32_t_e_int32_t_e { T_t2_int32_t_int32_t_e* m_0; int32_t m_1; };
+#endif
+void f_mut_tuple_nested(void) {
+  T_t2_int32_t_int32_t_e v_t_1 = ((T_t2_int32_t_int32_t_e){ .m_0 = ((int32_t)10ULL), .m_1 = ((int32_t)10ULL) });
+  T_t2_rt2_int32_t_int32_t_e_int32_t_e v_t1_2 = ((T_t2_rt2_int32_t_int32_t_e_int32_t_e){ .m_0 = (&v_t_1), .m_1 = ((int32_t)10ULL) });
+  
+  ({ ({  ({ ({ ({ int32_t* v_pl_3 = &(*v_t1_2.m_0).m_0; *v_pl_3 = ((int32_t)((uint64_t)((*v_pl_3)) + (uint64_t)(((int32_t)10ULL)))); }); }); }); }); });
+  
+}
+0

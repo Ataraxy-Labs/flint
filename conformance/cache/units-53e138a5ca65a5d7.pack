@@ -1,0 +1,20 @@
+16
+a4955441c053d0041421
+6
+f_main17
+void f_main(void)1386
+#ifndef F_S_Pair__int64_t
+#define F_S_Pair__int64_t
+typedef struct S_Pair__int64_t S_Pair__int64_t;
+#endif
+#ifndef D_S_Pair__int64_t
+#define D_S_Pair__int64_t
+struct S_Pair__int64_t { int64_t m_x; int64_t m_y; };
+#endif
+void f_main(void) {
+  S_Pair__int64_t v_x_1 = ((S_Pair__int64_t){ .m_x = ((int64_t)10ULL), .m_y = ((int64_t)12ULL) });
+  ({ int64_t v_l_2 = v_x_1.m_x; int64_t v_r_3 = ((int64_t)10ULL); if (!((v_l_2 == v_r_3))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ int64_t v_l_4 = v_x_1.m_y; int64_t v_r_5 = ((int64_t)12ULL); if (!((v_l_4 == v_r_5))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

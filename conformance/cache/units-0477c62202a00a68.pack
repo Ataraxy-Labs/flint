@@ -1,0 +1,23 @@
+16
+3f6b6f855ac6e730723
+6
+f_main17
+void f_main(void)689
+#ifndef F_T_a3_int32_t
+#define F_T_a3_int32_t
+typedef struct T_a3_int32_t T_a3_int32_t;
+#endif
+#ifndef D_T_a3_int32_t
+#define D_T_a3_int32_t
+struct T_a3_int32_t { int32_t a[3]; };
+#endif
+#ifndef D_T_sl_int32_t
+#define D_T_sl_int32_t
+typedef struct T_sl_int32_t { int32_t* p; uint64_t len; } T_sl_int32_t;
+#endif
+void f_main(void) {
+  T_a3_int32_t v_array_1 = ((T_a3_int32_t){ .a = { ((int32_t)1ULL), ((int32_t)2ULL), ((int32_t)3ULL) } });
+  T_sl_int32_t v_pie_slice_3 = ({ T_a3_int32_t* v_sl_2__p = &v_array_1; T_a3_int32_t v_sl_2 = *v_sl_2__p; uint64_t __a = ((uint64_t)1ULL), __b = ((uint64_t)2ULL); fl_range_check(__a, __b, 3); (T_sl_int32_t){ v_sl_2__p->a + __a, __b - __a }; });
+  
+}
+0

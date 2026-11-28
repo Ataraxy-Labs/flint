@@ -1,0 +1,11 @@
+16
+c64305acd6d2c5e2161
+6
+f_main17
+void f_main(void)127
+void f_main(void) {
+  int64_t* v__a_1 = ((int64_t*)(((int32_t)3ULL)));
+  int64_t* v__a_2 = ((int64_t*)(((int32_t)3ULL)));
+  
+}
+0

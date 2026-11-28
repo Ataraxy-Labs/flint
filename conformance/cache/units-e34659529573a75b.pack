@@ -1,0 +1,21 @@
+16
+2e436e60814cf1dd136
+18
+f_hotplug_callback35
+void f_hotplug_callback(int32_t a0)72
+void f_hotplug_callback(int32_t a0) {
+  int32_t v_event_1 = a0;
+  
+  
+}
+0
+16
+2ef83dba4d0f96a197
+6
+f_main17
+void f_main(void)64
+void f_main(void) {
+  f_hotplug_callback(((int32_t)1ULL));
+  
+}
+0

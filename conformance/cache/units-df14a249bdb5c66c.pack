@@ -1,0 +1,45 @@
+16
+8f34376397230213464
+6
+f_main17
+void f_main(void)430
+#ifndef F_T_o_uint64_t
+#define F_T_o_uint64_t
+typedef struct T_o_uint64_t T_o_uint64_t;
+#endif
+#ifndef D_T_o_uint64_t
+#define D_T_o_uint64_t
+struct T_o_uint64_t { uint8_t tag; uint64_t val; };
+#endif
+void f_main(void) {
+  ({ if (!(f_test(((T_o_uint64_t){ .tag = 1, .val = ((uint64_t)42ULL) })))) { fl_panic("assertion failed"); } });
+  ({ if (!((!f_test(((T_o_uint64_t){ .tag = 0 }))))) { fl_panic("assertion failed"); } });
+  
+}
+0
+16
+56a03d12ce7e79c0818
+6
+f_test228
+#ifndef F_T_o_uint64_t
+#define F_T_o_uint64_t
+typedef struct T_o_uint64_t T_o_uint64_t;
+#endif
+#ifndef D_T_o_uint64_t
+#define D_T_o_uint64_t
+struct T_o_uint64_t { uint8_t tag; uint64_t val; };
+#endif
+bool f_test(T_o_uint64_t a0)572
+#ifndef F_T_o_uint64_t
+#define F_T_o_uint64_t
+typedef struct T_o_uint64_t T_o_uint64_t;
+#endif
+#ifndef D_T_o_uint64_t
+#define D_T_o_uint64_t
+struct T_o_uint64_t { uint8_t tag; uint64_t val; };
+#endif
+bool f_test(T_o_uint64_t a0) {
+  T_o_uint64_t v_x_1 = a0;
+  return ({ T_o_uint64_t v_m_2 = v_x_1; bool v_mr_4; if ((v_m_2.tag) && (((v_m_2.val == ((uint64_t)0ULL))) || 1)) { if (1) { v_mr_4 = true; goto v_mend_3; } } if (1) { if (1) { v_mr_4 = false; goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+}
+0

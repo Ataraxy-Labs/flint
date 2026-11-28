@@ -1,0 +1,27 @@
+16
+b0a049f509c472141347
+6
+f_main17
+void f_main(void)1312
+void f_main(void) {
+  bool v_x_1 = ((((int32_t)1ULL) == ((int32_t)2ULL)) || (((int32_t)3ULL) == ((int32_t)3ULL)));
+  ({ if (!(v_x_1)) { fl_panic("assertion failed"); } });
+  int64_t v_y_2 = ((int64_t)10ULL);
+  ({ fputs("Result of short-circuit: ", stdout); { bool v_fa_3 = (v_x_1 || f_would_panic_if_called((&v_y_2))); fl_out(stdout, (v_fa_3) ? "true" : "false", 0, 0, ' ', 0); } fputs("\n", stdout); });
+  ({ int64_t v_l_4 = v_y_2; int64_t v_r_5 = ((int64_t)10ULL); if (!((v_l_4 == v_r_5))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms); fputs(": ", __ms); fputs("y should remain 10 if short-circuiting works correctly", __ms); fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ if ((true && v_x_1)) { ({ ({ if (!(true)) { fl_panic("assertion failed"); } }); }); } else { ({ ({ if (!(false)) { { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("This branch should not be reached", __ms); fclose(__ms); fl_panic(__mb); } } }); }); } });
+  
+}
+0
+16
+aeffe170337aabb2489
+23
+f_would_panic_if_called41
+bool f_would_panic_if_called(int64_t* a0)413
+bool f_would_panic_if_called(int64_t* a0) {
+  int64_t* v_x_1 = a0;
+  ({ int64_t* v_pl_2 = &(*v_x_1); *v_pl_2 = ((int64_t)((uint64_t)((*v_pl_2)) + (uint64_t)(((int64_t)1ULL)))); });
+  ({ if (!(false)) { { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("This function should never be called due to short-circuiting", __ms); fclose(__ms); fl_panic(__mb); } } });
+  return false;
+}
+0

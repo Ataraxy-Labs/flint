@@ -1,0 +1,22 @@
+16
+762ba178cd22e0e458
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+1dfbd2203fae9fa9154
+6
+f_test17
+void f_test(void)120
+void f_test(void) {
+  int64_t v__v_1;
+  (v__v_1 = ((int64_t)1ULL));
+  ({ return; });
+  (v__v_1 = ((int64_t)2ULL));
+  
+}
+0

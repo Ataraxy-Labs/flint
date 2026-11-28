@@ -1,0 +1,20 @@
+16
+2721e9ec2f77dafa374
+3
+f_f14
+void f_f(void)346
+void f_f(void) {
+  S_Large v__foo_1 = ((S_Large){ .m_a = ((int64_t)0ULL), .m_b = ((int64_t)0ULL), .m_c = ((int64_t)0ULL), .m_d = ((int64_t)0ULL), .m_e = ((int64_t)0ULL), .m_f = ((int64_t)0ULL), .m_g = ((int64_t)0ULL), .m_h = ((int64_t)0ULL), .m_i = ((int64_t)0ULL), .m_j = ((int64_t)0ULL), .m_k = ((int64_t)0ULL), .m_l = ((int64_t)0ULL) });
+  
+}
+0
+16
+2294805a0a0991e067
+6
+f_main17
+void f_main(void)34
+void f_main(void) {
+  f_f();
+  
+}
+0

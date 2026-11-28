@@ -1,0 +1,48 @@
+16
+25a89d38ac7b9c98691
+5
+f_cmp234
+#ifndef F_T_o_int64_t
+#define F_T_o_int64_t
+typedef struct T_o_int64_t T_o_int64_t;
+#endif
+#ifndef D_T_o_int64_t
+#define D_T_o_int64_t
+struct T_o_int64_t { uint8_t tag; int64_t val; };
+#endif
+bool f_cmp(T_o_int64_t a0, T_o_int64_t a1)440
+#ifndef F_T_o_int64_t
+#define F_T_o_int64_t
+typedef struct T_o_int64_t T_o_int64_t;
+#endif
+#ifndef D_T_o_int64_t
+#define D_T_o_int64_t
+struct T_o_int64_t { uint8_t tag; int64_t val; };
+#endif
+bool f_cmp(T_o_int64_t a0, T_o_int64_t a1) {
+  T_o_int64_t v_x_1 = a0;
+  T_o_int64_t v_y_2 = a1;
+  return ({ T_o_int64_t v_ea_3 = v_x_1; T_o_int64_t v_eb_4 = v_y_2; ((v_ea_3.tag == v_eb_4.tag && (!v_ea_3.tag || (v_ea_3.val == v_eb_4.val)))); });
+}
+0
+16
+76763510a013a462837
+6
+f_main17
+void f_main(void)803
+#ifndef F_T_o_int64_t
+#define F_T_o_int64_t
+typedef struct T_o_int64_t T_o_int64_t;
+#endif
+#ifndef D_T_o_int64_t
+#define D_T_o_int64_t
+struct T_o_int64_t { uint8_t tag; int64_t val; };
+#endif
+void f_main(void) {
+  ({ if (!((!f_cmp(((T_o_int64_t){ .tag = 1, .val = ((int64_t)3ULL) }), ((T_o_int64_t){ .tag = 0 }))))) { fl_panic("assertion failed"); } });
+  ({ if (!((!f_cmp(((T_o_int64_t){ .tag = 1, .val = ((int64_t)3ULL) }), ((T_o_int64_t){ .tag = 1, .val = ((int64_t)4ULL) }))))) { fl_panic("assertion failed"); } });
+  ({ if (!(f_cmp(((T_o_int64_t){ .tag = 1, .val = ((int64_t)3ULL) }), ((T_o_int64_t){ .tag = 1, .val = ((int64_t)3ULL) })))) { fl_panic("assertion failed"); } });
+  ({ if (!(f_cmp(((T_o_int64_t){ .tag = 0 }), ((T_o_int64_t){ .tag = 0 })))) { fl_panic("assertion failed"); } });
+  
+}
+0

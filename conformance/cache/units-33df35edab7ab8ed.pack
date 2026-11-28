@@ -1,0 +1,145 @@
+16
+37c0920a4a0072fd5498
+6
+f_main17
+void f_main(void)5177
+#ifndef F_S_AssociationPair__S_int32_t
+#define F_S_AssociationPair__S_int32_t
+typedef struct S_AssociationPair__S_int32_t S_AssociationPair__S_int32_t;
+#endif
+#ifndef F_T_v_AAssociationPair_S_int32_t_e
+#define F_T_v_AAssociationPair_S_int32_t_e
+typedef struct T_v_AAssociationPair_S_int32_t_e T_v_AAssociationPair_S_int32_t_e;
+#endif
+#ifndef D_T_v_AAssociationPair_S_int32_t_e
+#define D_T_v_AAssociationPair_S_int32_t_e
+struct T_v_AAssociationPair_S_int32_t_e { S_AssociationPair__S_int32_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_AssociationList__S_int32_t
+#define F_S_AssociationList__S_int32_t
+typedef struct S_AssociationList__S_int32_t S_AssociationList__S_int32_t;
+#endif
+#ifndef D_S_AssociationList__S_int32_t
+#define D_S_AssociationList__S_int32_t
+struct S_AssociationList__S_int32_t { T_v_AAssociationPair_S_int32_t_e m_pairs; };
+#endif
+#ifndef HP_fl_free_AAssociationList_S_int32_t_e
+#define HP_fl_free_AAssociationList_S_int32_t_e
+static void fl_free_AAssociationList_S_int32_t_e(S_AssociationList__S_int32_t* v);
+#endif
+#ifndef HP_fl_free_AAssociationPair_S_int32_t_e
+#define HP_fl_free_AAssociationPair_S_int32_t_e
+static void fl_free_AAssociationPair_S_int32_t_e(S_AssociationPair__S_int32_t* v);
+#endif
+#ifndef HB_fl_free_AAssociationPair_S_int32_t_e
+#define HB_fl_free_AAssociationPair_S_int32_t_e
+static void fl_free_AAssociationPair_S_int32_t_e(S_AssociationPair__S_int32_t* v) { if (((*v).m_key).cap) free(((*v).m_key).p);  }
+#endif
+#ifndef HB_fl_free_AAssociationList_S_int32_t_e
+#define HB_fl_free_AAssociationList_S_int32_t_e
+static void fl_free_AAssociationList_S_int32_t_e(S_AssociationList__S_int32_t* v) { for (uint64_t v_fk_20 = 0; v_fk_20 < ((*v).m_pairs).len; v_fk_20++) { fl_free_AAssociationPair_S_int32_t_e(&((*v).m_pairs).p[v_fk_20]); } free(((*v).m_pairs).p);  }
+#endif
+void f_main(void) {
+  fl_string v_foo_1 = ({ const char* __t = "foo"; fl_str_from(__t, strlen(__t)); });
+  fl_string v_bar_2 = ({ const char* __t = "bar"; fl_str_from(__t, strlen(__t)); });
+  S_AssociationList__S_int32_t v_list_3 = ((S_AssociationList__S_int32_t){ .m_pairs = ((T_v_AAssociationPair_S_int32_t_e){ 0 }) });
+  f_AssociationList__push__S_int32_t((&v_list_3), ({ fl_string __cs = v_foo_1; fl_str_from(__cs.p, __cs.len); }), ((int32_t)22ULL));
+  f_AssociationList__push__S_int32_t((&v_list_3), ({ fl_string __cs = v_bar_2; fl_str_from(__cs.p, __cs.len); }), ((int32_t)44ULL));
+  ({ int32_t v_l_6 = (*({ fl_string* v_oa_4 = (&v_foo_1); S_AssociationList__S_int32_t v_or_5 = v_list_3; f_AssociationList__index__S_int32_t((&v_or_5), v_oa_4); })); int32_t v_r_7 = ((int32_t)22ULL); if (!((v_l_6 == v_r_7))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_6)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_7)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ int32_t v_l_10 = (*({ fl_string* v_oa_8 = (&v_bar_2); S_AssociationList__S_int32_t v_or_9 = v_list_3; f_AssociationList__index__S_int32_t((&v_or_9), v_oa_8); })); int32_t v_r_11 = ((int32_t)44ULL); if (!((v_l_10 == v_r_11))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_10)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_11)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ int32_t v_l_14 = (*({ fl_string* v_oa_12 = (&v_foo_1); S_AssociationList__S_int32_t v_or_13 = v_list_3; f_AssociationList__index__S_int32_t((&v_or_13), v_oa_12); })); int32_t v_r_15 = ((int32_t)22ULL); if (!((v_l_14 == v_r_15))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_14)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_15)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ int32_t v_l_18 = (*({ fl_string* v_oa_16 = (&v_bar_2); S_AssociationList__S_int32_t v_or_17 = v_list_3; f_AssociationList__index__S_int32_t((&v_or_17), v_oa_16); })); int32_t v_r_19 = ((int32_t)44ULL); if (!((v_l_18 == v_r_19))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_18)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_19)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  fl_free_AAssociationList_S_int32_t_e(&v_list_3); if ((v_bar_2).cap) free((v_bar_2).p); if ((v_foo_1).cap) free((v_foo_1).p); 
+}
+6
+21
+AssociationList::push20
+[String, Int("i32")]21
+AssociationList::push20
+[String, Int("i32")]22
+AssociationList::index20
+[String, Int("i32")]22
+AssociationList::index20
+[String, Int("i32")]22
+AssociationList::index20
+[String, Int("i32")]22
+AssociationList::index20
+[String, Int("i32")]16
+df998b52440798492087
+35
+f_AssociationList__index__S_int32_t256
+#ifndef F_S_AssociationList__S_int32_t
+#define F_S_AssociationList__S_int32_t
+typedef struct S_AssociationList__S_int32_t S_AssociationList__S_int32_t;
+#endif
+int32_t* f_AssociationList__index__S_int32_t(S_AssociationList__S_int32_t* v_self, fl_string* a0)1782
+#ifndef F_S_AssociationList__S_int32_t
+#define F_S_AssociationList__S_int32_t
+typedef struct S_AssociationList__S_int32_t S_AssociationList__S_int32_t;
+#endif
+#ifndef F_S_AssociationPair__S_int32_t
+#define F_S_AssociationPair__S_int32_t
+typedef struct S_AssociationPair__S_int32_t S_AssociationPair__S_int32_t;
+#endif
+#ifndef F_T_v_AAssociationPair_S_int32_t_e
+#define F_T_v_AAssociationPair_S_int32_t_e
+typedef struct T_v_AAssociationPair_S_int32_t_e T_v_AAssociationPair_S_int32_t_e;
+#endif
+#ifndef D_T_v_AAssociationPair_S_int32_t_e
+#define D_T_v_AAssociationPair_S_int32_t_e
+struct T_v_AAssociationPair_S_int32_t_e { S_AssociationPair__S_int32_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_S_AssociationList__S_int32_t
+#define D_S_AssociationList__S_int32_t
+struct S_AssociationList__S_int32_t { T_v_AAssociationPair_S_int32_t_e m_pairs; };
+#endif
+#ifndef D_S_AssociationPair__S_int32_t
+#define D_S_AssociationPair__S_int32_t
+struct S_AssociationPair__S_int32_t { fl_string m_key; int32_t m_value; };
+#endif
+int32_t* f_AssociationList__index__S_int32_t(S_AssociationList__S_int32_t* v_self, fl_string* a0) {
+  fl_string* v_index_1 = a0;
+  ({ T_v_AAssociationPair_S_int32_t_e* v_src_6 = &(*(&(*v_self).m_pairs)); for (uint64_t v_k_5 = 0; v_k_5 < v_src_6->len; v_k_5++) { S_AssociationPair__S_int32_t* v_el_7 = (&v_src_6->p[v_k_5]); S_AssociationPair__S_int32_t* v_pair_8 = v_el_7; ({ ({ if ((strcmp(((*v_pair_8).m_key).p, ((*v_index_1)).p) == 0)) { ({ ({ return (&(*v_pair_8).m_value); }); }); } else { ({ }); } }); }); v_cont_3: ; } v_brk_2: ;  });
+  ({ { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("No value found for key: ", __ms); { fl_string* v_fa_9 = v_index_1; fl_dbg_str(__ms, ((*v_fa_9)).p); } fclose(__ms); fl_panic(__mb); } });
+}
+0
+16
+75613f704687bd8c1781
+34
+f_AssociationList__push__S_int32_t262
+#ifndef F_S_AssociationList__S_int32_t
+#define F_S_AssociationList__S_int32_t
+typedef struct S_AssociationList__S_int32_t S_AssociationList__S_int32_t;
+#endif
+void f_AssociationList__push__S_int32_t(S_AssociationList__S_int32_t* v_self, fl_string a0, int32_t a1)1471
+#ifndef F_S_AssociationList__S_int32_t
+#define F_S_AssociationList__S_int32_t
+typedef struct S_AssociationList__S_int32_t S_AssociationList__S_int32_t;
+#endif
+#ifndef F_S_AssociationPair__S_int32_t
+#define F_S_AssociationPair__S_int32_t
+typedef struct S_AssociationPair__S_int32_t S_AssociationPair__S_int32_t;
+#endif
+#ifndef F_T_v_AAssociationPair_S_int32_t_e
+#define F_T_v_AAssociationPair_S_int32_t_e
+typedef struct T_v_AAssociationPair_S_int32_t_e T_v_AAssociationPair_S_int32_t_e;
+#endif
+#ifndef D_T_v_AAssociationPair_S_int32_t_e
+#define D_T_v_AAssociationPair_S_int32_t_e
+struct T_v_AAssociationPair_S_int32_t_e { S_AssociationPair__S_int32_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_S_AssociationList__S_int32_t
+#define D_S_AssociationList__S_int32_t
+struct S_AssociationList__S_int32_t { T_v_AAssociationPair_S_int32_t_e m_pairs; };
+#endif
+#ifndef D_S_AssociationPair__S_int32_t
+#define D_S_AssociationPair__S_int32_t
+struct S_AssociationPair__S_int32_t { fl_string m_key; int32_t m_value; };
+#endif
+void f_AssociationList__push__S_int32_t(S_AssociationList__S_int32_t* v_self, fl_string a0, int32_t a1) {
+  fl_string v_key_1 = a0;
+  int32_t v_value_2 = a1;
+  ({ S_AssociationPair__S_int32_t __x = ((S_AssociationPair__S_int32_t){ .m_key = v_key_1, .m_value = v_value_2 }); T_v_AAssociationPair_S_int32_t_e* v_sq_3 = &(*v_self).m_pairs; v_sq_3->p = fl_grow(v_sq_3->p, &v_sq_3->cap, v_sq_3->len + 1, sizeof *v_sq_3->p); v_sq_3->p[v_sq_3->len++] = __x; });
+  
+}
+0

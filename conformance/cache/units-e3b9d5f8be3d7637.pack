@@ -1,0 +1,19 @@
+16
+c53cc32e73726955158
+7
+f_get_x33
+int64_t* f_get_x(S_Character* a0)107
+int64_t* f_get_x(S_Character* a0) {
+  S_Character* v_x_1 = a0;
+  ({ return (&(*(*v_x_1).m_pos).m_x); });
+}
+0
+16
+ae33c7f656b8134858
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

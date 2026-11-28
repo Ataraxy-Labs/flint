@@ -1,0 +1,35 @@
+16
+01907ee7d910d239287
+22
+f_StringBuffer__append67
+void f_StringBuffer__append(S_StringBuffer* v_self, const char* a0)186
+void f_StringBuffer__append(S_StringBuffer* v_self, const char* a0) {
+  const char* v_v_1 = a0;
+  ({ const char* __t = v_v_1; fl_str_push_str(&(*v_self).m_s, __t, strlen(__t)); });
+  
+}
+0
+16
+8d22d58619aef78b683
+6
+f_main17
+void f_main(void)649
+void f_main(void) {
+  S_StringBuffer v_sb_1 = ((S_StringBuffer){ .m_s = fl_str_new() });
+  f_StringBuffer__append((&v_sb_1), "Hello, ");
+  f_StringBuffer__append((&v_sb_1), "World!");
+  fl_string v_str_2 = f_to_string(v_sb_1);
+  ({ const char* v_l_3 = (v_str_2).p; const char* v_r_4 = "Hello, World!"; if (!((strcmp(v_l_3, v_r_4) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_3); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_4); fclose(__ms); fl_panic(__mb); } });
+  if ((v_str_2).cap) free((v_str_2).p); 
+}
+0
+16
+fb155cb8d77f33f9158
+11
+f_to_string40
+fl_string f_to_string(S_StringBuffer a0)96
+fl_string f_to_string(S_StringBuffer a0) {
+  S_StringBuffer v_sb_1 = a0;
+  return v_sb_1.m_s;
+}
+0

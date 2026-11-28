@@ -1,0 +1,35 @@
+16
+94c58b2af90907171685
+6
+f_main17
+void f_main(void)1650
+#ifndef F_T_t2_uint8_t_B_NInstruction_e
+#define F_T_t2_uint8_t_B_NInstruction_e
+typedef struct T_t2_uint8_t_B_NInstruction_e T_t2_uint8_t_B_NInstruction_e;
+#endif
+#ifndef D_T_t2_uint8_t_B_NInstruction_e
+#define D_T_t2_uint8_t_B_NInstruction_e
+struct T_t2_uint8_t_B_NInstruction_e { uint8_t m_0; S_Instruction* m_1; };
+#endif
+#ifndef F_T_o_t2_uint8_t_B_NInstruction_e
+#define F_T_o_t2_uint8_t_B_NInstruction_e
+typedef struct T_o_t2_uint8_t_B_NInstruction_e T_o_t2_uint8_t_B_NInstruction_e;
+#endif
+#ifndef D_T_o_t2_uint8_t_B_NInstruction_e
+#define D_T_o_t2_uint8_t_B_NInstruction_e
+struct T_o_t2_uint8_t_B_NInstruction_e { uint8_t tag; T_t2_uint8_t_B_NInstruction_e val; };
+#endif
+#ifndef F_T_o_u
+#define F_T_o_u
+typedef struct T_o_u T_o_u;
+#endif
+#ifndef D_T_o_u
+#define D_T_o_u
+struct T_o_u { uint8_t tag; char val; };
+#endif
+void f_main(void) {
+  T_o_t2_uint8_t_B_NInstruction_e v_instrs_1 = ((T_o_t2_uint8_t_B_NInstruction_e){ .tag = 0 });
+  ({ T_o_t2_uint8_t_B_NInstruction_e v_src_6 = v_instrs_1; T_o_u v_acc_18 = { 0 }; for (int v_k_5 = v_src_6.tag; v_k_5; v_k_5 = 0) { T_t2_uint8_t_B_NInstruction_e v_ov_7 = v_src_6.val; S_Instruction* v_mp_10 = ({ T_t2_uint8_t_B_NInstruction_e v_cp_8 = v_ov_7; S_Instruction* v_instr_9 = v_cp_8.m_1; v_instr_9; }); void v_mp_17 = ({ S_Instruction* v_cp_11 = v_mp_10; S_Instruction* v_instr_12 = v_cp_11; ({ S_Instruction v_m_13 = (*v_instr_12); if (1) { S_Instruction v__other_16 = v_m_13; if (1) { ({ }); goto v_mend_14; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_14: ; }); }); v_acc_18.tag = 1; v_acc_18.val = v_mp_17; v_cont_3: ; } v_brk_2: ; v_acc_18; });
+  
+}
+0

@@ -1,0 +1,29 @@
+16
+ef7f8ed432f4f19e191
+16
+f_Fragment__drop41
+void f_Fragment__drop(S_Fragment* v_self)122
+void f_Fragment__drop(S_Fragment* v_self) {
+  ({ (c_DROP_COUNT = ((uint64_t)(c_DROP_COUNT + ((uint64_t)1ULL)))); });
+  
+}
+0
+16
+d968a20539a784961883
+6
+f_main17
+void f_main(void)1848
+#ifndef F_T_v_NFragment
+#define F_T_v_NFragment
+typedef struct T_v_NFragment T_v_NFragment;
+#endif
+#ifndef D_T_v_NFragment
+#define D_T_v_NFragment
+struct T_v_NFragment { S_Fragment* p; uint64_t len, cap; };
+#endif
+void f_main(void) {
+  ({ T_v_NFragment v_fragments_2 = ({ T_v_NFragment v_vl_1; v_vl_1.len = v_vl_1.cap = 3; v_vl_1.p = malloc((3 ? 3 : 1) * sizeof *v_vl_1.p); v_vl_1.p[0] = ((S_Fragment){ ._unit = 0 }); v_vl_1.p[1] = ((S_Fragment){ ._unit = 0 }); v_vl_1.p[2] = ((S_Fragment){ ._unit = 0 }); v_vl_1; }); T_v_NFragment v__new_fragments_14 = ({ T_v_NFragment v_src_8 = ({ T_v_NFragment* __a = (&v_fragments_2); T_v_NFragment __o = *__a; *__a = ({ T_v_NFragment v_vl_6; v_vl_6.len = v_vl_6.cap = 0; v_vl_6.p = malloc((0 ? 0 : 1) * sizeof *v_vl_6.p); v_vl_6; }); __o; }); bool v_sw_12 = 1; T_v_NFragment v_acc_13 = { 0 }; for (uint64_t v_k_7 = 0; v_k_7 < v_src_8.len; v_k_7++) { S_Fragment v_el_9 = v_src_8.p[v_k_7]; if (v_sw_12 && (({ S_Fragment* v_cp_10 = (&v_el_9); S_Fragment* v__fragment_11 = v_cp_10; ({ true; }); }))) goto v_cont_4; v_sw_12 = 0; v_acc_13.p = fl_grow(v_acc_13.p, &v_acc_13.cap, v_acc_13.len + 1, sizeof *v_acc_13.p); v_acc_13.p[v_acc_13.len++] = v_el_9; v_cont_4: ; } v_brk_3: ; v_acc_13; }); free((v__new_fragments_14).p); free((v_fragments_2).p); });
+  ({ ({ uint64_t v_l_17 = c_DROP_COUNT; uint64_t v_r_18 = ((uint64_t)3ULL); if (!((v_l_17 == v_r_18))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_17)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_18)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); });
+  
+}
+0

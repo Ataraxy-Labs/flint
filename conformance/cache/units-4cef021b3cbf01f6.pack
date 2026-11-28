@@ -1,0 +1,30 @@
+16
+2cbb7a9f190de93d85
+10
+f_S__dummy28
+void f_S__dummy(S_S* v_self)36
+void f_S__dummy(S_S* v_self) {
+  
+}
+0
+16
+1dcbe321c1b9189e723
+6
+f_main17
+void f_main(void)689
+#ifndef HV_fl_vt_T_NS
+#define HV_fl_vt_T_NS
+static const void* fl_vt_T_NS[] = { (const void*)f_S__dummy };
+#endif
+void f_main(void) {
+  fl_dyn v_x_1 = ((fl_dyn){ (void*)((&((S_S){ ._unit = 0 }))), fl_vt_T_NS });
+  fl_dyn v_x_2 = ((fl_dyn){ (void*)((&((S_S){ ._unit = 0 }))), fl_vt_T_NS });
+  S_S* v_x_3 = (&((S_S){ ._unit = 0 }));
+  fl_dyn v_x_4 = ((fl_dyn){ (void*)((&((S_S){ ._unit = 0 }))), fl_vt_T_NS });
+  fl_dyn v_x_5 = ((fl_dyn){ (void*)((&((S_S){ ._unit = 0 }))), fl_vt_T_NS });
+  S_S* v_x_6 = (&((S_S){ ._unit = 0 }));
+  fl_dyn v_x_7 = ((fl_dyn){ (void*)((&((S_S){ ._unit = 0 }))), fl_vt_T_NS });
+  fl_dyn v_x_8 = ((fl_dyn){ (void*)((&((S_S){ ._unit = 0 }))), fl_vt_T_NS });
+  
+}
+0

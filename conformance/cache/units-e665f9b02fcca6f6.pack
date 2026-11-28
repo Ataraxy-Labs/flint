@@ -1,0 +1,16 @@
+16
+70efe01972eabe421069
+6
+f_main17
+void f_main(void)1034
+void f_main(void) {
+  S_Tree v_let_1 = ((S_Tree){ .tag = 1, .u.v_Leaf.m_0 = ((S_Colour){ .tag = 0 }) });
+  S_Tree v_let_2 = ((S_Tree){ .tag = 1, .u.v_Leaf.m_0 = ((S_Colour){ .tag = 1 }) });
+  S_Tree v_let_3 = ((S_Tree){ .tag = 1, .u.v_Leaf.m_0 = ((S_Colour){ .tag = 2 }) });
+  S_List v_let_4 = ((S_List){ .tag = 1 });
+  S_Tree v_let_5 = ((S_Tree){ .tag = 0, .u.v_Children.m_0 = ({ S_List* __b = malloc(sizeof(S_List) ? sizeof(S_List) : 1); *__b = ((S_List){ .tag = 1 }); __b; }) });
+  S_List v_let_6 = ((S_List){ .tag = 0, .u.v_Cons.m_0 = ({ S_Tree* __b = malloc(sizeof(S_Tree) ? sizeof(S_Tree) : 1); *__b = ((S_Tree){ .tag = 1, .u.v_Leaf.m_0 = ((S_Colour){ .tag = 2 }) }); __b; }), .u.v_Cons.m_1 = ({ S_List* __b = malloc(sizeof(S_List) ? sizeof(S_List) : 1); *__b = ((S_List){ .tag = 1 }); __b; }) });
+  S_SmallList v_let_7 = ((S_SmallList){ .tag = 0, .u.v_Kons.m_0 = ((int64_t)42ULL), .u.v_Kons.m_1 = ({ S_SmallList* __b = malloc(sizeof(S_SmallList) ? sizeof(S_SmallList) : 1); *__b = ((S_SmallList){ .tag = 1 }); __b; }) });
+  
+}
+0

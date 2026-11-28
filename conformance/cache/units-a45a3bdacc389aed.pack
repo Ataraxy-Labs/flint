@@ -1,0 +1,18 @@
+16
+15790c3b7d97623689
+10
+f_Foo__foo30
+void f_Foo__foo(S_Foo* v_self)38
+void f_Foo__foo(S_Foo* v_self) {
+  
+}
+0
+16
+4e9b479e0c1a550a58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

@@ -1,0 +1,21 @@
+16
+88e367e4b77fb736497
+9
+f_compare46
+bool f_compare(const char* a0, const char* a1)431
+bool f_compare(const char* a0, const char* a1) {
+  const char* v_x_1 = a0;
+  const char* v_y_2 = a1;
+  return ({ const char* v_m_3 = v_x_1; bool v_mr_5; if ((strcmp(v_m_3, "foo") == 0)) { if (1) { v_mr_5 = (strcmp(v_y_2, "foo") == 0); goto v_mend_4; } } if (1) { if (1) { v_mr_5 = (strcmp(v_y_2, "bar") == 0); goto v_mend_4; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_4: ; v_mr_5; });
+}
+0
+16
+d615e668108b9fe1134
+6
+f_main17
+void f_main(void)100
+void f_main(void) {
+  ({ if (!(f_compare("foo", "foo"))) { fl_panic("assertion failed"); } });
+  
+}
+0

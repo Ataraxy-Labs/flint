@@ -1,0 +1,47 @@
+16
+a29fb70f4592a9aa1080
+6
+f_main17
+void f_main(void)1003
+#ifndef F_T_v_int32_t
+#define F_T_v_int32_t
+typedef struct T_v_int32_t T_v_int32_t;
+#endif
+#ifndef D_T_v_int32_t
+#define D_T_v_int32_t
+struct T_v_int32_t { int32_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_sl_int32_t
+#define D_T_sl_int32_t
+typedef struct T_sl_int32_t { int32_t* p; uint64_t len; } T_sl_int32_t;
+#endif
+void f_main(void) {
+  T_v_int32_t v_v_2 = ({ T_v_int32_t v_vl_1; v_vl_1.len = v_vl_1.cap = 3; v_vl_1.p = malloc((3 ? 3 : 1) * sizeof *v_vl_1.p); v_vl_1.p[0] = ((int32_t)1ULL); v_vl_1.p[1] = ((int32_t)2ULL); v_vl_1.p[2] = ((int32_t)3ULL); v_vl_1; });
+  T_sl_int32_t v_x_3 = f_view__int32_t(({ T_v_int32_t* __v = &(*(&v_v_2)); (T_sl_int32_t){ __v->p, __v->len }; }));
+  T_sl_int32_t v_y_4 = f_view__int32_t(v_x_3);
+  ({ if (!(((v_v_2.p[fl_idx(((uint64_t)0ULL), v_v_2.len)] == v_x_3.p[fl_idx(((uint64_t)0ULL), v_x_3.len)]) && (v_v_2.p[fl_idx(((uint64_t)0ULL), v_v_2.len)] == v_y_4.p[fl_idx(((uint64_t)0ULL), v_y_4.len)])))) { fl_panic("assertion failed"); } });
+  free((v_v_2).p); 
+}
+2
+4
+view12
+[Int("i32")]4
+view12
+[Int("i32")]16
+bfa49c6d13500bde416
+15
+f_view__int32_t170
+#ifndef D_T_sl_int32_t
+#define D_T_sl_int32_t
+typedef struct T_sl_int32_t { int32_t* p; uint64_t len; } T_sl_int32_t;
+#endif
+T_sl_int32_t f_view__int32_t(T_sl_int32_t a0)218
+#ifndef D_T_sl_int32_t
+#define D_T_sl_int32_t
+typedef struct T_sl_int32_t { int32_t* p; uint64_t len; } T_sl_int32_t;
+#endif
+T_sl_int32_t f_view__int32_t(T_sl_int32_t a0) {
+  T_sl_int32_t v_x_1 = a0;
+  return v_x_1;
+}
+0

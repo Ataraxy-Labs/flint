@@ -1,0 +1,21 @@
+16
+8d71c1534a868a0d457
+8
+f_macros19
+void f_macros(void)419
+void f_macros(void) {
+  ({ ({ ({ for (;;) { int32_t v_wl_3 = ((int32_t)1ULL); if (!(1)) break; int32_t v__a_4 = v_wl_3; ({ ({ fputs("irrefutable pattern\n", stdout); }); }); v_cont_2: ; } v_brk_1: ; }); }); });
+  ({ ({ ({ ({ ({ for (;;) { int32_t v_wl_7 = ((int32_t)1ULL); if (!(1)) break; int32_t v__a_8 = v_wl_7; ({ ({ fputs("irrefutable pattern\n", stdout); }); }); v_cont_6: ; } v_brk_5: ; }); }); }); }); });
+  
+}
+0
+16
+2b1fc5240f61529c255
+6
+f_main17
+void f_main(void)221
+void f_main(void) {
+  ({ for (;;) { int32_t v_wl_3 = ((int32_t)1ULL); if (!(1)) break; int32_t v__a_4 = v_wl_3; ({ ({ fputs("irrefutable pattern\n", stdout); }); ({ goto v_brk_1; }); }); v_cont_2: ; } v_brk_1: ; });
+  
+}
+0

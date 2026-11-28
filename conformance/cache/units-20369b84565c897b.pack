@@ -1,0 +1,72 @@
+16
+ec2f541dfc7efd9f72
+6
+f_main17
+void f_main(void)39
+void f_main(void) {
+  f_test00();
+  
+}
+0
+16
+1a666b535c2d559f6765
+8
+f_test0019
+void f_test00(void)6726
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef F_T_t2_rv_int64_t_rv_int64_t_e
+#define F_T_t2_rv_int64_t_rv_int64_t_e
+typedef struct T_t2_rv_int64_t_rv_int64_t_e T_t2_rv_int64_t_rv_int64_t_e;
+#endif
+#ifndef D_T_t2_rv_int64_t_rv_int64_t_e
+#define D_T_t2_rv_int64_t_rv_int64_t_e
+struct T_t2_rv_int64_t_rv_int64_t_e { T_v_int64_t* m_0; T_v_int64_t* m_1; };
+#endif
+#ifndef F_T_v_v_int64_t
+#define F_T_v_v_int64_t
+typedef struct T_v_v_int64_t T_v_v_int64_t;
+#endif
+#ifndef D_T_v_v_int64_t
+#define D_T_v_v_int64_t
+struct T_v_v_int64_t { T_v_int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_T_R_u_u_e
+#define F_T_R_u_u_e
+typedef struct T_R_u_u_e T_R_u_u_e;
+#endif
+#ifndef D_T_R_u_u_e
+#define D_T_R_u_u_e
+struct T_R_u_u_e { uint8_t tag; union { char ok; char err; } u; };
+#endif
+#ifndef F_T_R_int64_t_u_e
+#define F_T_R_int64_t_u_e
+typedef struct T_R_int64_t_u_e T_R_int64_t_u_e;
+#endif
+#ifndef D_T_R_int64_t_u_e
+#define D_T_R_int64_t_u_e
+struct T_R_int64_t_u_e { uint8_t tag; union { int64_t ok; char err; } u; };
+#endif
+void f_test00(void) {
+  int64_t v_r_1 = ((int64_t)0ULL);
+  int64_t v_sum_2 = ((int64_t)0ULL);
+  T_t2_rv_int64_t_rv_int64_t_e v_let_3 = ({ void* __q = calloc(1, 64); (T_t2_rv_int64_t_rv_int64_t_e){ .m_0 = __q, .m_1 = __q }; }); T_v_int64_t* v_tx_4 = v_let_3.m_0; T_v_int64_t* v_rx_5 = v_let_3.m_1;
+  T_v_int64_t* v_tx0_6 = v_tx_4;
+  T_v_int64_t* v_tx1_7 = v_tx_4;
+  T_v_int64_t* v_tx2_8 = v_tx_4;
+  T_v_int64_t* v_tx3_9 = v_tx_4;
+  int64_t v_number_of_messages_10 = ((int64_t)1000ULL);
+  int64_t v_i_11 = ((int64_t)0ULL);
+  ({ while ((v_i_11 < v_number_of_messages_10)) { ({ ({ T_R_u_u_e v_r_15 = ({ int64_t __x = ((int64_t)((uint64_t)(v_i_11) + (uint64_t)(((int64_t)0ULL)))); T_v_int64_t* v_sq_14 = &(*v_tx0_6); fl_chan_acquire(); v_sq_14->p = fl_grow(v_sq_14->p, &v_sq_14->cap, v_sq_14->len + 1, sizeof *v_sq_14->p); v_sq_14->p[v_sq_14->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_15.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_15.u.ok; }); ({ T_R_u_u_e v_r_17 = ({ int64_t __x = ((int64_t)((uint64_t)(v_i_11) + (uint64_t)(((int64_t)0ULL)))); T_v_int64_t* v_sq_16 = &(*v_tx1_7); fl_chan_acquire(); v_sq_16->p = fl_grow(v_sq_16->p, &v_sq_16->cap, v_sq_16->len + 1, sizeof *v_sq_16->p); v_sq_16->p[v_sq_16->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_17.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_17.u.ok; }); ({ T_R_u_u_e v_r_19 = ({ int64_t __x = ((int64_t)((uint64_t)(v_i_11) + (uint64_t)(((int64_t)0ULL)))); T_v_int64_t* v_sq_18 = &(*v_tx2_8); fl_chan_acquire(); v_sq_18->p = fl_grow(v_sq_18->p, &v_sq_18->cap, v_sq_18->len + 1, sizeof *v_sq_18->p); v_sq_18->p[v_sq_18->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_19.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_19.u.ok; }); ({ T_R_u_u_e v_r_21 = ({ int64_t __x = ((int64_t)((uint64_t)(v_i_11) + (uint64_t)(((int64_t)0ULL)))); T_v_int64_t* v_sq_20 = &(*v_tx3_9); fl_chan_acquire(); v_sq_20->p = fl_grow(v_sq_20->p, &v_sq_20->cap, v_sq_20->len + 1, sizeof *v_sq_20->p); v_sq_20->p[v_sq_20->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_21.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_21.u.ok; }); (v_i_11 = ((int64_t)((uint64_t)(v_i_11) + (uint64_t)(((int64_t)1ULL))))); }); v_cont_13: ; } v_brk_12: ; });
+  (v_i_11 = ((int64_t)0ULL));
+  ({ while ((v_i_11 < v_number_of_messages_10)) { ({ (v_r_1 = ({ T_R_int64_t_u_e v_r_25 = ({ T_v_int64_t* v_sq_24 = &(*v_rx_5); T_R_int64_t_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_24->len) { __r.u.ok = v_sq_24->p[0]; memmove(v_sq_24->p, v_sq_24->p + 1, (v_sq_24->len - 1) * sizeof *v_sq_24->p); v_sq_24->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_25.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_25.u.ok; })); (v_sum_2 = ((int64_t)((uint64_t)(v_sum_2) + (uint64_t)(v_r_1)))); (v_r_1 = ({ T_R_int64_t_u_e v_r_27 = ({ T_v_int64_t* v_sq_26 = &(*v_rx_5); T_R_int64_t_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_26->len) { __r.u.ok = v_sq_26->p[0]; memmove(v_sq_26->p, v_sq_26->p + 1, (v_sq_26->len - 1) * sizeof *v_sq_26->p); v_sq_26->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_27.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_27.u.ok; })); (v_sum_2 = ((int64_t)((uint64_t)(v_sum_2) + (uint64_t)(v_r_1)))); (v_r_1 = ({ T_R_int64_t_u_e v_r_29 = ({ T_v_int64_t* v_sq_28 = &(*v_rx_5); T_R_int64_t_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_28->len) { __r.u.ok = v_sq_28->p[0]; memmove(v_sq_28->p, v_sq_28->p + 1, (v_sq_28->len - 1) * sizeof *v_sq_28->p); v_sq_28->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_29.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_29.u.ok; })); (v_sum_2 = ((int64_t)((uint64_t)(v_sum_2) + (uint64_t)(v_r_1)))); (v_r_1 = ({ T_R_int64_t_u_e v_r_31 = ({ T_v_int64_t* v_sq_30 = &(*v_rx_5); T_R_int64_t_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_30->len) { __r.u.ok = v_sq_30->p[0]; memmove(v_sq_30->p, v_sq_30->p + 1, (v_sq_30->len - 1) * sizeof *v_sq_30->p); v_sq_30->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_31.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_31.u.ok; })); (v_sum_2 = ((int64_t)((uint64_t)(v_sum_2) + (uint64_t)(v_r_1)))); (v_i_11 = ((int64_t)((uint64_t)(v_i_11) + (uint64_t)(((int64_t)1ULL))))); }); v_cont_23: ; } v_brk_22: ; });
+  ({ int64_t v_l_32 = v_sum_2; int64_t v_r_33 = ((int64_t)1998000ULL); if (!((v_l_32 == v_r_33))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_32)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_33)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

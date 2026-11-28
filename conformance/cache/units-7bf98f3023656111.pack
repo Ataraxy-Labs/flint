@@ -1,0 +1,24 @@
+16
+2268478300ca9818662
+6
+f_main17
+void f_main(void)607
+void f_main(void) {
+  int64_t v_x_1 = ((int64_t)42ULL);
+  int64_t v_y_2 = f_id__int64_t(v_x_1);
+  ({ int64_t v_l_3 = v_x_1; int64_t v_r_4 = v_y_2; if (!((v_l_3 == v_r_4))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+1
+2
+id14
+[Int("isize")]16
+60cbbe94bedb6a13140
+13
+f_id__int64_t33
+int64_t f_id__int64_t(int64_t a0)83
+int64_t f_id__int64_t(int64_t a0) {
+  int64_t v_x_1 = a0;
+  ({ return v_x_1; });
+}
+0

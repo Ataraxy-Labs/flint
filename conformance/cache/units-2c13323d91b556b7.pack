@@ -1,0 +1,54 @@
+16
+932a86f9e2c11130674
+13
+f_Test__get_x250
+#ifndef F_T_o_B_int64_t
+#define F_T_o_B_int64_t
+typedef struct T_o_B_int64_t T_o_B_int64_t;
+#endif
+#ifndef D_T_o_B_int64_t
+#define D_T_o_B_int64_t
+struct T_o_B_int64_t { uint8_t tag; int64_t* val; };
+#endif
+T_o_B_int64_t f_Test__get_x(S_Test* v_self)398
+#ifndef F_T_o_B_int64_t
+#define F_T_o_B_int64_t
+typedef struct T_o_B_int64_t T_o_B_int64_t;
+#endif
+#ifndef D_T_o_B_int64_t
+#define D_T_o_B_int64_t
+struct T_o_B_int64_t { uint8_t tag; int64_t* val; };
+#endif
+T_o_B_int64_t f_Test__get_x(S_Test* v_self) {
+  return ((T_o_B_int64_t){ .tag = 1, .val = ({ int64_t* __b = malloc(sizeof(int64_t) ? sizeof(int64_t) : 1); *__b = (*v_self).m_x; __b; }) });
+}
+0
+16
+335513e28fac5ae1729
+14
+f_do_something34
+int64_t f_do_something(S_Test* a0)669
+#ifndef F_T_o_B_int64_t
+#define F_T_o_B_int64_t
+typedef struct T_o_B_int64_t T_o_B_int64_t;
+#endif
+#ifndef D_T_o_B_int64_t
+#define D_T_o_B_int64_t
+struct T_o_B_int64_t { uint8_t tag; int64_t* val; };
+#endif
+int64_t f_do_something(S_Test* a0) {
+  S_Test* v_t_1 = a0;
+  return ({ S_Test* v_m_2 = v_t_1; int64_t v_mr_4; if (((*v_m_2).m_x == ((int64_t)2ULL))) { if ((f_Test__get_x(v_t_1).tag)) { v_mr_4 = ({ ((int64_t)((uint64_t)((*v_t_1).m_x) * (uint64_t)(((int64_t)2ULL)))); }); goto v_mend_3; } } if (1) { if (1) { v_mr_4 = ({ ((int64_t)22ULL); }); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+}
+0
+16
+6f6abb158d5693d5142
+6
+f_main17
+void f_main(void)108
+void f_main(void) {
+  S_Test v_t_1 = ((S_Test){ .m_x = ((int64_t)1ULL) });
+  f_do_something((&v_t_1));
+  
+}
+0

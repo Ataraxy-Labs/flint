@@ -1,0 +1,85 @@
+16
+5c0e25c2b7061c65102
+8
+f_borrow26
+void f_borrow(int64_t* a0)58
+void f_borrow(int64_t* a0) {
+  int64_t* v__v_1 = a0;
+  
+}
+0
+16
+f68c13f3790d7436135
+9
+f_box_imm28
+void f_box_imm(int64_t** a0)88
+void f_box_imm(int64_t** a0) {
+  int64_t** v_v_1 = a0;
+  f_borrow((&(*(*v_v_1))));
+  
+}
+0
+16
+b110d5cdfe23226f143
+13
+f_box_imm_rec29
+void f_box_imm_rec(S_Rec* a0)90
+void f_box_imm_rec(S_Rec* a0) {
+  S_Rec* v_v_1 = a0;
+  f_borrow((&(*(*v_v_1).m_f)));
+  
+}
+0
+16
+3cb50495ce82b1f3161
+14
+f_box_imm_recs32
+void f_box_imm_recs(S_Outer* a0)103
+void f_box_imm_recs(S_Outer* a0) {
+  S_Outer* v_v_1 = a0;
+  f_borrow((&(*(*v_v_1).m_f.m_g.m_h)));
+  
+}
+0
+16
+5e6eb4bdcb40d82e135
+9
+f_box_mut28
+void f_box_mut(int64_t** a0)88
+void f_box_mut(int64_t** a0) {
+  int64_t** v_v_1 = a0;
+  f_borrow((&(*(*v_v_1))));
+  
+}
+0
+16
+8144bb30d8f66cf5143
+13
+f_box_mut_rec29
+void f_box_mut_rec(S_Rec* a0)90
+void f_box_mut_rec(S_Rec* a0) {
+  S_Rec* v_v_1 = a0;
+  f_borrow((&(*(*v_v_1).m_f)));
+  
+}
+0
+16
+93f18783e7ef2632161
+14
+f_box_mut_recs32
+void f_box_mut_recs(S_Outer* a0)103
+void f_box_mut_recs(S_Outer* a0) {
+  S_Outer* v_v_1 = a0;
+  f_borrow((&(*(*v_v_1).m_f.m_g.m_h)));
+  
+}
+0
+16
+86cff6962e942af358
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

@@ -1,0 +1,42 @@
+16
+11bfdef28861e449836
+5
+f_foo129
+#ifndef F_T_o_uint32_t
+#define F_T_o_uint32_t
+typedef struct T_o_uint32_t T_o_uint32_t;
+#endif
+uint32_t* f_foo(T_o_uint32_t** a0)690
+#ifndef F_T_o_uint32_t
+#define F_T_o_uint32_t
+typedef struct T_o_uint32_t T_o_uint32_t;
+#endif
+#ifndef D_T_o_uint32_t
+#define D_T_o_uint32_t
+struct T_o_uint32_t { uint8_t tag; uint32_t val; };
+#endif
+uint32_t* f_foo(T_o_uint32_t** a0) {
+  T_o_uint32_t** v_x_1 = a0;
+  T_o_uint32_t** v_x_2 = v_x_1;
+  return ({ T_o_uint32_t** v_m_3 = v_x_2; uint32_t* v_mr_5; if (((*(*v_m_3)).tag)) { uint32_t* v_r_6 = (&(*(*v_m_3)).val); if (1) { v_mr_5 = ({ uint32_t* v_let_7 = v_r_6; v_r_6; }); goto v_mend_4; } } if ((!(*(*v_m_3)).tag)) { if (1) { ({ fl_panic("explicit panic"); }); goto v_mend_4; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_4: ; v_mr_5; });
+}
+0
+16
+a99ac039dcedc037386
+6
+f_main17
+void f_main(void)352
+#ifndef F_T_o_uint32_t
+#define F_T_o_uint32_t
+typedef struct T_o_uint32_t T_o_uint32_t;
+#endif
+#ifndef D_T_o_uint32_t
+#define D_T_o_uint32_t
+struct T_o_uint32_t { uint8_t tag; uint32_t val; };
+#endif
+void f_main(void) {
+  T_o_uint32_t v_x_1 = ((T_o_uint32_t){ .tag = 1, .val = ((uint32_t)5ULL) });
+  f_foo((&((T_o_uint32_t*[1]){ (&v_x_1) })[0]));
+  
+}
+0

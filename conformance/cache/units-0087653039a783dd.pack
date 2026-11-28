@@ -1,0 +1,20 @@
+16
+a36d8ab0b2bde103569
+5
+f_foo21
+int64_t f_foo(S_T a0)532
+int64_t f_foo(S_T a0) {
+  S_T v_t_1 = a0;
+  return ({ S_T v_m_2 = v_t_1; int64_t v_mr_4; if ((v_m_2.tag == 0)) { int64_t v_y_5 = v_m_2.u.v_A.m_0; if (1) { v_mr_4 = ((int64_t)((uint64_t)(((int64_t)10ULL)) + (uint64_t)(((int64_t)(v_y_5))))); goto v_mend_3; } } if ((v_m_2.tag == 1)) { uint64_t v_y_6 = v_m_2.u.v_B.m_0; if (1) { v_mr_4 = ((int64_t)((uint64_t)(((int64_t)10ULL)) + (uint64_t)(((int64_t)(v_y_6))))); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+}
+0
+16
+5b1057129544efd7119
+6
+f_main17
+void f_main(void)86
+void f_main(void) {
+  f_foo(((S_T){ .tag = 0, .u.v_A.m_0 = ((int64_t)20ULL) }));
+  
+}
+0

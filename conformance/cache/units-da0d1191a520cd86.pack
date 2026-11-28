@@ -1,0 +1,29 @@
+16
+6b69b04deae8227f58
+6
+f_eggs17
+void f_eggs(void)25
+void f_eggs(void) {
+  
+}
+0
+16
+d30088d9dc46766155
+5
+f_ham16
+void f_ham(void)24
+void f_ham(void) {
+  
+}
+0
+16
+9ee65ba2af7aea7e81
+6
+f_main17
+void f_main(void)48
+void f_main(void) {
+  f_ham();
+  f_eggs();
+  
+}
+0

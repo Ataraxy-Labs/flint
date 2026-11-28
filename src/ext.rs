@@ -93,6 +93,7 @@ struct Source {
 pub enum Callable {
     Closure(usize),
     Global(usize, String), // a closure passed in from the caller, with its environment pointer
+    Value(String, Ty),     // a fn pointer or closure value
     Path(String),
 }
 
@@ -130,21 +131,23 @@ impl<'a> Fx<'a> {
     // the function implementing method `m` for type `t`, with its type arguments (impl generics bound from `t`,
     // the method's own generics as fresh variables)
     pub fn resolve_method(&mut self, t: &Ty, m: &str) -> R<Option<(String, Vec<Ty>)>> {
-        let t = self.resolve(t);
-        let (n, targs) = match &t {
-            Ty::Named(n) => (n.clone(), vec![]),
-            Ty::App(n, a) => (n.clone(), a.clone()),
-            _ => return Ok(None),
+        let t = self.deep(t);
+        let key = crate::syntax::type_key(&t);
+        let name = if self.g.funcs.contains_key(&format!("{}::{}", key, m)) {
+            format!("{}::{}", key, m)
+        } else if !matches!(t, Ty::Named(_) | Ty::App(..) | Ty::Var(_)) && self.g.funcs.contains_key(&format!("__any::{}", m)) {
+            format!("__any::{}", m)
+        } else {
+            return Ok(None);
         };
-        let name = format!("{}::{}", n, m);
-        let Some(f) = self.g.funcs.get(&name) else { return Ok(None) };
+        let f = &self.g.funcs[&name];
         let mut map: HashMap<String, Ty> = HashMap::new();
-        if let Some(Ty::App(_, ps)) = &f.self_ty {
-            for (p, a) in ps.iter().zip(&targs) {
-                if let Ty::Param(pn) = p {
-                    map.insert(pn.clone(), a.clone());
-                }
-            }
+        if let Some(st) = &f.self_ty {
+            let st = match st {
+                Ty::Ref(i, _) => (**i).clone(),
+                s => s.clone(),
+            };
+            match_ty(&st, &t, &mut map);
         }
         let args: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
         Ok(Some((name, args)))
@@ -216,6 +219,13 @@ impl<'a> Fx<'a> {
         let targs: Vec<Ty> = targs.iter().map(|t| self.src_ty(t)).collect();
         let normed = if self.lookup(name).is_some() { name.to_string() } else { self.norm(name) };
         let name = normed.as_str();
+        // a function pointer or closure value in a variable
+        if let Some((vt, code)) = self.lookup(name) {
+            let (code, vt) = self.deref_code(&code, &vt);
+            if let Ty::FnPtr(..) | Ty::FnBox(..) = self.resolve(&vt) {
+                return self.call_value(&code, &vt, args);
+            }
+        }
         // a closure handed to us by a caller (we are a generic instance for it)
         if let Some((Ty::Closure(id), env)) = self.lookup(name) {
             if id >= GLOBAL_CLOSURE {
@@ -602,6 +612,10 @@ impl<'a> Fx<'a> {
                     None => self.expr(&args[0], None)?,
                 }));
             }
+            ("Box::new", 1) if matches!(&exp, Some(Ty::FnBox(..))) => {
+                let w = exp.clone().unwrap();
+                return Ok(Some(self.expr_coerce(&args[0], &w)?));
+            }
             ("Box::new", 1) => {
                 let hint = match &exp {
                     Some(Ty::Boxed(i)) if !matches!(**i, Ty::Dyn(_)) => Some((**i).clone()),
@@ -750,6 +764,7 @@ impl<'a> Fx<'a> {
                 Ok(Callable::Closure(self.closures.len() - 1))
             }
             Expr::Var(n) => match self.lookup(n) {
+                Some((t @ (Ty::FnPtr(..) | Ty::FnBox(..)), code)) => Ok(Callable::Value(code, t)),
                 Some((Ty::Closure(id), env)) if id >= GLOBAL_CLOSURE => Ok(Callable::Global(id - GLOBAL_CLOSURE, env)),
                 Some((Ty::Closure(id), _)) => Ok(Callable::Closure(id)),
                 Some(_) => Err(format!("`{}` is not callable", n)),
@@ -764,6 +779,22 @@ impl<'a> Fx<'a> {
         match c {
             Callable::Closure(id) => self.apply_closure(*id, args),
             Callable::Global(gid, env) => self.apply_global(*gid, env, args),
+            Callable::Value(code, t) => {
+                self.scopes.push(vec![]);
+                let mut names = Vec::new();
+                let mut pre = String::new();
+                for (k, (c, at)) in args.iter().enumerate() {
+                    let cn = self.fresh("va");
+                    pre.push_str(&format!("{} {} = {}; ", cty(at), cn, c));
+                    let nm = format!("__varg{}_{}", k, self.n);
+                    self.scopes.last_mut().unwrap().push((nm.clone(), at.clone(), cn));
+                    names.push(Expr::Var(nm));
+                }
+                let r = self.call_value(code, t, &names);
+                self.scopes.pop();
+                let (c, t) = r?;
+                Ok((format!("({{ {}{}; }})", pre, c), t))
+            }
             Callable::Path(p) => {
                 // bind arguments to temporaries the expression can name
                 self.scopes.push(vec![]);
@@ -791,6 +822,131 @@ impl<'a> Fx<'a> {
                 Ok((format!("({{ {}{}; }})", pre, c), t))
             }
         }
+    }
+
+    // call a fn pointer / closure value
+    pub fn call_value(&mut self, code: &str, t: &Ty, args: &[Expr]) -> R<(String, Ty)> {
+        let t = self.resolve(t);
+        let (ps, r, boxed) = match &t {
+            Ty::FnPtr(ps, r) => (ps.clone(), (**r).clone(), false),
+            Ty::FnBox(ps, r) => (ps.clone(), (**r).clone(), true),
+            other => return Err(format!("cannot call a value of type {}", show(&self.deep(other)))),
+        };
+        if ps.len() != args.len() {
+            return Err(format!("this function takes {} arguments, given {}", ps.len(), args.len()));
+        }
+        let mut cs = Vec::new();
+        for (a, p) in args.iter().zip(&ps) {
+            cs.push(self.expr_coerce(a, p)?.0);
+        }
+        if boxed {
+            cs.insert(0, "__fc.env".into());
+            Ok((format!("({{ {} __fc = {}; __fc.f({}); }})", cty(&t), code, cs.join(", ")), r))
+        } else {
+            Ok((format!("({})({})", code, cs.join(", ")), r))
+        }
+    }
+
+    // a closure becoming a value: a C function, plus (for Box<dyn Fn> / impl Fn) a heap copy of what it captures
+    pub fn closure_value(&mut self, id: usize, want: &Ty) -> R<String> {
+        let (ps, body) = self.closures[id].clone();
+        let (pts, rt, boxed) = match want {
+            Ty::FnPtr(a, r) => (a.clone(), (**r).clone(), false),
+            Ty::FnBox(a, r) => (a.clone(), (**r).clone(), true),
+            _ => unreachable!(),
+        };
+        if ps.len() != pts.len() {
+            return Err(format!("closure takes {} arguments where {} are expected", ps.len(), pts.len()));
+        }
+        let mut names = Vec::new();
+        free_vars(&body, &mut names);
+        let bound: Vec<String> = ps.iter().flat_map(|(p, _)| pat_names(p)).collect();
+        let mut caps: Vec<(String, Ty, String)> = Vec::new();
+        for n in names {
+            if bound.contains(&n) || caps.iter().any(|c| c.0 == n) {
+                continue;
+            }
+            if let Some((t, code)) = self.lookup(&n) {
+                let t = self.resolve(&t); // keep literal types open: the body may still decide them
+                if let Ty::Closure(_) = t {
+                    return Err("a closure value cannot capture another closure yet".into());
+                }
+                if t == Ty::Unit {
+                    continue;
+                }
+                caps.push((n, t, code));
+            }
+        }
+        if !boxed && !caps.is_empty() {
+            return Err(format!("a closure that captures `{}` cannot become a fn pointer", caps[0].0));
+        }
+        let k = {
+            let mut defs = self.g.closure_defs.borrow_mut();
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![] });
+            defs.len() - 1
+        };
+        let env_t = format!("struct fl_cenv_{}", k);
+        let mut fields = String::new();
+        for (n, t, _) in &caps {
+            self.use_ty(t);
+            fields.push_str(&format!(" {} m_{};", fty(t), n));
+        }
+        let scope: Vec<(String, Ty, String)> = caps.iter().map(|(n, t, _)| (n.clone(), t.clone(), format!("((({}*)__envp)->m_{})", env_t, n))).collect();
+        let mut pre = String::new();
+        let mut cparams: Vec<String> = if boxed { vec!["void* __envp".into()] } else { vec![] };
+        self.scopes.push(scope);
+        for (i, ((p, ann), pt)) in ps.iter().zip(&pts).enumerate() {
+            if let Some(a) = ann {
+                let a = self.src_ty(a);
+                self.unify(&a, pt, "closure parameter")?;
+            }
+            cparams.push(format!("{} __ca{}", cty(pt), i));
+            let (_, binds) = self.pat_test(p, &format!("__ca{}", i), pt, false, true)?;
+            for (n, bt, bc) in binds {
+                let cn = self.fresh(&n);
+                pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, bc));
+                self.scopes.last_mut().unwrap().push((n, bt, cn));
+            }
+        }
+        let saved_loops = std::mem::take(&mut self.loops);
+        let saved_ret = std::mem::replace(&mut self.ret, rt.clone());
+        let r = self.expr_coerce(&body, &rt);
+        self.ret = saved_ret;
+        self.loops = saved_loops;
+        self.scopes.pop();
+        let (bc, _) = r?;
+        if cparams.is_empty() {
+            cparams.push("void".into());
+        }
+        let fname_ = format!("fl_cl_{}", k);
+        let ret_c = cty(&rt);
+        let set = if matches!(self.resolve(&rt), Ty::Unit | Ty::Never) { format!("{}; ", bc) } else { format!("return {}; ", bc) };
+        self.helper_protos.push(format!("{} {{{} char _u; }};\nstatic {} {}({});\n", env_t, fields, ret_c, fname_, cparams.join(", ")));
+        self.helper_bodies.push(format!("static {} {}({}) {{ {}{}}}\n", ret_c, fname_, cparams.join(", "), pre, set));
+        if !boxed {
+            return Ok(fname_);
+        }
+        let mut inits: Vec<String> = caps.iter().map(|(n, _, c)| format!(".m_{} = {}", n, c)).collect();
+        if inits.is_empty() {
+            inits.push("._u = 0".into());
+        }
+        Ok(format!("(({}){{ .env = ({{ {env}* __e = malloc(sizeof *__e); *__e = ({env}){{ {} }}; (void*)__e; }}), .f = {} }})", cty(want), inits.join(", "), fname_, env = env_t))
+    }
+
+    // a fn pointer used where a closure value is wanted: wrap it with a thunk that ignores the environment
+    pub fn fnptr_box(&mut self, code: &str, fp: &Ty, want: &Ty) -> R<String> {
+        let Ty::FnPtr(ps, r) = fp else { unreachable!() };
+        let name = format!("fl_fpt_{}", mangle(fp));
+        if self.helper_done.insert(name.clone()) {
+            let params: Vec<String> = ps.iter().enumerate().map(|(i, t)| format!("{} a{}", cty(t), i)).collect();
+            let args: Vec<String> = (0..ps.len()).map(|i| format!("a{}", i)).collect();
+            let mut all = vec!["void* __e".to_string()];
+            all.extend(params);
+            let call = format!("(({})__e)({})", cty(fp), args.join(", "));
+            let body = if matches!(**r, Ty::Unit) { format!("{};", call) } else { format!("return {};", call) };
+            self.helper_bodies.push(format!("#ifndef HT_{0}\n#define HT_{0}\nstatic {1} {0}({2}) {{ {3} }}\n#endif\n", name, cty(r), all.join(", "), body));
+        }
+        Ok(format!("(({}){{ .env = (void*)({}), .f = {} }})", cty(want), code, name))
     }
 
     // turn a local closure into one a generic callee can expand: capture the variables it uses by pointer
@@ -1212,6 +1368,11 @@ impl<'a> Fx<'a> {
         }
         if let Ty::Var(_) = bt {
             return Err(format!("type annotations needed before calling .{}()", m));
+        }
+        if !matches!(bt, Ty::Named(_) | Ty::App(..)) {
+            if let Some((name, gargs)) = self.resolve_method(&bt, m)? {
+                return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
+            }
         }
         let blv = lv || bc.starts_with("(*");
         self.builtin_method(&bc, &bt, blv, m, &targs, args, expect, recv)
@@ -2731,6 +2892,10 @@ pub fn free_vars(e: &Expr, out: &mut Vec<String>) {
             out.push(n.clone());
             a.iter().for_each(|x| free_vars(x, out));
         }
+        Expr::CallE(f, a) => {
+            free_vars(f, out);
+            a.iter().for_each(|x| free_vars(x, out));
+        }
         Expr::MCall(r, _, _, a) => {
             free_vars(r, out);
             a.iter().for_each(|x| free_vars(x, out));
@@ -2787,5 +2952,25 @@ pub fn pat_names(p: &Pat) -> Vec<String> {
         Pat::Struct(_, fs, _) => fs.iter().flat_map(|(_, p)| pat_names(p)).collect(),
         Pat::Ref(p) => pat_names(p),
         _ => vec![],
+    }
+}
+
+// bind the generic parameters of an impl target pattern (Vec<T>, Pair<A, B>, T) against an actual type
+pub fn match_ty(pat: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
+    match (pat, actual) {
+        (Ty::Param(p), a) => {
+            map.entry(p.clone()).or_insert_with(|| a.clone());
+        }
+        (Ty::App(_, ps), Ty::App(_, a)) | (Ty::Tuple(ps), Ty::Tuple(a)) => {
+            for (p, x) in ps.iter().zip(a) {
+                match_ty(p, x, map);
+            }
+        }
+        (Ty::Vec(p), Ty::Vec(a)) | (Ty::Opt(p), Ty::Opt(a)) | (Ty::Boxed(p), Ty::Boxed(a)) | (Ty::Slice(p), Ty::Slice(a)) | (Ty::Array(p, _), Ty::Array(a, _)) | (Ty::Ref(p, _), Ty::Ref(a, _)) => match_ty(p, a, map),
+        (Ty::Res(p, q), Ty::Res(a, b)) | (Ty::Map(p, q, _), Ty::Map(a, b, _)) => {
+            match_ty(p, a, map);
+            match_ty(q, b, map);
+        }
+        _ => {}
     }
 }

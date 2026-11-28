@@ -1,0 +1,44 @@
+16
+5f984b485b439561473
+5
+f_bar207
+#ifndef F_T_o_NEmpty
+#define F_T_o_NEmpty
+typedef struct T_o_NEmpty T_o_NEmpty;
+#endif
+#ifndef D_T_o_NEmpty
+#define D_T_o_NEmpty
+struct T_o_NEmpty { uint8_t tag; S_Empty val; };
+#endif
+T_o_NEmpty f_bar(void)249
+#ifndef F_T_o_NEmpty
+#define F_T_o_NEmpty
+typedef struct T_o_NEmpty T_o_NEmpty;
+#endif
+#ifndef D_T_o_NEmpty
+#define D_T_o_NEmpty
+struct T_o_NEmpty { uint8_t tag; S_Empty val; };
+#endif
+T_o_NEmpty f_bar(void) {
+  return ((T_o_NEmpty){ .tag = 0 });
+}
+0
+16
+3afea5ab36366e80574
+6
+f_main17
+void f_main(void)540
+#ifndef F_T_o_NEmpty
+#define F_T_o_NEmpty
+typedef struct T_o_NEmpty T_o_NEmpty;
+#endif
+#ifndef D_T_o_NEmpty
+#define D_T_o_NEmpty
+struct T_o_NEmpty { uint8_t tag; S_Empty val; };
+#endif
+void f_main(void) {
+  ({ T_o_NEmpty v_iflet_1 = f_bar(); if ((v_iflet_1.tag)) { S_Empty v_x_2 = v_iflet_1.val; ({ ((S_Test1){ .tag = 1, .u.v_B.m_0 = v_x_2 }); }); } else { ({ }); } });
+  ({ T_o_NEmpty v_iflet_3 = f_bar(); if ((v_iflet_3.tag)) { S_Empty v_x_4 = v_iflet_3.val; ({ ((S_Test2){ .tag = 1, .u.v_B.m_0 = v_x_4 }); }); } else { ({ }); } });
+  
+}
+0

@@ -1,0 +1,20 @@
+16
+2262b4f409f90e7b1089
+6
+f_main17
+void f_main(void)1054
+#ifndef F_T_t2_int32_t_int32_t_e
+#define F_T_t2_int32_t_int32_t_e
+typedef struct T_t2_int32_t_int32_t_e T_t2_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t2_int32_t_int32_t_e
+#define D_T_t2_int32_t_int32_t_e
+struct T_t2_int32_t_int32_t_e { int32_t m_0; int32_t m_1; };
+#endif
+void f_main(void) {
+  T_t2_int32_t_int32_t_e v_let_1 = ((T_t2_int32_t_int32_t_e){ .m_0 = ((int32_t)10ULL), .m_1 = ((int32_t)20ULL) }); int32_t v_x_2 = v_let_1.m_0; int32_t v_y_3 = v_let_1.m_1;
+  int32_t v_z_4 = ((int32_t)((uint64_t)(v_x_2) + (uint64_t)(v_y_3)));
+  ({ int32_t v_l_5 = v_z_4; int32_t v_r_6 = ((int32_t)30ULL); if (!((v_l_5 == v_r_6))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_6)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

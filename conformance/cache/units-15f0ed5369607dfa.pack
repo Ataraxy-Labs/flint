@@ -1,0 +1,10 @@
+16
+9d698cab9ebc5f10143
+6
+f_main17
+void f_main(void)109
+void f_main(void) {
+  (*({ char* __b = malloc(sizeof(char) ? sizeof(char) : 1); *__b = ({ }); __b; }));
+  
+}
+0

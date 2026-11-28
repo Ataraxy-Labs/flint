@@ -1,0 +1,12 @@
+16
+806b8aacbbce65f7188
+6
+f_main17
+void f_main(void)154
+void f_main(void) {
+  int64_t v_x_1 = ((int64_t)1ULL);
+  int64_t v_y_2 = ((int64_t)1ULL);
+  S_A v_a_3 = ((S_A){ .m_x = (&v_x_1), .m_y = (&v_y_2) });
+  
+}
+0

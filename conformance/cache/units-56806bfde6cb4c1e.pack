@@ -1,0 +1,11 @@
+16
+ffe4e3c05a1b689b859
+6
+f_main17
+void f_main(void)825
+void f_main(void) {
+  ({ const char* v_l_1 = ({ "expr includes attr"; }); const char* v_r_2 = "expr includes attr"; if (!((strcmp(v_l_1, v_r_2) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_1); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_2); fclose(__ms); fl_panic(__mb); } });
+  ({ const char* v_l_3 = ({ "expr excludes attr"; }); const char* v_r_4 = "expr excludes attr"; if (!((strcmp(v_l_3, v_r_4) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_3); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_4); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

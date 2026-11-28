@@ -1,0 +1,23 @@
+16
+d2dda68b1686037658
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+935f8ef78c7a58d2215
+6
+f_test20
+void f_test(bool a0)178
+void f_test(bool a0) {
+  bool v__cond_1 = a0;
+  int64_t v_v_2;
+  (v_v_2 = ((int64_t)1ULL));
+  ({ for (;;) { ({ }); v_cont_4: ; } v_brk_3: ; });
+  (v_v_2 = ((int64_t)2ULL));
+  
+}
+0

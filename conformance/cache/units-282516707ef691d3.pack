@@ -1,0 +1,36 @@
+16
+750a5b76c17d0a7658
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+6bf3f27d40d204e1867
+9
+f_use_foo311
+#ifndef F_T_t2_int32_t_int32_t_e
+#define F_T_t2_int32_t_int32_t_e
+typedef struct T_t2_int32_t_int32_t_e T_t2_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t2_int32_t_int32_t_e
+#define D_T_t2_int32_t_int32_t_e
+struct T_t2_int32_t_int32_t_e { int32_t m_0; int32_t m_1; };
+#endif
+T_t2_int32_t_int32_t_e f_use_foo(S_Foo a0)535
+#ifndef F_T_t2_int32_t_int32_t_e
+#define F_T_t2_int32_t_int32_t_e
+typedef struct T_t2_int32_t_int32_t_e T_t2_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t2_int32_t_int32_t_e
+#define D_T_t2_int32_t_int32_t_e
+struct T_t2_int32_t_int32_t_e { int32_t m_0; int32_t m_1; };
+#endif
+T_t2_int32_t_int32_t_e f_use_foo(S_Foo a0) {
+  S_Foo v_x_1 = a0;
+  S_Foo v_let_2 = v_x_1; int32_t v_foo_3 = v_let_2.m_foo; int32_t v_bar_4 = v_let_2.m_bar; void v_baz_5 = v_let_2.m_baz;
+  ({ return ((T_t2_int32_t_int32_t_e){ .m_0 = v_foo_3, .m_1 = v_bar_4 }); });
+}
+0

@@ -1,0 +1,21 @@
+16
+7b4dcd5e478a94ad377
+5
+f_foo24
+bool f_foo(uint64_t* a0)337
+bool f_foo(uint64_t* a0) {
+  uint64_t* v_s_1 = a0;
+  return ({ uint64_t* v_m_2 = v_s_1; bool v_mr_4; if (((*v_m_2) == ((uint64_t)3ULL))) { if (1) { v_mr_4 = true; goto v_mend_3; } } if (1) { if (1) { v_mr_4 = false; goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+}
+0
+16
+e9e75807da07517a262
+6
+f_main17
+void f_main(void)228
+void f_main(void) {
+  ({ if (!(f_foo((&((uint64_t[1]){ ((uint64_t)3ULL) })[0])))) { fl_panic("assertion failed"); } });
+  ({ if (!((!f_foo((&((uint64_t[1]){ ((uint64_t)4ULL) })[0]))))) { fl_panic("assertion failed"); } });
+  
+}
+0

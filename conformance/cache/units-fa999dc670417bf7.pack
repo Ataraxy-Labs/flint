@@ -1,0 +1,62 @@
+16
+a526a3a7d7c9ca3d3582
+6
+f_main17
+void f_main(void)3547
+#ifndef F_T_v_b
+#define F_T_v_b
+typedef struct T_v_b T_v_b;
+#endif
+#ifndef F_T_t2_rv_b_rv_b_e
+#define F_T_t2_rv_b_rv_b_e
+typedef struct T_t2_rv_b_rv_b_e T_t2_rv_b_rv_b_e;
+#endif
+#ifndef D_T_t2_rv_b_rv_b_e
+#define D_T_t2_rv_b_rv_b_e
+struct T_t2_rv_b_rv_b_e { T_v_b* m_0; T_v_b* m_1; };
+#endif
+#ifndef F_T_v_v_b
+#define F_T_v_v_b
+typedef struct T_v_v_b T_v_v_b;
+#endif
+#ifndef D_T_v_v_b
+#define D_T_v_v_b
+struct T_v_v_b { T_v_b* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_v_b
+#define D_T_v_b
+struct T_v_b { bool* p; uint64_t len, cap; };
+#endif
+#ifndef F_T_o_rv_b
+#define F_T_o_rv_b
+typedef struct T_o_rv_b T_o_rv_b;
+#endif
+#ifndef D_T_o_rv_b
+#define D_T_o_rv_b
+struct T_o_rv_b { uint8_t tag; T_v_b* val; };
+#endif
+#ifndef F_T_R_u_u_e
+#define F_T_R_u_u_e
+typedef struct T_R_u_u_e T_R_u_u_e;
+#endif
+#ifndef D_T_R_u_u_e
+#define D_T_R_u_u_e
+struct T_R_u_u_e { uint8_t tag; union { char ok; char err; } u; };
+#endif
+#ifndef F_T_R_b_u_e
+#define F_T_R_b_u_e
+typedef struct T_R_b_u_e T_R_b_u_e;
+#endif
+#ifndef D_T_R_b_u_e
+#define D_T_R_b_u_e
+struct T_R_b_u_e { uint8_t tag; union { bool ok; char err; } u; };
+#endif
+void f_main(void) {
+  T_t2_rv_b_rv_b_e v_let_1 = ({ void* __q = calloc(1, 64); (T_t2_rv_b_rv_b_e){ .m_0 = __q, .m_1 = __q }; }); T_v_b* v_tx_2 = v_let_1.m_0; T_v_b* v_rx_3 = v_let_1.m_1;
+  T_o_rv_b v_x_4 = ((T_o_rv_b){ .tag = 1, .val = v_rx_3 });
+  ({ T_R_u_u_e v_r_6 = ({ bool __x = false; T_v_b* v_sq_5 = &(*v_tx_2); fl_chan_acquire(); v_sq_5->p = fl_grow(v_sq_5->p, &v_sq_5->cap, v_sq_5->len + 1, sizeof *v_sq_5->p); v_sq_5->p[v_sq_5->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_6.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_6.u.ok; });
+  ({ T_R_u_u_e v_r_8 = ({ bool __x = false; T_v_b* v_sq_7 = &(*v_tx_2); fl_chan_acquire(); v_sq_7->p = fl_grow(v_sq_7->p, &v_sq_7->cap, v_sq_7->len + 1, sizeof *v_sq_7->p); v_sq_7->p[v_sq_7->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_8.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_8.u.ok; });
+  ({ T_o_rv_b v_m_9 = v_x_4; if ((v_m_9.tag)) { T_v_b* v_z_12 = v_m_9.val; if (({ T_R_b_u_e v_r_14 = ({ T_v_b* v_sq_13 = &(*v_z_12); T_R_b_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_13->len) { __r.u.ok = v_sq_13->p[0]; memmove(v_sq_13->p, v_sq_13->p + 1, (v_sq_13->len - 1) * sizeof *v_sq_13->p); v_sq_13->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_14.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_14.u.ok; })) { ({ ({ fl_panic("explicit panic"); }); }); goto v_mend_10; } } if ((v_m_9.tag)) { T_v_b* v_z_15 = v_m_9.val; if (1) { ({ ({ if (!((!({ T_R_b_u_e v_r_17 = ({ T_v_b* v_sq_16 = &(*v_z_15); T_R_b_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_16->len) { __r.u.ok = v_sq_16->p[0]; memmove(v_sq_16->p, v_sq_16->p + 1, (v_sq_16->len - 1) * sizeof *v_sq_16->p); v_sq_16->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_17.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_17.u.ok; })))) { fl_panic("assertion failed"); } }); }); goto v_mend_10; } } if ((!v_m_9.tag)) { if (1) { ({ fl_panic("explicit panic"); }); goto v_mend_10; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_10: ; });
+  
+}
+0

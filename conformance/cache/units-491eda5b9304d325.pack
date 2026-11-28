@@ -1,0 +1,20 @@
+16
+eb835fa85dd93cc588
+5
+f_baz16
+void f_baz(void)57
+void f_baz(void) {
+  ({ fputs("baz\n", stdout); });
+  
+}
+0
+16
+ba0b36f7767453ea69
+6
+f_main17
+void f_main(void)36
+void f_main(void) {
+  f_baz();
+  
+}
+0

@@ -1,0 +1,84 @@
+16
+f7ab630fb3e3145b9391
+6
+f_main17
+void f_main(void)9356
+#ifndef F_S_ES__int32_t
+#define F_S_ES__int32_t
+typedef struct S_ES__int32_t S_ES__int32_t;
+#endif
+#ifndef D_S_ES__int32_t
+#define D_S_ES__int32_t
+struct S_ES__int32_t { uint32_t tag; union { struct { int32_t m_x; } v_ES1; struct { int32_t m_x; int32_t m_y; } v_ES2; } u; };
+#endif
+#ifndef F_T_t4_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_e
+#define F_T_t4_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_e
+typedef struct T_t4_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_e T_t4_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_e;
+#endif
+#ifndef D_T_t4_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_e
+#define D_T_t4_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_e
+struct T_t4_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_e { S_ES__int32_t m_0; S_ES__int32_t m_1; S_ES__int32_t m_2; S_ES__int32_t m_3; };
+#endif
+#ifndef F_T_a4_AES_int32_t_e
+#define F_T_a4_AES_int32_t_e
+typedef struct T_a4_AES_int32_t_e T_a4_AES_int32_t_e;
+#endif
+#ifndef D_T_a4_AES_int32_t_e
+#define D_T_a4_AES_int32_t_e
+struct T_a4_AES_int32_t_e { S_ES__int32_t a[4]; };
+#endif
+#ifndef F_T_t2_uint64_t_rAES_int32_t_e_e
+#define F_T_t2_uint64_t_rAES_int32_t_e_e
+typedef struct T_t2_uint64_t_rAES_int32_t_e_e T_t2_uint64_t_rAES_int32_t_e_e;
+#endif
+#ifndef D_T_t2_uint64_t_rAES_int32_t_e_e
+#define D_T_t2_uint64_t_rAES_int32_t_e_e
+struct T_t2_uint64_t_rAES_int32_t_e_e { uint64_t m_0; S_ES__int32_t* m_1; };
+#endif
+#ifndef F_T_t2_b_b_e
+#define F_T_t2_b_b_e
+typedef struct T_t2_b_b_e T_t2_b_b_e;
+#endif
+#ifndef D_T_t2_b_b_e
+#define D_T_t2_b_b_e
+struct T_t2_b_b_e { bool m_0; bool m_1; };
+#endif
+#ifndef HP_fl_eq_AES_int32_t_e
+#define HP_fl_eq_AES_int32_t_e
+static bool fl_eq_AES_int32_t_e(S_ES__int32_t* a, S_ES__int32_t* b);
+#endif
+#ifndef HP_fl_cmp_AES_int32_t_e
+#define HP_fl_cmp_AES_int32_t_e
+static int fl_cmp_AES_int32_t_e(S_ES__int32_t* a, S_ES__int32_t* b);
+#endif
+#ifndef HP_fl_eq_NOrdering
+#define HP_fl_eq_NOrdering
+static bool fl_eq_NOrdering(S_Ordering* a, S_Ordering* b);
+#endif
+#ifndef HP_fl_dbg_NOrdering
+#define HP_fl_dbg_NOrdering
+static void fl_dbg_NOrdering(FILE* __st, S_Ordering* v);
+#endif
+#ifndef HB_fl_eq_AES_int32_t_e
+#define HB_fl_eq_AES_int32_t_e
+static bool fl_eq_AES_int32_t_e(S_ES__int32_t* a, S_ES__int32_t* b) { return ((*a).tag == (*b).tag && ((*a).tag == 0 ? (1 && ((*a).u.v_ES1.m_x == (*b).u.v_ES1.m_x)) : ((*a).tag == 1 ? (1 && ((*a).u.v_ES2.m_x == (*b).u.v_ES2.m_x) && ((*a).u.v_ES2.m_y == (*b).u.v_ES2.m_y)) : 0))); }
+#endif
+#ifndef HB_fl_cmp_AES_int32_t_e
+#define HB_fl_cmp_AES_int32_t_e
+static int fl_cmp_AES_int32_t_e(S_ES__int32_t* a, S_ES__int32_t* b) { return ((*a).tag != (*b).tag ? (((*a).tag > (*b).tag) - ((*a).tag < (*b).tag)) : ((*a).tag == 0 ? ({ int __c = 0; if (!__c) __c = (((*a).u.v_ES1.m_x > (*b).u.v_ES1.m_x) - ((*a).u.v_ES1.m_x < (*b).u.v_ES1.m_x)); __c; }) : ((*a).tag == 1 ? ({ int __c = 0; if (!__c) __c = (((*a).u.v_ES2.m_x > (*b).u.v_ES2.m_x) - ((*a).u.v_ES2.m_x < (*b).u.v_ES2.m_x)); if (!__c) __c = (((*a).u.v_ES2.m_y > (*b).u.v_ES2.m_y) - ((*a).u.v_ES2.m_y < (*b).u.v_ES2.m_y)); __c; }) : 0))); }
+#endif
+#ifndef HB_fl_eq_NOrdering
+#define HB_fl_eq_NOrdering
+static bool fl_eq_NOrdering(S_Ordering* a, S_Ordering* b) { return ((*a).tag == (*b).tag && ((*a).tag == 0 ? (1) : ((*a).tag == 1 ? (1) : ((*a).tag == 2 ? (1) : 0)))); }
+#endif
+#ifndef HB_fl_dbg_NOrdering
+#define HB_fl_dbg_NOrdering
+static void fl_dbg_NOrdering(FILE* __st, S_Ordering* v) { if ((*v).tag == 0) { fputs("Less", __st); } if ((*v).tag == 1) { fputs("Equal", __st); } if ((*v).tag == 2) { fputs("Greater", __st); }  }
+#endif
+void f_main(void) {
+  T_t4_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_e v_let_1 = ((T_t4_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_AES_int32_t_e_e){ .m_0 = ((S_ES__int32_t){ .tag = 0, .u.v_ES1.m_x = ((int32_t)1ULL) }), .m_1 = ((S_ES__int32_t){ .tag = 0, .u.v_ES1.m_x = ((int32_t)2ULL) }), .m_2 = ((S_ES__int32_t){ .tag = 1, .u.v_ES2.m_x = ((int32_t)1ULL), .u.v_ES2.m_y = ((int32_t)1ULL) }), .m_3 = ((S_ES__int32_t){ .tag = 1, .u.v_ES2.m_x = ((int32_t)1ULL), .u.v_ES2.m_y = ((int32_t)2ULL) }) }); S_ES__int32_t v_es11_2 = v_let_1.m_0; S_ES__int32_t v_es12_3 = v_let_1.m_1; S_ES__int32_t v_es21_4 = v_let_1.m_2; S_ES__int32_t v_es22_5 = v_let_1.m_3;
+  T_a4_AES_int32_t_e v_ess_6 = ((T_a4_AES_int32_t_e){ .a = { v_es11_2, v_es12_3, v_es21_4, v_es22_5 } });
+  ({ T_a4_AES_int32_t_e* v_src_11 = &v_ess_6; uint64_t v_ix_13 = 0; for (uint64_t v_k_10 = 0; v_k_10 < 4; v_k_10++) { S_ES__int32_t* v_el_12 = (&v_src_11->a[v_k_10]); T_t2_uint64_t_rAES_int32_t_e_e v_en_14 = (T_t2_uint64_t_rAES_int32_t_e_e){ .m_0 = v_ix_13++, .m_1 = v_el_12 }; uint64_t v_i_15 = v_en_14.m_0; S_ES__int32_t* v_es1_16 = v_en_14.m_1; ({ ({ T_a4_AES_int32_t_e* v_src_21 = &v_ess_6; uint64_t v_ix_23 = 0; for (uint64_t v_k_20 = 0; v_k_20 < 4; v_k_20++) { S_ES__int32_t* v_el_22 = (&v_src_21->a[v_k_20]); T_t2_uint64_t_rAES_int32_t_e_e v_en_24 = (T_t2_uint64_t_rAES_int32_t_e_e){ .m_0 = v_ix_23++, .m_1 = v_el_22 }; uint64_t v_j_25 = v_en_24.m_0; S_ES__int32_t* v_es2_26 = v_en_24.m_1; ({ S_Ordering v_ord_29 = ({ uint64_t v_ca_27 = v_i_15; uint64_t v_cb_28 = (*(&v_j_25)); (S_Ordering){ .tag = (uint32_t)((((v_ca_27 > v_cb_28) - (v_ca_27 < v_cb_28))) + 1) }; }); bool v_eq_30 = (v_i_15 == v_j_25); T_t2_b_b_e v_let_31 = ((T_t2_b_b_e){ .m_0 = (v_i_15 < v_j_25), .m_1 = (v_i_15 <= v_j_25) }); bool v_lt_32 = v_let_31.m_0; bool v_le_33 = v_let_31.m_1; T_t2_b_b_e v_let_34 = ((T_t2_b_b_e){ .m_0 = (v_i_15 > v_j_25), .m_1 = (v_i_15 >= v_j_25) }); bool v_gt_35 = v_let_34.m_0; bool v_ge_36 = v_let_34.m_1; ({ bool v_l_39 = ({ S_ES__int32_t v_ea_37 = (*v_es1_16); S_ES__int32_t v_eb_38 = (*v_es2_26); (fl_eq_AES_int32_t_e(&v_ea_37, &v_eb_38)); }); bool v_r_40 = v_eq_30; if (!((v_l_39 == v_r_40))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_out(__ms, (v_l_39) ? "true" : "false", 0, 0, ' ', 0); fputs("\n right: ", __ms); fl_out(__ms, (v_r_40) ? "true" : "false", 0, 0, ' ', 0); fclose(__ms); fl_panic(__mb); } }); ({ bool v_l_43 = ({ S_ES__int32_t v_ea_41 = (*v_es1_16); S_ES__int32_t v_eb_42 = (*v_es2_26); !(fl_eq_AES_int32_t_e(&v_ea_41, &v_eb_42)); }); bool v_r_44 = (!v_eq_30); if (!((v_l_43 == v_r_44))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_out(__ms, (v_l_43) ? "true" : "false", 0, 0, ' ', 0); fputs("\n right: ", __ms); fl_out(__ms, (v_r_44) ? "true" : "false", 0, 0, ' ', 0); fclose(__ms); fl_panic(__mb); } }); ({ bool v_l_47 = ({ S_ES__int32_t v_ca_45 = (*v_es1_16); S_ES__int32_t v_cb_46 = (*v_es2_26); (fl_cmp_AES_int32_t_e(&v_ca_45, &v_cb_46)) < 0; }); bool v_r_48 = v_lt_32; if (!((v_l_47 == v_r_48))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_out(__ms, (v_l_47) ? "true" : "false", 0, 0, ' ', 0); fputs("\n right: ", __ms); fl_out(__ms, (v_r_48) ? "true" : "false", 0, 0, ' ', 0); fclose(__ms); fl_panic(__mb); } }); ({ bool v_l_51 = ({ S_ES__int32_t v_ca_49 = (*v_es1_16); S_ES__int32_t v_cb_50 = (*v_es2_26); (fl_cmp_AES_int32_t_e(&v_ca_49, &v_cb_50)) > 0; }); bool v_r_52 = v_gt_35; if (!((v_l_51 == v_r_52))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_out(__ms, (v_l_51) ? "true" : "false", 0, 0, ' ', 0); fputs("\n right: ", __ms); fl_out(__ms, (v_r_52) ? "true" : "false", 0, 0, ' ', 0); fclose(__ms); fl_panic(__mb); } }); ({ bool v_l_55 = ({ S_ES__int32_t v_ca_53 = (*v_es1_16); S_ES__int32_t v_cb_54 = (*v_es2_26); (fl_cmp_AES_int32_t_e(&v_ca_53, &v_cb_54)) <= 0; }); bool v_r_56 = v_le_33; if (!((v_l_55 == v_r_56))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_out(__ms, (v_l_55) ? "true" : "false", 0, 0, ' ', 0); fputs("\n right: ", __ms); fl_out(__ms, (v_r_56) ? "true" : "false", 0, 0, ' ', 0); fclose(__ms); fl_panic(__mb); } }); ({ bool v_l_59 = ({ S_ES__int32_t v_ca_57 = (*v_es1_16); S_ES__int32_t v_cb_58 = (*v_es2_26); (fl_cmp_AES_int32_t_e(&v_ca_57, &v_cb_58)) >= 0; }); bool v_r_60 = v_ge_36; if (!((v_l_59 == v_r_60))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_out(__ms, (v_l_59) ? "true" : "false", 0, 0, ' ', 0); fputs("\n right: ", __ms); fl_out(__ms, (v_r_60) ? "true" : "false", 0, 0, ' ', 0); fclose(__ms); fl_panic(__mb); } }); ({ S_Ordering v_l_63 = ({ S_ES__int32_t v_ca_61 = (*v_es1_16); S_ES__int32_t v_cb_62 = (*v_es2_26); (S_Ordering){ .tag = (uint32_t)((fl_cmp_AES_int32_t_e(&v_ca_61, &v_cb_62)) + 1) }; }); S_Ordering v_r_64 = v_ord_29; if (!(fl_eq_NOrdering(&v_l_63, &v_r_64))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_NOrdering(__ms, &v_l_63); fputs("\n right: ", __ms); fl_dbg_NOrdering(__ms, &v_r_64); fclose(__ms); fl_panic(__mb); } }); }); v_cont_18: ; } v_brk_17: ;  }); }); v_cont_8: ; } v_brk_7: ;  });
+  
+}
+0

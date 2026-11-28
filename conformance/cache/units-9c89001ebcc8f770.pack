@@ -1,0 +1,11 @@
+16
+219d4a7afc784ac9422
+6
+f_main17
+void f_main(void)388
+void f_main(void) {
+  S_t v_tt_1 = ((S_t){ .tag = 0, .u.v_foo.m_0 = ({ int64_t* __b = malloc(sizeof(int64_t) ? sizeof(int64_t) : 1); *__b = ((int64_t)10ULL); __b; }) });
+  ({ S_t v_m_2 = v_tt_1; if ((v_m_2.tag == 0)) { int64_t* v__z_5 = v_m_2.u.v_foo.m_0; if (1) { ({ }); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; });
+  
+}
+0

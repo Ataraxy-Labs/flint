@@ -1,0 +1,22 @@
+16
+6f8dbe5cd525c2f5370
+5
+f_foo22
+void f_foo(int32_t a0)332
+void f_foo(int32_t a0) {
+  int32_t v_n_1 = a0;
+  ({ if (false) { ({ (v_n_1 = ((int32_t)0ULL)); }); } else { ({ }); } });
+  ({ if ((v_n_1 > ((int32_t)0ULL))) { ({ int32_t v_let_3 = ({ int32_t v_d_2 = v_n_1; if (v_d_2 == 0) fl_panic("attempt to divide by zero"); (int32_t)(((int32_t)1ULL) / v_d_2); }); }); } else { ({ }); } });
+  
+}
+0
+16
+8eceb926ca48fa2485
+6
+f_main17
+void f_main(void)52
+void f_main(void) {
+  f_foo(((int32_t)10ULL));
+  
+}
+0

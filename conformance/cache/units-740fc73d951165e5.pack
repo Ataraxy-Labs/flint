@@ -1,0 +1,20 @@
+16
+38c5b0d161e77803159
+5
+f_foo28
+int64_t* f_foo(int64_t** a0)115
+int64_t* f_foo(int64_t** a0) {
+  int64_t** v_x_1 = a0;
+  int64_t** v_y_2 = (&(*v_x_1));
+  return (&(*(*v_y_2)));
+}
+0
+16
+859ad36df009962b58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

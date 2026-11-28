@@ -1,0 +1,18 @@
+16
+f5818186d6dc7985521
+6
+f_main17
+void f_main(void)487
+#ifndef F_T_a1_uint8_t
+#define F_T_a1_uint8_t
+typedef struct T_a1_uint8_t T_a1_uint8_t;
+#endif
+#ifndef D_T_a1_uint8_t
+#define D_T_a1_uint8_t
+struct T_a1_uint8_t { uint8_t a[1]; };
+#endif
+void f_main(void) {
+  ({ T_a1_uint8_t* v_m_1 = (&c_X); if (((*v_m_1) == c_X)) { if (1) { ({ fputs("a\n", stdout); }); goto v_mend_2; } } if (1) { if (1) { ({ fputs("b\n", stdout); }); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; });
+  
+}
+0

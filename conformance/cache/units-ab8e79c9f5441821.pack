@@ -1,0 +1,20 @@
+16
+45de7c6d5dfe701488
+5
+f_bar16
+void f_bar(void)57
+void f_bar(void) {
+  ({ fputs("bar\n", stdout); });
+  
+}
+0
+16
+e1daa1b5bce4a7aa69
+6
+f_main17
+void f_main(void)36
+void f_main(void) {
+  f_bar();
+  
+}
+0

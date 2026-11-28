@@ -1,0 +1,40 @@
+16
+2e199f3a47bf3c421890
+6
+f_main17
+void f_main(void)1855
+#ifndef F_T_a1_S
+#define F_T_a1_S
+typedef struct T_a1_S T_a1_S;
+#endif
+#ifndef D_T_a1_S
+#define D_T_a1_S
+struct T_a1_S { fl_string a[1]; };
+#endif
+#ifndef D_T_sl_S
+#define D_T_sl_S
+typedef struct T_sl_S { fl_string* p; uint64_t len; } T_sl_S;
+#endif
+#ifndef F_T_o_rsl_S
+#define F_T_o_rsl_S
+typedef struct T_o_rsl_S T_o_rsl_S;
+#endif
+#ifndef D_T_o_rsl_S
+#define D_T_o_rsl_S
+struct T_o_rsl_S { uint8_t tag; T_sl_S val; };
+#endif
+#ifndef F_T_o_rrsl_S
+#define F_T_o_rrsl_S
+typedef struct T_o_rrsl_S T_o_rrsl_S;
+#endif
+#ifndef D_T_o_rrsl_S
+#define D_T_o_rrsl_S
+struct T_o_rrsl_S { uint8_t tag; T_sl_S* val; };
+#endif
+void f_main(void) {
+  T_sl_S v_b_1 = ((T_sl_S){ ((*(&((T_a1_S[1]){ ((T_a1_S){ .a = { ({ const char* __t = "foo"; fl_str_from(__t, strlen(__t)); }) } }) })[0]))).a, 1 });
+  S_A v_a_2 = ((S_A){ .m_a = ((T_sl_S){ ((*(&((T_a1_S[1]){ ((T_a1_S){ .a = { ({ const char* __t = "test"; fl_str_from(__t, strlen(__t)); }) } }) })[0]))).a, 1 }), .m_b = ((T_o_rsl_S){ .tag = 1, .val = v_b_1 }) });
+  ({ const char* v_l_4 = ((*({ T_o_rrsl_S v_o_3 = ({ T_o_rsl_S* __o = &v_a_2.m_b; __o->tag ? (T_o_rrsl_S){ .tag = 1, .val = &__o->val } : (T_o_rrsl_S){ .tag = 0 }; }); if (!v_o_3.tag) fl_panic("called `Option::unwrap()` on a `None` value"); v_o_3.val; })).p[fl_idx(((uint64_t)0ULL), (*({ T_o_rrsl_S v_o_3 = ({ T_o_rsl_S* __o = &v_a_2.m_b; __o->tag ? (T_o_rrsl_S){ .tag = 1, .val = &__o->val } : (T_o_rrsl_S){ .tag = 0 }; }); if (!v_o_3.tag) fl_panic("called `Option::unwrap()` on a `None` value"); v_o_3.val; })).len)]).p; const char* v_r_5 = "foo"; if (!((strcmp(v_l_4, v_r_5) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_4); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_5); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

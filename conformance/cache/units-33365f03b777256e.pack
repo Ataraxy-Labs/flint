@@ -1,0 +1,56 @@
+16
+4063273f04bc691a597
+14
+f_Data__update35
+void f_Data__update(S_Data* v_self)536
+#ifndef F_T_v_int32_t
+#define F_T_v_int32_t
+typedef struct T_v_int32_t T_v_int32_t;
+#endif
+#ifndef D_T_v_int32_t
+#define D_T_v_int32_t
+struct T_v_int32_t { int32_t* p; uint64_t len, cap; };
+#endif
+void f_Data__update(S_Data* v_self) {
+  ({ T_v_int32_t* v_sq_1 = &(*v_self).m_list; uint64_t __w = 0; for (uint64_t __r = 0; __r < v_sq_1->len; __r++) if (({ int32_t* v_cp_2 = (&v_sq_1->p[__r]); int32_t* v_v_3 = v_cp_2; f_Filter__allowed((&(*v_self).m_filter), (*v_v_3)); })) v_sq_1->p[__w++] = v_sq_1->p[__r]; v_sq_1->len = __w; });
+  
+}
+0
+16
+60240060ebec99ab343
+17
+f_Filter__allowed52
+bool f_Filter__allowed(S_Filter* v_self, int32_t a0)262
+bool f_Filter__allowed(S_Filter* v_self, int32_t a0) {
+  int32_t v_x_1 = a0;
+  return (({ int32_t v_d_2 = (*v_self).m_div; if (v_d_2 == 0) fl_panic("attempt to calculate the remainder with a divisor of zero"); (int32_t)(v_x_1 % v_d_2); }) == ((int32_t)1ULL));
+}
+0
+16
+55d88a13dd2de8571033
+6
+f_main17
+void f_main(void)999
+#ifndef F_T_v_int32_t
+#define F_T_v_int32_t
+typedef struct T_v_int32_t T_v_int32_t;
+#endif
+#ifndef D_T_v_int32_t
+#define D_T_v_int32_t
+struct T_v_int32_t { int32_t* p; uint64_t len, cap; };
+#endif
+#ifndef HP_fl_free_NData
+#define HP_fl_free_NData
+static void fl_free_NData(S_Data* v);
+#endif
+#ifndef HB_fl_free_NData
+#define HB_fl_free_NData
+static void fl_free_NData(S_Data* v) { free(((*v).m_list).p);  }
+#endif
+void f_main(void) {
+  S_Data v_d_1 = ((S_Data){ .m_filter = ((S_Filter){ .m_div = ((int32_t)3ULL) }), .m_list = ((T_v_int32_t){ 0 }) });
+  ({ int32_t v_lo_5 = ((int32_t)1ULL); int32_t v_hi_6 = ((int32_t)10ULL); for (int32_t v_k_7 = v_lo_5; v_k_7 < v_hi_6; v_k_7++) { int32_t v_i_4 = v_k_7; int32_t v_i_8 = v_i_4; ({ ({ int32_t __x = v_i_8; T_v_int32_t* v_sq_9 = &v_d_1.m_list; v_sq_9->p = fl_grow(v_sq_9->p, &v_sq_9->cap, v_sq_9->len + 1, sizeof *v_sq_9->p); v_sq_9->p[v_sq_9->len++] = __x; }); }); v_cont_3: ; } v_brk_2: ;  });
+  f_Data__update((&v_d_1));
+  fl_free_NData(&v_d_1); 
+}
+0

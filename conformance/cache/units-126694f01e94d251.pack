@@ -1,0 +1,11 @@
+16
+32ebc853850c47ca131
+6
+f_main17
+void f_main(void)98
+void f_main(void) {
+  ({ return; });
+  ({ while (true) { ({ }); v_cont_2: ; } v_brk_1: ; });
+  
+}
+0
