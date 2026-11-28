@@ -1,0 +1,22 @@
+16
+ba4c9255df868196102
+6
+f_main17
+void f_main(void)44
+void f_main(void) {
+  f_promote__K0();
+  
+}
+1
+7
+promote13
+[Named("#0")]16
+1365d6ce206e0338123
+13
+f_promote__K024
+void f_promote__K0(void)75
+void f_promote__K0(void) {
+  uint64_t* v_let_1 = (&((uint64_t)0ULL));
+  
+}
+0

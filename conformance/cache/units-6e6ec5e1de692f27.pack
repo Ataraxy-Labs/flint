@@ -1,5 +1,5 @@
 16
-40b34eb158ee8b7685
+fe850ab32102ee7885
 5
 f_foo19
 int64_t f_foo(void)51
@@ -8,7 +8,7 @@ int64_t f_foo(void) {
 }
 0
 16
-6018ef355ede8f8b578
+3abba9f44d803db5578
 6
 f_main17
 void f_main(void)544

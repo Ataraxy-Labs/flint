@@ -1,5 +1,5 @@
 16
-17991de24ff6be481070
+de05312e5a34fcab1070
 6
 f_fun139
 uint64_t f_fun1(S_Enum* a0, S_Enum* a1)1013
@@ -18,7 +18,7 @@ uint64_t f_fun1(S_Enum* a0, S_Enum* a1) {
 }
 0
 16
-2faf627946b524b41015
+b2b2fe845828fdbd1015
 6
 f_fun239
 uint64_t f_fun2(S_Enum* a0, S_Enum* a1)959
@@ -37,7 +37,7 @@ uint64_t f_fun2(S_Enum* a0, S_Enum* a1) {
 }
 0
 16
-bf054b6802cfab204739
+bc8ab4f9de33daad4739
 6
 f_main17
 void f_main(void)4704

@@ -1194,7 +1194,41 @@ impl<'a> Fx<'a> {
 
     pub fn src_ty(&self, t: &Ty) -> Ty {
         let t = subst(t, &self.sub);
-        self.freshen(&t)
+        let t = self.freshen(&t);
+        self.norm_ty(&t)
+    }
+
+    // resolve associated types and const-generic array lengths wherever they are already decidable
+    pub fn norm_ty(&self, t: &Ty) -> Ty {
+        match t {
+            Ty::Assoc(..) | Ty::ArrayN(..) => {
+                let r = self.resolve(t);
+                if matches!(r, Ty::Assoc(..) | Ty::ArrayN(..)) {
+                    match r {
+                        Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.norm_ty(&b)), n),
+                        Ty::ArrayN(e, n) => Ty::ArrayN(Box::new(self.norm_ty(&e)), n),
+                        _ => unreachable!(),
+                    }
+                } else {
+                    self.norm_ty(&r)
+                }
+            }
+            Ty::Ref(i, m) => Ty::Ref(Box::new(self.norm_ty(i)), *m),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| self.norm_ty(x)).collect()),
+            Ty::Array(i, n) => Ty::Array(Box::new(self.norm_ty(i)), *n),
+            Ty::Opt(i) => Ty::Opt(Box::new(self.norm_ty(i))),
+            Ty::Res(a, b) => Ty::Res(Box::new(self.norm_ty(a)), Box::new(self.norm_ty(b))),
+            Ty::App(n, a) => Ty::App(n.clone(), a.iter().map(|x| self.norm_ty(x)).collect()),
+            Ty::Vec(i) => Ty::Vec(Box::new(self.norm_ty(i))),
+            Ty::Boxed(i) => Ty::Boxed(Box::new(self.norm_ty(i))),
+            Ty::Slice(i) => Ty::Slice(Box::new(self.norm_ty(i))),
+            Ty::Rc(i) => Ty::Rc(Box::new(self.norm_ty(i))),
+            Ty::Map(a, b, so) => Ty::Map(Box::new(self.norm_ty(a)), Box::new(self.norm_ty(b)), *so),
+            Ty::Set(a, so) => Ty::Set(Box::new(self.norm_ty(a)), *so),
+            Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| self.norm_ty(x)).collect(), Box::new(self.norm_ty(r))),
+            Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.norm_ty(x)).collect(), Box::new(self.norm_ty(r))),
+            t => t.clone(),
+        }
     }
 
     fn freshen(&self, t: &Ty) -> Ty {
@@ -1325,6 +1359,8 @@ impl<'a> Fx<'a> {
             Ty::Opt(i) => Ty::Opt(Box::new(self.deep(&i))),
             Ty::Res(a, b) => Ty::Res(Box::new(self.deep(&a)), Box::new(self.deep(&b))),
             Ty::App(n, a) => Ty::App(n, a.iter().map(|x| self.deep(x)).collect()),
+            Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.deep(&b)), n),
+            Ty::ArrayN(e, n) => Ty::ArrayN(Box::new(self.deep(&e)), Box::new(self.deep(&n))),
             Ty::Vec(i) => Ty::Vec(Box::new(self.deep(&i))),
             Ty::Boxed(i) => Ty::Boxed(Box::new(self.deep(&i))),
             Ty::Slice(i) => Ty::Slice(Box::new(self.deep(&i))),

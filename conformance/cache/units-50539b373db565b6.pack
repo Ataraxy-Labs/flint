@@ -1,5 +1,5 @@
 16
-a6b3b9fa3d9e966a1042
+b9a94a765e45deaa1042
 6
 f_main17
 void f_main(void)949
@@ -23,7 +23,7 @@ Point::translate12
 [Int("i32")]8
 Point::X12
 [Int("i32")]16
-ae77f3b6518b62f8505
+4e6079decdf3312f505
 19
 f_Point__X__int32_t164
 #ifndef F_S_Point__int32_t
@@ -44,7 +44,7 @@ int32_t f_Point__X__int32_t(S_Point__int32_t* v_self) {
 }
 0
 16
-c228f22e87489194737
+9ea18e5e250a3a7b737
 27
 f_Point__translate__int32_t181
 #ifndef F_S_Point__int32_t
@@ -72,7 +72,7 @@ Point::X12
 [Int("i32")]11
 Point::SetX12
 [Int("i32")]16
-0a09cd35d6b639b7560
+ac8c9eb7abd38b05560
 22
 f_Point__SetX__int32_t176
 #ifndef F_S_Point__int32_t

@@ -1,5 +1,5 @@
 16
-64dfdbc1fdbb7f251625
+44a8943498c864dc1625
 6
 f_main17
 void f_main(void)1556
@@ -21,7 +21,7 @@ void f_main(void) {
 6
 S::new23
 [Int("u8"), Int("u16")]16
-271107cccd15a9931010
+c75eddb12aa3cc9a1010
 26
 f_S__new__uint8_t_uint16_t382
 #ifndef F_S_S__uint8_t_uint16_t

@@ -1,5 +1,5 @@
 16
-31a805653e318c93123
+51e19f7b152d7f77123
 10
 f_inner_fn21
 void f_inner_fn(void)81
@@ -9,7 +9,7 @@ void f_inner_fn(void) {
 }
 0
 16
-2549163d96d10297140
+b9d38bc18a5e2447140
 6
 f_main17
 void f_main(void)106

@@ -1,0 +1,35 @@
+16
+9d3354199548321a849
+5
+f_foo702
+#ifndef F_S_Context__
+#define F_S_Context__
+typedef struct S_Context__ S_Context__;
+#endif
+#ifndef F_T_R_rint64_t_u_e
+#define F_T_R_rint64_t_u_e
+typedef struct T_R_rint64_t_u_e T_R_rint64_t_u_e;
+#endif
+#ifndef D_T_R_rint64_t_u_e
+#define D_T_R_rint64_t_u_e
+struct T_R_rint64_t_u_e { uint8_t tag; union { int64_t* ok; char err; } u; };
+#endif
+#ifndef D_T_fb2_rint64_t_rAContext__e_r_R_rint64_t_u_e_e
+#define D_T_fb2_rint64_t_rAContext__e_r_R_rint64_t_u_e_e
+typedef struct T_fb2_rint64_t_rAContext__e_r_R_rint64_t_u_e_e { void* env; T_R_rint64_t_u_e (*f)(void*, int64_t*, S_Context__*); } T_fb2_rint64_t_rAContext__e_r_R_rint64_t_u_e_e;
+#endif
+void f_foo(T_fb2_rint64_t_rAContext__e_r_R_rint64_t_u_e_e a0)130
+void f_foo(T_fb2_rint64_t_rAContext__e_r_R_rint64_t_u_e_e a0) {
+  T_fb2_rint64_t_rAContext__e_r_R_rint64_t_u_e_e v_d_1 = a0;
+  
+}
+0
+16
+cb81101ff6b995ad58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

@@ -1,5 +1,5 @@
 16
-e9bedecc4bd52a7d566
+a14e27eee2b94afd566
 14
 f_compute_area34
 double f_compute_area(S_shape* a0)506
@@ -9,7 +9,7 @@ double f_compute_area(S_shape* a0) {
 }
 0
 16
-617bd5b9ee11f23a1879
+f2e6382510073b8c1879
 6
 f_main17
 void f_main(void)1844
@@ -23,7 +23,7 @@ void f_main(void) {
 }
 0
 16
-1d0f57685b99b6a5124
+5a9b991913041266124
 7
 f_thing23
 S_thing f_thing(S_A a0)84
@@ -33,7 +33,7 @@ S_thing f_thing(S_A a0) {
 }
 0
 16
-938f3b8f4e5ff271125
+150b9a8f5b4e9f4a125
 12
 f_thing__bar36
 int64_t f_thing__bar(S_thing v_self)66
@@ -42,7 +42,7 @@ int64_t f_thing__bar(S_thing v_self) {
 }
 0
 16
-d26c7095b779c7d9123
+ba2c35fd274d7bc8123
 12
 f_thing__baz34
 S_A* f_thing__baz(S_thing* v_self)66
@@ -51,7 +51,7 @@ S_A* f_thing__baz(S_thing* v_self) {
 }
 0
 16
-55391da374457c8b93
+0a0c90abe2faff2193
 10
 f_thing__f32
 void f_thing__f(S_thing* v_self)40
@@ -60,7 +60,7 @@ void f_thing__f(S_thing* v_self) {
 }
 0
 16
-b1d091e082e0335c133
+13db2c36ccc540eb133
 13
 f_thing__quux38
 int64_t f_thing__quux(S_thing* v_self)71
@@ -69,7 +69,7 @@ int64_t f_thing__quux(S_thing* v_self) {
 }
 0
 16
-5fa0a5347d497514128
+574a7dc7dba1ccf7128
 13
 f_thing__spam37
 int64_t f_thing__spam(S_thing v_self)67

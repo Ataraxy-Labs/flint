@@ -1,5 +1,5 @@
 16
-80b4fad635035d32197
+a72abd0ff8d77f34197
 11
 f_MyInt__eq46
 bool f_MyInt__eq(S_MyInt* v_self, S_MyInt* a0)128
@@ -9,7 +9,7 @@ bool f_MyInt__eq(S_MyInt* v_self, S_MyInt* a0) {
 }
 0
 16
-6f533c751921cd35191
+20a8b2cef2405d7a191
 11
 f_MyInt__ne46
 bool f_MyInt__ne(S_MyInt* v_self, S_MyInt* a0)122
@@ -19,7 +19,7 @@ bool f_MyInt__ne(S_MyInt* v_self, S_MyInt* a0) {
 }
 0
 16
-d35ccf03524efb461844
+b56491381806bce11844
 6
 f_main17
 void f_main(void)1809
@@ -55,7 +55,7 @@ void f_main(void) {
 }
 0
 16
-bdd4dd6dc6558713129
+37c88488dacae98c129
 4
 f_mi24
 S_MyInt f_mi(int64_t a0)91

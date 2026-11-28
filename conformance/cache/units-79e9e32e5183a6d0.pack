@@ -1,5 +1,5 @@
 16
-c6125614c20b332e191
+18cb02a254962440191
 11
 f_Foo__emit31
 void f_Foo__emit(S_Foo* v_self)137
@@ -9,7 +9,7 @@ void f_Foo__emit(S_Foo* v_self) {
 }
 0
 16
-7359b0e3480b09ab119
+0f125215bf4ffb2a119
 14
 f_Foo__twaddle36
 S_Foo* f_Foo__twaddle(S_Foo* v_self)58
@@ -18,7 +18,7 @@ S_Foo* f_Foo__twaddle(S_Foo* v_self) {
 }
 0
 16
-dc8fa50f4abe68a4119
+9e770dfa09b6ae49119
 14
 f_Foo__twiddle36
 S_Foo* f_Foo__twiddle(S_Foo* v_self)58
@@ -27,7 +27,7 @@ S_Foo* f_Foo__twiddle(S_Foo* v_self) {
 }
 0
 16
-75eee2128e15b69b540
+f190f17500d9eed7540
 6
 f_main17
 void f_main(void)506

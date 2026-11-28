@@ -1,5 +1,5 @@
 16
-bddec26627e92480113
+63dbd65e6bbc21db113
 5
 f_foo27
 uint32_t f_foo(uint32_t a0)71
@@ -9,7 +9,7 @@ uint32_t f_foo(uint32_t a0) {
 }
 0
 16
-83fa4ed0e3535200614
+bee4364ade488941614
 6
 f_main17
 void f_main(void)580

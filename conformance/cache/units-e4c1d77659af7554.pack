@@ -1,0 +1,19 @@
+16
+935332799730bb04317
+6
+f_main17
+void f_main(void)283
+#ifndef F_T_o_rNStr
+#define F_T_o_rNStr
+typedef struct T_o_rNStr T_o_rNStr;
+#endif
+#ifndef D_T_o_rNStr
+#define D_T_o_rNStr
+struct T_o_rNStr { uint8_t tag; S_Str* val; };
+#endif
+void f_main(void) {
+  T_o_rNStr v_str_1 = ((T_o_rNStr){ .tag = 0 });
+  bool v_let_2 = (v_str_1.tag);
+  
+}
+0

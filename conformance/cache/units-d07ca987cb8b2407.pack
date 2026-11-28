@@ -1,0 +1,12 @@
+16
+0164473143cda3b6296
+6
+f_main17
+void f_main(void)262
+void f_main(void) {
+  ({ if (!(c_MyType__IMPL_IS_INHERENT)) { fl_panic("assertion failed"); } });
+  ({ if (!((!c_MyType__IMPL_IS_INHERENT))) { fl_panic("assertion failed"); } });
+  ({ if (!(c_MyType__IMPL_IS_ON_TRAIT)) { fl_panic("assertion failed"); } });
+  
+}
+0

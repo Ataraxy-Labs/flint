@@ -1,5 +1,5 @@
 16
-7fe2243850a835a0390
+5310f06571097f75390
 5
 f_foo24
 int32_t f_foo(int8_t a0)350
@@ -9,7 +9,7 @@ int32_t f_foo(int8_t a0) {
 }
 0
 16
-6c5faa968463f8131124
+506295447ad5cfc41124
 6
 f_main17
 void f_main(void)1089

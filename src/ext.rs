@@ -199,8 +199,8 @@ impl<'a> Fx<'a> {
         let g = self.g;
         let f = g.funcs.get(name).ok_or_else(|| format!("unknown function `{}`", name))?;
         let map: HashMap<String, Ty> = f.generics.iter().cloned().zip(gargs.iter().cloned()).collect();
-        let params: Vec<Ty> = f.params.iter().map(|(_, t)| subst(t, &map)).collect();
-        let ret = subst(&f.ret, &map);
+        let params: Vec<Ty> = f.params.iter().map(|(_, t)| self.norm_ty(&subst(t, &map))).collect();
+        let ret = self.norm_ty(&subst(&f.ret, &map));
         if let Some(e) = expect {
             if has_var(&ret) || ret.clone() == self.resolve(e) {
                 let _ = self.unify(&ret, e, "result");

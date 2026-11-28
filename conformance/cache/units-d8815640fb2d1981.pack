@@ -1,5 +1,5 @@
 16
-3f92ed698c628f90131
+318f3e71957bb128131
 14
 f_invariant_id32
 void** f_invariant_id(void** a0)74
@@ -9,7 +9,7 @@ void** f_invariant_id(void** a0) {
 }
 0
 16
-f9c99a01c3e5d8c2217
+73272134c8826567217
 6
 f_main17
 void f_main(void)183
@@ -23,7 +23,7 @@ void f_main(void) {
 }
 0
 16
-59d0b562f9b6bca0107
+49465894c868e3b8107
 8
 f_ref_id24
 void* f_ref_id(void* a0)65
@@ -33,7 +33,7 @@ void* f_ref_id(void* a0) {
 }
 0
 16
-ef108864c05c7e65117
+75d0187067df31ed117
 11
 f_static_id27
 void* f_static_id(void* a0)68
@@ -43,7 +43,7 @@ void* f_static_id(void* a0) {
 }
 0
 16
-426ddbf5364ba6a8144
+af215984aacf7201144
 20
 f_static_id_indirect36
 void* f_static_id_indirect(void* a0)77

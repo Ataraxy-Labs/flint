@@ -1,5 +1,5 @@
 16
-8f08541a00eed89d136
+b6cfb46f0e39ce7f136
 13
 f_Struct__get40
 int64_t* f_Struct__get(S_Struct* v_self)72
@@ -8,7 +8,7 @@ int64_t* f_Struct__get(S_Struct* v_self) {
 }
 0
 16
-4fd4b05edab5e4b0687
+7d9230e6d4c7ec7d687
 6
 f_main17
 void f_main(void)627
@@ -21,7 +21,7 @@ void f_main(void) {
 4
 grab17
 [Named("Struct")]16
-2f468fc06161cd53162
+7b7537d98b2236af162
 15
 f_grab__NStruct38
 int64_t* f_grab__NStruct(S_Struct* a0)98

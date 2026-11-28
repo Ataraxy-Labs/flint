@@ -1,5 +1,5 @@
 16
-2c913f2542efd98d2351
+54b4c431b4ffd18e2351
 6
 f_main17
 void f_main(void)2296
@@ -45,7 +45,7 @@ void f_main(void) {
 3
 foo12
 [Int("i32")]16
-0e60ff592e539a151024
+54002a08348cbb8a1024
 14
 f_foo__int32_t139
 #ifndef F_T_v_int32_t

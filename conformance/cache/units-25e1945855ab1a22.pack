@@ -1,5 +1,5 @@
 16
-b5a54aa006ecfde1398
+65167f55bd032560398
 5
 f_bar20
 uint64_t f_bar(void)362
@@ -9,7 +9,7 @@ uint64_t f_bar(void) {
 }
 0
 16
-f44b270446652ef869
+e71f81ad09eb72f169
 6
 f_main17
 void f_main(void)36

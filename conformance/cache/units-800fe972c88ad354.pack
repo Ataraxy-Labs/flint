@@ -1,5 +1,5 @@
 16
-021be09f2712035058
+4856d6ccad335c1a58
 6
 f_main17
 void f_main(void)25
@@ -8,7 +8,7 @@ void f_main(void) {
 }
 0
 16
-885958008af89b07683
+50cc718725c4d257683
 5
 f_sum155
 #ifndef D_T_sl_int64_t
@@ -28,7 +28,7 @@ int64_t f_sum(T_sl_int64_t a0) {
 }
 0
 16
-b95be705e6a412ee394
+0a2eae1f135b731f394
 9
 f_sum_imm159
 #ifndef D_T_sl_int64_t
@@ -46,7 +46,7 @@ int64_t f_sum_imm(T_sl_int64_t a0) {
 }
 0
 16
-1781fc18d44e70b7394
+460347878ca52a6f394
 9
 f_sum_mut159
 #ifndef D_T_sl_int64_t

@@ -1,5 +1,5 @@
 16
-3cbfd993e0d89fd4809
+735e49bb926a07a6809
 14
 f_Foo__fmt_dbg316
 #ifndef F_T_R_u_NFmtError_e
@@ -26,7 +26,7 @@ T_R_u_NFmtError_e f_Foo__fmt_dbg(S_Foo* v_self, FILE* a0) {
 }
 0
 16
-5116c6ee4a1d6bc484
+bba1e5f70330ec7784
 6
 f_main17
 void f_main(void)51
@@ -37,7 +37,7 @@ void f_main(void) {
 }
 0
 16
-fb8fe6cd3952a9db478
+f52f66663dd37226478
 7
 f_test118
 void f_test1(void)442
@@ -48,7 +48,7 @@ void f_test1(void) {
 }
 0
 16
-5fe153d05a84dc64196
+1eab7789ca9daef4196
 7
 f_test218
 void f_test2(void)160

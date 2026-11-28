@@ -1,0 +1,80 @@
+16
+5777a1c22ae40ab82585
+6
+f_main17
+void f_main(void)2466
+#ifndef F_T_t2_int32_t_int32_t_e
+#define F_T_t2_int32_t_int32_t_e
+typedef struct T_t2_int32_t_int32_t_e T_t2_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t2_int32_t_int32_t_e
+#define D_T_t2_int32_t_int32_t_e
+struct T_t2_int32_t_int32_t_e { int32_t m_0; int32_t m_1; };
+#endif
+void f_main(void) {
+  ({ T_t2_int32_t_int32_t_e v_l_1 = f_f__int32_t_int32_t_int32_t(((int32_t)0ULL), ((int32_t)1ULL), ((int32_t)2ULL)); T_t2_int32_t_int32_t_e v_r_2 = ((T_t2_int32_t_int32_t_e){ .m_0 = ((int32_t)1ULL), .m_1 = ((int32_t)2ULL) }); if (!((1 && (v_l_1.m_0 == v_r_2.m_0) && (v_l_1.m_1 == v_r_2.m_1)))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_open(__ms, "(", "(", 1);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_1.m_0)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_sep(__ms);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_1.m_1)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_close(__ms, ")", ")", 1); fputs("\n right: ", __ms); fl_open(__ms, "(", "(", 1);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_2.m_0)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_sep(__ms);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_2.m_1)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_close(__ms, ")", ")", 1); fclose(__ms); fl_panic(__mb); } });
+  ({ T_t2_int32_t_int32_t_e v_l_3 = f_f__int32_t_int32_t_int32_t(((int32_t)0ULL), ((int32_t)1ULL), ((int32_t)2ULL)); T_t2_int32_t_int32_t_e v_r_4 = ((T_t2_int32_t_int32_t_e){ .m_0 = ((int32_t)1ULL), .m_1 = ((int32_t)2ULL) }); if (!((1 && (v_l_3.m_0 == v_r_4.m_0) && (v_l_3.m_1 == v_r_4.m_1)))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_open(__ms, "(", "(", 1);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_3.m_0)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_sep(__ms);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_3.m_1)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_close(__ms, ")", ")", 1); fputs("\n right: ", __ms); fl_open(__ms, "(", "(", 1);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_4.m_0)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_sep(__ms);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_4.m_1)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_close(__ms, ")", ")", 1); fclose(__ms); fl_panic(__mb); } });
+  
+}
+2
+1
+f36
+[Int("i32"), Int("i32"), Int("i32")]1
+f36
+[Int("i32"), Int("i32"), Int("i32")]16
+a486e70a9b71d37c899
+28
+f_f__int32_t_int32_t_int32_t356
+#ifndef F_T_t2_int32_t_int32_t_e
+#define F_T_t2_int32_t_int32_t_e
+typedef struct T_t2_int32_t_int32_t_e T_t2_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t2_int32_t_int32_t_e
+#define D_T_t2_int32_t_int32_t_e
+struct T_t2_int32_t_int32_t_e { int32_t m_0; int32_t m_1; };
+#endif
+T_t2_int32_t_int32_t_e f_f__int32_t_int32_t_int32_t(int32_t a0, int32_t a1, int32_t a2)479
+#ifndef F_T_t2_int32_t_int32_t_e
+#define F_T_t2_int32_t_int32_t_e
+typedef struct T_t2_int32_t_int32_t_e T_t2_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t2_int32_t_int32_t_e
+#define D_T_t2_int32_t_int32_t_e
+struct T_t2_int32_t_int32_t_e { int32_t m_0; int32_t m_1; };
+#endif
+T_t2_int32_t_int32_t_e f_f__int32_t_int32_t_int32_t(int32_t a0, int32_t a1, int32_t a2) {
+  int32_t v_i_1 = a0;
+  int32_t v_j_2 = a1;
+  int32_t v_k_3 = a2;
+  return f_i32__g__int32_t((&v_i_1), v_j_2, v_k_3);
+}
+1
+6
+i32::g12
+[Int("i32")]16
+716f4379d8acb0f2846
+17
+f_i32__g__int32_t350
+#ifndef F_T_t2_int32_t_int32_t_e
+#define F_T_t2_int32_t_int32_t_e
+typedef struct T_t2_int32_t_int32_t_e T_t2_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t2_int32_t_int32_t_e
+#define D_T_t2_int32_t_int32_t_e
+struct T_t2_int32_t_int32_t_e { int32_t m_0; int32_t m_1; };
+#endif
+T_t2_int32_t_int32_t_e f_i32__g__int32_t(int32_t* v_self, int32_t a0, int32_t a1)466
+#ifndef F_T_t2_int32_t_int32_t_e
+#define F_T_t2_int32_t_int32_t_e
+typedef struct T_t2_int32_t_int32_t_e T_t2_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t2_int32_t_int32_t_e
+#define D_T_t2_int32_t_int32_t_e
+struct T_t2_int32_t_int32_t_e { int32_t m_0; int32_t m_1; };
+#endif
+T_t2_int32_t_int32_t_e f_i32__g__int32_t(int32_t* v_self, int32_t a0, int32_t a1) {
+  int32_t v_x_1 = a0;
+  int32_t v_y_2 = a1;
+  return ((T_t2_int32_t_int32_t_e){ .m_0 = v_x_1, .m_1 = v_y_2 });
+}
+0

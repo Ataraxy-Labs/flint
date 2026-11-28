@@ -1,5 +1,5 @@
 16
-59110943135f78dc1550
+07829b363d8817ed1550
 5
 f_foo377
 #ifndef F_T_o_t2_ru_ru_e
@@ -45,7 +45,7 @@ T_v_o_t2_ru_ru_e f_foo(uint64_t a0) {
 }
 0
 16
-507304f04ad91d80945
+39731a3157a0e721945
 6
 f_main17
 void f_main(void)911
