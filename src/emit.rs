@@ -384,6 +384,181 @@ pub fn enum_variants(g: &Globals, t: &Ty) -> Option<Vec<(String, Vec<(String, Ty
     Some(d.variants.iter().map(|(v, fs, s)| (v.clone(), fs.iter().map(|(f, ft)| (f.clone(), subst(ft, &m))).collect(), *s)).collect())
 }
 
+// #[repr(packed(n))] / #[repr(align(n))] as C: (text before the struct, attribute after its body, text after)
+pub fn repr_c(n: &str) -> (String, String, String) {
+    let reprs = reprs_of(n);
+    let num = |p: &str| reprs.iter().filter_map(|r| if r == p { Some(1) } else { r.strip_prefix(p).and_then(|x| x.strip_prefix('(')).and_then(|x| x.strip_suffix(')')).and_then(|x| x.parse::<u64>().ok()) }).max();
+    let (pre, post) = match num("packed") {
+        Some(k) => (format!("#pragma pack(push, {})\n", k), "#pragma pack(pop)\n".to_string()),
+        None => (String::new(), String::new()),
+    };
+    let attr = num("align").map_or(String::new(), |a| format!(" __attribute__((aligned({})))", a));
+    (pre, attr, post)
+}
+
+// Rust's layout of a type (size, align, number of invalid bit patterns usable as niches), as rustc computes it
+// for size_of / align_of; None when flint cannot tell (the C sizeof is used then)
+pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
+    fn up(x: u64, a: u64) -> u64 {
+        (x + a - 1) / a * a
+    }
+    fn int_size(n: &str) -> u64 {
+        match n {
+            "i8" | "u8" => 1,
+            "i16" | "u16" => 2,
+            "i32" | "u32" => 4,
+            "i128" | "u128" => 16,
+            _ => 8,
+        }
+    }
+    // fields laid out in order (C) or reordered by rustc; `pack` caps field alignment
+    fn record(fs: &[(u64, u64, u128)], reorder: bool, pack: Option<u64>, prefix: u64) -> (u64, u64, u128) {
+        let mut v: Vec<(u64, u64, u128)> = fs.iter().map(|&(s, a, n)| (s, pack.map_or(a, |p| a.min(p)), n)).collect();
+        if reorder {
+            if prefix > 0 {
+                v.sort_by_key(|f| f.1);
+            } else {
+                v.sort_by_key(|f| std::cmp::Reverse(f.1));
+            }
+        }
+        let mut off = prefix;
+        let mut al = 1;
+        let mut niche = 0;
+        for (s, a, n) in v {
+            off = up(off, a) + s;
+            al = al.max(a);
+            niche = niche.max(n);
+        }
+        (off, al, niche)
+    }
+    fn enum_layout(vs: &[Vec<Ty>], discrs: &[i64], reprs: &[String], g: &Globals) -> Option<(u64, u64, u128)> {
+        let fl: Vec<Vec<(u64, u64, u128)>> = vs.iter().map(|v| v.iter().map(|x| rust_layout(x, g)).collect::<Option<Vec<_>>>()).collect::<Option<_>>()?;
+        let int_repr = reprs.iter().find_map(|r| match r.as_str() {
+            "u8" | "i8" | "u16" | "i16" | "u32" | "i32" | "u64" | "i64" | "u128" | "i128" | "usize" | "isize" => Some(int_size(r)),
+            _ => None,
+        });
+        let c = reprs.iter().any(|r| r == "C");
+        let nv = vs.len() as u128;
+        let fieldless = fl.iter().all(|v| v.is_empty());
+        if int_repr.is_some() || c {
+            let tag = int_repr.unwrap_or(4);
+            let niche = (1u128 << (8 * tag).min(127)).saturating_sub(nv);
+            if fieldless {
+                return Some((tag, tag, niche));
+            }
+            if c {
+                // struct { tag; union { struct {fields}.. } }
+                let us: Vec<(u64, u64, u128)> = fl.iter().map(|v| record(v, false, None, 0)).collect();
+                let ua = us.iter().map(|x| x.1).max().unwrap_or(1);
+                let usz = up(us.iter().map(|x| x.0).max().unwrap_or(0), ua);
+                let a = ua.max(tag);
+                return Some((up(up(tag, ua) + usz, a), a, niche));
+            }
+            // a union of repr(C) structs that each start with the tag
+            let mut size = 0;
+            let mut al = tag;
+            for v in &fl {
+                let (s, a, _) = record(v, false, None, tag);
+                size = size.max(s);
+                al = al.max(a);
+            }
+            return Some((up(size, al), al, niche));
+        }
+        if vs.is_empty() {
+            return Some((0, 1, 0));
+        }
+        if vs.len() == 1 {
+            let (s, a, n) = record(&fl[0], true, None, 0);
+            return Some((up(s, a), a, n));
+        }
+        let lo = *discrs.iter().min().unwrap_or(&0);
+        let hi = *discrs.iter().max().unwrap_or(&0);
+        let tag: u64 = if lo >= 0 {
+            if hi <= 0xff { 1 } else if hi <= 0xffff { 2 } else if hi <= 0xffff_ffff { 4 } else { 8 }
+        } else if lo >= -0x80 && hi <= 0x7f {
+            1
+        } else if lo >= -0x8000 && hi <= 0x7fff {
+            2
+        } else if lo >= -0x8000_0000 && hi <= 0x7fff_ffff {
+            4
+        } else {
+            8
+        };
+        let tag_niche = (1u128 << (8 * tag)).saturating_sub((hi as i128 - lo as i128 + 1) as u128);
+        if fieldless {
+            return Some((tag, tag, tag_niche));
+        }
+        let mut al = tag;
+        let mut size = 0;
+        for v in &fl {
+            let (s, a, _) = record(v, true, None, tag);
+            size = size.max(s);
+            al = al.max(a);
+        }
+        let tagged = (up(size, al), al, tag_niche);
+        // niche filling: one variant carries data, the others are zero-sized and fit in its invalid values
+        let recs: Vec<(u64, u64, u128)> = fl.iter().map(|v| { let (s, a, n) = record(v, true, None, 0); (up(s, a), a, n) }).collect();
+        let big: Vec<usize> = (0..recs.len()).filter(|&i| recs[i].0 > 0).collect();
+        if big.len() == 1 {
+            let (s, _, n) = recs[big[0]];
+            let al = recs.iter().map(|x| x.1).max().unwrap_or(1);
+            if n >= nv - 1 && up(s, al) <= tagged.0 {
+                return Some((up(s, al), al, n - (nv - 1)));
+            }
+        }
+        Some(tagged)
+    }
+    let ptr = |i: &Ty| -> (u64, u64, u128) {
+        if matches!(i, Ty::Slice(_) | Ty::Str | Ty::Dyn(_)) { (16, 8, 1) } else { (8, 8, 1) }
+    };
+    Some(match t {
+        Ty::Int(n) => (int_size(n), int_size(n), 0),
+        Ty::Float(n) => if *n == "f32" { (4, 4, 0) } else { (8, 8, 0) },
+        Ty::Bool => (1, 1, 254),
+        Ty::Char => (4, 4, (1u128 << 32) - 0x110000),
+        Ty::Unit | Ty::Never => (0, 1, 0),
+        Ty::Str => (16, 8, 1),
+        Ty::Ref(i, _) | Ty::Boxed(i) => ptr(i),
+        Ty::Rc(_) | Ty::FnPtr(..) => (8, 8, 1),
+        Ty::FnBox(..) => (16, 8, 1),
+        Ty::Vec(_) | Ty::String => (24, 8, 1u128 << 63),
+        Ty::Tuple(ts) => {
+            let fs = ts.iter().map(|x| rust_layout(x, g)).collect::<Option<Vec<_>>>()?;
+            let (s, a, n) = record(&fs, true, None, 0);
+            (up(s, a), a, n)
+        }
+        Ty::Array(i, k) => {
+            let (s, a, n) = rust_layout(i, g)?;
+            (s * *k as u64, a, if *k > 0 { n } else { 0 })
+        }
+        Ty::Opt(i) => return enum_layout(&[vec![], vec![(**i).clone()]], &[0, 1], &[], g),
+        Ty::Res(a, b) => return enum_layout(&[vec![(**a).clone()], vec![(**b).clone()]], &[0, 1], &[], g),
+        Ty::Named(n) | Ty::App(n, _) => {
+            let reprs = reprs_of(n);
+            let num = |p: &str| reprs.iter().filter_map(|r| if r == p { Some(1) } else { r.strip_prefix(p).and_then(|x| x.strip_prefix('(')).and_then(|x| x.strip_suffix(')')).and_then(|x| x.parse::<u64>().ok()) }).max();
+            let align = num("align").unwrap_or(1);
+            if let Some((fs, _)) = struct_fields(g, t) {
+                let fl = fs.iter().map(|x| rust_layout(&x.1, g)).collect::<Option<Vec<_>>>()?;
+                let (s, a, n) = if g.structs.get(n).map_or(false, |d| d.union) {
+                    (fl.iter().map(|x| x.0).max().unwrap_or(0), fl.iter().map(|x| x.1).max().unwrap_or(1), 0)
+                } else {
+                    record(&fl, !reprs.iter().any(|r| r == "C"), num("packed"), 0)
+                };
+                let a = a.max(align);
+                (up(s, a), a, n)
+            } else {
+                let vs = enum_variants(g, t)?;
+                let d = g.enums.get(n)?;
+                let tys: Vec<Vec<Ty>> = vs.iter().map(|v| v.1.iter().map(|f| f.1.clone()).collect()).collect();
+                let (s, a, n) = enum_layout(&tys, &d.discrs, &reprs, g)?;
+                let a = a.max(align);
+                (up(s, a), a, n)
+            }
+        }
+        _ => return None,
+    })
+}
+
 fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
     if let Ty::Ref(i, _) | Ty::Rc(i) | Ty::Boxed(i) = t {
         return fwd_def(i, out, seen);
@@ -520,7 +695,9 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 b.push_str(" } u;");
                 b
             };
-            out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{{1} }};\n#endif\n", n, body));
+            let base = match t { Ty::App(b, _) => b.clone(), _ => String::new() };
+            let (pre, attr, post) = repr_c(&base);
+            out.push(format!("#ifndef D_{0}\n#define D_{0}\n{2}struct {0} {{{1} }}{3};\n{4}#endif\n", n, body, pre, attr, post));
             return;
         }
         _ => return,
@@ -603,6 +780,8 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
             out.push_str(&defs.concat());
         }
         stack.pop();
+        let (pre, attr, post) = repr_c(n);
+        out.push_str(&pre);
         if let Some((f, _)) = struct_fields(g, &t) {
             out.push_str(&format!("struct S_{} {{", n));
             if f.is_empty() {
@@ -615,7 +794,8 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
             for (fname, ft) in &f {
                 out.push_str(&format!(" {} m_{};", fty(ft), fname));
             }
-            out.push_str(if un { " }; };\n" } else { " };\n" });
+            out.push_str(if un { " }; }" } else { " }" });
+            out.push_str(&format!("{};\n", attr));
         } else {
             let vs = enum_variants(g, &t).unwrap();
             out.push_str(&format!("struct S_{} {{ uint32_t tag; union {{", n));
@@ -629,8 +809,9 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
                 }
                 out.push_str(&format!(" }} v_{};", vn));
             }
-            out.push_str(" } u; };\n");
+            out.push_str(&format!(" }} u; }}{};\n", attr));
         }
+        out.push_str(&post);
         done.insert(n.into());
         Ok(())
     }
