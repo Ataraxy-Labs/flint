@@ -586,7 +586,8 @@ impl<'a> Fx<'a> {
     // ---- indexing and slicing
     pub fn index(&mut self, a: &Expr, i: &Expr) -> R<(String, Ty)> {
         if let Expr::Range(..) = i {
-            return Err("unsized slice: write &v[a..b]".into());
+            // `v[a..b].method()`: Rust auto-references the unsized slice; model it as &[T]
+            return self.slice(a, i, false);
         }
         let (c, t) = self.expr(a, None)?;
         let (c, t) = self.deref_code(&c, &t);
