@@ -32,6 +32,8 @@ pub struct Globals {
     pub trait_sigs: HashMap<String, Vec<Func>>,
     pub closure_defs: RefCell<Vec<ClosureDef>>,
     pub externs: HashMap<String, Func>,
+    pub overloads: HashMap<String, Vec<String>>,
+    pub statics: HashMap<String, Ty>,
 }
 
 // a closure passed to a generic function: its body is expanded inside the callee, reaching captured variables
@@ -73,15 +75,28 @@ pub fn globals(p: &Program) -> R<Globals> {
         variants: ["Less", "Equal", "Greater"].iter().map(|v| (v.to_string(), vec![], false)).collect(),
     });
     let mut funcs: HashMap<String, Func> = HashMap::new();
+    let mut overloads: HashMap<String, Vec<String>> = HashMap::new();
     for f in &p.funcs {
-        if funcs.insert(f.name.clone(), f.clone()).is_some() {
-            return Err(format!("function {} defined twice (overlapping impls are not supported yet)", f.name));
+        if funcs.contains_key(&f.name) {
+            // a second impl providing the same method (impl Mul<f64> for V / impl Mul<V> for V): an overload
+            if f.trait_name.is_some() && funcs[&f.name].trait_name.is_some() {
+                let list = overloads.entry(f.name.clone()).or_insert_with(|| vec![f.name.clone()]);
+                let alt = format!("{}__ov{}", f.name, list.len());
+                list.push(alt.clone());
+                let mut g2 = f.clone();
+                g2.name = alt.clone();
+                funcs.insert(alt, g2);
+                continue;
+            }
+            return Err(format!("function {} defined twice", f.name));
         }
+        funcs.insert(f.name.clone(), f.clone());
     }
     // trait default methods, copied into each impl that does not override them
     let mut impls = HashSet::new();
-    for (tr, target, ig) in &p.impls {
+    for (ii, (tr, target, ig)) in p.impls.iter().enumerate() {
         let Some(tr) = tr else { continue };
+        let targs = p.impl_targs.get(ii).cloned().unwrap_or_default();
         let owner = crate::syntax::type_key(target);
         impls.insert((owner.clone(), tr.clone()));
         if let Some(t) = p.traits.iter().find(|t| &t.name == tr) {
@@ -97,11 +112,14 @@ pub fn globals(p: &Program) -> R<Globals> {
                 // bind `Self` to the target type: the default's generics are the impl's plus its own
                 let mut sub = HashMap::new();
                 sub.insert("Self".to_string(), target.clone());
+                for (gname, a) in t.generics.iter().zip(&targs) {
+                    sub.insert(gname.clone(), a.clone());
+                }
                 f.params = f.params.iter().map(|(p, t)| (p.clone(), subst(t, &sub))).collect();
                 f.ret = subst(&f.ret, &sub);
                 f.self_ty = Some(target.clone());
                 let mut gen = ig.clone();
-                gen.extend(d.generics.iter().filter(|g| *g != "Self").cloned());
+                gen.extend(d.generics.iter().filter(|g| *g != "Self" && !t.generics.contains(g)).cloned());
                 f.generics = gen;
                 f.trait_name = Some(tr.clone());
                 f.body = subst_block(&f.body, &sub);
@@ -119,7 +137,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     let traits = p.traits.iter().map(|t| t.name.clone()).collect();
     let trait_sigs = p.traits.iter().map(|t| (t.name.clone(), t.sigs.clone())).collect();
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs })
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect() })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -619,6 +637,13 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         }
         h.push_str(&format!("{} {}({});\n", cty(&f.ret), f.name, ps.join(", ")));
     }
+    for (_, t, _) in &p.statics {
+        composite_defs(t, g, &mut defs, &mut seen);
+    }
+    // statics: `extern` declarations here, definitions in the entry unit (see static_defs)
+    for (n, t, _) in &p.statics {
+        h.push_str(&format!("extern {} g_{};\n", fty(t), n.replace("::", "__")));
+    }
     for (n, t, e) in &p.consts {
         let mut x = Fx::new(g, Ty::Unit, HashMap::new());
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in const {}: {}", n, m))?;
@@ -626,6 +651,25 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         h.push_str(&format!("#define c_{} ({})\n", n.replace("::", "__"), c));
     }
     Ok(h)
+}
+
+// definitions of every `static`, initialized before main runs
+pub fn static_defs(p: &Program, g: &Globals) -> R<String> {
+    let mut out = String::new();
+    let mut init = String::new();
+    for (n, t, e) in &p.statics {
+        let mut x = Fx::new(g, Ty::Unit, HashMap::new());
+        let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in static {}: {}", n, m))?;
+        let c = x.settle(c)?;
+        let helpers = format!("{}{}", x.helper_protos.concat(), x.helper_bodies.concat());
+        out.push_str(&helpers);
+        let cn = format!("g_{}", n.replace("::", "__"));
+        out.push_str(&format!("{} {};\n", fty(t), cn));
+        let c = if matches!(t, Ty::Unit) { format!("({{ {}; (char)0; }})", c) } else { c };
+        init.push_str(&format!("{} = {}; ", cn, c));
+    }
+    out.push_str(&format!("void fl_init_statics(void) {{ {} }}\n", init));
+    Ok(out)
 }
 
 pub struct Unit {
@@ -647,10 +691,10 @@ fn self_param_ty(f: &Func, m: &HashMap<String, Ty>) -> Option<Ty> {
 pub fn proto_of(f: &Func, m: &HashMap<String, Ty>, cname: &str) -> String {
     let mut ps = Vec::new();
     if let Some(t) = self_param_ty(f, m) {
-        ps.push(format!("{} v_self", cty(&t)));
+        ps.push(format!("{} v_self", fty(&t)));
     }
     for (i, (_, t)) in f.params.iter().enumerate() {
-        ps.push(format!("{} a{}", cty(&subst(t, m)), i));
+        ps.push(format!("{} a{}", fty(&subst(t, m)), i));
     }
     if ps.is_empty() {
         ps.push("void".into());
@@ -1053,6 +1097,15 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // a value going into storage (a field, an element, an argument): unit becomes a byte
+    pub fn slot(&self, c: String, t: &Ty) -> String {
+        if matches!(self.resolve(t), Ty::Unit | Ty::Never) {
+            format!("({{ {}; (char)0; }})", c)
+        } else {
+            c
+        }
+    }
+
     pub fn fresh(&mut self, n: &str) -> String {
         self.n += 1;
         format!("v_{}_{}", n.replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "_"), self.n)
@@ -1264,7 +1317,7 @@ impl<'a> Fx<'a> {
     }
 
     // does `got` fit `want` without binding anything? (used before trying a coercion)
-    fn fits(&self, want: &Ty, got: &Ty) -> bool {
+    pub fn fits(&self, want: &Ty, got: &Ty) -> bool {
         let (w, g) = (self.resolve(want), self.resolve(got));
         match (&w, &g) {
             _ if w == g => true,
@@ -1819,10 +1872,10 @@ impl<'a> Fx<'a> {
                     return Ok((format!("(({}){{ 0 }})", cty(&t)), t));
                 }
                 let (c0, t0) = self.expr(&xs[0], hint.as_ref())?;
-                let mut parts = vec![c0];
+                let mut parts = vec![self.slot(c0, &t0)];
                 for x in &xs[1..] {
                     let (c, _) = self.expr_coerce(x, &t0)?;
-                    parts.push(c);
+                    parts.push(self.slot(c, &t0));
                 }
                 let t = Ty::Array(Box::new(t0), xs.len());
                 self.use_ty(&t);
@@ -2034,6 +2087,9 @@ impl<'a> Fx<'a> {
                     let code = if is_lvalue(x) { format!("(&{})", c) } else { format!("(&((const char*[1]){{ {} }})[0])", c) };
                     return Ok((code, Ty::Ref(Box::new(Ty::Str), false)));
                 }
+                if matches!(self.resolve(&t), Ty::Unit) {
+                    return Ok((format!("({{ {}; (void*)&fl_unit; }})", c), Ty::Ref(Box::new(Ty::Unit), *m)));
+                }
                 let code = if is_lvalue(x) { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) };
                 (code, Ty::Ref(Box::new(t), *m))
             }
@@ -2231,6 +2287,9 @@ impl<'a> Fx<'a> {
         let n = normed.as_str();
         if let Some(t) = self.g.consts.get(n) {
             return Ok((format!("c_{}", n.replace("::", "__")), t.clone()));
+        }
+        if let Some(t) = self.g.statics.get(n) {
+            return Ok((format!("g_{}", n.replace("::", "__")), t.clone()));
         }
         if let Some(r) = crate::ext::std_const(n) {
             return Ok(r);
@@ -2715,6 +2774,7 @@ impl<'a> Fx<'a> {
             let ft = fields.iter().find(|(k, _)| k == f).map(|(_, t)| t.clone()).ok_or_else(|| format!("no field {} on {}", f, n))?;
             let (c, ct) = self.expr_coerce(v, &ft)?;
             self.consume(v, &ct);
+            let c = self.slot(c, &ft);
             parts.push(match &target {
                 Some((_, vn)) => format!(".u.v_{}.m_{} = {}", vn, f, c),
                 None => format!(".m_{} = {}", f, c),

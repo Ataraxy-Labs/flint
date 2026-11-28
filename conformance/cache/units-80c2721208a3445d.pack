@@ -1,0 +1,14 @@
+16
+8335789606ab3699346
+4
+f_id52
+T_fb1_rint32_t_r_u_e* f_id(T_fb1_rint32_t_r_u_e* a0)279
+#ifndef D_T_fb1_rint32_t_r_u_e
+#define D_T_fb1_rint32_t_r_u_e
+typedef struct T_fb1_rint32_t_r_u_e { void* env; void (*f)(void*, int32_t*); } T_fb1_rint32_t_r_u_e;
+#endif
+T_fb1_rint32_t_r_u_e* f_id(T_fb1_rint32_t_r_u_e* a0) {
+  T_fb1_rint32_t_r_u_e* v_f_1 = a0;
+  return v_f_1;
+}
+0

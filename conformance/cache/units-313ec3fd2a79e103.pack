@@ -1,0 +1,26 @@
+16
+425baf1ce24ad63f575
+6
+f_main17
+void f_main(void)541
+void f_main(void) {
+  f_test_color(((S_color){ .tag = 0 }), ((int64_t)1ULL), ({ const char* __t = "red"; fl_str_from(__t, strlen(__t)); }));
+  f_test_color(((S_color){ .tag = 1 }), ((int64_t)2ULL), ({ const char* __t = "green"; fl_str_from(__t, strlen(__t)); }));
+  f_test_color(((S_color){ .tag = 2 }), ((int64_t)3ULL), ({ const char* __t = "blue"; fl_str_from(__t, strlen(__t)); }));
+  f_test_color(((S_color){ .tag = 3 }), ((int64_t)(-(int64_t)((int64_t)1ULL))), ({ const char* __t = "imaginary"; fl_str_from(__t, strlen(__t)); }));
+  
+}
+0
+16
+202aa53cc1c6cf10829
+12
+f_test_color55
+void f_test_color(S_color a0, int64_t a1, fl_string a2)750
+void f_test_color(S_color a0, int64_t a1, fl_string a2) {
+  S_color v_color_1 = a0;
+  int64_t v_val_2 = a1;
+  fl_string v__name_3 = a2;
+  ({ int64_t v_l_4 = ((int64_t)((int64_t[]){ 1LL, 2LL, 3LL, -1LL })[(v_color_1).tag]); int64_t v_r_5 = v_val_2; if (!((v_l_4 == v_r_5))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  if ((v__name_3).cap) free((v__name_3).p); 
+}
+0

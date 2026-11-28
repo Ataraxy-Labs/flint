@@ -1,0 +1,42 @@
+16
+55aa97e050ebb220107
+14
+f_isize__dummy37
+void f_isize__dummy(int64_t** v_self)45
+void f_isize__dummy(int64_t** v_self) {
+  
+}
+0
+16
+d9939fb6076f1b58154
+6
+f_main17
+void f_main(void)77
+void f_main(void) {
+  f_foo__int64_t((&c_x));
+  f_bar__int64_t((&c_x));
+  
+}
+2
+3
+foo14
+[Int("isize")]3
+bar14
+[Int("isize")]16
+e5de8f67b5bb7c3797
+14
+f_bar__int64_t32
+void f_bar__int64_t(int64_t* a0)40
+void f_bar__int64_t(int64_t* a0) {
+  
+}
+0
+16
+a01400575fce0b1297
+14
+f_foo__int64_t32
+void f_foo__int64_t(int64_t* a0)40
+void f_foo__int64_t(int64_t* a0) {
+  
+}
+0

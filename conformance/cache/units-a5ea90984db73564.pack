@@ -1,5 +1,5 @@
 16
-b0a049f509c472141347
+b919ae8ed675e39b1347
 6
 f_main17
 void f_main(void)1312
@@ -14,7 +14,7 @@ void f_main(void) {
 }
 0
 16
-aeffe170337aabb2489
+8d3d09a459f749b5489
 23
 f_would_panic_if_called41
 bool f_would_panic_if_called(int64_t* a0)413

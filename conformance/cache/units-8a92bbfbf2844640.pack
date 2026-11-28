@@ -1,0 +1,14 @@
+16
+9d63e7476483f360349
+5
+f_foo191
+#ifndef D_T_fb0__r_int64_t_e
+#define D_T_fb0__r_int64_t_e
+typedef struct T_fb0__r_int64_t_e { void* env; int64_t (*f)(void*); } T_fb0__r_int64_t_e;
+#endif
+int64_t f_foo(T_fb0__r_int64_t_e a0)141
+int64_t f_foo(T_fb0__r_int64_t_e a0) {
+  T_fb0__r_int64_t_e v_f_1 = a0;
+  return ({ T_fb0__r_int64_t_e __fc = v_f_1; __fc.f(__fc.env); });
+}
+0

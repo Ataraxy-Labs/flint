@@ -1,5 +1,5 @@
 16
-0e82a18bfe579230174
+0a4a6a3f92e8b704174
 6
 f_main17
 void f_main(void)140
@@ -9,7 +9,7 @@ void f_main(void) {
 }
 0
 16
-aeae1d806ad80999162
+20f8bcd40b2c55eb162
 27
 f_multiple_elided_lifetimes58
 void f_multiple_elided_lifetimes(uint8_t* a0, uint8_t* a1)66

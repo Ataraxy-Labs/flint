@@ -1,0 +1,55 @@
+16
+66ab3d5f302b18e289
+3
+f_d13
+S_C f_d(void)63
+S_C f_d(void) {
+  return ((S_C){ .m__x = ((uint8_t)0ULL) });
+}
+0
+16
+fccca86e20956ab3467
+5
+f_foo182
+#ifndef F_T_a4_NC
+#define F_T_a4_NC
+typedef struct T_a4_NC T_a4_NC;
+#endif
+#ifndef D_T_a4_NC
+#define D_T_a4_NC
+struct T_a4_NC { S_C a[4]; };
+#endif
+S_C f_foo(T_a4_NC a0, uint64_t a1)268
+#ifndef F_T_a4_NC
+#define F_T_a4_NC
+typedef struct T_a4_NC T_a4_NC;
+#endif
+#ifndef D_T_a4_NC
+#define D_T_a4_NC
+struct T_a4_NC { S_C a[4]; };
+#endif
+S_C f_foo(T_a4_NC a0, uint64_t a1) {
+  T_a4_NC v_a_1 = a0;
+  uint64_t v_i_2 = a1;
+  return v_a_1.a[fl_idx(v_i_2, 4)];
+}
+0
+16
+abad1a45aedda50c393
+6
+f_main17
+void f_main(void)359
+#ifndef F_T_a4_NC
+#define F_T_a4_NC
+typedef struct T_a4_NC T_a4_NC;
+#endif
+#ifndef D_T_a4_NC
+#define D_T_a4_NC
+struct T_a4_NC { S_C a[4]; };
+#endif
+void f_main(void) {
+  S_C v__d1_1 = f_foo(((T_a4_NC){ .a = { f_d(), f_d(), f_d(), f_d() } }), ((uint64_t)1ULL));
+  S_C v__d3_2 = f_foo(((T_a4_NC){ .a = { f_d(), f_d(), f_d(), f_d() } }), ((uint64_t)3ULL));
+  
+}
+0

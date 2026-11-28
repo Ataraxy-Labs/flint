@@ -354,7 +354,10 @@ fn main() {
         units.push((u.cname.clone(), u.text.clone(), fp, need));
     }
     let entry = "int fl_argc; char** fl_argv; int fl_chan_lk; int fl_threads_running;\nint main(int argc, char** argv) { fl_argc = argc; fl_argv = argv; f_main(); return 0; }\n".to_string();
-    units.push(("<entry>".into(), entry.clone(), h64(&(hh, "entry", &protos["f_main"])), vec!["f_main".into()]));
+    let sdefs = emit::static_defs(&prog, &g).unwrap_or_else(|e| fail(e));
+    let entry = entry.replace("int main(int argc, char** argv) { ", &format!("{}int main(int argc, char** argv) {{ fl_init_statics(); ", sdefs));
+    let entry_needs: Vec<String> = callees(&entry);
+    units.push(("<entry>".into(), entry.clone(), h64(&(hh, &entry, &protos["f_main"])), entry_needs));
     let t_lower = t0.elapsed();
 
     // stable chunks: a function always lands in the same chunk, so one edit dirties one chunk

@@ -1,0 +1,381 @@
+16
+a56fdca09d0944bb140
+6
+f_main17
+void f_main(void)106
+void f_main(void) {
+  f_test_rec();
+  f_test_vec();
+  f_test_str();
+  f_test_tag();
+  f_test_chan();
+  
+}
+0
+16
+3e863b9161d7875b1655
+7
+f_t__eq34
+bool f_t__eq(S_t* v_self, S_t* a0)1602
+bool f_t__eq(S_t* v_self, S_t* a0) {
+  S_t* v_other_1 = a0;
+  return ({ S_t v_m_2 = (*v_self); bool v_mr_4; if ((v_m_2.tag == 0)) { if (1) { v_mr_4 = ({ S_t v_m_5 = (*v_other_1); bool v_mr_7; if ((v_m_5.tag == 0)) { if (1) { v_mr_7 = true; goto v_mend_6; } } if (1) { if (1) { v_mr_7 = false; goto v_mend_6; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_6: ; v_mr_7; }); goto v_mend_3; } } if ((v_m_2.tag == 1)) { int64_t v_e0a_8 = v_m_2.u.v_tag2.m_0; if (1) { v_mr_4 = ({ S_t v_m_9 = (*v_other_1); bool v_mr_11; if ((v_m_9.tag == 1)) { int64_t v_e0b_12 = v_m_9.u.v_tag2.m_0; if (1) { v_mr_11 = (v_e0a_8 == v_e0b_12); goto v_mend_10; } } if (1) { if (1) { v_mr_11 = false; goto v_mend_10; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_10: ; v_mr_11; }); goto v_mend_3; } } if ((v_m_2.tag == 2)) { int64_t v_e0a_13 = v_m_2.u.v_tag3.m_0; uint8_t v_e1a_14 = v_m_2.u.v_tag3.m_1; uint32_t v_e2a_15 = v_m_2.u.v_tag3.m_2; if (1) { v_mr_4 = ({ S_t v_m_16 = (*v_other_1); bool v_mr_18; if ((v_m_16.tag == 2)) { int64_t v_e0b_19 = v_m_16.u.v_tag3.m_0; uint8_t v_e1b_20 = v_m_16.u.v_tag3.m_1; uint32_t v_e2b_21 = v_m_16.u.v_tag3.m_2; if (1) { v_mr_18 = (((v_e0a_13 == v_e0b_19) && (v_e1a_14 == v_e1b_20)) && (v_e2a_15 == v_e2b_21)); goto v_mend_17; } } if (1) { if (1) { v_mr_18 = false; goto v_mend_17; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_17: ; v_mr_18; }); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+}
+0
+16
+c19f03a3aa615d72160
+7
+f_t__ne34
+bool f_t__ne(S_t* v_self, S_t* a0)108
+bool f_t__ne(S_t* v_self, S_t* a0) {
+  S_t* v_other_1 = a0;
+  return (!f_t__eq((&(*v_self)), v_other_1));
+}
+0
+16
+3ecdbd18550bb2c15182
+11
+f_test_chan22
+void f_test_chan(void)5136
+#ifndef F_T_v_rv_int64_t
+#define F_T_v_rv_int64_t
+typedef struct T_v_rv_int64_t T_v_rv_int64_t;
+#endif
+#ifndef F_T_t2_rv_rv_int64_t_rv_rv_int64_t_e
+#define F_T_t2_rv_rv_int64_t_rv_rv_int64_t_e
+typedef struct T_t2_rv_rv_int64_t_rv_rv_int64_t_e T_t2_rv_rv_int64_t_rv_rv_int64_t_e;
+#endif
+#ifndef D_T_t2_rv_rv_int64_t_rv_rv_int64_t_e
+#define D_T_t2_rv_rv_int64_t_rv_rv_int64_t_e
+struct T_t2_rv_rv_int64_t_rv_rv_int64_t_e { T_v_rv_int64_t* m_0; T_v_rv_int64_t* m_1; };
+#endif
+#ifndef F_T_v_v_rv_int64_t
+#define F_T_v_v_rv_int64_t
+typedef struct T_v_v_rv_int64_t T_v_v_rv_int64_t;
+#endif
+#ifndef D_T_v_v_rv_int64_t
+#define D_T_v_v_rv_int64_t
+struct T_v_v_rv_int64_t { T_v_rv_int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef F_T_t2_rv_int64_t_rv_int64_t_e
+#define F_T_t2_rv_int64_t_rv_int64_t_e
+typedef struct T_t2_rv_int64_t_rv_int64_t_e T_t2_rv_int64_t_rv_int64_t_e;
+#endif
+#ifndef D_T_t2_rv_int64_t_rv_int64_t_e
+#define D_T_t2_rv_int64_t_rv_int64_t_e
+struct T_t2_rv_int64_t_rv_int64_t_e { T_v_int64_t* m_0; T_v_int64_t* m_1; };
+#endif
+#ifndef F_T_v_v_int64_t
+#define F_T_v_v_int64_t
+typedef struct T_v_v_int64_t T_v_v_int64_t;
+#endif
+#ifndef D_T_v_v_int64_t
+#define D_T_v_v_int64_t
+struct T_v_v_int64_t { T_v_int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_v_rv_int64_t
+#define D_T_v_rv_int64_t
+struct T_v_rv_int64_t { T_v_int64_t** p; uint64_t len, cap; };
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_T_R_u_u_e
+#define F_T_R_u_u_e
+typedef struct T_R_u_u_e T_R_u_u_e;
+#endif
+#ifndef D_T_R_u_u_e
+#define D_T_R_u_u_e
+struct T_R_u_u_e { uint8_t tag; union { char ok; char err; } u; };
+#endif
+#ifndef F_T_R_rv_int64_t_u_e
+#define F_T_R_rv_int64_t_u_e
+typedef struct T_R_rv_int64_t_u_e T_R_rv_int64_t_u_e;
+#endif
+#ifndef D_T_R_rv_int64_t_u_e
+#define D_T_R_rv_int64_t_u_e
+struct T_R_rv_int64_t_u_e { uint8_t tag; union { T_v_int64_t* ok; char err; } u; };
+#endif
+#ifndef F_T_R_int64_t_u_e
+#define F_T_R_int64_t_u_e
+typedef struct T_R_int64_t_u_e T_R_int64_t_u_e;
+#endif
+#ifndef D_T_R_int64_t_u_e
+#define D_T_R_int64_t_u_e
+struct T_R_int64_t_u_e { uint8_t tag; union { int64_t ok; char err; } u; };
+#endif
+void f_test_chan(void) {
+  T_t2_rv_rv_int64_t_rv_rv_int64_t_e v_let_1 = ({ void* __q = calloc(1, 64); (T_t2_rv_rv_int64_t_rv_rv_int64_t_e){ .m_0 = __q, .m_1 = __q }; }); T_v_rv_int64_t* v_tx1_2 = v_let_1.m_0; T_v_rv_int64_t* v_rx1_3 = v_let_1.m_1;
+  T_t2_rv_int64_t_rv_int64_t_e v_let_4 = ({ void* __q = calloc(1, 64); (T_t2_rv_int64_t_rv_int64_t_e){ .m_0 = __q, .m_1 = __q }; }); T_v_int64_t* v_tx2_5 = v_let_4.m_0; T_v_int64_t* v_rx2_6 = v_let_4.m_1;
+  ({ T_R_u_u_e v_r_8 = ({ T_v_int64_t* __x = v_tx2_5; T_v_rv_int64_t* v_sq_7 = &(*v_tx1_2); fl_chan_acquire(); v_sq_7->p = fl_grow(v_sq_7->p, &v_sq_7->cap, v_sq_7->len + 1, sizeof *v_sq_7->p); v_sq_7->p[v_sq_7->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_8.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_8.u.ok; });
+  T_v_int64_t* v_tx2_11 = ({ T_R_rv_int64_t_u_e v_r_10 = ({ T_v_rv_int64_t* v_sq_9 = &(*v_rx1_3); T_R_rv_int64_t_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_9->len) { __r.u.ok = v_sq_9->p[0]; memmove(v_sq_9->p, v_sq_9->p + 1, (v_sq_9->len - 1) * sizeof *v_sq_9->p); v_sq_9->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_10.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_10.u.ok; });
+  ({ T_R_u_u_e v_r_13 = ({ int64_t __x = ((int64_t)10ULL); T_v_int64_t* v_sq_12 = &(*v_tx2_11); fl_chan_acquire(); v_sq_12->p = fl_grow(v_sq_12->p, &v_sq_12->cap, v_sq_12->len + 1, sizeof *v_sq_12->p); v_sq_12->p[v_sq_12->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_13.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_13.u.ok; });
+  int64_t v_i_14;
+  (v_i_14 = ({ T_R_int64_t_u_e v_r_16 = ({ T_v_int64_t* v_sq_15 = &(*v_rx2_6); T_R_int64_t_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_15->len) { __r.u.ok = v_sq_15->p[0]; memmove(v_sq_15->p, v_sq_15->p + 1, (v_sq_15->len - 1) * sizeof *v_sq_15->p); v_sq_15->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_16.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_16.u.ok; }));
+  ({ int64_t v_l_17 = v_i_14; int64_t v_r_18 = ((int64_t)10ULL); if (!((v_l_17 == v_r_18))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_17)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_18)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0
+16
+3a1f7f1e20da6d3b3662
+10
+f_test_rec21
+void f_test_rec(void)3618
+#ifndef F_T_v_NR
+#define F_T_v_NR
+typedef struct T_v_NR T_v_NR;
+#endif
+#ifndef F_T_t2_rv_NR_rv_NR_e
+#define F_T_t2_rv_NR_rv_NR_e
+typedef struct T_t2_rv_NR_rv_NR_e T_t2_rv_NR_rv_NR_e;
+#endif
+#ifndef D_T_t2_rv_NR_rv_NR_e
+#define D_T_t2_rv_NR_rv_NR_e
+struct T_t2_rv_NR_rv_NR_e { T_v_NR* m_0; T_v_NR* m_1; };
+#endif
+#ifndef F_T_v_v_NR
+#define F_T_v_v_NR
+typedef struct T_v_v_NR T_v_v_NR;
+#endif
+#ifndef D_T_v_v_NR
+#define D_T_v_v_NR
+struct T_v_v_NR { T_v_NR* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_v_NR
+#define D_T_v_NR
+struct T_v_NR { S_R* p; uint64_t len, cap; };
+#endif
+#ifndef F_T_R_u_u_e
+#define F_T_R_u_u_e
+typedef struct T_R_u_u_e T_R_u_u_e;
+#endif
+#ifndef D_T_R_u_u_e
+#define D_T_R_u_u_e
+struct T_R_u_u_e { uint8_t tag; union { char ok; char err; } u; };
+#endif
+#ifndef F_T_R_NR_u_e
+#define F_T_R_NR_u_e
+typedef struct T_R_NR_u_e T_R_NR_u_e;
+#endif
+#ifndef D_T_R_NR_u_e
+#define D_T_R_NR_u_e
+struct T_R_NR_u_e { uint8_t tag; union { S_R ok; char err; } u; };
+#endif
+void f_test_rec(void) {
+  T_t2_rv_NR_rv_NR_e v_let_1 = ({ void* __q = calloc(1, 64); (T_t2_rv_NR_rv_NR_e){ .m_0 = __q, .m_1 = __q }; }); T_v_NR* v_tx_2 = v_let_1.m_0; T_v_NR* v_rx_3 = v_let_1.m_1;
+  S_R v_r0_4 = ((S_R){ .m_val0 = ((int64_t)0ULL), .m_val1 = ((uint8_t)1ULL), .m_val2 = ((uint32_t)50) });
+  ({ T_R_u_u_e v_r_6 = ({ S_R __x = v_r0_4; T_v_NR* v_sq_5 = &(*v_tx_2); fl_chan_acquire(); v_sq_5->p = fl_grow(v_sq_5->p, &v_sq_5->cap, v_sq_5->len + 1, sizeof *v_sq_5->p); v_sq_5->p[v_sq_5->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_6.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_6.u.ok; });
+  S_R v_r1_7;
+  (v_r1_7 = ({ T_R_NR_u_e v_r_9 = ({ T_v_NR* v_sq_8 = &(*v_rx_3); T_R_NR_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_8->len) { __r.u.ok = v_sq_8->p[0]; memmove(v_sq_8->p, v_sq_8->p + 1, (v_sq_8->len - 1) * sizeof *v_sq_8->p); v_sq_8->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_9.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_9.u.ok; }));
+  ({ int64_t v_l_10 = v_r1_7.m_val0; int64_t v_r_11 = ((int64_t)0ULL); if (!((v_l_10 == v_r_11))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_10)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_11)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ uint8_t v_l_12 = v_r1_7.m_val1; uint8_t v_r_13 = ((uint8_t)1ULL); if (!((v_l_12 == v_r_13))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_12)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_13)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ uint32_t v_l_14 = v_r1_7.m_val2; uint32_t v_r_15 = ((uint32_t)50); if (!((v_l_14 == v_r_15))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_char(__ms, v_l_14); fputs("\n right: ", __ms); fl_dbg_char(__ms, v_r_15); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0
+16
+d373fdadfc75798f5153
+10
+f_test_str21
+void f_test_str(void)5109
+#ifndef F_T_v_S
+#define F_T_v_S
+typedef struct T_v_S T_v_S;
+#endif
+#ifndef F_T_t2_rv_S_rv_S_e
+#define F_T_t2_rv_S_rv_S_e
+typedef struct T_t2_rv_S_rv_S_e T_t2_rv_S_rv_S_e;
+#endif
+#ifndef D_T_t2_rv_S_rv_S_e
+#define D_T_t2_rv_S_rv_S_e
+struct T_t2_rv_S_rv_S_e { T_v_S* m_0; T_v_S* m_1; };
+#endif
+#ifndef F_T_v_v_S
+#define F_T_v_v_S
+typedef struct T_v_v_S T_v_v_S;
+#endif
+#ifndef D_T_v_v_S
+#define D_T_v_v_S
+struct T_v_v_S { T_v_S* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_v_S
+#define D_T_v_S
+struct T_v_S { fl_string* p; uint64_t len, cap; };
+#endif
+#ifndef F_T_R_u_u_e
+#define F_T_R_u_u_e
+typedef struct T_R_u_u_e T_R_u_u_e;
+#endif
+#ifndef D_T_R_u_u_e
+#define D_T_R_u_u_e
+struct T_R_u_u_e { uint8_t tag; union { char ok; char err; } u; };
+#endif
+#ifndef F_T_R_S_u_e
+#define F_T_R_S_u_e
+typedef struct T_R_S_u_e T_R_S_u_e;
+#endif
+#ifndef D_T_R_S_u_e
+#define D_T_R_S_u_e
+struct T_R_S_u_e { uint8_t tag; union { fl_string ok; char err; } u; };
+#endif
+#ifndef D_T_sl_uint8_t
+#define D_T_sl_uint8_t
+typedef struct T_sl_uint8_t { uint8_t* p; uint64_t len; } T_sl_uint8_t;
+#endif
+void f_test_str(void) {
+  T_t2_rv_S_rv_S_e v_let_1 = ({ void* __q = calloc(1, 64); (T_t2_rv_S_rv_S_e){ .m_0 = __q, .m_1 = __q }; }); T_v_S* v_tx_2 = v_let_1.m_0; T_v_S* v_rx_3 = v_let_1.m_1;
+  fl_string v_s0_4 = ({ const char* __t = "test"; fl_str_from(__t, strlen(__t)); });
+  ({ T_R_u_u_e v_r_6 = ({ fl_string __x = v_s0_4; T_v_S* v_sq_5 = &(*v_tx_2); fl_chan_acquire(); v_sq_5->p = fl_grow(v_sq_5->p, &v_sq_5->cap, v_sq_5->len + 1, sizeof *v_sq_5->p); v_sq_5->p[v_sq_5->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_6.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_6.u.ok; });
+  fl_string v_s1_9 = ({ T_R_S_u_e v_r_8 = ({ T_v_S* v_sq_7 = &(*v_rx_3); T_R_S_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_7->len) { __r.u.ok = v_sq_7->p[0]; memmove(v_sq_7->p, v_sq_7->p + 1, (v_sq_7->len - 1) * sizeof *v_sq_7->p); v_sq_7->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_8.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_8.u.ok; });
+  ({ uint8_t v_l_11 = ({ T_sl_uint8_t v_ix_10 = ({ const char* __s = (v_s1_9).p; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; }); v_ix_10.p[fl_idx(((uint64_t)0ULL), v_ix_10.len)]; }); uint8_t v_r_12 = ((uint8_t)(((uint32_t)116))); if (!((v_l_11 == v_r_12))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_11)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_12)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ uint8_t v_l_14 = ({ T_sl_uint8_t v_ix_13 = ({ const char* __s = (v_s1_9).p; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; }); v_ix_13.p[fl_idx(((uint64_t)1ULL), v_ix_13.len)]; }); uint8_t v_r_15 = ((uint8_t)(((uint32_t)101))); if (!((v_l_14 == v_r_15))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_14)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_15)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ uint8_t v_l_17 = ({ T_sl_uint8_t v_ix_16 = ({ const char* __s = (v_s1_9).p; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; }); v_ix_16.p[fl_idx(((uint64_t)2ULL), v_ix_16.len)]; }); uint8_t v_r_18 = ((uint8_t)(((uint32_t)115))); if (!((v_l_17 == v_r_18))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_17)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_18)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ uint8_t v_l_20 = ({ T_sl_uint8_t v_ix_19 = ({ const char* __s = (v_s1_9).p; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; }); v_ix_19.p[fl_idx(((uint64_t)3ULL), v_ix_19.len)]; }); uint8_t v_r_21 = ((uint8_t)(((uint32_t)116))); if (!((v_l_20 == v_r_21))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_20)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_21)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  if ((v_s1_9).cap) free((v_s1_9).p); 
+}
+0
+16
+cedf4b18043ef59b6605
+10
+f_test_tag21
+void f_test_tag(void)6561
+#ifndef F_T_v_Nt
+#define F_T_v_Nt
+typedef struct T_v_Nt T_v_Nt;
+#endif
+#ifndef F_T_t2_rv_Nt_rv_Nt_e
+#define F_T_t2_rv_Nt_rv_Nt_e
+typedef struct T_t2_rv_Nt_rv_Nt_e T_t2_rv_Nt_rv_Nt_e;
+#endif
+#ifndef D_T_t2_rv_Nt_rv_Nt_e
+#define D_T_t2_rv_Nt_rv_Nt_e
+struct T_t2_rv_Nt_rv_Nt_e { T_v_Nt* m_0; T_v_Nt* m_1; };
+#endif
+#ifndef F_T_v_v_Nt
+#define F_T_v_v_Nt
+typedef struct T_v_v_Nt T_v_v_Nt;
+#endif
+#ifndef D_T_v_v_Nt
+#define D_T_v_v_Nt
+struct T_v_v_Nt { T_v_Nt* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_v_Nt
+#define D_T_v_Nt
+struct T_v_Nt { S_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_T_R_u_u_e
+#define F_T_R_u_u_e
+typedef struct T_R_u_u_e T_R_u_u_e;
+#endif
+#ifndef D_T_R_u_u_e
+#define D_T_R_u_u_e
+struct T_R_u_u_e { uint8_t tag; union { char ok; char err; } u; };
+#endif
+#ifndef F_T_R_Nt_u_e
+#define F_T_R_Nt_u_e
+typedef struct T_R_Nt_u_e T_R_Nt_u_e;
+#endif
+#ifndef D_T_R_Nt_u_e
+#define D_T_R_Nt_u_e
+struct T_R_Nt_u_e { uint8_t tag; union { S_t ok; char err; } u; };
+#endif
+#ifndef HP_fl_eq_Nt
+#define HP_fl_eq_Nt
+static bool fl_eq_Nt(S_t* a, S_t* b);
+#endif
+#ifndef HP_fl_dbg_Nt
+#define HP_fl_dbg_Nt
+static void fl_dbg_Nt(FILE* __st, S_t* v);
+#endif
+#ifndef HB_fl_eq_Nt
+#define HB_fl_eq_Nt
+static bool fl_eq_Nt(S_t* a, S_t* b) { return ((*a).tag == (*b).tag && ((*a).tag == 0 ? (1) : ((*a).tag == 1 ? (1 && ((*a).u.v_tag2.m_0 == (*b).u.v_tag2.m_0)) : ((*a).tag == 2 ? (1 && ((*a).u.v_tag3.m_0 == (*b).u.v_tag3.m_0) && ((*a).u.v_tag3.m_1 == (*b).u.v_tag3.m_1) && ((*a).u.v_tag3.m_2 == (*b).u.v_tag3.m_2)) : 0)))); }
+#endif
+#ifndef HB_fl_dbg_Nt
+#define HB_fl_dbg_Nt
+static void fl_dbg_Nt(FILE* __st, S_t* v) { if ((*v).tag == 0) { fputs("tag1", __st); } if ((*v).tag == 1) { fputs("tag2", __st);fl_open(__st, "(", "(", 1);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)((*v).u.v_tag2.m_0)); fl_out(__st, __b, 0, 0, ' ', 1); }fl_close(__st, ")", ")", 1); } if ((*v).tag == 2) { fputs("tag3", __st);fl_open(__st, "(", "(", 1);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)((*v).u.v_tag3.m_0)); fl_out(__st, __b, 0, 0, ' ', 1); }fl_sep(__st);{ char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)((*v).u.v_tag3.m_1)); fl_out(__st, __b, 0, 0, ' ', 1); }fl_sep(__st);fl_dbg_char(__st, (*v).u.v_tag3.m_2);fl_close(__st, ")", ")", 1); }  }
+#endif
+void f_test_tag(void) {
+  T_t2_rv_Nt_rv_Nt_e v_let_1 = ({ void* __q = calloc(1, 64); (T_t2_rv_Nt_rv_Nt_e){ .m_0 = __q, .m_1 = __q }; }); T_v_Nt* v_tx_2 = v_let_1.m_0; T_v_Nt* v_rx_3 = v_let_1.m_1;
+  ({ T_R_u_u_e v_r_5 = ({ S_t __x = ((S_t){ .tag = 0 }); T_v_Nt* v_sq_4 = &(*v_tx_2); fl_chan_acquire(); v_sq_4->p = fl_grow(v_sq_4->p, &v_sq_4->cap, v_sq_4->len + 1, sizeof *v_sq_4->p); v_sq_4->p[v_sq_4->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_5.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_5.u.ok; });
+  ({ T_R_u_u_e v_r_7 = ({ S_t __x = ((S_t){ .tag = 1, .u.v_tag2.m_0 = ((int64_t)10ULL) }); T_v_Nt* v_sq_6 = &(*v_tx_2); fl_chan_acquire(); v_sq_6->p = fl_grow(v_sq_6->p, &v_sq_6->cap, v_sq_6->len + 1, sizeof *v_sq_6->p); v_sq_6->p[v_sq_6->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_7.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_7.u.ok; });
+  ({ T_R_u_u_e v_r_9 = ({ S_t __x = ((S_t){ .tag = 2, .u.v_tag3.m_0 = ((int64_t)10ULL), .u.v_tag3.m_1 = ((uint8_t)11ULL), .u.v_tag3.m_2 = ((uint32_t)65) }); T_v_Nt* v_sq_8 = &(*v_tx_2); fl_chan_acquire(); v_sq_8->p = fl_grow(v_sq_8->p, &v_sq_8->cap, v_sq_8->len + 1, sizeof *v_sq_8->p); v_sq_8->p[v_sq_8->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_9.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_9.u.ok; });
+  S_t v_t1_10;
+  (v_t1_10 = ({ T_R_Nt_u_e v_r_12 = ({ T_v_Nt* v_sq_11 = &(*v_rx_3); T_R_Nt_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_11->len) { __r.u.ok = v_sq_11->p[0]; memmove(v_sq_11->p, v_sq_11->p + 1, (v_sq_11->len - 1) * sizeof *v_sq_11->p); v_sq_11->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_12.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_12.u.ok; }));
+  ({ S_t v_l_13 = v_t1_10; S_t v_r_14 = ((S_t){ .tag = 0 }); if (!(fl_eq_Nt(&v_l_13, &v_r_14))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_Nt(__ms, &v_l_13); fputs("\n right: ", __ms); fl_dbg_Nt(__ms, &v_r_14); fclose(__ms); fl_panic(__mb); } });
+  (v_t1_10 = ({ T_R_Nt_u_e v_r_16 = ({ T_v_Nt* v_sq_15 = &(*v_rx_3); T_R_Nt_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_15->len) { __r.u.ok = v_sq_15->p[0]; memmove(v_sq_15->p, v_sq_15->p + 1, (v_sq_15->len - 1) * sizeof *v_sq_15->p); v_sq_15->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_16.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_16.u.ok; }));
+  ({ S_t v_l_17 = v_t1_10; S_t v_r_18 = ((S_t){ .tag = 1, .u.v_tag2.m_0 = ((int64_t)10ULL) }); if (!(fl_eq_Nt(&v_l_17, &v_r_18))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_Nt(__ms, &v_l_17); fputs("\n right: ", __ms); fl_dbg_Nt(__ms, &v_r_18); fclose(__ms); fl_panic(__mb); } });
+  (v_t1_10 = ({ T_R_Nt_u_e v_r_20 = ({ T_v_Nt* v_sq_19 = &(*v_rx_3); T_R_Nt_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_19->len) { __r.u.ok = v_sq_19->p[0]; memmove(v_sq_19->p, v_sq_19->p + 1, (v_sq_19->len - 1) * sizeof *v_sq_19->p); v_sq_19->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_20.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_20.u.ok; }));
+  ({ S_t v_l_21 = v_t1_10; S_t v_r_22 = ((S_t){ .tag = 2, .u.v_tag3.m_0 = ((int64_t)10ULL), .u.v_tag3.m_1 = ((uint8_t)11ULL), .u.v_tag3.m_2 = ((uint32_t)65) }); if (!(fl_eq_Nt(&v_l_21, &v_r_22))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_Nt(__ms, &v_l_21); fputs("\n right: ", __ms); fl_dbg_Nt(__ms, &v_r_22); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0
+16
+ee3578a64d1c553c4606
+10
+f_test_vec21
+void f_test_vec(void)4562
+#ifndef F_T_v_v_int64_t
+#define F_T_v_v_int64_t
+typedef struct T_v_v_int64_t T_v_v_int64_t;
+#endif
+#ifndef F_T_t2_rv_v_int64_t_rv_v_int64_t_e
+#define F_T_t2_rv_v_int64_t_rv_v_int64_t_e
+typedef struct T_t2_rv_v_int64_t_rv_v_int64_t_e T_t2_rv_v_int64_t_rv_v_int64_t_e;
+#endif
+#ifndef D_T_t2_rv_v_int64_t_rv_v_int64_t_e
+#define D_T_t2_rv_v_int64_t_rv_v_int64_t_e
+struct T_t2_rv_v_int64_t_rv_v_int64_t_e { T_v_v_int64_t* m_0; T_v_v_int64_t* m_1; };
+#endif
+#ifndef F_T_v_v_v_int64_t
+#define F_T_v_v_v_int64_t
+typedef struct T_v_v_v_int64_t T_v_v_v_int64_t;
+#endif
+#ifndef D_T_v_v_v_int64_t
+#define D_T_v_v_v_int64_t
+struct T_v_v_v_int64_t { T_v_v_int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_v_v_int64_t
+#define D_T_v_v_int64_t
+struct T_v_v_int64_t { T_v_int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_T_R_u_u_e
+#define F_T_R_u_u_e
+typedef struct T_R_u_u_e T_R_u_u_e;
+#endif
+#ifndef D_T_R_u_u_e
+#define D_T_R_u_u_e
+struct T_R_u_u_e { uint8_t tag; union { char ok; char err; } u; };
+#endif
+#ifndef F_T_R_v_int64_t_u_e
+#define F_T_R_v_int64_t_u_e
+typedef struct T_R_v_int64_t_u_e T_R_v_int64_t_u_e;
+#endif
+#ifndef D_T_R_v_int64_t_u_e
+#define D_T_R_v_int64_t_u_e
+struct T_R_v_int64_t_u_e { uint8_t tag; union { T_v_int64_t ok; char err; } u; };
+#endif
+void f_test_vec(void) {
+  T_t2_rv_v_int64_t_rv_v_int64_t_e v_let_1 = ({ void* __q = calloc(1, 64); (T_t2_rv_v_int64_t_rv_v_int64_t_e){ .m_0 = __q, .m_1 = __q }; }); T_v_v_int64_t* v_tx_2 = v_let_1.m_0; T_v_v_int64_t* v_rx_3 = v_let_1.m_1;
+  T_v_int64_t v_v0_5 = ({ T_v_int64_t v_vl_4; v_vl_4.len = v_vl_4.cap = 3; v_vl_4.p = malloc((3 ? 3 : 1) * sizeof *v_vl_4.p); v_vl_4.p[0] = ((int64_t)0ULL); v_vl_4.p[1] = ((int64_t)1ULL); v_vl_4.p[2] = ((int64_t)2ULL); v_vl_4; });
+  ({ T_R_u_u_e v_r_7 = ({ T_v_int64_t __x = v_v0_5; T_v_v_int64_t* v_sq_6 = &(*v_tx_2); fl_chan_acquire(); v_sq_6->p = fl_grow(v_sq_6->p, &v_sq_6->cap, v_sq_6->len + 1, sizeof *v_sq_6->p); v_sq_6->p[v_sq_6->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; }); if (v_r_7.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_7.u.ok; });
+  T_v_int64_t v_v1_10 = ({ T_R_v_int64_t_u_e v_r_9 = ({ T_v_v_int64_t* v_sq_8 = &(*v_rx_3); T_R_v_int64_t_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_8->len) { __r.u.ok = v_sq_8->p[0]; memmove(v_sq_8->p, v_sq_8->p + 1, (v_sq_8->len - 1) * sizeof *v_sq_8->p); v_sq_8->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; }); if (v_r_9.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_9.u.ok; });
+  ({ int64_t v_l_11 = v_v1_10.p[fl_idx(((uint64_t)0ULL), v_v1_10.len)]; int64_t v_r_12 = ((int64_t)0ULL); if (!((v_l_11 == v_r_12))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_11)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_12)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ int64_t v_l_13 = v_v1_10.p[fl_idx(((uint64_t)1ULL), v_v1_10.len)]; int64_t v_r_14 = ((int64_t)1ULL); if (!((v_l_13 == v_r_14))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_13)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_14)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ int64_t v_l_15 = v_v1_10.p[fl_idx(((uint64_t)2ULL), v_v1_10.len)]; int64_t v_r_16 = ((int64_t)2ULL); if (!((v_l_15 == v_r_16))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_15)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_16)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  free((v_v1_10).p); 
+}
+0

@@ -1,0 +1,19 @@
+16
+6008b734e939670d169
+14
+f___other__bar34
+void f___other__bar(fl_dyn v_self)109
+void f___other__bar(fl_dyn v_self) {
+  ({ fl_dyn __d = v_self; ((void (*)(void*))__d.vt[0])(__d.d); });
+  
+}
+0
+16
+d5d2a3d0e2079b5758
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

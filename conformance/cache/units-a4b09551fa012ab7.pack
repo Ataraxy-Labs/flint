@@ -1,0 +1,21 @@
+16
+57aeac2e069566ee105
+6
+f_main17
+void f_main(void)47
+void f_main(void) {
+  f_want_foo__DBar();
+  
+}
+1
+8
+want_foo12
+[Dyn("Bar")]16
+800ebbccd6d8b62589
+16
+f_want_foo__DBar27
+void f_want_foo__DBar(void)35
+void f_want_foo__DBar(void) {
+  
+}
+0

@@ -1,0 +1,23 @@
+16
+26dc7552088c257863
+5
+f_foo20
+void f_foo(void* a0)28
+void f_foo(void* a0) {
+  
+}
+0
+16
+6670abda5b640f0d187
+6
+f_main17
+void f_main(void)153
+#ifndef D_T_fp1_ru_r_u_e
+#define D_T_fp1_ru_r_u_e
+typedef void (*T_fp1_ru_r_u_e)(void*);
+#endif
+void f_main(void) {
+  T_fp1_ru_r_u_e v_let_1 = c_X;
+  
+}
+0

@@ -1,0 +1,37 @@
+16
+3d0c53c3558c4a3b228
+10
+f_S__index135
+#ifndef D_T_fp0__r_u_e
+#define D_T_fp0__r_u_e
+typedef void (*T_fp0__r_u_e)(void);
+#endif
+void* f_S__index(S_S* v_self, T_fp0__r_u_e a0)71
+void* f_S__index(S_S* v_self, T_fp0__r_u_e a0) {
+  return (&c_UNIT);
+}
+0
+16
+c1c43af5b33255cd55
+5
+f_bar16
+void f_bar(void)24
+void f_bar(void) {
+  
+}
+0
+16
+a62fe61a4b28c62e303
+6
+f_main17
+void f_main(void)269
+#ifndef D_T_fp0__r_u_e
+#define D_T_fp0__r_u_e
+typedef void (*T_fp0__r_u_e)(void);
+#endif
+void f_main(void) {
+  f_S__index((&((S_S){ ._unit = 0 })), f_bar);
+  (*({ T_fp0__r_u_e v_oa_1 = f_bar; S_S v_or_2 = ((S_S){ ._unit = 0 }); f_S__index((&v_or_2), v_oa_1); }));
+  
+}
+0

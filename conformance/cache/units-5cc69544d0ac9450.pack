@@ -1,0 +1,122 @@
+16
+5be7e000c1f712b2143
+20
+f_Custom__add_assign52
+void f_Custom__add_assign(S_Custom* v_self, void a0)60
+void f_Custom__add_assign(S_Custom* v_self, void a0) {
+  
+}
+0
+16
+5e6c92fe07eaee981922
+17
+f_custom_compound28
+void f_custom_compound(void)1864
+#ifndef F_T_v_NSide
+#define F_T_v_NSide
+typedef struct T_v_NSide T_v_NSide;
+#endif
+#ifndef D_T_v_NSide
+#define D_T_v_NSide
+struct T_v_NSide { S_Side* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_Wrapper__NCustom
+#define F_S_Wrapper__NCustom
+typedef struct S_Wrapper__NCustom S_Wrapper__NCustom;
+#endif
+#ifndef D_S_Wrapper__NCustom
+#define D_S_Wrapper__NCustom
+struct S_Wrapper__NCustom { S_Custom m_0; };
+#endif
+#ifndef D_T_sl_NSide
+#define D_T_sl_NSide
+typedef struct T_sl_NSide { S_Side* p; uint64_t len; } T_sl_NSide;
+#endif
+void f_custom_compound(void) {
+  T_v_NSide v_side_order_2 = ({ T_v_NSide v_vl_1; v_vl_1.len = v_vl_1.cap = 0; v_vl_1.p = malloc((0 ? 0 : 1) * sizeof *v_vl_1.p); v_vl_1; });
+  S_Wrapper__NCustom v_custom_3 = ((S_Wrapper__NCustom){ .m_0 = ((S_Custom){ ._unit = 0 }) });
+  ({ void v_oa_6 = ({ ({ S_Side __x = ((S_Side){ .tag = 1 }); T_v_NSide* v_sq_5 = &v_side_order_2; v_sq_5->p = fl_grow(v_sq_5->p, &v_sq_5->cap, v_sq_5->len + 1, sizeof *v_sq_5->p); v_sq_5->p[v_sq_5->len++] = __x; }); }); S_Custom* v_or_7 = (&({ ({ S_Side __x = ((S_Side){ .tag = 0 }); T_v_NSide* v_sq_4 = &v_side_order_2; v_sq_4->p = fl_grow(v_sq_4->p, &v_sq_4->cap, v_sq_4->len + 1, sizeof *v_sq_4->p); v_sq_4->p[v_sq_4->len++] = __x; }); v_custom_3; }).m_0); f_Custom__add_assign(v_or_7, v_oa_6); });
+  ({ if (!(({ T_sl_NSide v_m_9 = ({ T_v_NSide* v_sl_8__p = &v_side_order_2; T_v_NSide v_sl_8 = *v_sl_8__p; uint64_t __a = 0, __b = v_sl_8.len; fl_range_check(__a, __b, v_sl_8.len); (T_sl_NSide){ v_sl_8__p->p + __a, __b - __a }; }); bool v_mr_11; if ((v_m_9.len == 2) && (v_m_9.p[0].tag == 0) && (v_m_9.p[1].tag == 1)) { if (1) { v_mr_11 = true; goto v_mend_10; } } if (1) { if (1) { v_mr_11 = false; goto v_mend_10; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_10: ; v_mr_11; }))) { fl_panic("assertion failed"); } });
+  
+}
+0
+16
+6e5a073f26fa1490175
+6
+f_main17
+void f_main(void)107
+void f_main(void) {
+  f_primitive_compound();
+  f_generic_compound__int32_t();
+  f_custom_compound();
+  
+}
+1
+16
+generic_compound12
+[Int("i32")]16
+08cf3c1d3900fe491968
+27
+f_generic_compound__int32_t38
+void f_generic_compound__int32_t(void)1890
+#ifndef F_T_v_NSide
+#define F_T_v_NSide
+typedef struct T_v_NSide T_v_NSide;
+#endif
+#ifndef D_T_v_NSide
+#define D_T_v_NSide
+struct T_v_NSide { S_Side* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_Wrapper__int32_t
+#define F_S_Wrapper__int32_t
+typedef struct S_Wrapper__int32_t S_Wrapper__int32_t;
+#endif
+#ifndef D_S_Wrapper__int32_t
+#define D_S_Wrapper__int32_t
+struct S_Wrapper__int32_t { int32_t m_0; };
+#endif
+#ifndef D_T_sl_NSide
+#define D_T_sl_NSide
+typedef struct T_sl_NSide { S_Side* p; uint64_t len; } T_sl_NSide;
+#endif
+void f_generic_compound__int32_t(void) {
+  T_v_NSide v_side_order_2 = ({ T_v_NSide v_vl_1; v_vl_1.len = v_vl_1.cap = 0; v_vl_1.p = malloc((0 ? 0 : 1) * sizeof *v_vl_1.p); v_vl_1; });
+  S_Wrapper__int32_t v_add_assignable_3 = ((S_Wrapper__int32_t){ .m_0 = ((int32_t)0) });
+  ({ int32_t* v_pl_6 = &({ ({ S_Side __x = ((S_Side){ .tag = 0 }); T_v_NSide* v_sq_4 = &v_side_order_2; v_sq_4->p = fl_grow(v_sq_4->p, &v_sq_4->cap, v_sq_4->len + 1, sizeof *v_sq_4->p); v_sq_4->p[v_sq_4->len++] = __x; }); v_add_assignable_3; }).m_0; *v_pl_6 = ((int32_t)((uint64_t)((*v_pl_6)) + (uint64_t)(({ ({ S_Side __x = ((S_Side){ .tag = 1 }); T_v_NSide* v_sq_5 = &v_side_order_2; v_sq_5->p = fl_grow(v_sq_5->p, &v_sq_5->cap, v_sq_5->len + 1, sizeof *v_sq_5->p); v_sq_5->p[v_sq_5->len++] = __x; }); ((int32_t)0); })))); });
+  ({ if (!(({ T_sl_NSide v_m_8 = ({ T_v_NSide* v_sl_7__p = &v_side_order_2; T_v_NSide v_sl_7 = *v_sl_7__p; uint64_t __a = 0, __b = v_sl_7.len; fl_range_check(__a, __b, v_sl_7.len); (T_sl_NSide){ v_sl_7__p->p + __a, __b - __a }; }); bool v_mr_10; if ((v_m_8.len == 2) && (v_m_8.p[0].tag == 0) && (v_m_8.p[1].tag == 1)) { if (1) { v_mr_10 = true; goto v_mend_9; } } if (1) { if (1) { v_mr_10 = false; goto v_mend_9; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_9: ; v_mr_10; }))) { fl_panic("assertion failed"); } });
+  
+}
+0
+16
+f25bf2c782caf2d61931
+20
+f_primitive_compound31
+void f_primitive_compound(void)1867
+#ifndef F_T_v_NSide
+#define F_T_v_NSide
+typedef struct T_v_NSide T_v_NSide;
+#endif
+#ifndef D_T_v_NSide
+#define D_T_v_NSide
+struct T_v_NSide { S_Side* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_Wrapper__int32_t
+#define F_S_Wrapper__int32_t
+typedef struct S_Wrapper__int32_t S_Wrapper__int32_t;
+#endif
+#ifndef D_S_Wrapper__int32_t
+#define D_S_Wrapper__int32_t
+struct S_Wrapper__int32_t { int32_t m_0; };
+#endif
+#ifndef D_T_sl_NSide
+#define D_T_sl_NSide
+typedef struct T_sl_NSide { S_Side* p; uint64_t len; } T_sl_NSide;
+#endif
+void f_primitive_compound(void) {
+  T_v_NSide v_side_order_2 = ({ T_v_NSide v_vl_1; v_vl_1.len = v_vl_1.cap = 0; v_vl_1.p = malloc((0 ? 0 : 1) * sizeof *v_vl_1.p); v_vl_1; });
+  S_Wrapper__int32_t v_int_3 = ((S_Wrapper__int32_t){ .m_0 = ((int32_t)0ULL) });
+  ({ int32_t* v_pl_6 = &({ ({ S_Side __x = ((S_Side){ .tag = 0 }); T_v_NSide* v_sq_4 = &v_side_order_2; v_sq_4->p = fl_grow(v_sq_4->p, &v_sq_4->cap, v_sq_4->len + 1, sizeof *v_sq_4->p); v_sq_4->p[v_sq_4->len++] = __x; }); v_int_3; }).m_0; *v_pl_6 = ((int32_t)((uint64_t)((*v_pl_6)) + (uint64_t)(({ ({ S_Side __x = ((S_Side){ .tag = 1 }); T_v_NSide* v_sq_5 = &v_side_order_2; v_sq_5->p = fl_grow(v_sq_5->p, &v_sq_5->cap, v_sq_5->len + 1, sizeof *v_sq_5->p); v_sq_5->p[v_sq_5->len++] = __x; }); ((int32_t)0ULL); })))); });
+  ({ if (!(({ T_sl_NSide v_m_8 = ({ T_v_NSide* v_sl_7__p = &v_side_order_2; T_v_NSide v_sl_7 = *v_sl_7__p; uint64_t __a = 0, __b = v_sl_7.len; fl_range_check(__a, __b, v_sl_7.len); (T_sl_NSide){ v_sl_7__p->p + __a, __b - __a }; }); bool v_mr_10; if ((v_m_8.len == 2) && (v_m_8.p[0].tag == 1) && (v_m_8.p[1].tag == 0)) { if (1) { v_mr_10 = true; goto v_mend_9; } } if (1) { if (1) { v_mr_10 = false; goto v_mend_9; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_9: ; v_mr_10; }))) { fl_panic("assertion failed"); } });
+  
+}
+0

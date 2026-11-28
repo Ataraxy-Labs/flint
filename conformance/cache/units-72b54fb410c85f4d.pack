@@ -1,0 +1,27 @@
+16
+9fa973cedfad65ea882
+6
+f_main17
+void f_main(void)848
+#ifndef HP_fl_dbg_NFoo
+#define HP_fl_dbg_NFoo
+static void fl_dbg_NFoo(FILE* __st, S_Foo* v);
+#endif
+#ifndef HP_fl_dbg_NBar
+#define HP_fl_dbg_NBar
+static void fl_dbg_NBar(FILE* __st, S_Bar* v);
+#endif
+#ifndef HB_fl_dbg_NBar
+#define HB_fl_dbg_NBar
+static void fl_dbg_NBar(FILE* __st, S_Bar* v) { fputs("Bar", __st); }
+#endif
+#ifndef HB_fl_dbg_NFoo
+#define HB_fl_dbg_NFoo
+static void fl_dbg_NFoo(FILE* __st, S_Foo* v) { fputs("Foo", __st);fl_open(__st, "(", "(", 1);fl_open(__st, "[", "[", 1 > 0); for (uint64_t v_k_4 = 0; v_k_4 < 1; v_k_4++) { if (v_k_4) fl_sep(__st); fl_dbg_NBar(__st, &(*v).m_0.a[v_k_4]); } fl_close(__st, "]", "]", 1 > 0);fl_close(__st, ")", ")", 1); }
+#endif
+void f_main(void) {
+  S_Foo v_foo_1 = c_Biz__BAZ;
+  ({ { S_Foo v_fa_2 = v_foo_1; { S_Foo v_dv_3 = v_fa_2; fl_dbg_NFoo(stdout, &v_dv_3); } } fputs("\n", stdout); });
+  
+}
+0

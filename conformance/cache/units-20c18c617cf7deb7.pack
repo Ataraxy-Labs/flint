@@ -1,0 +1,29 @@
+16
+c8449cc78d1907bc2032
+6
+f_main17
+void f_main(void)1997
+#ifndef HP_fl_dbg_Nt_rec
+#define HP_fl_dbg_Nt_rec
+static void fl_dbg_Nt_rec(FILE* __st, S_t_rec* v);
+#endif
+#ifndef HP_fl_dbg_Na_tag
+#define HP_fl_dbg_Na_tag
+static void fl_dbg_Na_tag(FILE* __st, S_a_tag* v);
+#endif
+#ifndef HB_fl_dbg_Na_tag
+#define HB_fl_dbg_Na_tag
+static void fl_dbg_Na_tag(FILE* __st, S_a_tag* v) { if ((*v).tag == 0) { fputs("a_tag_var", __st);fl_open(__st, "(", "(", 1);{ char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)((*v).u.v_a_tag_var.m_0)); fl_out(__st, __b, 0, 0, ' ', 1); }fl_close(__st, ")", ")", 1); }  }
+#endif
+#ifndef HB_fl_dbg_Nt_rec
+#define HB_fl_dbg_Nt_rec
+static void fl_dbg_Nt_rec(FILE* __st, S_t_rec* v) { fputs("t_rec", __st);fl_open(__st, " { ", " {", 1);fputs("c8: ", __st);{ char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)((*v).m_c8)); fl_out(__st, __b, 0, 0, ' ', 1); }fl_sep(__st);fputs("t: ", __st);fl_dbg_Na_tag(__st, &(*v).m_t);fl_close(__st, " }", "}", 1); }
+#endif
+void f_main(void) {
+  S_t_rec v_x_1 = ((S_t_rec){ .m_c8 = ((uint8_t)22ULL), .m_t = ((S_a_tag){ .tag = 0, .u.v_a_tag_var.m_0 = ((uint64_t)44ULL) }) });
+  fl_string v_y_4 = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); { S_t_rec v_fa_2 = v_x_1; { S_t_rec v_dv_3 = v_fa_2; fl_dbg_Nt_rec(__ms, &v_dv_3); } } fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; });
+  ({ fputs("y = ", stdout); { fl_string v_fa_5 = v_y_4; fl_dbg_str(stdout, (v_fa_5).p); } fputs("\n", stdout); });
+  ({ fl_string v_l_6 = v_y_4; fl_string v_r_7 = ({ const char* __t = "t_rec { c8: 22, t: a_tag_var(44) }"; fl_str_from(__t, strlen(__t)); }); if (!((v_l_6.len == v_r_7.len && memcmp(v_l_6.p, v_r_7.p, v_l_6.len) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, (v_l_6).p); fputs("\n right: ", __ms); fl_dbg_str(__ms, (v_r_7).p); fclose(__ms); fl_panic(__mb); } });
+  if ((v_y_4).cap) free((v_y_4).p); 
+}
+0

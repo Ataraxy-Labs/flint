@@ -1,0 +1,39 @@
+16
+460d6d3601ba74ad95
+12
+f_Bar__dummy32
+void f_Bar__dummy(S_Bar* v_self)40
+void f_Bar__dummy(S_Bar* v_self) {
+  
+}
+0
+16
+ff38fe2a5fc6df13149
+16
+f_Foo__get_immut38
+fl_dyn f_Foo__get_immut(S_Foo* v_self)84
+fl_dyn f_Foo__get_immut(S_Foo* v_self) {
+  return ((fl_dyn)((&(*v_self).m_bar)));
+}
+0
+16
+5154a7e2fa5c8944143
+14
+f_Foo__get_mut36
+fl_dyn f_Foo__get_mut(S_Foo* v_self)82
+fl_dyn f_Foo__get_mut(S_Foo* v_self) {
+  return ((fl_dyn)((&(*v_self).m_bar)));
+}
+0
+16
+0174dc3fc7a698c4263
+6
+f_main17
+void f_main(void)229
+void f_main(void) {
+  S_Foo v_foo_1 = ((S_Foo){ .m_bar = ((S_Bar){ .m_0 = ((int32_t)42ULL) }) });
+  ({ fl_dyn v_foobar_immut_2 = f_Foo__get_immut((&v_foo_1)); });
+  ({ fl_dyn v_foobar_mut_3 = f_Foo__get_mut((&v_foo_1)); });
+  
+}
+0

@@ -1,0 +1,22 @@
+16
+5f7db775ec5de63f2784
+6
+f_main17
+void f_main(void)2749
+#ifndef HP_fl_dbg_Ncolor
+#define HP_fl_dbg_Ncolor
+static void fl_dbg_Ncolor(FILE* __st, S_color* v);
+#endif
+#ifndef HB_fl_dbg_Ncolor
+#define HB_fl_dbg_Ncolor
+static void fl_dbg_Ncolor(FILE* __st, S_color* v) { if ((*v).tag == 0) { fputs("red", __st); } if ((*v).tag == 1) { fputs("green", __st); } if ((*v).tag == 2) { fputs("blue", __st); } if ((*v).tag == 3) { fputs("black", __st); } if ((*v).tag == 4) { fputs("white", __st); }  }
+#endif
+void f_main(void) {
+  fl_string v_act_3 = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); { S_color v_fa_1 = ((S_color){ .tag = 0 }); { S_color v_dv_2 = v_fa_1; fl_dbg_Ncolor(__ms, &v_dv_2); } } fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; });
+  ({ { fl_string v_fa_4 = v_act_3; fl_out(stdout, (v_fa_4).p, 0, 0, ' ', 0); } fputs("\n", stdout); });
+  ({ fl_string v_l_5 = ({ const char* __t = "red"; fl_str_from(__t, strlen(__t)); }); fl_string v_r_6 = v_act_3; if (!((v_l_5.len == v_r_6.len && memcmp(v_l_5.p, v_r_6.p, v_l_5.len) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, (v_l_5).p); fputs("\n right: ", __ms); fl_dbg_str(__ms, (v_r_6).p); fclose(__ms); fl_panic(__mb); } });
+  ({ fl_string v_l_9 = ({ const char* __t = "green"; fl_str_from(__t, strlen(__t)); }); fl_string v_r_10 = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); { S_color v_fa_7 = ((S_color){ .tag = 1 }); { S_color v_dv_8 = v_fa_7; fl_dbg_Ncolor(__ms, &v_dv_8); } } fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }); if (!((v_l_9.len == v_r_10.len && memcmp(v_l_9.p, v_r_10.p, v_l_9.len) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, (v_l_9).p); fputs("\n right: ", __ms); fl_dbg_str(__ms, (v_r_10).p); fclose(__ms); fl_panic(__mb); } });
+  ({ fl_string v_l_13 = ({ const char* __t = "white"; fl_str_from(__t, strlen(__t)); }); fl_string v_r_14 = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); { S_color v_fa_11 = ((S_color){ .tag = 4 }); { S_color v_dv_12 = v_fa_11; fl_dbg_Ncolor(__ms, &v_dv_12); } } fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }); if (!((v_l_13.len == v_r_14.len && memcmp(v_l_13.p, v_r_14.p, v_l_13.len) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, (v_l_13).p); fputs("\n right: ", __ms); fl_dbg_str(__ms, (v_r_14).p); fclose(__ms); fl_panic(__mb); } });
+  if ((v_act_3).cap) free((v_act_3).p); 
+}
+0

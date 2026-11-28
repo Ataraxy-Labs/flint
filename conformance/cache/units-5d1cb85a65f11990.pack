@@ -1,0 +1,20 @@
+16
+f722607e3a3f5a9049
+3
+f_f14
+void f_f(void)22
+void f_f(void) {
+  
+}
+0
+16
+ed943533d0a8a9a0109
+6
+f_main17
+void f_main(void)76
+void f_main(void) {
+  int32_t v_f_1 = ((int32_t)1ULL);
+  ({ f_f(); });
+  
+}
+0

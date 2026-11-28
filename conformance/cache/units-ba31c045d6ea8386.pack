@@ -1,5 +1,5 @@
 16
-dad1b32bce160fd1102
+9046f5b33e0ec0d1102
 3
 f_f23
 uint32_t f_f(S_Foo* a0)66
@@ -9,7 +9,7 @@ uint32_t f_f(S_Foo* a0) {
 }
 0
 16
-68282b1ec9feda24102
+1d5d3574b9ccd6a6102
 3
 f_g23
 uint32_t f_g(S_Foo* a0)66
@@ -19,7 +19,7 @@ uint32_t f_g(S_Foo* a0) {
 }
 0
 16
-6d236563194357ae243
+fbbe2c745e2ca72c243
 6
 f_main17
 void f_main(void)209

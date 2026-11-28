@@ -1,0 +1,59 @@
+16
+61d379dae85d59ad2224
+6
+f_main17
+void f_main(void)2189
+#ifndef F_T_R_int32_t_NParseIntError_e
+#define F_T_R_int32_t_NParseIntError_e
+typedef struct T_R_int32_t_NParseIntError_e T_R_int32_t_NParseIntError_e;
+#endif
+#ifndef D_T_R_int32_t_NParseIntError_e
+#define D_T_R_int32_t_NParseIntError_e
+struct T_R_int32_t_NParseIntError_e { uint8_t tag; union { int32_t ok; S_ParseIntError err; } u; };
+#endif
+#ifndef HP_fl_eq_NParseIntError
+#define HP_fl_eq_NParseIntError
+static bool fl_eq_NParseIntError(S_ParseIntError* a, S_ParseIntError* b);
+#endif
+#ifndef HP_fl_dbg_NParseIntError
+#define HP_fl_dbg_NParseIntError
+static void fl_dbg_NParseIntError(FILE* __st, S_ParseIntError* v);
+#endif
+#ifndef HB_fl_eq_NParseIntError
+#define HB_fl_eq_NParseIntError
+static bool fl_eq_NParseIntError(S_ParseIntError* a, S_ParseIntError* b) { return (1); }
+#endif
+#ifndef HB_fl_dbg_NParseIntError
+#define HB_fl_dbg_NParseIntError
+static void fl_dbg_NParseIntError(FILE* __st, S_ParseIntError* v) { fputs("ParseIntError { kind: InvalidDigit }", __st); }
+#endif
+void f_main(void) {
+  ({ T_R_int32_t_NParseIntError_e v_l_1 = f_parse(); T_R_int32_t_NParseIntError_e v_r_2 = ((T_R_int32_t_NParseIntError_e){ .tag = 0, .u.ok = ((int32_t)1ULL) }); if (!((v_l_1.tag == v_r_2.tag && (v_l_1.tag ? fl_eq_NParseIntError(&v_l_1.u.err, &v_r_2.u.err) : (v_l_1.u.ok == v_r_2.u.ok))))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); if (!v_l_1.tag) { fputs("Ok", __ms); fl_open(__ms, "(", "(", 1); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_1.u.ok)); fl_out(__ms, __b, 0, 0, ' ', 1); } fl_close(__ms, ")", ")", 1); } else { fputs("Err", __ms); fl_open(__ms, "(", "(", 1); fl_dbg_NParseIntError(__ms, &v_l_1.u.err); fl_close(__ms, ")", ")", 1); } fputs("\n right: ", __ms); if (!v_r_2.tag) { fputs("Ok", __ms); fl_open(__ms, "(", "(", 1); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_2.u.ok)); fl_out(__ms, __b, 0, 0, ' ', 1); } fl_close(__ms, ")", ")", 1); } else { fputs("Err", __ms); fl_open(__ms, "(", "(", 1); fl_dbg_NParseIntError(__ms, &v_r_2.u.err); fl_close(__ms, ")", ")", 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0
+16
+47ea32a1a152b6a11212
+7
+f_parse386
+#ifndef F_T_R_int32_t_NParseIntError_e
+#define F_T_R_int32_t_NParseIntError_e
+typedef struct T_R_int32_t_NParseIntError_e T_R_int32_t_NParseIntError_e;
+#endif
+#ifndef D_T_R_int32_t_NParseIntError_e
+#define D_T_R_int32_t_NParseIntError_e
+struct T_R_int32_t_NParseIntError_e { uint8_t tag; union { int32_t ok; S_ParseIntError err; } u; };
+#endif
+T_R_int32_t_NParseIntError_e f_parse(void)807
+#ifndef F_T_R_int32_t_NParseIntError_e
+#define F_T_R_int32_t_NParseIntError_e
+typedef struct T_R_int32_t_NParseIntError_e T_R_int32_t_NParseIntError_e;
+#endif
+#ifndef D_T_R_int32_t_NParseIntError_e
+#define D_T_R_int32_t_NParseIntError_e
+struct T_R_int32_t_NParseIntError_e { uint8_t tag; union { int32_t ok; S_ParseIntError err; } u; };
+#endif
+T_R_int32_t_NParseIntError_e f_parse(void) {
+  return ((T_R_int32_t_NParseIntError_e){ .tag = 0, .u.ok = ({ T_R_int32_t_NParseIntError_e v_try_1 = ({ const char* __ps = "1"; fl_parsed __p = fl_parse_int(__ps, -(long long)(1ULL << 31) , (long long)((1ULL << 31) - 1)); (T_R_int32_t_NParseIntError_e){ .tag = !__p.ok, .u.ok = (int32_t)__p.i }; }); if (v_try_1.tag) return ((T_R_int32_t_NParseIntError_e){ .tag = 1, .u.err = v_try_1.u.err }); v_try_1.u.ok; }) });
+}
+0

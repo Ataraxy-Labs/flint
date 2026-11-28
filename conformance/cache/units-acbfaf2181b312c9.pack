@@ -1,5 +1,5 @@
 16
-accefcb4afc9f475952
+869329b1a9be1fa8952
 12
 f_check_expr23
 void f_check_expr(void)905
@@ -15,7 +15,7 @@ void f_check_expr(void) {
 }
 0
 16
-05dd0c2faba491ff949
+c5b8ce123f510e85949
 11
 f_check_pat22
 void f_check_pat(void)904
@@ -31,7 +31,7 @@ void f_check_pat(void) {
 }
 0
 16
-98d11bae9c9f30b5946
+d368a540004fe512946
 10
 f_check_ty21
 void f_check_ty(void)903
@@ -47,7 +47,7 @@ void f_check_ty(void) {
 }
 0
 16
-6651e7e133ff5ab458
+be99a098242e95cf58
 6
 f_main17
 void f_main(void)25

@@ -1,5 +1,5 @@
 16
-262ad18344ebf37a677
+576a3ed7a327c4fd677
 5
 f_foo583
 #ifndef F_S_Receipt__NComplete
@@ -25,7 +25,7 @@ void f_foo(S_Receipt__NComplete a0) {
 }
 0
 16
-8953d87aa513b6cf58
+55730bed6b4712d658
 6
 f_main17
 void f_main(void)25

@@ -1,0 +1,18 @@
+16
+8a5e66041ff84e47674
+22
+f_type_error__ruint8_t470
+#ifndef F_T_v_fb1_ruint8_t_r_u_e
+#define F_T_v_fb1_ruint8_t_r_u_e
+typedef struct T_v_fb1_ruint8_t_r_u_e T_v_fb1_ruint8_t_r_u_e;
+#endif
+#ifndef D_T_fp1_rv_fb1_ruint8_t_r_u_e_r_rv_fb1_ruint8_t_r_u_e_e
+#define D_T_fp1_rv_fb1_ruint8_t_r_u_e_r_rv_fb1_ruint8_t_r_u_e_e
+typedef T_v_fb1_ruint8_t_r_u_e* (*T_fp1_rv_fb1_ruint8_t_r_u_e_r_rv_fb1_ruint8_t_r_u_e_e)(T_v_fb1_ruint8_t_r_u_e*);
+#endif
+void f_type_error__ruint8_t(T_fp1_rv_fb1_ruint8_t_r_u_e_r_rv_fb1_ruint8_t_r_u_e_e a0)169
+void f_type_error__ruint8_t(T_fp1_rv_fb1_ruint8_t_r_u_e_r_rv_fb1_ruint8_t_r_u_e_e a0) {
+  T_fp1_rv_fb1_ruint8_t_r_u_e_r_rv_fb1_ruint8_t_r_u_e_e v__selector_1 = a0;
+  
+}
+0

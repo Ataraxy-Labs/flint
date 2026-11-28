@@ -1,5 +1,5 @@
 16
-3f9247df1e0c9b66319
+db575a5ced738175319
 12
 f_Point__add48
 S_Point f_Point__add(S_Point v_self, S_Point a0)247
@@ -9,7 +9,7 @@ S_Point f_Point__add(S_Point v_self, S_Point a0) {
 }
 0
 16
-3623e55ebf22452c234
+13f2f82bad570a94234
 11
 f_Point__eq46
 bool f_Point__eq(S_Point* v_self, S_Point* a0)165
@@ -19,7 +19,7 @@ bool f_Point__eq(S_Point* v_self, S_Point* a0) {
 }
 0
 16
-be6765268502cf60281
+24cd1cf046979aab281
 14
 f_Point__index49
 int64_t* f_Point__index(S_Point* v_self, bool a0)206
@@ -29,7 +29,7 @@ int64_t* f_Point__index(S_Point* v_self, bool a0) {
 }
 0
 16
-4c8e8cc86bfd0ec9197
+5d4a51a6a30d01a8197
 11
 f_Point__ne46
 bool f_Point__ne(S_Point* v_self, S_Point* a0)128
@@ -39,7 +39,7 @@ bool f_Point__ne(S_Point* v_self, S_Point* a0) {
 }
 0
 16
-57f4ad837ee11b45209
+28f262a60242fc44209
 12
 f_Point__neg36
 S_Point f_Point__neg(S_Point v_self)149
@@ -48,7 +48,7 @@ S_Point f_Point__neg(S_Point v_self) {
 }
 0
 16
-ba9488c628c0601f191
+2ff6be600b16a274191
 12
 f_Point__not36
 S_Point f_Point__not(S_Point v_self)131
@@ -57,7 +57,7 @@ S_Point f_Point__not(S_Point v_self) {
 }
 0
 16
-a44c9d3f83a80602319
+8783db46456f0107319
 12
 f_Point__sub48
 S_Point f_Point__sub(S_Point v_self, S_Point a0)247
@@ -67,7 +67,7 @@ S_Point f_Point__sub(S_Point v_self, S_Point a0) {
 }
 0
 16
-108bf60cc08163574847
+be8aaf8a6e5348184847
 6
 f_main17
 void f_main(void)4812
@@ -103,7 +103,7 @@ void f_main(void) {
 }
 0
 16
-d15916d678c3a62c98
+f4c035978b30d86f98
 8
 f_result25
 void f_result(int64_t a0)55

@@ -120,6 +120,46 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // the type an expression would have, without keeping any code it generates
+    pub fn peek_ty(&mut self, e: &Expr) -> Option<Ty> {
+        let saved = (self.n, self.used.len(), self.reqs.len(), self.closures.len(), self.helper_protos.len(), self.helper_bodies.len(), self.pending_unlocks.len(), self.moved.clone(), self.pending_maps.len());
+        let r = self.expr(e, None).ok().map(|(_, t)| self.resolve(&t));
+        self.n = saved.0;
+        self.used.truncate(saved.1);
+        self.reqs.truncate(saved.2);
+        self.closures.truncate(saved.3);
+        self.helper_protos.truncate(saved.4);
+        self.helper_bodies.truncate(saved.5);
+        self.pending_unlocks.truncate(saved.6);
+        self.moved = saved.7;
+        self.pending_maps.truncate(saved.8);
+        r
+    }
+
+    // among overloads of `name` (several impls of a generic trait), the one whose first parameter fits `arg`
+    pub fn pick_overload(&self, name: &str, arg: Option<&Ty>) -> String {
+        let Some(list) = self.g.overloads.get(name) else { return name.to_string() };
+        let Some(a) = arg else { return name.to_string() };
+        let (_, a) = self.deref_code("", a);
+        for cand in list {
+            if let Some(p) = self.g.funcs[cand].params.first() {
+                let pt = subst(&p.1, &self.sub);
+                if self.fits(&pt, &a) && !matches!(self.resolve(&pt), Ty::Param(_)) {
+                    return cand.clone();
+                }
+            }
+        }
+        for cand in list {
+            if let Some(p) = self.g.funcs[cand].params.first() {
+                let (_, pt) = self.deref_code("", &p.1);
+                if self.fits(&pt, &a) {
+                    return cand.clone();
+                }
+            }
+        }
+        name.to_string()
+    }
+
     pub fn request(&mut self, name: &str, args: &[Ty]) -> String {
         if args.is_empty() {
             return fname(name);
@@ -181,7 +221,7 @@ impl<'a> Fx<'a> {
         for (a, p) in args.iter().zip(&params) {
             let (c, ct) = self.expr_coerce(a, p)?;
             self.consume(a, &ct);
-            cs.push(c);
+            cs.push(self.slot(c, p));
         }
         let cname = self.request(name, &gargs);
         Ok((format!("{}({})", cname, cs.join(", ")), ret))
@@ -292,6 +332,7 @@ impl<'a> Fx<'a> {
             let mut parts = vec![format!(".tag = {}", k)];
             for ((f, ft), a) in fs.iter().zip(args) {
                 let (c, _) = self.expr_coerce(a, ft)?;
+                let c = self.slot(c, ft);
                 parts.push(format!(".u.v_{}.m_{} = {}", vn, f, c));
             }
             self.use_ty(&ety);
@@ -1196,7 +1237,7 @@ impl<'a> Fx<'a> {
         let mut parts = Vec::new();
         for x in xs {
             let (c, _) = self.expr_coerce(x, &el)?;
-            parts.push(c);
+            parts.push(self.slot(c, &el));
         }
         let t = Ty::Vec(Box::new(el.clone()));
         self.use_ty(&t);
@@ -1353,7 +1394,28 @@ impl<'a> Fx<'a> {
             }
         }
         if let Ty::Named(_) | Ty::App(..) = &bt {
-            if let Some((name, gargs)) = self.resolve_method(&bt, m)? {
+            if let Some((name0, _)) = self.resolve_method(&bt, m)? {
+                let name = if self.g.overloads.contains_key(&name0) {
+                    if args.is_empty() {
+                        // no arguments to go by: choose by the type the caller expects back
+                        let list = self.g.overloads[&name0].clone();
+                        let want = expect.map(|e| self.resolve(e));
+                        list.iter().find(|c| want.as_ref().map_or(false, |w| self.fits(w, &self.g.funcs[*c].ret) && !matches!(w, Ty::Var(_)))).cloned().unwrap_or(name0)
+                    } else {
+                        let at = args.first().and_then(|a| self.peek_ty(a));
+                        self.pick_overload(&name0, at.as_ref())
+                    }
+                } else {
+                    name0
+                };
+                let gargs = {
+                    let f = &self.g.funcs[&name];
+                    let mut map: HashMap<String, Ty> = HashMap::new();
+                    if let Some(st) = &f.self_ty {
+                        match_ty(st, &bt, &mut map);
+                    }
+                    f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect::<Vec<_>>()
+                };
                 if !targs.is_empty() {
                     let f = &self.g.funcs[&name];
                     let own = f.generics.len().saturating_sub(targs.len());

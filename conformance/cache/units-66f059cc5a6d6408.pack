@@ -1,5 +1,5 @@
 16
-d3270ab6a6612151238
+5b5b0a610d9d7234238
 19
 f_SpeechMaker__talk47
 void f_SpeechMaker__talk(S_SpeechMaker* v_self)160
@@ -9,7 +9,7 @@ void f_SpeechMaker__talk(S_SpeechMaker* v_self) {
 }
 0
 16
-8892f220de37e1d4274
+81b7aa1c0e87659b274
 21
 f_give_a_few_speeches45
 void f_give_a_few_speeches(S_SpeechMaker* a0)196
@@ -22,7 +22,7 @@ void f_give_a_few_speeches(S_SpeechMaker* a0) {
 }
 0
 16
-c8c370616b3e6605184
+70aa7311a292660d184
 6
 f_main17
 void f_main(void)150

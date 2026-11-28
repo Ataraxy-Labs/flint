@@ -1,0 +1,82 @@
+16
+1f22fc5793e5a062981
+10
+f_abs_diff45
+uint32_t f_abs_diff(uint32_t a0, uint32_t a1)914
+#ifndef F_T_t2_uint32_t_uint32_t_e
+#define F_T_t2_uint32_t_uint32_t_e
+typedef struct T_t2_uint32_t_uint32_t_e T_t2_uint32_t_uint32_t_e;
+#endif
+#ifndef D_T_t2_uint32_t_uint32_t_e
+#define D_T_t2_uint32_t_uint32_t_e
+struct T_t2_uint32_t_uint32_t_e { uint32_t m_0; uint32_t m_1; };
+#endif
+uint32_t f_abs_diff(uint32_t a0, uint32_t a1) {
+  uint32_t v_a_1 = a0;
+  uint32_t v_b_2 = a1;
+  return ({ T_t2_uint32_t_uint32_t_e v_m_3 = ((T_t2_uint32_t_uint32_t_e){ .m_0 = v_a_1, .m_1 = v_b_2 }); uint32_t v_mr_5; if (1) { uint32_t v_big_6 = v_m_3.m_0; uint32_t v_little_7 = v_m_3.m_1; if ((v_big_6 > v_little_7)) { v_mr_5 = ((uint32_t)(v_big_6 - v_little_7)); goto v_mend_4; } } if (1) { uint32_t v_little_8 = v_m_3.m_0; uint32_t v_big_9 = v_m_3.m_1; if (1) { v_mr_5 = ((uint32_t)(v_big_9 - v_little_8)); goto v_mend_4; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_4: ; v_mr_5; });
+}
+0
+16
+05bda4bf8bb4f823915
+5
+f_fib27
+uint64_t f_fib(uint64_t a0)872
+#ifndef F_T_t2_uint64_t_uint64_t_e
+#define F_T_t2_uint64_t_uint64_t_e
+typedef struct T_t2_uint64_t_uint64_t_e T_t2_uint64_t_uint64_t_e;
+#endif
+#ifndef D_T_t2_uint64_t_uint64_t_e
+#define D_T_t2_uint64_t_uint64_t_e
+struct T_t2_uint64_t_uint64_t_e { uint64_t m_0; uint64_t m_1; };
+#endif
+uint64_t f_fib(uint64_t a0) {
+  uint64_t v_n_1 = a0;
+  ({ if ((v_n_1 == ((uint64_t)0ULL))) { ({ ({ return ((uint64_t)0ULL); }); }); } else { ({ }); } });
+  T_t2_uint64_t_uint64_t_e v_fib_2 = ((T_t2_uint64_t_uint64_t_e){ .m_0 = ((uint64_t)0ULL), .m_1 = ((uint64_t)1ULL) });
+  uint64_t v_i_3 = ((uint64_t)1ULL);
+  ({ while ((v_i_3 < v_n_1)) { ({ (v_fib_2 = ((T_t2_uint64_t_uint64_t_e){ .m_0 = v_fib_2.m_1, .m_1 = ((uint64_t)((uint64_t)(v_fib_2.m_0) + (uint64_t)(v_fib_2.m_1))) })); (v_i_3 = ((uint64_t)(v_i_3 + ((uint64_t)1ULL)))); }); v_cont_5: ; } v_brk_4: ; });
+  return v_fib_2.m_1;
+}
+0
+16
+bd9731c81e6d3619405
+5
+f_gcd40
+uint32_t f_gcd(uint32_t a0, uint32_t a1)349
+uint32_t f_gcd(uint32_t a0, uint32_t a1) {
+  uint32_t v_a_1 = a0;
+  uint32_t v_b_2 = a1;
+  ({ if ((v_b_2 == ((uint32_t)0ULL))) { ({ ({ return v_a_1; }); }); } else { ({ }); } });
+  return f_gcd(v_b_2, ({ uint32_t v_d_3 = v_b_2; if (v_d_3 == 0) fl_panic("attempt to calculate the remainder with a divisor of zero"); (uint32_t)(v_a_1 % v_d_3); }));
+}
+0
+16
+a69253ae21af937f819
+10
+f_is_prime28
+bool f_is_prime(uint64_t a0)769
+bool f_is_prime(uint64_t a0) {
+  uint64_t v_n_1 = a0;
+  ({ if ((({ uint64_t v_d_2 = ((uint64_t)2ULL); if (v_d_2 == 0) fl_panic("attempt to calculate the remainder with a divisor of zero"); (uint64_t)(v_n_1 % v_d_2); }) == ((uint64_t)0ULL))) { ({ ({ return false; }); }); } else { ({ }); } });
+  uint64_t v_div_3 = ((uint64_t)3ULL);
+  ({ for (;;) { ({ ({ if ((({ uint64_t v_d_7 = v_div_3; if (v_d_7 == 0) fl_panic("attempt to calculate the remainder with a divisor of zero"); (uint64_t)(v_n_1 % v_d_7); }) == ((uint64_t)0ULL))) { ({ ({ return false; }); }); } else { ({ }); } }); ({ if ((((uint64_t)(v_div_3 * v_div_3)) > v_n_1)) { ({ ({ return true; }); }); } else { ({ }); } }); (v_div_3 = ((uint64_t)(v_div_3 + ((uint64_t)2ULL)))); }); v_cont_5: ; } v_brk_4: ; });
+}
+0
+16
+85d7cb7ed748dcc8975
+6
+f_main17
+void f_main(void)941
+void f_main(void) {
+  ({ ({ if (!((f_abs_diff(((uint32_t)4ULL), ((uint32_t)5ULL)) == f_abs_diff(((uint32_t)5ULL), ((uint32_t)4ULL))))) { fl_panic("assertion failed"); } }); });
+  ({ ({ if (!((c_ABS_DIFF == f_abs_diff(((uint32_t)5ULL), ((uint32_t)4ULL))))) { fl_panic("assertion failed"); } }); });
+  ({ ({ if (!((f_gcd(((uint32_t)48ULL), ((uint32_t)18ULL)) == ((uint32_t)6ULL)))) { fl_panic("assertion failed"); } }); });
+  ({ ({ if (!((f_gcd(((uint32_t)18ULL), ((uint32_t)48ULL)) == ((uint32_t)6ULL)))) { fl_panic("assertion failed"); } }); });
+  ({ ({ if (!((f_fib(((uint64_t)2ULL)) == ((uint64_t)1ULL)))) { fl_panic("assertion failed"); } }); });
+  ({ ({ if (!((f_fib(((uint64_t)8ULL)) == ((uint64_t)21ULL)))) { fl_panic("assertion failed"); } }); });
+  ({ ({ if (!(f_is_prime(((uint64_t)113ULL)))) { fl_panic("assertion failed"); } }); });
+  ({ ({ if (!((!f_is_prime(((uint64_t)117ULL))))) { fl_panic("assertion failed"); } }); });
+  
+}
+0

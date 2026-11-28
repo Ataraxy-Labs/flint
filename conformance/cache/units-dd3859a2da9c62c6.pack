@@ -1,0 +1,11 @@
+16
+a41c7401d920ec8d1085
+6
+f_main17
+void f_main(void)1050
+void f_main(void) {
+  uint8_t v_out_4 = ({ uint8_t v_m_1 = ((uint8_t)0ULL); uint8_t v_mr_3; if ((v_m_1 == c_X)) { if (1) { v_mr_3 = ((uint8_t)99ULL); goto v_mend_2; } } if ((v_m_1 == ((uint8_t)9ULL))) { if (1) { v_mr_3 = ((uint8_t)1ULL); goto v_mend_2; } } if ((v_m_1 == ((uint8_t)1ULL))) { if (1) { v_mr_3 = ((uint8_t)2ULL); goto v_mend_2; } } if (1) { if (1) { v_mr_3 = ((uint8_t)3ULL); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; v_mr_3; });
+  ({ uint8_t v_l_5 = v_out_4; uint8_t v_r_6 = ((uint8_t)99ULL); if (!((v_l_5 == v_r_6))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_6)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

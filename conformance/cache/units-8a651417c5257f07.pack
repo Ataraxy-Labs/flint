@@ -1,0 +1,36 @@
+16
+3b80194f72c4d1af913
+8
+f_U__fmt308
+#ifndef F_T_R_u_NFmtError_e
+#define F_T_R_u_NFmtError_e
+typedef struct T_R_u_NFmtError_e T_R_u_NFmtError_e;
+#endif
+#ifndef D_T_R_u_NFmtError_e
+#define D_T_R_u_NFmtError_e
+struct T_R_u_NFmtError_e { uint8_t tag; union { char ok; S_FmtError err; } u; };
+#endif
+T_R_u_NFmtError_e f_U__fmt(S_U* v_self, FILE* a0)585
+#ifndef F_T_R_u_NFmtError_e
+#define F_T_R_u_NFmtError_e
+typedef struct T_R_u_NFmtError_e T_R_u_NFmtError_e;
+#endif
+#ifndef D_T_R_u_NFmtError_e
+#define D_T_R_u_NFmtError_e
+struct T_R_u_NFmtError_e { uint8_t tag; union { char ok; S_FmtError err; } u; };
+#endif
+T_R_u_NFmtError_e f_U__fmt(S_U* v_self, FILE* a0) {
+  FILE* v_f_1 = a0;
+  return ({ ({ FILE* __wf = v_f_1; fputs("Oh hai ", __wf); { uint8_t v_fa_2 = (*v_self).m_a; { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_fa_2)); fl_out(__wf, __b, 0, 0, ' ', 1); } } (T_R_u_NFmtError_e){ .tag = 0 }; }); });
+}
+0
+16
+6bb590c757c85c6e656
+6
+f_main17
+void f_main(void)622
+void f_main(void) {
+  ({ const char* v_l_3 = (({ S_U v_ts_1 = ((S_U){ .m_a = ((uint8_t)2ULL) }); char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); { S_U v_dv_2 = v_ts_1; f_U__fmt(&v_dv_2, __ms); } fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; })).p; const char* v_r_4 = "Oh hai 2"; if (!((strcmp(v_l_3, v_r_4) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_3); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_4); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

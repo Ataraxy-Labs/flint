@@ -1,0 +1,36 @@
+16
+30db7ec62dfba0c7384
+8
+f_encode26
+S_Type f_encode(S_Type a0)339
+S_Type f_encode(S_Type a0) {
+  S_Type v_v_1 = a0;
+  return ({ S_Type v_m_2 = v_v_1; S_Type v_mr_4; if ((v_m_2.tag == 0)) { if (1) { v_mr_4 = ((S_Type){ .tag = 1 }); goto v_mend_3; } } if (1) { if (1) { v_mr_4 = v_v_1; goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+}
+0
+16
+81211cf7012e4b291044
+6
+f_main17
+void f_main(void)1009
+#ifndef HP_fl_eq_NType
+#define HP_fl_eq_NType
+static bool fl_eq_NType(S_Type* a, S_Type* b);
+#endif
+#ifndef HP_fl_dbg_NType
+#define HP_fl_dbg_NType
+static void fl_dbg_NType(FILE* __st, S_Type* v);
+#endif
+#ifndef HB_fl_eq_NType
+#define HB_fl_eq_NType
+static bool fl_eq_NType(S_Type* a, S_Type* b) { return ((*a).tag == (*b).tag && ((*a).tag == 0 ? (1) : ((*a).tag == 1 ? (1) : 0))); }
+#endif
+#ifndef HB_fl_dbg_NType
+#define HB_fl_dbg_NType
+static void fl_dbg_NType(FILE* __st, S_Type* v) { if ((*v).tag == 0) { fputs("A", __st); } if ((*v).tag == 1) { fputs("B", __st); }  }
+#endif
+void f_main(void) {
+  ({ S_Type v_l_1 = ((S_Type){ .tag = 1 }); S_Type v_r_2 = f_encode(((S_Type){ .tag = 0 })); if (!(fl_eq_NType(&v_l_1, &v_r_2))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_NType(__ms, &v_l_1); fputs("\n right: ", __ms); fl_dbg_NType(__ms, &v_r_2); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

@@ -1,0 +1,63 @@
+16
+09f74e8dea49e010773
+5
+f_chk22
+void f_chk(int64_t a0)735
+void f_chk(int64_t a0) {
+  int64_t v_a_1 = a0;
+  ({ { int64_t v_fa_2 = v_a_1; { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_2)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); });
+  ({ int64_t v_l_3 = v_a_1; int64_t v_r_4 = ((int64_t)1ULL); if (!((v_l_3 == v_r_4))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0
+16
+e895e7b374df4f46436
+6
+f_main17
+void f_main(void)378
+#ifndef D_T_fp0__r_int64_t_e
+#define D_T_fp0__r_int64_t_e
+typedef int64_t (*T_fp0__r_int64_t_e)(void);
+#endif
+#ifndef D_T_fp1_int64_t_r_u_e
+#define D_T_fp1_int64_t_r_u_e
+typedef void (*T_fp1_int64_t_r_u_e)(int64_t);
+#endif
+void f_main(void) {
+  T_fp0__r_int64_t_e v_produce_1 = f_mk;
+  T_fp1_int64_t_r_u_e v_consume_2 = f_chk;
+  f_apply__int64_t(v_produce_1, v_consume_2);
+  
+}
+1
+5
+apply14
+[Int("isize")]16
+88da4f7859bbe49d509
+16
+f_apply__int64_t291
+#ifndef D_T_fp0__r_int64_t_e
+#define D_T_fp0__r_int64_t_e
+typedef int64_t (*T_fp0__r_int64_t_e)(void);
+#endif
+#ifndef D_T_fp1_int64_t_r_u_e
+#define D_T_fp1_int64_t_r_u_e
+typedef void (*T_fp1_int64_t_r_u_e)(int64_t);
+#endif
+void f_apply__int64_t(T_fp0__r_int64_t_e a0, T_fp1_int64_t_r_u_e a1)189
+void f_apply__int64_t(T_fp0__r_int64_t_e a0, T_fp1_int64_t_r_u_e a1) {
+  T_fp0__r_int64_t_e v_produce_1 = a0;
+  T_fp1_int64_t_r_u_e v_consume_2 = a1;
+  (v_consume_2)((v_produce_1)());
+  
+}
+0
+16
+b7a6a16a70a24cb288
+4
+f_mk18
+int64_t f_mk(void)56
+int64_t f_mk(void) {
+  ({ return ((int64_t)1ULL); });
+}
+0

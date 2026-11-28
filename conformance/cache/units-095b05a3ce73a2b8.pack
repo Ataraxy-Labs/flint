@@ -1,0 +1,56 @@
+16
+ecefedd57737d98a204
+6
+f_main17
+void f_main(void)144
+#ifndef D_T_fp0__r_u_e
+#define D_T_fp0__r_u_e
+typedef void (*T_fp0__r_u_e)(void);
+#endif
+void f_main(void) {
+  f_both__fp0__r_u_e(f_main);
+  
+}
+1
+4
+both17
+[FnPtr([], Unit)]16
+2bb216d123230512461
+18
+f_both__fp0__r_u_e137
+#ifndef D_T_fp0__r_u_e
+#define D_T_fp0__r_u_e
+typedef void (*T_fp0__r_u_e)(void);
+#endif
+T_fp0__r_u_e f_both__fp0__r_u_e(T_fp0__r_u_e a0)233
+#ifndef D_T_fp0__r_u_e
+#define D_T_fp0__r_u_e
+typedef void (*T_fp0__r_u_e)(void);
+#endif
+T_fp0__r_u_e f_both__fp0__r_u_e(T_fp0__r_u_e a0) {
+  T_fp0__r_u_e v_v_1 = a0;
+  return f_subslice__fp0__r_u_e(f_subslice__fp0__r_u_e(v_v_1));
+}
+2
+8
+subslice17
+[FnPtr([], Unit)]8
+subslice17
+[FnPtr([], Unit)]16
+a6c9c68d10ac92a0365
+22
+f_subslice__fp0__r_u_e141
+#ifndef D_T_fp0__r_u_e
+#define D_T_fp0__r_u_e
+typedef void (*T_fp0__r_u_e)(void);
+#endif
+T_fp0__r_u_e f_subslice__fp0__r_u_e(T_fp0__r_u_e a0)189
+#ifndef D_T_fp0__r_u_e
+#define D_T_fp0__r_u_e
+typedef void (*T_fp0__r_u_e)(void);
+#endif
+T_fp0__r_u_e f_subslice__fp0__r_u_e(T_fp0__r_u_e a0) {
+  T_fp0__r_u_e v_v_1 = a0;
+  return v_v_1;
+}
+0

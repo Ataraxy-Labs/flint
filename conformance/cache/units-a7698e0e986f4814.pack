@@ -1,0 +1,44 @@
+16
+1aa4aa0f48ee39241148
+5
+f_foo222
+#ifndef F_T_o_NChange
+#define F_T_o_NChange
+typedef struct T_o_NChange T_o_NChange;
+#endif
+#ifndef D_T_o_NChange
+#define D_T_o_NChange
+struct T_o_NChange { uint8_t tag; S_Change val; };
+#endif
+T_o_NChange f_foo(int32_t a0)909
+#ifndef F_T_o_NChange
+#define F_T_o_NChange
+typedef struct T_o_NChange T_o_NChange;
+#endif
+#ifndef D_T_o_NChange
+#define D_T_o_NChange
+struct T_o_NChange { uint8_t tag; S_Change val; };
+#endif
+T_o_NChange f_foo(int32_t a0) {
+  int32_t v_value_1 = a0;
+  return ({ int32_t v_m_2 = v_value_1; T_o_NChange v_mr_4; if ((v_m_2 == ((int32_t)(-(int32_t)((int32_t)1ULL))))) { if (1) { v_mr_4 = ((T_o_NChange){ .tag = 1, .val = ((S_Change){ .tag = 0 }) }); goto v_mend_3; } } if ((v_m_2 == ((int32_t)0ULL))) { if (1) { v_mr_4 = ((T_o_NChange){ .tag = 1, .val = ((S_Change){ .tag = 1 }) }); goto v_mend_3; } } if ((v_m_2 == ((int32_t)1ULL))) { if (1) { v_mr_4 = ((T_o_NChange){ .tag = 1, .val = ((S_Change){ .tag = 2 }) }); goto v_mend_3; } } if (1) { if (1) { v_mr_4 = ((T_o_NChange){ .tag = 0 }); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+}
+0
+16
+a67ff6682cc90b89443
+6
+f_main17
+void f_main(void)409
+#ifndef F_T_o_NChange
+#define F_T_o_NChange
+typedef struct T_o_NChange T_o_NChange;
+#endif
+#ifndef D_T_o_NChange
+#define D_T_o_NChange
+struct T_o_NChange { uint8_t tag; S_Change val; };
+#endif
+void f_main(void) {
+  ({ T_o_NChange v_iflet_1 = f_foo(((int32_t)(-(int32_t)((int32_t)1ULL)))); if ((v_iflet_1.tag) && (v_iflet_1.val.tag == 0)) { ({ }); } else { ({ ({ fl_panic("explicit panic"); }); }); } });
+  
+}
+0

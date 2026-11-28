@@ -1,0 +1,254 @@
+16
+288aaaceb07b69753455
+6
+f_main17
+void f_main(void)3119
+#ifndef F_T_t2_int32_t_u_e
+#define F_T_t2_int32_t_u_e
+typedef struct T_t2_int32_t_u_e T_t2_int32_t_u_e;
+#endif
+#ifndef D_T_t2_int32_t_u_e
+#define D_T_t2_int32_t_u_e
+struct T_t2_int32_t_u_e { int32_t m_0; char m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_u_e_e
+#define F_T_t2_int32_t_t2_int32_t_u_e_e
+typedef struct T_t2_int32_t_t2_int32_t_u_e_e T_t2_int32_t_t2_int32_t_u_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_u_e_e
+#define D_T_t2_int32_t_t2_int32_t_u_e_e
+struct T_t2_int32_t_t2_int32_t_u_e_e { int32_t m_0; T_t2_int32_t_u_e m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+#define F_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+typedef struct T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+#define D_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+struct T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e { int32_t m_0; T_t2_int32_t_t2_int32_t_u_e_e m_1; };
+#endif
+void f_main(void) {
+  T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e v_p_1 = ((T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e){ .m_0 = ((int32_t)22ULL), .m_1 = ((T_t2_int32_t_t2_int32_t_u_e_e){ .m_0 = ((int32_t)44ULL), .m_1 = ((T_t2_int32_t_u_e){ .m_0 = ((int32_t)66ULL), .m_1 = 0 }) }) });
+  ({ int32_t v_l_2 = f_tuple2__car__int32_t_t2_int32_t_t2_int32_t_u_e_e((&v_p_1)); int32_t v_r_3 = ((int32_t)22ULL); if (!((v_l_2 == v_r_3))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  T_t2_int32_t_t2_int32_t_u_e_e v_p_4 = f_tuple2__cdr__int32_t_t2_int32_t_t2_int32_t_u_e_e(v_p_1);
+  ({ int32_t v_l_5 = f_tuple2__car__int32_t_t2_int32_t_u_e((&v_p_4)); int32_t v_r_6 = ((int32_t)44ULL); if (!((v_l_5 == v_r_6))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_6)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  T_t2_int32_t_u_e v_p_7 = f_tuple2__cdr__int32_t_t2_int32_t_u_e(v_p_4);
+  ({ int32_t v_l_8 = f_tuple2__car__int32_t_u((&v_p_7)); int32_t v_r_9 = ((int32_t)66ULL); if (!((v_l_8 == v_r_9))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_8)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_9)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+5
+11
+tuple2::car60
+[Int("i32"), Tuple([Int("i32"), Tuple([Int("i32"), Unit])])]11
+tuple2::cdr60
+[Int("i32"), Tuple([Int("i32"), Tuple([Int("i32"), Unit])])]11
+tuple2::car39
+[Int("i32"), Tuple([Int("i32"), Unit])]11
+tuple2::cdr39
+[Int("i32"), Tuple([Int("i32"), Unit])]11
+tuple2::car18
+[Int("i32"), Unit]16
+a6c5a5383bb941ef517
+24
+f_tuple2__car__int32_t_u169
+#ifndef F_T_t2_int32_t_u_e
+#define F_T_t2_int32_t_u_e
+typedef struct T_t2_int32_t_u_e T_t2_int32_t_u_e;
+#endif
+int32_t f_tuple2__car__int32_t_u(T_t2_int32_t_u_e* v_self)311
+#ifndef F_T_t2_int32_t_u_e
+#define F_T_t2_int32_t_u_e
+typedef struct T_t2_int32_t_u_e T_t2_int32_t_u_e;
+#endif
+#ifndef D_T_t2_int32_t_u_e
+#define D_T_t2_int32_t_u_e
+struct T_t2_int32_t_u_e { int32_t m_0; char m_1; };
+#endif
+int32_t f_tuple2__car__int32_t_u(T_t2_int32_t_u_e* v_self) {
+  return (*v_self).m_0;
+}
+0
+16
+1e388be185f0e84d1362
+37
+f_tuple2__cdr__int32_t_t2_int32_t_u_e643
+#ifndef F_T_t2_int32_t_u_e
+#define F_T_t2_int32_t_u_e
+typedef struct T_t2_int32_t_u_e T_t2_int32_t_u_e;
+#endif
+#ifndef D_T_t2_int32_t_u_e
+#define D_T_t2_int32_t_u_e
+struct T_t2_int32_t_u_e { int32_t m_0; char m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_u_e_e
+#define F_T_t2_int32_t_t2_int32_t_u_e_e
+typedef struct T_t2_int32_t_t2_int32_t_u_e_e T_t2_int32_t_t2_int32_t_u_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_u_e_e
+#define D_T_t2_int32_t_t2_int32_t_u_e_e
+struct T_t2_int32_t_t2_int32_t_u_e_e { int32_t m_0; T_t2_int32_t_u_e m_1; };
+#endif
+T_t2_int32_t_u_e f_tuple2__cdr__int32_t_t2_int32_t_u_e(T_t2_int32_t_t2_int32_t_u_e_e v_self)669
+#ifndef F_T_t2_int32_t_u_e
+#define F_T_t2_int32_t_u_e
+typedef struct T_t2_int32_t_u_e T_t2_int32_t_u_e;
+#endif
+#ifndef D_T_t2_int32_t_u_e
+#define D_T_t2_int32_t_u_e
+struct T_t2_int32_t_u_e { int32_t m_0; char m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_u_e_e
+#define F_T_t2_int32_t_t2_int32_t_u_e_e
+typedef struct T_t2_int32_t_t2_int32_t_u_e_e T_t2_int32_t_t2_int32_t_u_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_u_e_e
+#define D_T_t2_int32_t_t2_int32_t_u_e_e
+struct T_t2_int32_t_t2_int32_t_u_e_e { int32_t m_0; T_t2_int32_t_u_e m_1; };
+#endif
+T_t2_int32_t_u_e f_tuple2__cdr__int32_t_t2_int32_t_u_e(T_t2_int32_t_t2_int32_t_u_e_e v_self) {
+  return v_self.m_1;
+}
+0
+16
+6709b7e6cea5a19b961
+37
+f_tuple2__car__int32_t_t2_int32_t_u_e247
+#ifndef F_T_t2_int32_t_t2_int32_t_u_e_e
+#define F_T_t2_int32_t_t2_int32_t_u_e_e
+typedef struct T_t2_int32_t_t2_int32_t_u_e_e T_t2_int32_t_t2_int32_t_u_e_e;
+#endif
+int32_t f_tuple2__car__int32_t_t2_int32_t_u_e(T_t2_int32_t_t2_int32_t_u_e_e* v_self)664
+#ifndef F_T_t2_int32_t_u_e
+#define F_T_t2_int32_t_u_e
+typedef struct T_t2_int32_t_u_e T_t2_int32_t_u_e;
+#endif
+#ifndef D_T_t2_int32_t_u_e
+#define D_T_t2_int32_t_u_e
+struct T_t2_int32_t_u_e { int32_t m_0; char m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_u_e_e
+#define F_T_t2_int32_t_t2_int32_t_u_e_e
+typedef struct T_t2_int32_t_t2_int32_t_u_e_e T_t2_int32_t_t2_int32_t_u_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_u_e_e
+#define D_T_t2_int32_t_t2_int32_t_u_e_e
+struct T_t2_int32_t_t2_int32_t_u_e_e { int32_t m_0; T_t2_int32_t_u_e m_1; };
+#endif
+int32_t f_tuple2__car__int32_t_t2_int32_t_u_e(T_t2_int32_t_t2_int32_t_u_e_e* v_self) {
+  return (*v_self).m_0;
+}
+0
+16
+65a6082303f453df2317
+50
+f_tuple2__cdr__int32_t_t2_int32_t_t2_int32_t_u_e_e1113
+#ifndef F_T_t2_int32_t_u_e
+#define F_T_t2_int32_t_u_e
+typedef struct T_t2_int32_t_u_e T_t2_int32_t_u_e;
+#endif
+#ifndef D_T_t2_int32_t_u_e
+#define D_T_t2_int32_t_u_e
+struct T_t2_int32_t_u_e { int32_t m_0; char m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_u_e_e
+#define F_T_t2_int32_t_t2_int32_t_u_e_e
+typedef struct T_t2_int32_t_t2_int32_t_u_e_e T_t2_int32_t_t2_int32_t_u_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_u_e_e
+#define D_T_t2_int32_t_t2_int32_t_u_e_e
+struct T_t2_int32_t_t2_int32_t_u_e_e { int32_t m_0; T_t2_int32_t_u_e m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+#define F_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+typedef struct T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+#define D_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+struct T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e { int32_t m_0; T_t2_int32_t_t2_int32_t_u_e_e m_1; };
+#endif
+T_t2_int32_t_t2_int32_t_u_e_e f_tuple2__cdr__int32_t_t2_int32_t_t2_int32_t_u_e_e(T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e v_self)1139
+#ifndef F_T_t2_int32_t_u_e
+#define F_T_t2_int32_t_u_e
+typedef struct T_t2_int32_t_u_e T_t2_int32_t_u_e;
+#endif
+#ifndef D_T_t2_int32_t_u_e
+#define D_T_t2_int32_t_u_e
+struct T_t2_int32_t_u_e { int32_t m_0; char m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_u_e_e
+#define F_T_t2_int32_t_t2_int32_t_u_e_e
+typedef struct T_t2_int32_t_t2_int32_t_u_e_e T_t2_int32_t_t2_int32_t_u_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_u_e_e
+#define D_T_t2_int32_t_t2_int32_t_u_e_e
+struct T_t2_int32_t_t2_int32_t_u_e_e { int32_t m_0; T_t2_int32_t_u_e m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+#define F_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+typedef struct T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+#define D_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+struct T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e { int32_t m_0; T_t2_int32_t_t2_int32_t_u_e_e m_1; };
+#endif
+T_t2_int32_t_t2_int32_t_u_e_e f_tuple2__cdr__int32_t_t2_int32_t_t2_int32_t_u_e_e(T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e v_self) {
+  return v_self.m_1;
+}
+0
+16
+2f826d9f80cf8cc31510
+50
+f_tuple2__car__int32_t_t2_int32_t_t2_int32_t_u_e_e325
+#ifndef F_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+#define F_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+typedef struct T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e;
+#endif
+int32_t f_tuple2__car__int32_t_t2_int32_t_t2_int32_t_u_e_e(T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e* v_self)1121
+#ifndef F_T_t2_int32_t_u_e
+#define F_T_t2_int32_t_u_e
+typedef struct T_t2_int32_t_u_e T_t2_int32_t_u_e;
+#endif
+#ifndef D_T_t2_int32_t_u_e
+#define D_T_t2_int32_t_u_e
+struct T_t2_int32_t_u_e { int32_t m_0; char m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_u_e_e
+#define F_T_t2_int32_t_t2_int32_t_u_e_e
+typedef struct T_t2_int32_t_t2_int32_t_u_e_e T_t2_int32_t_t2_int32_t_u_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_u_e_e
+#define D_T_t2_int32_t_t2_int32_t_u_e_e
+struct T_t2_int32_t_t2_int32_t_u_e_e { int32_t m_0; T_t2_int32_t_u_e m_1; };
+#endif
+#ifndef F_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+#define F_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+typedef struct T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e;
+#endif
+#ifndef D_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+#define D_T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e
+struct T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e { int32_t m_0; T_t2_int32_t_t2_int32_t_u_e_e m_1; };
+#endif
+int32_t f_tuple2__car__int32_t_t2_int32_t_t2_int32_t_u_e_e(T_t2_int32_t_t2_int32_t_t2_int32_t_u_e_e_e* v_self) {
+  return (*v_self).m_0;
+}
+0
+16
+07e23e00b92665bf99
+11
+f_unit__car30
+void f_unit__car(void* v_self)47
+void f_unit__car(void* v_self) {
+  ({ });
+  
+}
+0
+16
+5451a9ca55d9f93c98
+11
+f_unit__cdr29
+void f_unit__cdr(void v_self)47
+void f_unit__cdr(void v_self) {
+  v_self;
+  
+}
+0

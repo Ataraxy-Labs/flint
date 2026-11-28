@@ -1,0 +1,15 @@
+16
+39d4469d89692fd8238
+13
+f_call_unsafe124
+#ifndef D_T_fp0__r_u_e
+#define D_T_fp0__r_u_e
+typedef void (*T_fp0__r_u_e)(void);
+#endif
+void f_call_unsafe(T_fp0__r_u_e a0)89
+void f_call_unsafe(T_fp0__r_u_e a0) {
+  T_fp0__r_u_e v_func_1 = a0;
+  (v_func_1)();
+  
+}
+0

@@ -1,5 +1,5 @@
 16
-da629d98ae62651958
+01f859d3b5a50f0b58
 6
 f_main17
 void f_main(void)25
@@ -8,7 +8,7 @@ void f_main(void) {
 }
 0
 16
-7e4aba4e05c76418111
+9978e495f3e921c7111
 6
 f_take26
 int64_t f_take(int64_t a0)69
@@ -18,7 +18,7 @@ int64_t f_take(int64_t a0) {
 }
 0
 16
-7182f64504de5ddf690
+7253a16d5426c7f2690
 10
 f_the_loop21
 void f_the_loop(void)647

@@ -1,0 +1,46 @@
+16
+a9456724815f438d301
+6
+f_main17
+void f_main(void)145
+void f_main(void) {
+  ({ ({ }); });
+  f_static_assert_exists__NBar();
+  f_static_assert_exists__NBaz();
+  f_static_assert_exists__NXyzzy();
+  
+}
+3
+20
+static_assert_exists14
+[Named("Bar")]20
+static_assert_exists14
+[Named("Baz")]20
+static_assert_exists16
+[Named("Xyzzy")]16
+20c2f723ce88ba56131
+30
+f_static_assert_exists__NXyzzy41
+void f_static_assert_exists__NXyzzy(void)49
+void f_static_assert_exists__NXyzzy(void) {
+  
+}
+0
+16
+79b7cf342e13029a125
+28
+f_static_assert_exists__NBaz39
+void f_static_assert_exists__NBaz(void)47
+void f_static_assert_exists__NBaz(void) {
+  
+}
+0
+16
+7afe9708ae0bc826125
+28
+f_static_assert_exists__NBar39
+void f_static_assert_exists__NBar(void)47
+void f_static_assert_exists__NBar(void) {
+  
+}
+0

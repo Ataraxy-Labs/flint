@@ -1,0 +1,30 @@
+16
+a4670d882567d834155
+15
+f_Innocent__new32
+S_Innocent f_Innocent__new(void)97
+S_Innocent f_Innocent__new(void) {
+  return ((S_Innocent){ .m_0 = ((S_Liar){ ._unit = 0 }) });
+}
+0
+16
+c5040899fc4fba72177
+13
+f_Liar__clone36
+S_Liar f_Liar__clone(S_Liar* v_self)116
+S_Liar f_Liar__clone(S_Liar* v_self) {
+  __atomic_store_n(&c_CLONED, true, __ATOMIC_SEQ_CST);
+  return (*v_self);
+}
+0
+16
+138ad3c14ec6bc88200
+6
+f_main17
+void f_main(void)166
+void f_main(void) {
+  S_Innocent v_let_1 = f_Innocent__new();
+  ({ if (!((!__atomic_load_n(&c_CLONED, __ATOMIC_SEQ_CST)))) { fl_panic("assertion failed"); } });
+  
+}
+0
