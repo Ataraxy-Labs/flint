@@ -8,12 +8,14 @@ use std::collections::{HashMap, HashSet};
 pub type R<T> = Result<T, String>;
 
 pub struct StructDef {
+    pub copy: bool,
     pub generics: Vec<String>,
     pub fields: Vec<(String, Ty)>,
     pub tuple: bool,
 }
 
 pub struct EnumDef {
+    pub copy: bool,
     pub generics: Vec<String>,
     pub variants: Vec<(String, Vec<(String, Ty)>, bool)>,
 }
@@ -43,21 +45,22 @@ pub const GLOBAL_CLOSURE: usize = 1 << 20;
 pub fn globals(p: &Program) -> R<Globals> {
     let mut structs = HashMap::new();
     for s in &p.structs {
-        if structs.insert(s.name.clone(), StructDef { generics: s.generics.clone(), fields: s.fields.clone(), tuple: s.tuple }).is_some() {
+        if structs.insert(s.name.clone(), StructDef { copy: s.copy, generics: s.generics.clone(), fields: s.fields.clone(), tuple: s.tuple }).is_some() {
             return Err(format!("struct {} defined twice", s.name));
         }
     }
     for b in ["FmtError", "ParseIntError", "ParseFloatError", "Stdin", "Stdout", "VarError"] {
-        structs.entry(b.to_string()).or_insert(StructDef { generics: vec![], fields: vec![], tuple: false });
+        structs.entry(b.to_string()).or_insert(StructDef { copy: true, generics: vec![], fields: vec![], tuple: false });
     }
-    structs.entry("IoError".to_string()).or_insert(StructDef { generics: vec![], fields: vec![("code".into(), Ty::Int("i32"))], tuple: false });
+    structs.entry("IoError".to_string()).or_insert(StructDef { copy: true, generics: vec![], fields: vec![("code".into(), Ty::Int("i32"))], tuple: false });
     let mut enums = HashMap::new();
     for e in &p.enums {
-        if structs.contains_key(&e.name) || enums.insert(e.name.clone(), EnumDef { generics: e.generics.clone(), variants: e.variants.clone() }).is_some() {
+        if structs.contains_key(&e.name) || enums.insert(e.name.clone(), EnumDef { copy: e.copy, generics: e.generics.clone(), variants: e.variants.clone() }).is_some() {
             return Err(format!("type {} defined twice", e.name));
         }
     }
     enums.entry("Ordering".to_string()).or_insert(EnumDef {
+        copy: true,
         generics: vec![],
         variants: ["Less", "Equal", "Greater"].iter().map(|v| (v.to_string(), vec![], false)).collect(),
     });
@@ -633,15 +636,27 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     if let Some(t) = &f.body.tail {
         if ret != Ty::Unit && ret != Ty::Never {
             let (c, ty) = x.expr_coerce(t, &ret)?;
+            x.consume(t, &ty);
             if x.resolve(&ty) == Ty::Never {
                 body.push_str(&format!("  {};\n", c));
             } else {
-                body.push_str(&format!("  return {};\n", c));
+                let scope = x.scopes[0].clone();
+                let drops = x.drop_calls(&scope)?;
+                if drops.is_empty() {
+                    body.push_str(&format!("  return {};\n", c));
+                } else {
+                    body.push_str(&format!("  {} __ret = {}; {}return __ret;\n", cty(&ret), c, drops));
+                }
             }
         } else {
             let (c, _) = x.expr(t, Some(&ret))?;
             body.push_str(&format!("  {};\n", c));
+            let scope = x.scopes[0].clone();
+            body.push_str(&format!("  {}\n", x.drop_calls(&scope)?));
         }
+    } else if ret == Ty::Unit {
+        let scope = x.scopes[0].clone();
+        body.push_str(&format!("  {}\n", x.drop_calls(&scope)?));
     } else if ret != Ty::Unit && ret != Ty::Never && !diverges_block(&f.body) {
         return Err(format!("missing return value of type {}", show(&ret)));
     }
@@ -804,6 +819,9 @@ pub struct Fx<'a> {
     pub helper_done: std::collections::HashSet<String>,
     pub expanding: Option<String>,
     pub pending_maps: Vec<Ty>,
+    pub moved: HashMap<String, String>, // C name -> source name of moved-out variables
+    pub loop_depth: usize,
+    pub decl_depth: HashMap<String, usize>, // C name -> loop depth where declared
 }
 
 pub fn is_flex(t: &Ty) -> bool {
@@ -831,6 +849,9 @@ impl<'a> Fx<'a> {
             helper_done: Default::default(),
             expanding: None,
             pending_maps: vec![],
+            moved: HashMap::new(),
+            loop_depth: 0,
+            decl_depth: HashMap::new(),
         }
     }
 
@@ -873,6 +894,34 @@ impl<'a> Fx<'a> {
             true
         } else {
             false
+        }
+    }
+
+    // ---- ownership: values of non-Copy types move; using one afterwards is an error (like rustc E0382)
+    pub fn is_copy(&self, t: &Ty) -> bool {
+        match self.resolve(t) {
+            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Str | Ty::Unit | Ty::Never | Ty::Ref(..) | Ty::Rc(_) | Ty::Closure(_) | Ty::Var(_) | Ty::Param(_) | Ty::Formatter => true,
+            Ty::Tuple(ts) => ts.iter().all(|x| self.is_copy(x)),
+            Ty::Array(i, _) | Ty::Opt(i) => self.is_copy(&i),
+            Ty::Res(a, b) => self.is_copy(&a) && self.is_copy(&b),
+            Ty::Named(n) | Ty::App(n, _) => self.g.structs.get(&n).map(|d| d.copy).or_else(|| self.g.enums.get(&n).map(|d| d.copy)).unwrap_or(true),
+            _ => false,
+        }
+    }
+
+    // `e` was used by value: if it names a non-Copy variable, that variable is now moved out
+    pub fn consume(&mut self, e: &Expr, t: &Ty) {
+        if let Expr::Var(n) = e {
+            if let Some((vt, c)) = self.lookup(n) {
+                if self.is_copy(&vt) || self.is_copy(t) {
+                    return;
+                }
+                // a move inside a loop of a variable from outside it is not tracked (it may be the last iteration)
+                if self.decl_depth.get(&c).copied().unwrap_or(0) < self.loop_depth {
+                    return;
+                }
+                self.moved.insert(c, n.clone());
+            }
         }
     }
 
@@ -1222,9 +1271,13 @@ impl<'a> Fx<'a> {
                     return Ok(String::new());
                 }
                 self.use_ty(&ty);
+                if let Pat::Bind(_) = p {
+                    self.consume(e, &ty);
+                }
                 if let Pat::Bind(n) = p {
                     let cn = self.fresh(n);
                     let line = format!("{} {} = {};", cty(&ty), cn, c);
+                    self.decl_depth.insert(cn.clone(), self.loop_depth);
                     self.scopes.last_mut().unwrap().push((n.clone(), ty, cn));
                     return Ok(line);
                 }
@@ -1240,6 +1293,26 @@ impl<'a> Fx<'a> {
             }
             Stmt::Expr(e) => Ok(format!("{};", self.expr(e, None)?.0)),
         }
+    }
+
+    // `drop` calls for this scope's variables whose types implement Drop and that were not moved, newest first
+    pub fn drop_calls(&mut self, scope: &[(String, Ty, String)]) -> R<String> {
+        let mut s = String::new();
+        for (_, t, c) in scope.iter().rev() {
+            if self.moved.contains_key(c) {
+                continue;
+            }
+            let t = self.resolve(t);
+            if let Ty::Named(n) | Ty::App(n, _) = &t {
+                if self.g.impls.contains(&(n.clone(), "Drop".into())) {
+                    if let Some((name, gargs)) = self.resolve_method(&t, "drop")? {
+                        let cname = self.request(&name, &gargs);
+                        s.push_str(&format!("{}(&{}); ", cname, c));
+                    }
+                }
+            }
+        }
+        Ok(s)
     }
 
     pub fn block(&mut self, b: &Block, expect: Option<&Ty>) -> R<(String, Ty)> {
@@ -1266,12 +1339,26 @@ impl<'a> Fx<'a> {
         let ty = match &b.tail {
             Some(t) => {
                 let (c, ty) = self.expr(t, expect)?;
-                s.push_str(&c);
-                s.push_str("; ");
+                self.consume(t, &ty);
+                let scope = self.scopes.last().cloned().unwrap_or_default();
+                let drops = self.drop_calls(&scope)?;
+                if drops.is_empty() || matches!(self.resolve(&ty), Ty::Never) {
+                    s.push_str(&c);
+                    s.push_str("; ");
+                } else if matches!(self.resolve(&ty), Ty::Unit) {
+                    s.push_str(&format!("{}; {}", c, drops));
+                } else {
+                    let tmp = self.fresh("bv");
+                    s.push_str(&format!("{} {} = {}; {}{}; ", cty(&ty), tmp, c, drops, tmp));
+                }
                 ty
             }
             None if diverges => Ty::Never,
-            None => Ty::Unit,
+            None => {
+                let scope = self.scopes.last().cloned().unwrap_or_default();
+                s.push_str(&self.drop_calls(&scope)?);
+                Ty::Unit
+            }
         };
         s.push_str("})");
         self.scopes.pop();
@@ -1436,9 +1523,15 @@ impl<'a> Fx<'a> {
                 if !is_lvalue(l) && !through_call {
                     return Err("can only assign to a variable, field, index or *reference".into());
                 }
+                if let (Expr::Var(n), "=") = (&**l, *op) {
+                    if let Some((_, c)) = self.lookup(n) {
+                        self.moved.remove(&c);
+                    }
+                }
                 let (lc, lt) = self.expr(l, None)?;
                 if *op == "=" {
-                    let (rc, _) = self.expr_coerce(r, &lt)?;
+                    let (rc, rt) = self.expr_coerce(r, &lt)?;
+                    self.consume(r, &rt);
                     (format!("({} = {})", lc, rc), Ty::Unit)
                 } else if *op == "+=" && matches!(self.resolve(&lt), Ty::String) {
                     let (rc, rt) = self.expr(r, Some(&Ty::Str))?;
@@ -1555,7 +1648,8 @@ impl<'a> Fx<'a> {
                 let ret = self.ret.clone();
                 match x {
                     Some(x) => {
-                        let (c, _) = self.expr_coerce(x, &ret)?;
+                        let (c, ct) = self.expr_coerce(x, &ret)?;
+                        self.consume(x, &ct);
                         if ret == Ty::Unit {
                             (format!("({{ {}; return; }})", c), Ty::Never)
                         } else {
@@ -1681,6 +1775,7 @@ impl<'a> Fx<'a> {
     }
 
     pub fn push_loop(&mut self, label: Option<String>, can_value: bool) -> usize {
+        self.loop_depth += 1;
         let brk = self.fresh("brk");
         let cont = self.fresh("cont");
         let result = if can_value { Some((self.fresh("lr"), self.new_var())) } else { None };
@@ -1689,6 +1784,7 @@ impl<'a> Fx<'a> {
     }
 
     pub fn pop_loop(&mut self, k: usize) -> LoopCtx {
+        self.loop_depth = self.loop_depth.saturating_sub(1);
         self.loops.remove(k)
     }
 
@@ -1741,7 +1837,15 @@ impl<'a> Fx<'a> {
     }
 
     fn if_tail(&mut self, cc: String, t: &Block, el: Option<&Expr>, expect: Option<&Ty>) -> R<(String, Ty)> {
+        let before = self.moved.clone();
         let (tc, tt) = self.block(t, expect)?;
+        let after_then = std::mem::replace(&mut self.moved, before);
+        let r = self.if_else(cc, tc, tt, el, expect);
+        self.moved.extend(after_then);
+        r
+    }
+
+    fn if_else(&mut self, cc: String, tc: String, tt: Ty, el: Option<&Expr>, expect: Option<&Ty>) -> R<(String, Ty)> {
         let (ec, et) = match el {
             Some(x) => {
                 let hint = if self.resolve(&tt) == Ty::Never { expect.cloned() } else { Some(tt.clone()) };
@@ -1768,6 +1872,9 @@ impl<'a> Fx<'a> {
 
     pub fn var(&mut self, n: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
         if let Some((t, c)) = self.lookup(n) {
+            if self.moved.contains_key(&c) {
+                return Err(format!("use of moved value: `{}` (it was moved earlier; clone it or borrow it instead)", n));
+            }
             return Ok((c, t));
         }
         let normed = self.norm(n);
@@ -2195,7 +2302,8 @@ impl<'a> Fx<'a> {
         let mut parts = Vec::new();
         for (f, v) in fs {
             let ft = fields.iter().find(|(k, _)| k == f).map(|(_, t)| t.clone()).ok_or_else(|| format!("no field {} on {}", f, n))?;
-            let (c, _) = self.expr_coerce(v, &ft)?;
+            let (c, ct) = self.expr_coerce(v, &ft)?;
+            self.consume(v, &ct);
             parts.push(match &target {
                 Some((_, vn)) => format!(".u.v_{}.m_{} = {}", vn, f, c),
                 None => format!(".m_{} = {}", f, c),
@@ -2252,6 +2360,10 @@ impl<'a> Fx<'a> {
     }
 
     pub fn pat_test(&mut self, p: &Pat, code: &str, ty: &Ty, by_ref: bool, irrefutable: bool) -> R<(Vec<String>, Vec<(String, Ty, String)>)> {
+        // a binding keeps Rc as Rc (so clone stays a pointer copy)
+        if let (Pat::Bind(n), Ty::Rc(_), false) = (p, self.raw(ty), by_ref) {
+            return Ok((vec![], vec![(n.clone(), self.raw(ty), code.to_string())]));
+        }
         let ty = self.resolve(ty);
         let mut conds = Vec::new();
         let mut binds = Vec::new();
@@ -2421,7 +2533,10 @@ impl<'a> Fx<'a> {
         let mut ty = Ty::Never;
         let mut parts = Vec::new();
         let mut hint = expect.cloned();
+        let before = self.moved.clone();
+        let mut all_moved = before.clone();
         for (p, guard, body) in arms {
+            self.moved = before.clone();
             self.scopes.push(vec![]);
             let (conds, binds) = self.pat_test(p, &m, &st, false, false)?;
             let mut pre = String::new();
@@ -2449,7 +2564,9 @@ impl<'a> Fx<'a> {
             }
             let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
             parts.push((cond, pre, g, bc, bt));
+            all_moved.extend(std::mem::take(&mut self.moved));
         }
+        self.moved = all_moved;
         let valued = !matches!(self.resolve(&ty), Ty::Unit | Ty::Never);
         let mut s = format!("({{ {} {} = {}; ", cty(&st), m, sc);
         if valued {
