@@ -52,6 +52,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     for b in ["FmtError", "ParseIntError", "ParseFloatError", "Stdin", "Stdout", "VarError"] {
         structs.entry(b.to_string()).or_insert(StructDef { copy: true, generics: vec![], fields: vec![], tuple: false });
     }
+    structs.entry("BoxError".to_string()).or_insert(StructDef { copy: false, generics: vec![], fields: vec![("msg".into(), Ty::String), ("dbg".into(), Ty::String)], tuple: false });
     structs.entry("Mutex".to_string()).or_insert(StructDef { copy: false, generics: vec!["T".into()], fields: vec![("lk".into(), Ty::Int("u32")), ("val".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("JoinHandle".to_string()).or_insert(StructDef { copy: false, generics: vec!["T".into()], fields: vec![("th".into(), Ty::Int("u64")), ("res".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("IoError".to_string()).or_insert(StructDef { copy: true, generics: vec![], fields: vec![("code".into(), Ty::Int("i32"))], tuple: false });
@@ -108,7 +109,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     }
     match funcs.get("main") {
         None => return Err("no fn main".into()),
-        Some(f) if f.ret != Ty::Unit => return Err("fn main must return ()".into()),
+        Some(f) if f.ret != Ty::Unit && !matches!(f.ret, Ty::Res(..)) => return Err("fn main must return () or a Result".into()),
         Some(f) if !f.generics.is_empty() => return Err("fn main cannot be generic".into()),
         _ => {}
     }
@@ -635,6 +636,7 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
             x.scopes[0].push((n, bt, c));
         }
     }
+    check_borrows(&f.body)?;
     // parameters taken by value are owned here: free them at the end if the body only borrows them
     for (p, _) in &f.params {
         if let Pat::Bind(n) = p {
@@ -1189,10 +1191,11 @@ impl<'a> Fx<'a> {
         match (&from, &to) {
             (Ty::Ref(..), Ty::Str) => {
                 let (c, t) = self.deref_code(code, &from);
-                if self.resolve(&t) == Ty::String {
-                    return Some(format!("({}).p", c));
+                match self.resolve(&t) {
+                    Ty::String => Some(format!("({}).p", c)),
+                    Ty::Str => Some(c), // &&str -> &str
+                    _ => None,
                 }
-                None
             }
             (Ty::Ref(i, m), Ty::Ref(s, m2)) => {
                 if let Ty::Slice(e) = self.resolve(s) {
@@ -1463,6 +1466,7 @@ impl<'a> Fx<'a> {
     }
 
     pub fn block(&mut self, b: &Block, expect: Option<&Ty>) -> R<(String, Ty)> {
+        check_borrows(b)?;
         self.scopes.push(vec![]);
         let mut s = String::from("({ ");
         let mut diverges = false;
@@ -1838,8 +1842,12 @@ impl<'a> Fx<'a> {
                 let tmp = self.fresh("try");
                 match (&t, &ret) {
                     (Ty::Opt(i), Ty::Opt(_)) => (format!("({{ {} {} = {}; if (!{}.tag) return (({}){{ .tag = 0 }}); {}.val; }})", cty(&t), tmp, c, tmp, cty(&ret), tmp), (**i).clone()),
+                    (Ty::Res(ok, err), Ty::Res(_, rerr)) if !self.fits(rerr, err) => {
+                        let conv = self.convert_into(&format!("{}.u.err", tmp), err, rerr)?.ok_or_else(|| format!("`?` cannot convert {} into {} (no From impl)", show(&self.deep(err)), show(&self.deep(rerr))))?;
+                        (format!("({{ {} {} = {}; if ({}.tag) return (({}){{ .tag = 1, .u.err = {} }}); {}.u.ok; }})", cty(&t), tmp, c, tmp, cty(&ret), conv, tmp), (**ok).clone())
+                    }
                     (Ty::Res(ok, err), Ty::Res(_, rerr)) => {
-                        self.unify(rerr, err, "the error type of `?` (From conversions are not supported yet)")?;
+                        self.unify(rerr, err, "the error type of `?`")?;
                         (format!("({{ {} {} = {}; if ({}.tag) return (({}){{ .tag = 1, .u.err = {}.u.err }}); {}.u.ok; }})", cty(&t), tmp, c, tmp, cty(&ret), tmp, tmp), (**ok).clone())
                     }
                     _ => return Err(format!("`?` needs an Option or Result inside a function returning the same, found {}", show(&self.deep(&t)))),
@@ -2220,6 +2228,41 @@ impl<'a> Fx<'a> {
         }
         let code = self.arith(op, &lc, &lt, &rc, &rt)?;
         Ok((code, lt))
+    }
+
+    // `T::from(x)` / `x.into()`: a user From impl for (from -> to), or a conversion into Box<dyn Error> / String
+    pub fn convert_into(&mut self, c: &str, from: &Ty, to: &Ty) -> R<Option<String>> {
+        let (from, to) = (self.resolve(from), self.resolve(to));
+        if let Ty::Named(n) = &to {
+            if n == "BoxError" {
+                if from == Ty::Named("BoxError".into()) {
+                    return Ok(Some(c.to_string()));
+                }
+                let tmp = self.fresh("be");
+                let disp = self.display_code(&tmp, &from, &crate::ext::plain_spec(), "__ms")?;
+                let dbg = self.debug_code(&tmp, &from, "__ms")?;
+                return Ok(Some(format!("({{ {0} {1} = {2}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {3} fclose(__ms); fl_string __m = {{ __mb, __ml, __ml + 1 }}; __mb = 0; __ml = 0; __ms = open_memstream(&__mb, &__ml); {4} fclose(__ms); (S_BoxError){{ .m_msg = __m, .m_dbg = {{ __mb, __ml, __ml + 1 }} }}; }})", cty(&from), tmp, c, disp, dbg)));
+            }
+        }
+        if let (Ty::Str, Ty::String) = (&from, &to) {
+            return Ok(Some(format!("({{ const char* __t = {}; fl_str_from(__t, strlen(__t)); }})", c)));
+        }
+        let owner = match &to {
+            Ty::Named(n) | Ty::App(n, _) => n.clone(),
+            _ => return Ok(None),
+        };
+        let prefix = format!("{}::from__", owner);
+        let mut cands: Vec<String> = self.g.funcs.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
+        cands.sort();
+        for name in cands {
+            let pt = self.g.funcs[&name].params[0].1.clone();
+            if self.fits(&pt, &from) {
+                self.unify(&pt, &from, "From")?;
+                let cname = self.request(&name, &[]);
+                return Ok(Some(format!("{}({})", cname, c)));
+            }
+        }
+        Ok(None)
     }
 
     pub fn as_cstr(&self, c: &str, t: &Ty) -> R<String> {
@@ -2784,6 +2827,7 @@ impl<'a> Fx<'a> {
                     format!("fprintf({0}, \"%s (os error %d)\", strerror(({1}).m_code), ({1}).m_code);", stream, c)
                 }
             }
+            Ty::Named(n) if n == "BoxError" => format!("fputs(({}).m_{}.p, {});", c, if sp.debug { "dbg" } else { "msg" }, stream),
             Ty::Named(n) if n == "VarError" => format!("fputs(\"{}\", {});", if sp.debug { "NotPresent" } else { "environment variable not found" }, stream),
             Ty::Named(n) | Ty::App(n, _) if !sp.debug && self.g.impls.contains(&(n.clone(), "Display".into())) => {
                 let tmp = self.fresh("dv");
@@ -2854,6 +2898,7 @@ impl<'a> Fx<'a> {
                 let ie = self.debug_code(&format!("{}.u.err", c), e, stream)?;
                 format!("if (!{}.tag) {{ {} {} {} }} else {{ {} {} {} }}", c, lit("Ok("), io, lit(")"), lit("Err("), ie, lit(")"))
             }
+            Ty::Named(n) if n == "BoxError" => self.display_code(c, &t, &Spec { debug: true, fill: ' ', align: '\0', zero: false, width: None, prec: None, plus: false }, stream)?,
             Ty::Named(n) | Ty::App(n, _) if !self.g.impls.contains(&(n.clone(), "Debug".into())) && !self.expand_here(&t) => {
                 let h = self.helper("dbg", &t)?;
                 format!("{}({}, &{});", h, stream, c)
@@ -3336,4 +3381,164 @@ pub fn escapes(e: &Expr, x: &str, value: bool) -> bool {
         Expr::Repeat(a, _) => ev(a),
         _ => mentions(e, x),
     }
+}
+
+// ---- borrow conflicts (E0499 / E0502 / E0506), with non-lexical lifetimes for references held in `let`s:
+// a borrow lives from its `let` to the last statement that mentions it
+fn root_var(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Var(n) => Some(n),
+        Expr::Field(b, _) | Expr::Index(b, _) | Expr::Deref(b) => root_var(b),
+        _ => None,
+    }
+}
+
+// `let r = <init>`: does init borrow a variable, and mutably?
+fn borrow_of(init: &Expr) -> Option<(String, bool)> {
+    const SHARED: &[&str] = &["as_str", "as_slice", "as_bytes", "iter", "get", "first", "last", "keys", "values", "as_ref", "chars", "split", "split_whitespace", "lines", "trim", "windows", "chunks", "bytes", "char_indices"];
+    const MUT: &[&str] = &["iter_mut", "get_mut", "first_mut", "last_mut", "values_mut", "as_mut", "as_mut_slice"];
+    match init {
+        Expr::Ref(m, e) => root_var(e).map(|x| (x.to_string(), *m)),
+        Expr::MCall(r, m, _, _) if SHARED.contains(&m.as_str()) || MUT.contains(&m.as_str()) => root_var(r).map(|x| (x.to_string(), MUT.contains(&m.as_str()))),
+        _ => None,
+    }
+}
+
+// does this code mutate `x` (a mutating method on it, an assignment into it, or a &mut borrow of it)?
+fn mutates(e: &Expr, x: &str) -> Option<&'static str> {
+    const MUTATING: &[&str] = &["push", "push_str", "insert", "remove", "clear", "sort", "sort_by", "sort_by_key", "sort_unstable", "sort_unstable_by", "sort_unstable_by_key", "dedup", "retain", "truncate", "pop", "extend", "extend_from_slice", "append", "drain", "swap", "reverse", "fill", "iter_mut", "get_mut", "entry", "swap_remove", "first_mut", "last_mut", "values_mut", "as_mut"];
+    let mut found = None;
+    walk(e, &mut |n| {
+        if found.is_some() {
+            return;
+        }
+        match n {
+            Expr::MCall(r, m, _, _) if MUTATING.contains(&m.as_str()) && root_var(r) == Some(x) => found = Some("mutable"),
+            Expr::Assign(_, l, _) if root_var(l) == Some(x) => found = Some("assign"),
+            Expr::Ref(true, inner) if root_var(inner) == Some(x) => found = Some("mutable"),
+            _ => {}
+        }
+    });
+    found
+}
+
+fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+    f(e);
+    let wb = |b: &Block, f: &mut dyn FnMut(&Expr)| {
+        for st in &b.stmts {
+            match st {
+                Stmt::Let(_, _, Some(x)) | Stmt::Expr(x) => walk(x, f),
+                _ => {}
+            }
+        }
+        if let Some(t) = &b.tail {
+            walk(t, f);
+        }
+    };
+    match e {
+        Expr::Bin(_, a, b) | Expr::Assign(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b, _) | Expr::VecRep(a, b) => {
+            walk(a, f);
+            walk(b, f);
+        }
+        Expr::Un(_, a) | Expr::Field(a, _) | Expr::Try(a) | Expr::Ref(_, a) | Expr::Deref(a) | Expr::Cast(a, _) | Expr::Repeat(a, _) => walk(a, f),
+        Expr::Call(_, _, v) | Expr::Tuple(v) | Expr::Array(v) | Expr::VecLit(v) | Expr::Macro(_, v) | Expr::Print(_, _, v) | Expr::Format(_, v) => v.iter().for_each(|x| walk(x, f)),
+        Expr::MCall(r, _, _, v) => {
+            walk(r, f);
+            v.iter().for_each(|x| walk(x, f));
+        }
+        Expr::Write(t, _, _, v) => {
+            walk(t, f);
+            v.iter().for_each(|x| walk(x, f));
+        }
+        Expr::StructLit(_, fs) => fs.iter().for_each(|(_, x)| walk(x, f)),
+        Expr::Closure(_, b) => walk(b, f),
+        Expr::If(c, t, el) | Expr::IfLet(_, c, t, el) => {
+            walk(c, f);
+            wb(t, f);
+            if let Some(x) = el {
+                walk(x, f);
+            }
+        }
+        Expr::While(_, c, b) | Expr::WhileLet(_, _, c, b) | Expr::For(_, _, c, b) => {
+            walk(c, f);
+            wb(b, f);
+        }
+        Expr::Loop(_, b) | Expr::Block(b) => wb(b, f),
+        Expr::Match(sc, arms) => {
+            walk(sc, f);
+            for (_, g, b) in arms {
+                if let Some(g) = g {
+                    walk(g, f);
+                }
+                walk(b, f);
+            }
+        }
+        Expr::Return(Some(a)) | Expr::Break(_, Some(a)) => walk(a, f),
+        _ => {}
+    }
+}
+
+fn stmt_expr(s: &Stmt) -> Option<&Expr> {
+    match s {
+        Stmt::Let(_, _, Some(e)) | Stmt::Expr(e) => Some(e),
+        _ => None,
+    }
+}
+
+fn stmt_mentions(s: &Stmt, x: &str) -> bool {
+    stmt_expr(s).map_or(false, |e| {
+        let mut v = Vec::new();
+        crate::ext::free_vars(e, &mut v);
+        v.iter().any(|n| n == x)
+    })
+}
+
+pub fn check_borrows(b: &Block) -> R<()> {
+    let n = b.stmts.len();
+    let at = |j: usize| -> Option<&Expr> { if j < n { stmt_expr(&b.stmts[j]) } else { b.tail.as_deref() } };
+    let mentions_at = |j: usize, x: &str| -> bool {
+        if j < n {
+            stmt_mentions(&b.stmts[j], x)
+        } else {
+            b.tail.as_deref().map_or(false, |e| {
+                let mut v = Vec::new();
+                crate::ext::free_vars(e, &mut v);
+                v.iter().any(|m| m == x)
+            })
+        }
+    };
+    for (i, st) in b.stmts.iter().enumerate() {
+        let Stmt::Let(Pat::Bind(r), _, Some(init)) = st else { continue };
+        let Some((x, mutable)) = borrow_of(init) else { continue };
+        if &x == r {
+            continue;
+        }
+        // the borrow's last use
+        let Some(last) = (i + 1..=n).rev().find(|&j| mentions_at(j, r)) else { continue };
+        for j in i + 1..=last {
+            // stop if either name is re-bound in between
+            if let Some(Stmt::Let(Pat::Bind(m), _, _)) = b.stmts.get(j) {
+                if *m == x || m == r {
+                    break;
+                }
+            }
+            let Some(e) = at(j) else { continue };
+            if mutable {
+                if mentions_at(j, &x) {
+                    return Err(if mutates(e, &x).is_some() {
+                        format!("cannot borrow `{x}` as mutable more than once at a time: `{r}` is used later (error[E0499])")
+                    } else {
+                        format!("cannot borrow `{x}` as immutable because it is also borrowed as mutable by `{r}`, which is used later (error[E0502])")
+                    });
+                }
+            } else if let Some(kind) = mutates(e, &x) {
+                return Err(if kind == "assign" {
+                    format!("cannot assign to `{x}` because it is borrowed by `{r}`, which is used later (error[E0506])")
+                } else {
+                    format!("cannot borrow `{x}` as mutable because it is also borrowed as immutable by `{r}`, which is used later (error[E0502])")
+                });
+            }
+        }
+    }
+    Ok(())
 }

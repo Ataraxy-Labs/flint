@@ -448,6 +448,12 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 if trait_name.as_deref() == Some("Debug") && f.name.ends_with("::fmt") {
                     f.name.push_str("_dbg"); // Display and Debug both define fmt
                 }
+                if trait_name.as_deref() == Some("From") && f.name.ends_with("::from") {
+                    // a type can implement From for many sources: from__<source>
+                    let src = f.params.first().map(|p| format!("{:?}", p.1)).unwrap_or_default();
+                    let tag: String = src.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                    f.name = format!("{}__{}", f.name, tag);
+                }
                 prog.funcs.push(f);
             }
             p.self_ty = None;
@@ -762,7 +768,10 @@ impl<'a> Parser<'a> {
             "Self" => self.self_ty.clone().ok_or_else(|| self.err("Self outside impl"))?,
             "Option" => Ty::Opt(Box::new(self.type_args()?.remove(0))),
             "Vec" => Ty::Vec(Box::new(self.type_args()?.remove(0))),
-            "Box" => Ty::Boxed(Box::new(self.type_args()?.remove(0))),
+            "Box" => match self.type_args()?.remove(0) {
+                Ty::Dyn(t) if t == "Error" => Ty::Named("BoxError".into()),
+                t => Ty::Boxed(Box::new(t)),
+            },
             "Result" => {
                 let mut g = self.type_args()?;
                 if g.len() != 2 {
