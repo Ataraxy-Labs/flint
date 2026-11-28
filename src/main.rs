@@ -236,7 +236,19 @@ fn main() {
         exit(1)
     };
     let lx = syntax::lex(&src).unwrap_or_else(|e| fail(e));
-    let prog = syntax::parse(&lx).unwrap_or_else(|e| fail(e));
+    let mut prog = syntax::parse(&lx).unwrap_or_else(|e| fail(e));
+    if prog.funcs.iter().any(|f| f.name == "main" && matches!(f.ret, syntax::Ty::Res(..))) {
+        // fn main() -> Result<..>: run it from a wrapper that reports Err the way Rust does
+        let extra = "fn main() { match __flint_user_main() { Ok(_) => {} Err(e) => { eprintln!(\"Error: {:?}\", e); std::process::exit(1); } } }";
+        for f in prog.funcs.iter_mut() {
+            if f.name == "main" {
+                f.name = "__flint_user_main".into();
+            }
+        }
+        let lx2 = syntax::lex(extra).unwrap_or_else(|e| fail(e));
+        let p2 = syntax::parse(&lx2).unwrap_or_else(|e| fail(e));
+        prog.funcs.extend(p2.funcs);
+    }
     let g = emit::globals(&prog).unwrap_or_else(|e| fail(e));
     let header = emit::header(&prog, &g).unwrap_or_else(|e| fail(e));
     let t_front = t0.elapsed();

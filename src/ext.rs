@@ -332,6 +332,17 @@ impl<'a> Fx<'a> {
                 return self.method(&args[0], m, &[], &args[1..], expect);
             }
         }
+        if !self.g.funcs.contains_key(&name) && name.ends_with("::from") && args.len() == 1 {
+            let owner = name.trim_end_matches("::from").to_string();
+            let (c, t) = self.expr(&args[0], None)?;
+            let to = if let Some(d) = self.g.structs.get(&owner).map(|d| d.generics.len()).or_else(|| self.g.enums.get(&owner).map(|d| d.generics.len())) {
+                if d == 0 { Ty::Named(owner.clone()) } else { return Err("From for generic types is not supported yet".into()) }
+            } else {
+                return Err(format!("unknown function `{}`", name));
+            };
+            let conv = self.convert_into(&c, &t, &to)?.ok_or_else(|| format!("no From<{}> for {}", show(&self.deep(&t)), owner))?;
+            return Ok((conv, to));
+        }
         let g = self.g;
         let f = g.funcs.get(&name).ok_or_else(|| format!("unknown function `{}`", name))?;
         // type arguments: impl generics from the owner (expected type, or Self's own), the rest fresh
@@ -1009,7 +1020,7 @@ impl<'a> Fx<'a> {
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
         let targs: Vec<Ty> = targs.iter().map(|t| self.src_ty(t)).collect();
-        if TERMINALS.contains(&m) && is_chain(recv) {
+        if TERMINALS.contains(&m) && (is_chain(recv) || (m != "next" && self.user_iter(recv))) {
             return self.pipeline(recv, Terminal::Method(m.to_string(), args.to_vec(), targs), expect);
         }
         if (SOURCES.contains(&m) || ADAPTERS.contains(&m)) && !matches!(m, "split" | "lines") {
@@ -1182,6 +1193,12 @@ impl<'a> Fx<'a> {
         // methods every type has
         match (m, nargs) {
             ("clone" | "to_owned", 0) if t != Ty::Str => return Ok((self.clone_code(c, &t)?, t.clone())),
+            ("into", 0) if expect.map_or(false, |e| matches!(self.resolve(e), Ty::Named(_)) ) => {
+                let to = self.resolve(expect.unwrap());
+                if let Some(conv) = self.convert_into(c, &t, &to)? {
+                    return Ok((conv, to));
+                }
+            }
             ("to_owned" | "to_string" | "into", 0) if t == Ty::Str => return Ok((format!("({{ const char* __t = {}; fl_str_from(__t, strlen(__t)); }})", c), Ty::String)),
             ("to_string", 0) => {
                 let tmp = self.fresh("ts");
@@ -1917,8 +1934,32 @@ impl<'a> Fx<'a> {
     }
 
     // ---- for loops and iterator chains
+    // is `e` (a variable or a call) a value of a user type that implements Iterator?
+    pub fn user_iter(&self, e: &Expr) -> bool {
+        let t = match e {
+            Expr::Var(n) => self.lookup(n).map(|(t, _)| self.resolve(&t)),
+            Expr::Call(n, _, _) => {
+                let n = self.norm(n);
+                match self.g.funcs.get(&n) {
+                    Some(f) => Some(match &f.ret { Ty::Named(x) if x == "Self" => Ty::Named(n.rsplit_once("::").map(|p| p.0).unwrap_or("").to_string()), r => r.clone() }),
+                    None if self.g.structs.contains_key(&n) => Some(Ty::Named(n)), // tuple-struct constructor
+                    None => None,
+                }
+            }
+            Expr::StructLit(n, _) => Some(Ty::Named(self.norm(n))),
+            Expr::MCall(r, m, _, _) if ADAPTERS.contains(&m.as_str()) => return self.user_iter(r),
+            _ => None,
+        };
+        let t = match t {
+            Some(Ty::Ref(i, _)) => (*i).clone(),
+            Some(t) => t,
+            None => return false,
+        };
+        matches!(&t, Ty::Named(n) | Ty::App(n, _) if self.g.impls.contains(&(n.clone(), "Iterator".into())))
+    }
+
     pub fn for_loop(&mut self, label: Option<String>, p: &Pat, it: &Expr, b: &Block) -> R<(String, Ty)> {
-        let chain = if is_chain(it) { it.clone() } else { Expr::MCall(Box::new(it.clone()), "into_iter".into(), vec![], vec![]) };
+        let chain = if is_chain(it) || self.user_iter(it) { it.clone() } else { Expr::MCall(Box::new(it.clone()), "into_iter".into(), vec![], vec![]) };
         self.pipeline(&chain, Terminal::For(label, p.clone(), b.clone()), None)
     }
 
@@ -1928,7 +1969,7 @@ impl<'a> Fx<'a> {
         let mut cur = chain.clone();
         loop {
             match cur {
-                Expr::MCall(r, m, _, a) if ADAPTERS.contains(&m.as_str()) && is_chain(&r) => {
+                Expr::MCall(r, m, _, a) if ADAPTERS.contains(&m.as_str()) && (is_chain(&r) || self.user_iter(&r)) => {
                     stages.push((m, a));
                     cur = *r;
                 }
@@ -2074,6 +2115,29 @@ impl<'a> Fx<'a> {
     // the loop source: setup, `for` head, per-iteration init binding the element
     fn source(&mut self, e: &Expr, rev: bool, _rest: &mut Vec<(String, Vec<Expr>)>) -> R<Source> {
         let i = self.fresh("i");
+        if self.user_iter(e) && !is_chain(e) {
+            // a user Iterator: call next() until None
+            if rev {
+                return Err(".rev() on a user iterator is not supported yet".into());
+            }
+            let (c, t) = self.expr(e, None)?;
+            let (c, t) = self.deref_code(&c, &t);
+            let t = self.resolve(&t);
+            let (name, gargs) = self.resolve_method(&t, "next")?.ok_or("iterator without next()")?;
+            let it = self.fresh("it");
+            let brk = self.loops.last().map(|l| l.brk.clone()).ok_or("internal: iterator loop")?;
+            self.scopes.push(vec![("__iter".into(), t.clone(), it.clone())]);
+            let r = self.call_fn_pub(&name, gargs, Some((it.clone(), t.clone(), true)), &[]);
+            self.scopes.pop();
+            let (call, ot) = r?;
+            let el = match self.resolve(&ot) {
+                Ty::Opt(x) => *x,
+                _ => return Err("next() must return an Option".into()),
+            };
+            let o = self.fresh("nx");
+            self.use_ty(&ot);
+            return Ok(Source { setup: format!("{} {} = {}; ", cty(&t), it, c), head: "for (;;)".into(), init: format!("{} {} = {}; if (!{}.tag) goto {}; {} {} = {}.val; ", cty(&ot), o, call, o, brk, cty(&el), i, o), elem: i, elem_ty: el });
+        }
         match e {
             Expr::Call(..) => {
                 // env::args()
