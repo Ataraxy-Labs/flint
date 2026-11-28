@@ -1811,6 +1811,7 @@ impl<'a> Parser<'a> {
         }
         if self.eat("(") {
             let mut v = Vec::new();
+            let mut comma = false;
             while !self.eat(")") {
                 if self.eat("..") {
                     v.push(Pat::Rest(None));
@@ -1818,6 +1819,7 @@ impl<'a> Parser<'a> {
                         self.expect(")")?;
                         break;
                     }
+                    comma = true;
                     continue;
                 }
                 v.push(self.pat()?);
@@ -1825,8 +1827,10 @@ impl<'a> Parser<'a> {
                     self.expect(")")?;
                     break;
                 }
+                comma = true;
             }
-            return Ok(if v.len() == 1 { v.pop().unwrap() } else { Pat::Tuple(v) });
+            // `(p)` is just p; `(p,)` is a one-element tuple
+            return Ok(if v.len() == 1 && !comma && !matches!(v[0], Pat::Rest(None)) { v.pop().unwrap() } else { Pat::Tuple(v) });
         }
         if self.eat("[") {
             let mut v = Vec::new();
