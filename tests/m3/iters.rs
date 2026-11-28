@@ -1,0 +1,47 @@
+fn main() {
+    let v = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    let squares: Vec<i32> = v.iter().map(|x| x * x).collect();
+    let even_sum: i32 = v.iter().filter(|x| *x % 2 == 0).sum();
+    let count = v.iter().filter(|&&x| x > 3).count();
+    println!("{:?} {} {}", squares, even_sum, count);
+    println!("max {:?} min {:?} any>9 {} all>0 {}", v.iter().max(), v.iter().min(), v.iter().any(|&x| x > 9), v.iter().all(|&x| x > 0));
+    let total = (1..=100).sum::<u64>();
+    let fact = (1..=10u64).product::<u64>();
+    println!("{} {}", total, fact);
+    for (i, x) in v.iter().enumerate().skip(2).take(3) { print!("[{} {}] ", i, x); }
+    println!();
+    let rev: Vec<i32> = (0..5).rev().collect();
+    println!("{:?}", rev);
+    let words = vec!["apple", "banana", "cherry", "date"];
+    let lens: Vec<usize> = words.iter().map(|w| w.len()).collect();
+    let long: Vec<&str> = words.iter().filter(|w| w.len() > 5).cloned().collect();
+    println!("{:?} {:?}", lens, long);
+    let pos = words.iter().position(|&w| w == "cherry");
+    let found = words.iter().find(|w| w.starts_with('d'));
+    println!("{:?} {:?}", pos, found);
+    let folded = v.iter().fold(0, |acc, x| acc + x * 2);
+    println!("fold {}", folded);
+    let pairs: Vec<(i32, char)> = v.iter().cloned().zip("abc".chars()).collect();
+    println!("{:?}", pairs);
+    let mut total2 = 0;
+    v.iter().for_each(|x| total2 += x);
+    println!("for_each {}", total2);
+    let s = "hello world foo";
+    let caps: String = s.chars().map(|c| c.to_ascii_uppercase()).collect();
+    let rev_s: String = s.chars().rev().collect();
+    println!("{} | {}", caps, rev_s);
+    let nums: Vec<i32> = "3,1,4,1,5".split(',').map(|x| x.parse().unwrap()).collect();
+    println!("{:?} {}", nums, nums.iter().sum::<i32>());
+    let wc = s.split_whitespace().count();
+    println!("words {}", wc);
+    let firsts: String = s.split(' ').filter_map(|w| w.chars().next()).collect();
+    println!("{}", firsts);
+    let longest = words.iter().max_by_key(|w| w.len()).unwrap();
+    println!("longest {}", longest);
+    let evens: Vec<i32> = (1..20).step_by(3).collect();
+    println!("{:?}", evens);
+    let windows: Vec<i32> = v.windows(3).map(|w| w.iter().sum()).collect();
+    println!("{:?}", windows);
+    let tw: Vec<i32> = v.iter().take_while(|&&x| x < 5).cloned().collect();
+    println!("{:?} last {:?}", tw, v.iter().last());
+}
