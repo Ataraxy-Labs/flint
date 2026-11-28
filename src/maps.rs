@@ -465,8 +465,14 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             self.scopes.last_mut().unwrap().push((nm.clone(), t, cn));
             names.push(Expr::Var(nm));
         }
-        let rv = self.fresh("or");
-        pre.push_str(&format!("{} {} = {}; ", cty(&recv.1), rv, recv.0));
+        let mut rv = self.fresh("or");
+        if recv.2 {
+            // a place: the method works on it, not on a copy (index_mut, &mut self)
+            pre.push_str(&format!("{}* {} = &({}); ", cty(&recv.1), rv, recv.0));
+            rv = format!("(*{})", rv);
+        } else {
+            pre.push_str(&format!("{} {} = {}; ", cty(&recv.1), rv, recv.0));
+        }
         let r = self.call_fn_pub(name, gargs, Some((rv, recv.1, true)), &names);
         self.scopes.pop();
         let (c, t) = r?;

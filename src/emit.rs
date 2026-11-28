@@ -408,6 +408,7 @@ pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
             "i16" | "u16" => 2,
             "i32" | "u32" => 4,
             "i128" | "u128" => 16,
+            n if n.starts_with('?') => 4, // an integer literal not yet pinned down defaults to i32
             _ => 8,
         }
     }
@@ -2002,7 +2003,17 @@ impl<'a> Fx<'a> {
         }
         let c = format!("(*{})", v);
         if let Some((fs, _)) = struct_fields(self.g, t) {
+            let packed = matches!(t, Ty::Named(n) | Ty::App(n, _) if reprs_of(n).iter().any(|r| r.starts_with("packed")));
             for (f, ft) in &fs {
+                if packed {
+                    // a packed field may be misaligned: it is moved to an aligned temporary and dropped there
+                    let tmp = self.fresh("pf");
+                    let glue = self.drop_glue(&tmp, ft)?;
+                    if !glue.is_empty() {
+                        s.push_str(&format!("{{ {} {} = {}.m_{}; {}}} ", cty(ft), tmp, c, f, glue));
+                    }
+                    continue;
+                }
                 s.push_str(&self.drop_glue(&format!("{}.m_{}", c, f), ft)?);
             }
         } else if let Some(vs) = enum_variants(self.g, t) {
@@ -2342,7 +2353,7 @@ impl<'a> Fx<'a> {
                         let am = match bop { "+" => "add_assign", "-" => "sub_assign", "*" => "mul_assign", "/" => "div_assign", _ => "" };
                         let rl = self.resolve(&lt2);
                         if let Some((name, gargs)) = self.resolve_method(&rl, am)? {
-                            let (c, _) = self.call_with_codes(&name, gargs, (format!("(&{})", lc2), Ty::Ref(Box::new(rl.clone()), true), true), vec![(rc, rt)])?;
+                            let (c, _) = self.call_with_codes(&name, gargs, (format!("(&{})", lc2), Ty::Ref(Box::new(rl.clone()), true), false), vec![(rc, rt)])?;
                             return Ok((c, Ty::Unit));
                         }
                         if let Some((c, _)) = self.user_op(bop, &lc2, &rl, &rc, &rt)? {
@@ -3659,6 +3670,7 @@ impl<'a> Fx<'a> {
             Ty::Float(_) if sp.prec_expr.is_some() => format!("{{ char __b[400]; snprintf(__b, sizeof __b, \"%{}.*f\", (int)({}), (double)({})); fl_out({}, __b, {}, {}, {}, 1); }}", if sp.plus { "+" } else { "" }, sp.prec_expr.as_ref().unwrap(), c, stream, w, al, fill),
             Ty::Float(_) => match sp.prec {
                 Some(p) => format!("{{ char __b[400]; snprintf(__b, sizeof __b, \"%{}.{}f\", (double)({})); fl_out({}, __b, {}, {}, {}, 1); }}", if sp.plus { "+" } else { "" }, p, c, stream, w, al, fill),
+                None if t == Ty::Float("f32") => format!("{{ char __b[400]; fl_f32(__b, sizeof __b, (float)({}), {}); fl_out({}, __b, {}, {}, {}, 1); }}", c, sp.debug as u8, stream, w, al, fill),
                 None => format!("{{ char __b[400]; fl_f64(__b, sizeof __b, (double)({}), {}); fl_out({}, __b, {}, {}, {}, 1); }}", c, sp.debug as u8, stream, w, al, fill),
             },
             Ty::Bool => format!("fl_out({}, ({}) ? \"true\" : \"false\", {}, {}, {}, 0);", stream, c, w, al, fill),
