@@ -2533,7 +2533,9 @@ impl<'a> Fx<'a> {
         }
         if let Some(Ty::Named(k)) = self.sub.get(n).map(|t| self.resolve(t)) {
             if let Some(v) = k.strip_prefix('#') {
-                return Ok((format!("((uint64_t){}ULL)", v), Ty::Int("usize")));
+                // the parameter's declared type is not tracked: the value behaves like an integer literal
+                let v = v.to_string();
+                return self.int_lit(&v, expect);
             }
         }
         // T::CONST where T is a generic parameter: the impl's associated const
