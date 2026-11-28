@@ -1405,6 +1405,22 @@ impl<'a> Fx<'a> {
         if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
             return Ok((rc, rt));
         }
+        if m == "clone" && args.is_empty() {
+            // Box<T>::clone: a fresh box holding a clone of the contents
+            let (mut c0, mut t0) = (rc.clone(), self.resolve(&rt));
+            while let Ty::Ref(i, _) = t0.clone() {
+                c0 = format!("(*{})", c0);
+                t0 = self.resolve(&i);
+            }
+            if let Ty::Boxed(i) = &t0 {
+                if !matches!(self.resolve(i), Ty::Dyn(_)) {
+                    let inner = self.resolve(i);
+                    let cl = self.clone_code("(*__bs)", &inner)?;
+                    self.use_ty(&inner);
+                    return Ok((format!("({{ {0}* __bs = {1}; {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {2}; __b; }})", fty(&inner), c0, cl), t0));
+                }
+            }
+        }
         let lv = is_lvalue(recv);
         let (bc, bt) = self.deref_code(&rc, &rt);
         let bt = self.resolve(&bt);
