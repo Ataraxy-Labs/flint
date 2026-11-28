@@ -2581,6 +2581,13 @@ impl<'a> Fx<'a> {
             if let (Some(a), Some(b)) = (as_str(self, &lc, &lt), as_str(self, &rc, &rt)) {
                 return Ok((format!("(strcmp({}, {}) {} 0)", a, b, op), Ty::Bool));
             }
+            if matches!(op, "==" | "!=") {
+                let (a, b) = (self.fresh("ea"), self.fresh("eb"));
+                if let Some(eq) = self.mixed_seq_eq(&a, &lt, &b, &rt)? {
+                    let neg = if op == "!=" { "!" } else { "" };
+                    return Ok((format!("({{ __typeof__({0}) {1} = {0}; __typeof__({2}) {3} = {2}; {4}({5}); }})", lc, a, rc, b, neg, eq), Ty::Bool));
+                }
+            }
             self.unify(&lt, &rt, op)?;
             let t = self.resolve(&lt);
             // a hand-written PartialEq / PartialOrd wins over the derived comparison
@@ -2731,6 +2738,35 @@ impl<'a> Fx<'a> {
             }
             _ => return Err(format!("cannot compare {}", show(&t))),
         })
+    }
+
+    // a Vec / [T; N] / &[T] value viewed as (pointer, length, element type), after deref_code
+    pub fn seq_parts(&self, c: &str, t: &Ty) -> Option<(String, String, Ty)> {
+        match self.resolve(t) {
+            Ty::Vec(e) => Some((format!("{}.p", c), format!("{}.len", c), *e)),
+            Ty::Ref(i, _) if matches!(*i, Ty::Slice(_)) => {
+                let Ty::Slice(e) = *i else { unreachable!() };
+                Some((format!("{}.p", c), format!("{}.len", c), *e))
+            }
+            Ty::Array(e, n) => Some((format!("{}.a", c), format!("(uint64_t){}", n), *e)),
+            _ => None,
+        }
+    }
+
+    // `==` between two different sequence types (Vec<T> == [T; N], &[T] == Vec<T>, ..): elementwise
+    pub fn mixed_seq_eq(&mut self, a: &str, at: &Ty, b: &str, bt: &Ty) -> R<Option<String>> {
+        let (rat, rbt) = (self.resolve(at), self.resolve(bt));
+        if rat == rbt {
+            return Ok(None);
+        }
+        let (Some((ap, al, ae)), Some((bp, bl, be))) = (self.seq_parts(a, &rat), self.seq_parts(b, &rbt)) else { return Ok(None) };
+        if self.unify(&ae, &be, "==").is_err() {
+            return Ok(None);
+        }
+        let e = self.deep(&ae);
+        let k = self.fresh("k");
+        let inner = self.eq_code(&format!("{}[{}]", ap, k), &format!("{}[{}]", bp, k), &e)?;
+        Ok(Some(format!("({{ bool __eq = {0} == {1}; for (uint64_t {2} = 0; __eq && {2} < {0}; {2}++) __eq = {3}; __eq; }})", al, bl, k, inner)))
     }
 
     fn seq_eq(&mut self, a: &str, b: &str, e: &Ty) -> R<String> {
@@ -3631,12 +3667,16 @@ impl<'a> Fx<'a> {
                     (Ty::Str, Ty::String) => (a, at, format!("({}).p", b), Ty::Str),
                     _ => (a, at, b, bt),
                 };
-                self.unify(&at, &bt, name)?;
-                let t = self.deep(&at);
                 let (x, y) = (self.fresh("l"), self.fresh("r"));
-                let eq = self.eq_code(&x, &y, &t)?;
+                let (eq, t, t2) = if let Some(eq) = self.mixed_seq_eq(&x, &at, &y, &bt)? {
+                    (eq, self.deep(&at), self.deep(&bt))
+                } else {
+                    self.unify(&at, &bt, name)?;
+                    let t = self.deep(&at);
+                    (self.eq_code(&x, &y, &t)?, t.clone(), t)
+                };
                 let dx = self.debug_code(&x, &t, "__ms")?;
-                let dy = self.debug_code(&y, &t, "__ms")?;
+                let dy = self.debug_code(&y, &t2, "__ms")?;
                 let op = if name == "assert_eq" { "==" } else { "!=" };
                 let extra = if args.len() > 2 {
                     let Expr::Str(f) = &args[2] else { return Err("assert message must be a string literal".into()) };
@@ -3645,8 +3685,8 @@ impl<'a> Fx<'a> {
                 } else {
                     String::new()
                 };
-                (format!("({{ {0} {1} = {2}; {0} {3} = {4}; if ({5}({6})) {{ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"assertion `left {7} right` failed\", __ms); {8} fputs(\"\\n  left: \", __ms); {9} fputs(\"\\n right: \", __ms); {10} fclose(__ms); fl_panic(__mb); }} }})",
-                    cty(&t), x, a, y, b, if name == "assert_eq" { "!" } else { "" }, eq, op, extra, dx, dy), Ty::Unit)
+                (format!("({{ {0} {1} = {2}; {11} {3} = {4}; if ({5}({6})) {{ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"assertion `left {7} right` failed\", __ms); {8} fputs(\"\\n  left: \", __ms); {9} fputs(\"\\n right: \", __ms); {10} fclose(__ms); fl_panic(__mb); }} }})",
+                    cty(&t), x, a, y, b, if name == "assert_eq" { "!" } else { "" }, eq, op, extra, dx, dy, cty(&t2)), Ty::Unit)
             }
             _ => return Err(format!("macro {}! is not supported yet", name)),
         })
