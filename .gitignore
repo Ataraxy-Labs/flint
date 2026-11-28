@@ -16,3 +16,5 @@ tests/*/r_*
 tests/*/f_*
 tests/*/*.txt
 tests/m6/proj/target/
+tests/mem/r_*
+tests/mem/f_*

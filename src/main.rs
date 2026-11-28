@@ -339,7 +339,7 @@ fn main() {
         let fp = h64(&(hh, &u.text, &sigs));
         units.push((u.cname.clone(), u.text.clone(), fp, need));
     }
-    let entry = "int fl_argc; char** fl_argv;\nint main(int argc, char** argv) { fl_argc = argc; fl_argv = argv; f_main(); return 0; }\n".to_string();
+    let entry = "int fl_argc; char** fl_argv; int fl_chan_lk; int fl_threads_running;\nint main(int argc, char** argv) { fl_argc = argc; fl_argv = argv; f_main(); return 0; }\n".to_string();
     units.push(("<entry>".into(), entry.clone(), h64(&(hh, "entry", &protos["f_main"])), vec!["f_main".into()]));
     let t_lower = t0.elapsed();
 
@@ -380,7 +380,7 @@ fn main() {
             // tiering: a single huge function is compiled at -O0 (optimizers are superlinear in function size;
             // a 20,000-line main took 86 s at -O1), everything else at the requested level
             let opt = if c.len() == 1 && units[c[0]].1.len() > 64 * 1024 { "-O0".to_string() } else { o.opt.clone() };
-            let fp = h64(&(c.iter().map(|&i| units[i].2).collect::<Vec<_>>(), &opt));
+            let fp = h64(&(c.iter().map(|&i| units[i].2).collect::<Vec<_>>(), &opt, std::env::var("FLINT_CFLAGS").unwrap_or_default()));
             let obj = objdir.join(format!("{:016x}.o", fp));
             let mut text = format!("#include \"{}\"\n", hpath.display());
             let mut need: Vec<&String> = c.iter().flat_map(|&i| units[i].3.iter()).collect();
@@ -411,7 +411,9 @@ fn main() {
                 let tmp_c = obj.with_extension(format!("{}.c", std::process::id()));
                 let tmp_o = obj.with_extension(format!("{}.tmp.o", std::process::id()));
                 std::fs::write(&tmp_c, text).unwrap();
+                let extra: Vec<String> = std::env::var("FLINT_CFLAGS").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_default();
                 let out = Command::new("cc")
+                    .args(&extra)
                     .args(["-c", opt.as_str(), "-fwrapv", "-fno-strict-aliasing", "-w", "-o"])
                     .arg(&tmp_o)
                     .arg(&tmp_c)
@@ -436,6 +438,9 @@ fn main() {
     let t_cc = t0.elapsed();
 
     let mut link = Command::new("cc");
+    if let Ok(v) = std::env::var("FLINT_CFLAGS") {
+        link.args(v.split_whitespace());
+    }
     link.arg("-o").arg(&o.out);
     for (obj, _, _) in &jobs {
         link.arg(obj);
