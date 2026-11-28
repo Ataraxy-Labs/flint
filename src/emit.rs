@@ -881,6 +881,26 @@ fn diverges_block(b: &Block) -> bool {
     b.stmts.iter().any(|s| matches!(s, Stmt::Expr(Expr::Return(_)) | Stmt::Expr(Expr::Macro(..))) || matches!(s, Stmt::Expr(Expr::Loop(None, lb)) if !crate::ext::loop_breaks(lb)))
 }
 
+// does a pattern contain a `ref` / `ref mut` binding (which must alias the matched place, not a copy)?
+pub fn pat_has_ref(p: &Pat) -> bool {
+    match p {
+        Pat::RefBind(..) => true,
+        Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().any(pat_has_ref),
+        Pat::Struct(_, fs, _) => fs.iter().any(|(_, q)| pat_has_ref(q)),
+        Pat::Ref(q) | Pat::At(_, q) => pat_has_ref(q),
+        _ => false,
+    }
+}
+
+// a place whose address can be taken in C (v[a..b] builds a fresh slice value)
+pub fn is_addressable(e: &Expr) -> bool {
+    match e {
+        Expr::Index(_, ix) if matches!(**ix, Expr::Range(..)) => false,
+        Expr::Field(b, _) => is_addressable(b),
+        _ => is_lvalue(e),
+    }
+}
+
 pub fn is_lvalue(e: &Expr) -> bool {
     match e {
         Expr::Var(_) | Expr::Deref(_) | Expr::Index(..) => true,
@@ -1694,7 +1714,11 @@ impl<'a> Fx<'a> {
                     return Ok(line);
                 }
                 let tmp = self.fresh("let");
-                let mut line = format!("{} {} = {};", cty(&ty), tmp, c);
+                let (mut line, tmp) = if pat_has_ref(p) && is_addressable(e) {
+                    (format!("{}* {} = &({});", cty(&ty), tmp, c), format!("(*{})", tmp))
+                } else {
+                    (format!("{} {} = {};", cty(&ty), tmp, c), tmp)
+                };
                 let (_, binds) = self.pat_test(p, &tmp, &ty, false, true)?;
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
@@ -3088,6 +3112,11 @@ impl<'a> Fx<'a> {
         let ty = self.resolve(ty);
         let mut conds = Vec::new();
         let mut binds = Vec::new();
+        if let Pat::RefBind(n, m) = p {
+            // `ref x` / `ref mut x`: a reference to the matched place (in by-reference mode the same as a plain binding)
+            binds.push((n.clone(), Ty::Ref(Box::new(ty.clone()), *m), format!("(&{})", code)));
+            return Ok((conds, binds));
+        }
         if let Ty::Ref(inner, _) | Ty::Boxed(inner) = &ty {
             let boxed = matches!(ty, Ty::Boxed(_));
             let slice = matches!(**inner, Ty::Slice(_));
@@ -3181,6 +3210,7 @@ impl<'a> Fx<'a> {
                 }
             }
             Pat::Rest(_) => return Err("`..` only works inside a slice pattern".into()),
+            Pat::RefBind(..) => unreachable!(),
             Pat::Slice(ps) => {
                 // over arrays, slices and Vecs (through a reference)
                 let (el, len, ptr, slice_mut) = match &ty {
@@ -3330,6 +3360,9 @@ impl<'a> Fx<'a> {
         let (sc, st) = self.expr(scrut, None)?;
         let st = self.resolve(&st);
         let m = self.fresh("m");
+        let alias = is_addressable(scrut) && arms.iter().any(|a| pat_has_ref(&a.0));
+        let m_decl = if alias { format!("{}* {} = &({});", cty(&st), m, sc) } else { format!("{} {} = {};", cty(&st), m, sc) };
+        let m = if alias { format!("(*{})", m) } else { m };
         let end = self.fresh("mend");
         let r = self.fresh("mr");
         let mut ty = Ty::Never;
@@ -3370,7 +3403,7 @@ impl<'a> Fx<'a> {
         }
         self.moved = all_moved;
         let valued = !matches!(self.resolve(&ty), Ty::Unit | Ty::Never);
-        let mut s = format!("({{ {} {} = {}; ", cty(&st), m, sc);
+        let mut s = format!("({{ {} ", m_decl);
         if valued {
             s.push_str(&format!("{} {}; ", cty(&ty), r));
         }

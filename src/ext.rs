@@ -3103,8 +3103,9 @@ pub fn free_vars(e: &Expr, out: &mut Vec<String>) {
 
 pub fn pat_names(p: &Pat) -> Vec<String> {
     match p {
-        Pat::Bind(n) => vec![n.clone()],
-        Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) => ps.iter().flat_map(pat_names).collect(),
+        Pat::Bind(n) | Pat::RefBind(n, _) | Pat::Rest(Some(n)) => vec![n.clone()],
+        Pat::At(n, q) => std::iter::once(n.clone()).chain(pat_names(q)).collect(),
+        Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().flat_map(pat_names).collect(),
         Pat::Struct(_, fs, _) => fs.iter().flat_map(|(_, p)| pat_names(p)).collect(),
         Pat::Ref(p) => pat_names(p),
         _ => vec![],

@@ -290,6 +290,7 @@ pub enum Pat {
     Slice(Vec<Pat>),            // [a, b, .., z]
     Rest(Option<String>),       // `..` or `name @ ..` inside a slice pattern
     At(String, Box<Pat>),       // name @ pattern
+    RefBind(String, bool),      // `ref name` / `ref mut name`: binds a reference to the matched place
 }
 
 #[derive(Debug, Clone)]
@@ -1815,8 +1816,11 @@ impl<'a> Parser<'a> {
             return Ok(Pat::Wild);
         }
         if name == "ref" {
-            self.eat_kw("mut");
+            let m = self.eat_kw("mut");
             name = self.ident()?;
+            if !self.is("@") {
+                return Ok(Pat::RefBind(name, m));
+            }
         }
         if name == "mut" {
             name = self.ident()?;
@@ -1881,8 +1885,8 @@ impl<'a> Parser<'a> {
                     self.expect("}")?;
                     break;
                 }
-                self.eat_kw("ref");
-                self.eat_kw("mut");
+                let is_ref = self.eat_kw("ref");
+                let is_mut = self.eat_kw("mut");
                 let f = match self.peek().clone() {
                     Tok::Int(k) => {
                         self.i += 1;
@@ -1890,7 +1894,7 @@ impl<'a> Parser<'a> {
                     }
                     _ => self.ident()?,
                 };
-                let p = if self.eat(":") { self.pat()? } else { Pat::Bind(f.clone()) };
+                let p = if self.eat(":") { self.pat()? } else if is_ref { Pat::RefBind(f.clone(), is_mut) } else { Pat::Bind(f.clone()) };
                 fs.push((f, p));
                 if !self.eat(",") {
                     self.expect("}")?;
