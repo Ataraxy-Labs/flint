@@ -1,5 +1,5 @@
 16
-add335a1810f0f7a153
+ed0014f04a2ff891153
 9
 f_A__drop27
 void f_A__drop(S_A* v_self)106
@@ -9,7 +9,7 @@ void f_A__drop(S_A* v_self) {
 }
 0
 16
-06664b758e0f0e22153
+96d5ee534ae17915153
 9
 f_B__drop27
 void f_B__drop(S_B* v_self)106
@@ -19,7 +19,7 @@ void f_B__drop(S_B* v_self) {
 }
 0
 16
-165bbb0ab1d56dae3037
+9e879a6fdf49ea993037
 6
 f_main17
 void f_main(void)3002

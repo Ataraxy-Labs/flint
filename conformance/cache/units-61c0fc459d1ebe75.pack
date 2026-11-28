@@ -1,5 +1,5 @@
 16
-ad771ca8401be5ef67
+3affed89a69597d967
 9
 f_alignof20
 void f_alignof(void)28
@@ -8,7 +8,7 @@ void f_alignof(void) {
 }
 0
 16
-90b54e40a9f0135e94
+8d5245a750d6478e94
 6
 f_main17
 void f_main(void)61
@@ -21,7 +21,7 @@ void f_main(void) {
 }
 0
 16
-890128ac979fa26571
+244f17305fe8d64171
 10
 f_offsetof21
 void f_offsetof(void)29
@@ -30,7 +30,7 @@ void f_offsetof(void) {
 }
 0
 16
-e3f6c5a8d8333a6b58
+edda8fc91e81d97258
 6
 f_pure17
 void f_pure(void)25
@@ -39,7 +39,7 @@ void f_pure(void) {
 }
 0
 16
-5b5c6a7525ad0fdd64
+33b3f42da72636cd64
 8
 f_sizeof19
 void f_sizeof(void)27

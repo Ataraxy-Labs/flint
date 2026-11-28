@@ -1,0 +1,29 @@
+16
+de1cefc90cf9506658
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+71a34f503ca0184b186
+7
+f_x__eq34
+bool f_x__eq(S_x* v_self, S_x* a0)134
+bool f_x__eq(S_x* v_self, S_x* a0) {
+  S_x* v_other_1 = a0;
+  return (((int64_t)((*v_self)).tag) == ((int64_t)((*v_other_1)).tag));
+}
+0
+16
+0eaa4a775097506e160
+7
+f_x__ne34
+bool f_x__ne(S_x* v_self, S_x* a0)108
+bool f_x__ne(S_x* v_self, S_x* a0) {
+  S_x* v_other_1 = a0;
+  return (!f_x__eq((&(*v_self)), v_other_1));
+}
+0

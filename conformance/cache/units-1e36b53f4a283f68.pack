@@ -1,0 +1,32 @@
+16
+8d05b7c39f97b81f377
+16
+f_is_u64_aligned32
+bool f_is_u64_aligned(S_Tag* a0)317
+bool f_is_u64_aligned(S_Tag* a0) {
+  S_Tag* v_u_1 = a0;
+  uint64_t v_p_2 = ({ ({ union { S_Tag* a; uint64_t b; } __u; __u.a = v_u_1; __u.b; }); });
+  uint64_t v_u64_align_3 = ((uint64_t)_Alignof(uint64_t));
+  ({ return (((uint64_t)(v_p_2 & ((uint64_t)(v_u64_align_3 - ((uint64_t)1ULL))))) == ((uint64_t)0ULL)); });
+}
+0
+16
+1b95ad6fe963c32b169
+6
+f_main17
+void f_main(void)135
+void f_main(void) {
+  S_Rec v_x_1 = f_mk_rec();
+  ({ if (!(f_is_u64_aligned((&v_x_1.m_t)))) { fl_panic("assertion failed"); } });
+  
+}
+0
+16
+8754be420eee0e68186
+8
+f_mk_rec20
+S_Rec f_mk_rec(void)147
+S_Rec f_mk_rec(void) {
+  ({ return ((S_Rec){ .m_c8 = ((uint8_t)0ULL), .m_t = ((S_Tag){ .tag = 0, .u.v_TagInner.m_0 = ((uint64_t)0ULL) }) }); });
+}
+0

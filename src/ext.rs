@@ -709,6 +709,25 @@ impl<'a> Fx<'a> {
                 Some(e) => self.expr_coerce(&args[0], &e.clone())?,
                 None => self.expr(&args[0], None)?,
             })),
+            ("__repeat_array", 2) => {
+                let (xc, xt) = self.expr(&args[0], None)?;
+                let (nc, _) = self.expr_coerce(&args[1], &Ty::Int("usize"))?;
+                let n = match self.resolve(&self.sub.get(match &args[1] { Expr::Var(v) => v.as_str(), _ => "" }).cloned().unwrap_or(Ty::Unit)) {
+                    Ty::Named(k) if k.starts_with('#') => k[1..].parse::<usize>().ok(),
+                    _ => match &args[1] { Expr::Int(t) => t.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok(), _ => None },
+                };
+                let n = match n {
+                    Some(n) => n,
+                    None => match exp.clone() {
+                        Some(Ty::Array(_, n)) => n,
+                        _ => return Err("an array repeat length must be known at compile time".into()),
+                    },
+                };
+                let t = Ty::Array(Box::new(xt.clone()), n);
+                self.use_ty(&t);
+                let cl = self.clone_code("__x", &xt)?;
+                (format!("({{ {0} __r; {1} __x = {2}; (void)({3}); for (uint64_t __k = 0; __k < {4}; __k++) __r.a[__k] = {5}; __r; }})", cty(&t), fty(&xt), xc, nc, n, cl), t)
+            }
             ("swap", 2) if !self.g.funcs.contains_key(name) => return self.std_call("mem::swap", targs, args, expect),
             ("replace", 2) if !self.g.funcs.contains_key(name) => return self.std_call("mem::replace", targs, args, expect),
             ("take", 1) if !self.g.funcs.contains_key(name) => return self.std_call("mem::take", targs, args, expect),
@@ -1541,6 +1560,10 @@ impl<'a> Fx<'a> {
         // methods every type has
         match (m, nargs) {
             ("clone" | "to_owned", 0) if t != Ty::Str => return Ok((self.clone_code(c, &t)?, t.clone())),
+            ("into" | "try_into", 0) if t.is_num() && expect.map_or(false, |e| self.resolve(e).is_num()) => {
+                let to = self.resolve(expect.unwrap());
+                return Ok((format!("(({})({}))", cty(&to), c), to));
+            }
             ("into", 0) if expect.map_or(false, |e| matches!(self.resolve(e), Ty::Named(_)) ) => {
                 let to = self.resolve(expect.unwrap());
                 if let Some(conv) = self.convert_into(c, &t, &to)? {

@@ -1,5 +1,5 @@
 16
-b270d8366811241858
+1bf6d63c88b663b458
 6
 f_main17
 void f_main(void)25
@@ -8,7 +8,7 @@ void f_main(void) {
 }
 0
 16
-ae6977c694773de298
+8bbe2ccf8a54ce3298
 11
 f_u32__dumb34
 void f_u32__dumb(uint32_t* v_self)42
@@ -17,7 +17,7 @@ void f_u32__dumb(uint32_t* v_self) {
 }
 0
 16
-6082921b3dbaf593398
+5df045c12f639496398
 13
 f_u32__dumber304
 #ifndef F_S_SomeType__uint32_t

@@ -1,5 +1,5 @@
 16
-31176cc49d14f75c55
+26a9264a1612f04455
 5
 f_bar16
 void f_bar(void)24
@@ -8,7 +8,7 @@ void f_bar(void) {
 }
 0
 16
-081aff1d039c712380
+4d4523a03f136aaf80
 6
 f_fooS19
 void f_fooS(S_S a0)45
@@ -18,7 +18,7 @@ void f_fooS(S_S a0) {
 }
 0
 16
-965db4735975c82080
+a6e82c58c7ad2abb80
 6
 f_fooT19
 void f_fooT(S_T a0)45
@@ -28,7 +28,7 @@ void f_fooT(S_T a0) {
 }
 0
 16
-b78a117c56c0f854348
+e6215de0016971d0348
 6
 f_main17
 void f_main(void)314

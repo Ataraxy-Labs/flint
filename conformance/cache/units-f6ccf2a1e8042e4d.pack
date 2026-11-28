@@ -1,0 +1,14 @@
+16
+651fda4c33407eb8761
+6
+f_main17
+void f_main(void)727
+#ifndef D_T_sl_uint8_t
+#define D_T_sl_uint8_t
+typedef struct T_sl_uint8_t { uint8_t* p; uint64_t len; } T_sl_uint8_t;
+#endif
+void f_main(void) {
+  ({ T_sl_uint8_t v_m_1 = ({ const char* __s = "    "; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; }); if (({ T_sl_uint8_t v_pa_4 = v_m_1; T_sl_uint8_t v_pb_5 = ({ const char* __s = "1234"; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; }); ({ bool __eq = v_pa_4.len == v_pb_5.len; for (uint64_t v_k_6 = 0; __eq && v_k_6 < v_pa_4.len; v_k_6++) __eq = (v_pa_4.p[v_k_6] == v_pb_5.p[v_k_6]); __eq; }); })) { if (1) { ({ }); goto v_mend_2; } } if (1) { if (1) { ({ }); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; });
+  
+}
+0

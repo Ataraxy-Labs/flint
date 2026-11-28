@@ -1,5 +1,5 @@
 16
-37f1bff6f83e4ca0343
+0b259d3df349c132343
 8
 f_Foo__x33
 uint64_t* f_Foo__x(S_Foo* v_self)291
@@ -16,7 +16,7 @@ uint64_t* f_Foo__x(S_Foo* v_self) {
 }
 0
 16
-325dc6c18538e895556
+b64dd2b99a02e313556
 6
 f_main17
 void f_main(void)522

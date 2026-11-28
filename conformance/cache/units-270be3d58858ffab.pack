@@ -1,5 +1,5 @@
 16
-9a1e6dd05013066d82
+fd150516f495304782
 3
 f_g18
 uint64_t f_g(void)51
@@ -8,7 +8,7 @@ uint64_t f_g(void) {
 }
 0
 16
-595026cb7df1a663696
+386aee9d4904b233696
 6
 f_main17
 void f_main(void)662

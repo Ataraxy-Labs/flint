@@ -1,0 +1,19 @@
+16
+e11bd81291695d6c70
+6
+f_main17
+void f_main(void)37
+void f_main(void) {
+  f_test();
+  
+}
+0
+16
+25d60d4ec132339258
+6
+f_test17
+void f_test(void)25
+void f_test(void) {
+  
+}
+0

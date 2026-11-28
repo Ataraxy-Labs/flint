@@ -1,5 +1,5 @@
 16
-ca34920a2d81e6cc110
+b9e5e657e33f1f4d110
 6
 f_main17
 void f_main(void)77
@@ -11,7 +11,7 @@ void f_main(void) {
 }
 0
 16
-a79025c9f4854cda5536
+ceaf9bb5df94f7b15536
 12
 f_test_const23
 void f_test_const(void)5488
@@ -30,7 +30,7 @@ void f_test_const(void) {
 }
 0
 16
-7a266a31e5ce13b96745
+f853c006cab2eb5e6745
 11
 f_test_expr22
 void f_test_expr(void)6699
@@ -64,7 +64,7 @@ void f_test_expr(void) {
 }
 0
 16
-1b6b9b00f6025e5b807
+f5583219039beb28807
 11
 f_test_misc22
 void f_test_misc(void)762

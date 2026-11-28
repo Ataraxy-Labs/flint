@@ -58,6 +58,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     for b in ["FmtError", "ParseIntError", "ParseFloatError", "Stdin", "Stdout", "VarError"] {
         structs.entry(b.to_string()).or_insert(StructDef { union: false, copy: true, generics: vec![], fields: vec![], tuple: false });
     }
+    structs.entry("PhantomData".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec!["T".into()], fields: vec![], tuple: false });
     structs.entry("Reverse".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec!["T".into()], fields: vec![("0".into(), Ty::Param("T".into()))], tuple: true });
     structs.entry("BoxError".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec![], fields: vec![("msg".into(), Ty::String), ("dbg".into(), Ty::String)], tuple: false });
     structs.entry("Mutex".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("lk".into(), Ty::Int("u32")), ("val".into(), Ty::Param("T".into()))], tuple: false });
@@ -134,7 +135,15 @@ pub fn globals(p: &Program) -> R<Globals> {
         Some(f) if !f.generics.is_empty() => return Err("fn main cannot be generic".into()),
         _ => {}
     }
-    let consts = p.consts.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
+    let mut consts: HashMap<String, Ty> = p.consts.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
+    for (tr, target, _) in &p.impls {
+        let Some(tr) = tr else { continue };
+        if let Some(t) = p.traits.iter().find(|t| &t.name == tr) {
+            for (cn, ct, _) in &t.const_defaults {
+                consts.entry(format!("{}::{}", crate::syntax::type_key(target), cn)).or_insert(ct.clone());
+            }
+        }
+    }
     let traits = p.traits.iter().map(|t| t.name.clone()).collect();
     let trait_sigs = p.traits.iter().map(|t| (t.name.clone(), t.sigs.clone())).collect();
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
@@ -160,9 +169,17 @@ fn subst_block(b: &Block, m: &HashMap<String, Ty>) -> Block {
 fn subst_expr(e: &Expr, m: &HashMap<String, Ty>) -> Expr {
     let s = |x: &Expr| Box::new(subst_expr(x, m));
     let sv = |v: &Vec<Expr>| v.iter().map(|x| subst_expr(x, m)).collect::<Vec<_>>();
+    // `Self::X` paths inside a copied trait default refer to the implementing type
+    let self_path = |n: &str| -> String {
+        match (n.strip_prefix("Self::"), m.get("Self")) {
+            (Some(rest), Some(t)) => format!("{}::{}", crate::syntax::type_key(t), rest),
+            _ => n.to_string(),
+        }
+    };
     match e {
+        Expr::Var(n) if n.starts_with("Self::") => Expr::Var(self_path(n)),
         Expr::Cast(x, t) => Expr::Cast(s(x), subst(t, m)),
-        Expr::Call(n, ts, a) => Expr::Call(n.clone(), ts.iter().map(|t| subst(t, m)).collect(), sv(a)),
+        Expr::Call(n, ts, a) => Expr::Call(self_path(n), ts.iter().map(|t| subst(t, m)).collect(), sv(a)),
         Expr::CallE(f, a) => Expr::CallE(s(f), sv(a)),
         Expr::MCall(r, n, ts, a) => Expr::MCall(s(r), n.clone(), ts.iter().map(|t| subst(t, m)).collect(), sv(a)),
         Expr::Bin(o, a, b) => Expr::Bin(o, s(a), s(b)),
@@ -220,6 +237,7 @@ pub fn mangle(t: &Ty) -> String {
         Ty::Char => "c".into(),
         Ty::Str => "s".into(),
         Ty::Unit | Ty::Never => "u".into(),
+        Ty::Named(n) if n.starts_with('#') => format!("K{}", &n[1..]), // a const-generic value
         Ty::Named(n) => format!("N{}", n),
         Ty::Ref(t, _) => format!("r{}", mangle(t)),
         Ty::Tuple(ts) => format!("t{}_{}_e", ts.len(), ts.iter().map(mangle).collect::<Vec<_>>().join("_")),
@@ -240,6 +258,7 @@ pub fn mangle(t: &Ty) -> String {
         Ty::Dyn(t) => format!("D{}", t),
         Ty::Rc(t) => format!("r{}", mangle(t)),
         Ty::Assoc(b, n) => format!("AS{}_{}", mangle(b), n),
+        Ty::ArrayN(t, n) => format!("aN{}_{}", mangle(n), mangle(t)),
         Ty::FnPtr(ps, r) => format!("fp{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle).collect::<Vec<_>>().join("_"), mangle(r)),
         Ty::FnBox(ps, r) => format!("fb{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle).collect::<Vec<_>>().join("_"), mangle(r)),
     }
@@ -273,6 +292,7 @@ pub fn cty(t: &Ty) -> String {
         Ty::Closure(id) if *id >= GLOBAL_CLOSURE => format!("T_env_{}*", id - GLOBAL_CLOSURE),
         Ty::FnPtr(..) | Ty::FnBox(..) => format!("T_{}", mangle(t)),
         Ty::Assoc(..) => format!("UNRESOLVED_{}", mangle(t)),
+        Ty::ArrayN(..) => format!("UNRESOLVED_{}", mangle(t)),
         Ty::Closure(_) => "int".into(),
         Ty::Formatter => "FILE*".into(),
     }
@@ -331,6 +351,10 @@ pub fn subst(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
         Ty::Set(k, so) => Ty::Set(Box::new(subst(k, m)), *so),
         Ty::Rc(i) => Ty::Rc(Box::new(subst(i, m))),
         Ty::Assoc(b, n) => Ty::Assoc(Box::new(subst(b, m)), n.clone()),
+        Ty::ArrayN(t, n) => match subst(n, m) {
+            Ty::Named(k) if k.starts_with('#') => Ty::Array(Box::new(subst(t, m)), k[1..].parse().unwrap_or(0)),
+            n2 => Ty::ArrayN(Box::new(subst(t, m)), Box::new(n2)),
+        },
         Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| subst(x, m)).collect(), Box::new(subst(r, m))),
         Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| subst(x, m)).collect(), Box::new(subst(r, m))),
         t => t.clone(),
@@ -648,7 +672,19 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
     for (n, t, _) in &p.statics {
         h.push_str(&format!("extern {} g_{};\n", fty(t), n.replace("::", "__")));
     }
-    for (n, t, e) in &p.consts {
+    let mut all_consts: Vec<(String, Ty, Expr)> = p.consts.clone();
+    for (tr, target, _) in &p.impls {
+        let Some(tr) = tr else { continue };
+        if let Some(t) = p.traits.iter().find(|t| &t.name == tr) {
+            for (cn, ct, e) in &t.const_defaults {
+                let full = format!("{}::{}", crate::syntax::type_key(target), cn);
+                if !all_consts.iter().any(|c| c.0 == full) {
+                    all_consts.push((full, ct.clone(), e.clone()));
+                }
+            }
+        }
+    }
+    for (n, t, e) in &all_consts {
         let mut x = Fx::new(g, Ty::Unit, HashMap::new());
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in const {}: {}", n, m))?;
         let c = x.settle(c)?;
@@ -832,7 +868,7 @@ pub fn has_var(t: &Ty) -> bool {
         Ty::Var(_) | Ty::Param(_) => true,
         Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Vec(i) | Ty::Boxed(i) | Ty::Slice(i) | Ty::Rc(i) => has_var(i),
         Ty::FnPtr(ps, r) | Ty::FnBox(ps, r) => ps.iter().any(has_var) || has_var(r),
-        Ty::Assoc(..) => true,
+        Ty::Assoc(..) | Ty::ArrayN(..) => true,
         Ty::Tuple(ts) | Ty::App(_, ts) => ts.iter().any(has_var),
         Ty::Res(a, b) | Ty::Map(a, b, _) => has_var(a) || has_var(b),
         Ty::Set(a, _) => has_var(a),
@@ -1177,6 +1213,7 @@ impl<'a> Fx<'a> {
             Ty::Set(k, so) => Ty::Set(Box::new(self.freshen(k)), *so),
             Ty::Rc(i) => Ty::Rc(Box::new(self.freshen(i))),
             Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.freshen(b)), n.clone()),
+            Ty::ArrayN(t, n) => Ty::ArrayN(Box::new(self.freshen(t)), Box::new(self.freshen(n))),
             Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| self.freshen(x)).collect(), Box::new(self.freshen(r))),
             Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.freshen(x)).collect(), Box::new(self.freshen(r))),
             t => t.clone(),
@@ -1256,6 +1293,10 @@ impl<'a> Fx<'a> {
                 Ty::Assoc(b, n) => match self.assoc_of(b, n) {
                     Some(u) => t = u,
                     None => return t,
+                },
+                Ty::ArrayN(e, n) => match self.resolve(n) {
+                    Ty::Named(k) if k.starts_with('#') => return Ty::Array(e.clone(), k[1..].parse().unwrap_or(0)),
+                    _ => return t,
                 },
                 _ => return t,
             }
@@ -1342,6 +1383,10 @@ impl<'a> Fx<'a> {
                 Ok(())
             }
             (Ty::Array(a, n), Ty::Array(b, m)) if n == m => self.unify(a, b, what),
+            (Ty::Array(a, n), Ty::ArrayN(b, l)) | (Ty::ArrayN(b, l), Ty::Array(a, n)) => {
+                self.unify(a, b, what)?;
+                self.unify(&Ty::Named(format!("#{}", n)), l, what)
+            }
             (Ty::Opt(a), Ty::Opt(b)) | (Ty::Vec(a), Ty::Vec(b)) | (Ty::Boxed(a), Ty::Boxed(b)) | (Ty::Slice(a), Ty::Slice(b)) => self.unify(a, b, what),
             (Ty::Res(a, b), Ty::Res(c, d)) | (Ty::Map(a, b, _), Ty::Map(c, d, _)) => {
                 self.unify(a, c, what)?;
@@ -1368,6 +1413,7 @@ impl<'a> Fx<'a> {
             (Ty::Ref(a, ma), Ty::Ref(b, mb)) => (!*ma || *mb) && self.fits(a, b),
             (Ty::Tuple(a), Ty::Tuple(b)) | (Ty::App(_, a), Ty::App(_, b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.fits(x, y)) && (!matches!(w, Ty::App(..)) || matches!((&w, &g), (Ty::App(n, _), Ty::App(m, _)) if n == m)),
             (Ty::Array(a, n), Ty::Array(b, m)) => n == m && self.fits(a, b),
+            (Ty::Array(a, _), Ty::ArrayN(b, _)) | (Ty::ArrayN(b, _), Ty::Array(a, _)) => self.fits(a, b),
             (Ty::Opt(a), Ty::Opt(b)) | (Ty::Vec(a), Ty::Vec(b)) | (Ty::Boxed(a), Ty::Boxed(b)) | (Ty::Slice(a), Ty::Slice(b)) => self.fits(a, b),
             (Ty::Res(a, b), Ty::Res(c, d)) | (Ty::Map(a, b, _), Ty::Map(c, d, _)) => self.fits(a, c) && self.fits(b, d),
             (Ty::Set(a, _), Ty::Set(b, _)) => self.fits(a, b),
@@ -2330,6 +2376,21 @@ impl<'a> Fx<'a> {
         if let Some(t) = self.g.consts.get(n) {
             return Ok((format!("c_{}", n.replace("::", "__")), t.clone()));
         }
+        if let Some(Ty::Named(k)) = self.sub.get(n).map(|t| self.resolve(t)) {
+            if let Some(v) = k.strip_prefix('#') {
+                return Ok((format!("((uint64_t){}ULL)", v), Ty::Int("usize")));
+            }
+        }
+        // T::CONST where T is a generic parameter: the impl's associated const
+        if let Some((tn, cn)) = n.split_once("::") {
+            if let Some(t) = self.sub.get(tn).cloned() {
+                let key = crate::syntax::type_key(&self.deep(&t));
+                let full = format!("{}::{}", key, cn);
+                if let Some(ct) = self.g.consts.get(&full) {
+                    return Ok((format!("c_{}", full.replace("::", "__")), ct.clone()));
+                }
+            }
+        }
         if let Some(t) = self.g.statics.get(n) {
             return Ok((format!("g_{}", n.replace("::", "__")), t.clone()));
         }
@@ -2354,6 +2415,14 @@ impl<'a> Fx<'a> {
         if let Some(d) = self.g.structs.get(n) {
             if d.fields.is_empty() && d.generics.is_empty() {
                 return Ok((format!("((S_{}){{ ._unit = 0 }})", n), Ty::Named(n.into())));
+            }
+            if d.fields.is_empty() {
+                let t = match expect.map(|e| self.resolve(e)) {
+                    Some(t @ Ty::App(..)) if matches!(&t, Ty::App(m, _) if m == n) => t,
+                    _ => Ty::App(n.into(), d.generics.iter().map(|_| self.new_var()).collect()),
+                };
+                self.use_ty(&t);
+                return Ok((format!("(({}){{ ._unit = 0 }})", cty(&t)), t));
             }
         }
         if let Some(f) = self.g.funcs.get(n) {
@@ -3598,6 +3667,7 @@ pub fn show(t: &Ty) -> String {
         Ty::Dyn(t) => format!("dyn {}", t),
         Ty::Rc(t) => format!("Rc<{}>", show(t)),
         Ty::Assoc(b, n) => format!("<{}>::{}", show(b), n),
+        Ty::ArrayN(t, n) => format!("[{}; {}]", show(t), show(n)),
         Ty::FnPtr(ps, r) => format!("fn({}) -> {}", ps.iter().map(show).collect::<Vec<_>>().join(", "), show(r)),
         Ty::FnBox(ps, r) => format!("Box<dyn Fn({}) -> {}>", ps.iter().map(show).collect::<Vec<_>>().join(", "), show(r)),
     }

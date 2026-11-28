@@ -1,5 +1,5 @@
 16
-56ed7b3c11522c8f55
+e52ba93a995426ad55
 5
 f_baz16
 void f_baz(void)24
@@ -8,7 +8,7 @@ void f_baz(void) {
 }
 0
 16
-b0c6871945c046a581
+7241fb960de55faa81
 6
 f_main17
 void f_main(void)48
@@ -19,7 +19,7 @@ void f_main(void) {
 }
 0
 16
-4a0295dd21c3e90458
+19ccd33169c2049a58
 6
 f_quux17
 void f_quux(void)25

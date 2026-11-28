@@ -1,5 +1,5 @@
 16
-fb7c548898293fca153
+9b67a50d9df187b4153
 10
 f_have_foo25
 void f_have_foo(S_foo a0)80
@@ -12,7 +12,7 @@ void f_have_foo(S_foo a0) {
 8
 take_foo14
 [Named("foo")]16
-18028e6b0de6e6ea117
+cfa9dc815c4d6064117
 16
 f_take_foo__Nfoo31
 void f_take_foo__Nfoo(S_foo a0)59
@@ -22,7 +22,7 @@ void f_take_foo__Nfoo(S_foo a0) {
 }
 0
 16
-9a3056828021425058
+a840685212ab036158
 6
 f_main17
 void f_main(void)25

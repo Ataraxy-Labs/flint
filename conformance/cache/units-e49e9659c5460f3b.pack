@@ -1,5 +1,5 @@
 16
-786baea0dae7cd701042
+d3b010b0e2b1f6ba1042
 5
 f_foo322
 #ifndef F_S_maybe__int64_t
@@ -26,7 +26,7 @@ void f_foo(S_maybe__int64_t a0) {
 }
 0
 16
-3120bb0e240913dc58
+e72475f76654399a58
 6
 f_main17
 void f_main(void)25

@@ -1,5 +1,5 @@
 16
-e485719e8ac33731301
+f3409f025a2a47e6301
 6
 f_main17
 void f_main(void)145
@@ -18,7 +18,7 @@ static_assert_exists14
 [Named("Baz")]20
 static_assert_exists16
 [Named("Xyzzy")]16
-02d5580c002642cf131
+eaa52d3a9f244329131
 30
 f_static_assert_exists__NXyzzy41
 void f_static_assert_exists__NXyzzy(void)49
@@ -27,7 +27,7 @@ void f_static_assert_exists__NXyzzy(void) {
 }
 0
 16
-024853ecd7d913cc125
+234ada57d401c0c5125
 28
 f_static_assert_exists__NBaz39
 void f_static_assert_exists__NBaz(void)47
@@ -36,7 +36,7 @@ void f_static_assert_exists__NBaz(void) {
 }
 0
 16
-365639d737d58eb6125
+332d34b3f278fe55125
 28
 f_static_assert_exists__NBar39
 void f_static_assert_exists__NBar(void)47

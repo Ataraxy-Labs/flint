@@ -1,0 +1,20 @@
+16
+0256a481c667a994355
+11
+f_E__method29
+void f_E__method(S_E* v_self)303
+void f_E__method(S_E* v_self) {
+  ({ S_E v_m_1 = (*v_self); if ((v_m_1.tag == 0)) { if (1) { ({ }); goto v_mend_2; } } if ((v_m_1.tag == 1)) { if (1) { ({ fl_panic("explicit panic"); }); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; });
+  
+}
+0
+16
+cadbf79e398754e081
+6
+f_main17
+void f_main(void)48
+void f_main(void) {
+  f_E__method((&g_C));
+  
+}
+0

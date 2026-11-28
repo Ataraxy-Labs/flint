@@ -1,5 +1,5 @@
 16
-04d327d0a97b760d159
+f7b7e3b2f189c152159
 6
 f_main17
 void f_main(void)125
@@ -10,7 +10,7 @@ void f_main(void) {
 }
 0
 16
-7e274a10a2dde5a9203
+c96a5d1a8301422b203
 6
 f_muli38
 int64_t f_muli(int64_t a0, int64_t a1)148
@@ -21,7 +21,7 @@ int64_t f_muli(int64_t a0, int64_t a1) {
 }
 0
 16
-ee8ef00f89822cb7258
+a196c2e4a5fd967f258
 9
 f_squarei40
 int64_t f_squarei(int64_t a0, fl_dyn a1)198

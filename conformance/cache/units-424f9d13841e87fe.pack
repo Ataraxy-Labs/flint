@@ -1,0 +1,34 @@
+16
+b8b660dbea7723fa108
+6
+f_main17
+void f_main(void)58
+void f_main(void) {
+  f_crashes__u(((int32_t)0ULL));
+  
+}
+1
+7
+crashes6
+[Unit]16
+ea5c821286d76fde176
+12
+f_crashes__u29
+void f_crashes__u(int32_t a0)95
+void f_crashes__u(int32_t a0) {
+  int32_t v_t_1 = a0;
+  f___any__doit__int32_t((&v_t_1));
+  
+}
+1
+11
+__any::doit12
+[Int("i32")]16
+41400f405f639af0129
+22
+f___any__doit__int32_t44
+void f___any__doit__int32_t(int32_t* v_self)52
+void f___any__doit__int32_t(int32_t* v_self) {
+  
+}
+0

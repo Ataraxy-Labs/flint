@@ -1,5 +1,5 @@
 16
-777d999e52ffb77a172
+c39d9094c9631032172
 9
 f_forever46
 __attribute__((noreturn)) void f_forever(void)106
@@ -9,7 +9,7 @@ __attribute__((noreturn)) void f_forever(void) {
 }
 0
 16
-682cab882a639605150
+7bfaa423292e1563150
 6
 f_main17
 void f_main(void)116

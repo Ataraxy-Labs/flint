@@ -1,5 +1,5 @@
 16
-cd09da8000491f58136
+bf5c9249f22d3892136
 7
 f_Point27
 S_Point f_Point(int64_t a0)92
@@ -9,7 +9,7 @@ S_Point f_Point(int64_t a0) {
 }
 0
 16
-8096a31f4b6b190a154
+f1f056c1883a85ee154
 18
 f_Point__get_value43
 int64_t f_Point__get_value(S_Point* v_self)82
@@ -18,7 +18,7 @@ int64_t f_Point__get_value(S_Point* v_self) {
 }
 0
 16
-820bb2a233315e2d1178
+f903358d09d95ab81178
 6
 f_main17
 void f_main(void)1143

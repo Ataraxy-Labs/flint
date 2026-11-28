@@ -1,0 +1,21 @@
+16
+3166abdf0c679e7a110
+8
+f_X__foo30
+int32_t* f_X__foo(S_X* v_self)62
+int32_t* f_X__foo(S_X* v_self) {
+  return (&(*v_self).m_0);
+}
+0
+16
+64321704c38e1bce334
+6
+f_main17
+void f_main(void)300
+void f_main(void) {
+  S_X v_x_1 = ((S_X){ .m_0 = ((int32_t)15ULL) });
+  UNRESOLVED_ASrNX_Output v_y_2 = f_X__foo((&v_x_1));
+  ({ { int32_t* v_fa_3 = v_y_2; { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)((*v_fa_3))); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); });
+  
+}
+0

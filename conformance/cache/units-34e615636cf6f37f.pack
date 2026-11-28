@@ -1,0 +1,47 @@
+16
+d908d457bd0d1ba53718
+6
+f_main17
+void f_main(void)3683
+#ifndef F_T_o_S
+#define F_T_o_S
+typedef struct T_o_S T_o_S;
+#endif
+#ifndef D_T_o_S
+#define D_T_o_S
+struct T_o_S { uint8_t tag; fl_string val; };
+#endif
+void f_main(void) {
+  ({ T_o_S v_l_1 = f_noise(((S_animal){ .tag = 0, .u.v_cat.m_0 = ((S_pattern){ .tag = 0 }) })); T_o_S v_r_2 = ((T_o_S){ .tag = 1, .val = ({ const char* __t = "meow"; fl_str_from(__t, strlen(__t)); }) }); if (!((v_l_1.tag == v_r_2.tag && (!v_l_1.tag || (v_l_1.val.len == v_r_2.val.len && memcmp(v_l_1.val.p, v_r_2.val.p, v_l_1.val.len) == 0))))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); if (v_l_1.tag) { fputs("Some", __ms); fl_open(__ms, "(", "(", 1); fl_dbg_str(__ms, (v_l_1.val).p); fl_close(__ms, ")", ")", 1); } else { fputs("None", __ms); } fputs("\n right: ", __ms); if (v_r_2.tag) { fputs("Some", __ms); fl_open(__ms, "(", "(", 1); fl_dbg_str(__ms, (v_r_2.val).p); fl_close(__ms, ")", ")", 1); } else { fputs("None", __ms); } fclose(__ms); fl_panic(__mb); } });
+  ({ T_o_S v_l_3 = f_noise(((S_animal){ .tag = 1, .u.v_dog.m_0 = ((S_breed){ .tag = 2 }) })); T_o_S v_r_4 = ((T_o_S){ .tag = 1, .val = ({ const char* __t = "woof"; fl_str_from(__t, strlen(__t)); }) }); if (!((v_l_3.tag == v_r_4.tag && (!v_l_3.tag || (v_l_3.val.len == v_r_4.val.len && memcmp(v_l_3.val.p, v_r_4.val.p, v_l_3.val.len) == 0))))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); if (v_l_3.tag) { fputs("Some", __ms); fl_open(__ms, "(", "(", 1); fl_dbg_str(__ms, (v_l_3.val).p); fl_close(__ms, ")", ")", 1); } else { fputs("None", __ms); } fputs("\n right: ", __ms); if (v_r_4.tag) { fputs("Some", __ms); fl_open(__ms, "(", "(", 1); fl_dbg_str(__ms, (v_r_4.val).p); fl_close(__ms, ")", ")", 1); } else { fputs("None", __ms); } fclose(__ms); fl_panic(__mb); } });
+  ({ T_o_S v_l_5 = f_noise(((S_animal){ .tag = 2, .u.v_rabbit.m_0 = ({ const char* __t = "Hilbert"; fl_str_from(__t, strlen(__t)); }), .u.v_rabbit.m_1 = ((S_ear_kind){ .tag = 1 }) })); T_o_S v_r_6 = ((T_o_S){ .tag = 0 }); if (!((v_l_5.tag == v_r_6.tag && (!v_l_5.tag || (v_l_5.val.len == v_r_6.val.len && memcmp(v_l_5.val.p, v_r_6.val.p, v_l_5.val.len) == 0))))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); if (v_l_5.tag) { fputs("Some", __ms); fl_open(__ms, "(", "(", 1); fl_dbg_str(__ms, (v_l_5.val).p); fl_close(__ms, ")", ")", 1); } else { fputs("None", __ms); } fputs("\n right: ", __ms); if (v_r_6.tag) { fputs("Some", __ms); fl_open(__ms, "(", "(", 1); fl_dbg_str(__ms, (v_r_6.val).p); fl_close(__ms, ")", ")", 1); } else { fputs("None", __ms); } fclose(__ms); fl_panic(__mb); } });
+  ({ T_o_S v_l_7 = f_noise(((S_animal){ .tag = 3 })); T_o_S v_r_8 = ((T_o_S){ .tag = 1, .val = ({ const char* __t = "roar"; fl_str_from(__t, strlen(__t)); }) }); if (!((v_l_7.tag == v_r_8.tag && (!v_l_7.tag || (v_l_7.val.len == v_r_8.val.len && memcmp(v_l_7.val.p, v_r_8.val.p, v_l_7.val.len) == 0))))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); if (v_l_7.tag) { fputs("Some", __ms); fl_open(__ms, "(", "(", 1); fl_dbg_str(__ms, (v_l_7.val).p); fl_close(__ms, ")", ")", 1); } else { fputs("None", __ms); } fputs("\n right: ", __ms); if (v_r_8.tag) { fputs("Some", __ms); fl_open(__ms, "(", "(", 1); fl_dbg_str(__ms, (v_r_8.val).p); fl_close(__ms, ")", ")", 1); } else { fputs("None", __ms); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0
+16
+62d9c8f3a99536ca1130
+7
+f_noise178
+#ifndef F_T_o_S
+#define F_T_o_S
+typedef struct T_o_S T_o_S;
+#endif
+#ifndef D_T_o_S
+#define D_T_o_S
+struct T_o_S { uint8_t tag; fl_string val; };
+#endif
+T_o_S f_noise(S_animal a0)933
+#ifndef F_T_o_S
+#define F_T_o_S
+typedef struct T_o_S T_o_S;
+#endif
+#ifndef D_T_o_S
+#define D_T_o_S
+struct T_o_S { uint8_t tag; fl_string val; };
+#endif
+T_o_S f_noise(S_animal a0) {
+  S_animal v_a_1 = a0;
+  return ({ S_animal v_m_2 = v_a_1; T_o_S v_mr_4; if ((v_m_2.tag == 0)) { if (1) { v_mr_4 = ({ ((T_o_S){ .tag = 1, .val = ({ const char* __t = "meow"; fl_str_from(__t, strlen(__t)); }) }); }); goto v_mend_3; } } if ((v_m_2.tag == 1)) { if (1) { v_mr_4 = ({ ((T_o_S){ .tag = 1, .val = ({ const char* __t = "woof"; fl_str_from(__t, strlen(__t)); }) }); }); goto v_mend_3; } } if ((v_m_2.tag == 2)) { if (1) { v_mr_4 = ({ ((T_o_S){ .tag = 0 }); }); goto v_mend_3; } } if ((v_m_2.tag == 3)) { if (1) { v_mr_4 = ({ ((T_o_S){ .tag = 1, .val = ({ const char* __t = "roar"; fl_str_from(__t, strlen(__t)); }) }); }); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+}
+0

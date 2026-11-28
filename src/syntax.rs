@@ -256,6 +256,7 @@ pub enum Ty {
     Dyn(String),                 // dyn Trait (only behind & or Box)
     Rc(Box<Ty>),                 // Rc / Arc: a shared heap pointer (resolves to &mut T; clone copies the pointer)
     Assoc(Box<Ty>, String),      // an associated type: <T as Trait>::Name, Self::Item
+    ArrayN(Box<Ty>, Box<Ty>),    // [T; N] with a const-generic length (Param N / Var / Named("#k"))
     FnPtr(Vec<Ty>, Box<Ty>),     // fn(A) -> R
     FnBox(Vec<Ty>, Box<Ty>),     // Box<dyn Fn(A) -> R> / &dyn Fn / impl Fn returned: code + environment
 }
@@ -405,6 +406,7 @@ pub struct Program {
 
 #[derive(Debug, Clone)]
 pub struct Trait {
+    pub const_defaults: Vec<(String, Ty, Expr)>,
     pub name: String,
     pub generics: Vec<String>,
     pub required: Vec<String>,
@@ -427,11 +429,13 @@ pub struct Parser<'a> {
     gt: bool, // a `>` left over from splitting `>>`
     mod_depth: usize,
     aliases: HashMap<String, Ty>,
+    alias_params: HashMap<String, Vec<String>>,
     impl_n: usize,
     impl_params: Vec<String>,
     derives: Vec<String>,
     in_ret: bool,
     cfg_off: bool, // the item after the last attribute is configured out
+    const_generics: std::collections::HashSet<String>,
     struct_names: std::collections::HashSet<String>,
 }
 
@@ -451,7 +455,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect() };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect() };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
@@ -584,7 +588,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.self_name = Some("Self".into());
             p.gparams = vec!["Self".into()];
             p.gparams.extend(tgen.iter().cloned());
-            let mut tr = Trait { name: name.clone(), generics: tgen.clone(), required: vec![], defaults: vec![], sigs: vec![] };
+            let mut tr = Trait { const_defaults: vec![], name: name.clone(), generics: tgen.clone(), required: vec![], defaults: vec![], sigs: vec![] };
             while !p.eat("}") {
                 p.skip_attrs()?;
                 if p.is_kw("type") {
@@ -593,8 +597,18 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     }
                     continue;
                 }
-                if p.is_kw("const") {
-                    return Err(p.err("associated consts are not supported yet"));
+                if p.is_kw("const") && !matches!(p.peek_at(1), Tok::Ident(k) if k == "fn") {
+                    // `const N: T;` / `const N: T = default;` in a trait
+                    p.i += 1;
+                    let cn = p.ident()?;
+                    p.expect(":")?;
+                    let ct = p.ty()?;
+                    if p.eat("=") {
+                        let e = p.expr()?;
+                        tr.const_defaults.push((cn, ct, e));
+                    }
+                    p.expect(";")?;
+                    continue;
                 }
                 let mut outer = vec!["Self".to_string()];
                 outer.extend(tgen.iter().cloned());
@@ -624,10 +638,15 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             // type alias: `type Grid = Vec<Vec<u8>>;`
             p.i += 1;
             let n = p.ident()?;
+            let ap = p.generics()?;
+            p.gparams = ap.clone();
+            p.where_clause()?;
             p.expect("=")?;
             let t = p.ty()?;
+            p.gparams.clear();
             p.expect(";")?;
-            p.aliases.insert(n, t);
+            p.aliases.insert(n.clone(), t);
+            p.alias_params.insert(n, ap);
         } else if p.eat(";") {
         } else if p.is_kw("extern") && matches!(p.peek_at(1), Tok::Str(_)) && matches!(p.peek_at(2), Tok::P("{")) {
             p.i += 3;
@@ -765,6 +784,30 @@ impl<'a> Parser<'a> {
                 self.i += 1;
             } else if self.eat_kw("_") {
                 v.push(Ty::Var(u32::MAX)); // "infer this"
+            } else if let Tok::Int(k) = self.peek().clone() {
+                // a const-generic argument
+                self.i += 1;
+                let d: String = k.chars().take_while(|c| c.is_ascii_digit()).collect();
+                v.push(Ty::Named(format!("#{}", d)));
+            } else if self.is("{") {
+                self.i += 1;
+                let mut depth = 1;
+                let mut lit = None;
+                while depth > 0 {
+                    match self.peek().clone() {
+                        Tok::P("{") => depth += 1,
+                        Tok::P("}") => depth -= 1,
+                        Tok::Int(k) if lit.is_none() => lit = Some(k.chars().take_while(|c| c.is_ascii_digit()).collect::<String>()),
+                        Tok::Eof => break,
+                        _ => {}
+                    }
+                    self.i += 1;
+                }
+                v.push(Ty::Named(format!("#{}", lit.unwrap_or_else(|| "0".into()))));
+            } else if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::P("=")) && !matches!(self.peek_at(2), Tok::P("=")) {
+                // an associated-type binding: Iterator<Item = u32> (constraints only; dropped)
+                self.i += 2;
+                let _ = self.ty()?;
             } else {
                 v.push(self.ty()?);
             }
@@ -797,10 +840,11 @@ impl<'a> Parser<'a> {
                 self.i += 1;
             }
             let m = self.eat_kw("mut");
-            let inner = if self.eat("[") {
-                let t = self.ty()?;
-                self.expect("]")?;
-                Ty::Ref(Box::new(Ty::Slice(Box::new(t))), m)
+            let inner = if self.is("[") {
+                match self.ty()? {
+                    Ty::Slice(t) => Ty::Ref(Box::new(Ty::Slice(t)), m),
+                    a => Ty::Ref(Box::new(a), m),
+                }
             } else if self.is_kw("str") {
                 self.i += 1;
                 Ty::Str
@@ -821,7 +865,11 @@ impl<'a> Parser<'a> {
             if self.eat_kw("as") {
                 let _ = self.ty()?;
             }
-            self.expect(">")?;
+            if self.gt {
+                self.gt = false;
+            } else {
+                self.expect(">")?;
+            }
             self.expect("::")?;
             let an = self.ident()?;
             if self.is("<") {
@@ -842,7 +890,25 @@ impl<'a> Parser<'a> {
         }
         if self.eat("[") {
             let t = self.ty()?;
+            if self.eat("]") {
+                return Ok(Ty::Slice(Box::new(t)));
+            }
             self.expect(";")?;
+            if let Tok::Ident(cn) = self.peek().clone() {
+                if self.gparams.contains(&cn) {
+                    self.i += 1;
+                    self.expect("]")?;
+                    return Ok(Ty::ArrayN(Box::new(t), Box::new(Ty::Param(cn))));
+                }
+            }
+            if self.is("{") {
+                // [T; { N }] : a const expression we only handle as a single name or literal
+                self.i += 1;
+                let inner_t = self.ty()?;
+                self.expect("}")?;
+                self.expect("]")?;
+                return Ok(Ty::ArrayN(Box::new(t), Box::new(inner_t)));
+            }
             let n = match self.peek().clone() {
                 Tok::Int(s) => {
                     self.i += 1;
@@ -937,8 +1003,14 @@ impl<'a> Parser<'a> {
         }
         // module paths are flattened: geometry::Point is Point
         let short = last.clone();
-        if let Some(t) = self.aliases.get(&short) {
-            return Ok(t.clone());
+        if let Some(t) = self.aliases.get(&short).cloned() {
+            let ps = self.alias_params.get(&short).cloned().unwrap_or_default();
+            if !ps.is_empty() && self.is("<") {
+                let args = self.type_args()?;
+                let m: HashMap<String, Ty> = ps.into_iter().zip(args).collect();
+                return Ok(subst_params(&t, &m));
+            }
+            return Ok(t);
         }
         if n == "fmt::Result" || n == "std::fmt::Result" {
             return Ok(Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Named("FmtError".into()))));
@@ -1409,7 +1481,24 @@ impl<'a> Parser<'a> {
             }
             match self.peek().clone() {
                 Tok::Lifetime(_) => self.i += 1,
-                Tok::Ident(n) if n == "const" => return Err(self.err("const generics are not supported yet")),
+                Tok::Ident(n) if n == "const" => {
+                    self.i += 1;
+                    let cn = self.ident()?;
+                    v.push(cn.clone());
+                    self.const_generics.insert(cn);
+                    self.expect(":")?;
+                    let _ = self.ty()?;
+                    if self.eat("=") {
+                        while !self.is(",") && !self.is(">") {
+                            self.i += 1;
+                        }
+                    }
+                    if !self.eat(",") {
+                        self.expect(">")?;
+                        break;
+                    }
+                    continue;
+                }
                 Tok::Ident(n) => {
                     self.i += 1;
                     v.push(n);
@@ -1425,10 +1514,10 @@ impl<'a> Parser<'a> {
                         Tok::P(">") if depth == 0 => break,
                         Tok::P(">") => depth -= 1,
                         Tok::P(">>") if depth == 1 => {
-                            depth = 0;
+                            // closes the bound's list and ours
                             self.i += 1;
                             self.gt = true;
-                            continue;
+                            break;
                         }
                         Tok::P(">>") => depth -= 2,
                         Tok::P(",") if depth == 0 => break,
@@ -2077,6 +2166,15 @@ impl<'a> Parser<'a> {
                 let first = if self.is("]") { None } else { Some(self.expr()?) };
                 if let Some(f) = &first {
                     if self.eat(";") {
+                        if let Tok::Ident(cn) = self.peek().clone() {
+                            if self.const_generics.contains(&cn) || !self.consts.contains_key(&cn) {
+                                // a length known only at instantiation (const generic) or computed: a runtime repeat
+                                let len = self.expr()?;
+                                self.expect("]")?;
+                                self.no_struct = saved;
+                                return Ok(Expr::Call("__repeat_array".into(), vec![], vec![f.clone(), len]));
+                            }
+                        }
                         let n = match self.peek().clone() {
                             Tok::Int(s) => s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().map_err(|_| self.err("bad length"))?,
                             Tok::Ident(s) => *self.consts.get(&s).ok_or_else(|| self.err("repeat length must be a literal or a const"))?,
@@ -2717,4 +2815,29 @@ pub fn cfg_true(t: &[Tok]) -> bool {
     }
     let mut i = 0;
     eval(t, &mut i)
+}
+
+// replace generic parameters by name (for generic type aliases)
+pub fn subst_params(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
+    let r = |x: &Ty| subst_params(x, m);
+    match t {
+        Ty::Param(n) => m.get(n).cloned().unwrap_or_else(|| t.clone()),
+        Ty::Ref(i, mu) => Ty::Ref(Box::new(r(i)), *mu),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(r).collect()),
+        Ty::Array(i, n) => Ty::Array(Box::new(r(i)), *n),
+        Ty::ArrayN(i, n) => Ty::ArrayN(Box::new(r(i)), Box::new(r(n))),
+        Ty::Opt(i) => Ty::Opt(Box::new(r(i))),
+        Ty::Res(a, b) => Ty::Res(Box::new(r(a)), Box::new(r(b))),
+        Ty::App(n, a) => Ty::App(n.clone(), a.iter().map(r).collect()),
+        Ty::Vec(i) => Ty::Vec(Box::new(r(i))),
+        Ty::Boxed(i) => Ty::Boxed(Box::new(r(i))),
+        Ty::Slice(i) => Ty::Slice(Box::new(r(i))),
+        Ty::Rc(i) => Ty::Rc(Box::new(r(i))),
+        Ty::Map(a, b, so) => Ty::Map(Box::new(r(a)), Box::new(r(b)), *so),
+        Ty::Set(a, so) => Ty::Set(Box::new(r(a)), *so),
+        Ty::FnPtr(ps, ret) => Ty::FnPtr(ps.iter().map(r).collect(), Box::new(r(ret))),
+        Ty::FnBox(ps, ret) => Ty::FnBox(ps.iter().map(r).collect(), Box::new(r(ret))),
+        Ty::Assoc(b, n) => Ty::Assoc(Box::new(r(b)), n.clone()),
+        t => t.clone(),
+    }
 }

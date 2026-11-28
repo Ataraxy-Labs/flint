@@ -1,0 +1,30 @@
+16
+ee25302acb5f05ba142
+9
+f_U__drop27
+void f_U__drop(S_U* v_self)96
+void f_U__drop(S_U* v_self) {
+  ({ (g_CHECK = ((uint8_t)(g_CHECK + ((uint8_t)1ULL)))); });
+  
+}
+0
+16
+eb7441f140face6d142
+9
+f_W__drop27
+void f_W__drop(S_W* v_self)96
+void f_W__drop(S_W* v_self) {
+  ({ (g_CHECK = ((uint8_t)(g_CHECK + ((uint8_t)1ULL)))); });
+  
+}
+0
+16
+22830e010d0d37063043
+6
+f_main17
+void f_main(void)3008
+void f_main(void) {
+  ({ ({ uint8_t v_l_1 = g_CHECK; uint8_t v_r_2 = ((uint8_t)0ULL); if (!((v_l_1 == v_r_2))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_1)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); ({ S_U v_u_3 = ((S_U){ .m_a = ((uint8_t)1ULL) }); f_U__drop(&v_u_3); }); ({ uint8_t v_l_4 = g_CHECK; uint8_t v_r_5 = ((uint8_t)1ULL); if (!((v_l_4 == v_r_5))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); ({ S_W v_w_6 = ((S_W){ .m_a = ((S_S){ ._unit = 0 }) }); f_W__drop(&v_w_6); }); ({ uint8_t v_l_7 = g_CHECK; uint8_t v_r_8 = ((uint8_t)2ULL); if (!((v_l_7 == v_r_8))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_7)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_8)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); ({ S_Y v_y_9 = ((S_Y){ .m_a = ((S_S){ ._unit = 0 }) }); }); ({ uint8_t v_l_10 = g_CHECK; uint8_t v_r_11 = ((uint8_t)2ULL); if (!((v_l_10 == v_r_11))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_10)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_11)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); ({ S_U v_u2_12 = ((S_U){ .m_a = ((uint8_t)1ULL) }); ({ (void)(v_u2_12); }); }); ({ uint8_t v_l_13 = g_CHECK; uint8_t v_r_14 = ((uint8_t)2ULL); if (!((v_l_13 == v_r_14))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_13)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_14)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); });
+  
+}
+0

@@ -16,7 +16,7 @@
  "tests/ui/where-clauses/obligation-error-propagation.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/dcaa3defa598e8c8.37459.c:4:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    4 |   fl_dyn v_let_1 = ((fl_dyn)(({ ({ }); (void*)&fl_unit; })));\n      |                     ^       ~~~~~~~~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/dcaa3defa598e8c8.57006.c:4:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    4 |   fl_dyn v_let_1 = ((fl_dyn)(({ ({ }); (void*)&fl_unit; })));\n      |                     ^       ~~~~~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/where-clauses/where-clauses-method.rs": {
   "status": "pass"
@@ -65,7 +65,7 @@
  },
  "tests/ui/sized/coinductive-2.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected Collection, found Vec<_>",
+  "msg": "error: in fn main: type mismatch in value: expected <_>::Collection, found Vec<_>",
   "detail": ""
  },
  "tests/ui/sized/sized-box-unsized-content.rs": {
@@ -156,7 +156,7 @@
  },
  "tests/ui/generics/generic-associated-type-deref-target-56237.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 104 (found P(\"<\")) (line 6)",
+  "msg": "error: in fn main: type mismatch in value: expected <_>::Target, found i32",
   "detail": ""
  },
  "tests/ui/generics/issue-1112.rs": {
@@ -184,7 +184,7 @@
  },
  "tests/ui/generics/empty-generic-brackets-equiv.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 341 (found P(\">\")) (line 13)",
+  "msg": "error: expected ';' at byte 593 (found P(\"<\")) (line 26)",
   "detail": ""
  },
  "tests/ui/generics/generic-ivec-leak.rs": {
@@ -205,7 +205,7 @@
  },
  "tests/ui/generics/generic-extern-mangle.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in assert_eq: expected u8, found Output",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected u8, found <_>::Output",
   "detail": ""
  },
  "tests/ui/moves/move-nullary-fn.rs": {
@@ -236,7 +236,7 @@
  },
  "tests/ui/moves/issue-22536-copy-mustnt-zero.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 278 (found P(\"<\")) (line 12)",
+  "msg": "error: in fn main: use of moved value: `b` (it was moved earlier; clone it or borrow it instead)",
   "detail": ""
  },
  "tests/ui/specialization/soundness/partial_ord_slice.rs": {
@@ -421,7 +421,7 @@
  },
  "tests/ui/regions/regions-refcell.rs": {
   "status": "compile",
-  "msg": "error: function foo defined twice",
+  "msg": "error: in fn foo: no method `borrow` with 0 argument(s) on HashMap<&str, &[u8]> (not supported yet)",
   "detail": ""
  },
  "tests/ui/regions/regions-trait-object-1.rs": {
@@ -466,9 +466,7 @@
   "detail": ""
  },
  "tests/ui/regions/regions-early-bound-lifetime-in-assoc-fn.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 662 (found P(\"..\")) (line 28)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/regions/regions-debruijn-of-object.rs": {
   "status": "pass"
@@ -494,9 +492,7 @@
   "status": "pass"
  },
  "tests/ui/regions/regions-infer-borrow-scope-addr-of.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `swap`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/regions/rcvr-borrowed-to-region.rs": {
   "status": "compile",
@@ -540,7 +536,7 @@
  },
  "tests/ui/regions/regions-early-bound-used-in-bound-method.rs": {
   "status": "compile",
-  "msg": "thread 'main' (10596548) panicked at src/syntax.rs:918:46:",
+  "msg": "thread 'main' (10649373) panicked at src/syntax.rs:980:46:",
   "detail": "removal index (is 0) should be < len (is 0)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
  },
  "tests/ui/regions/regions-infer-static-from-proc.rs": {
@@ -634,7 +630,7 @@
  "tests/ui/regions/issue-6157.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/369072db8935267c.38961.c:6:20: error: cannot take the address of an rvalue of type 'int'\n    6 |   ({ int* v_g_1 = (&0); fl_dyn v_h_2 = ((fl_dyn)(v_g_1)); f_squarei(((int64_t)3ULL), v_h_2); });\n      |                    ^~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/369072db8935267c.57951.c:6:20: error: cannot take the address of an rvalue of type 'int'\n    6 |   ({ int* v_g_1 = (&0); fl_dyn v_h_2 = ((fl_dyn)(v_g_1)); f_squarei(((int64_t)3ULL), v_h_2); });\n      |                    ^~"
  },
  "tests/ui/regions/regions-nullary-variant.rs": {
   "status": "compile",
@@ -727,13 +723,11 @@
   "detail": ""
  },
  "tests/ui/lint/improper-ctypes/allow-phantomdata-in-ffi.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 274 (found P(\"::\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/lint/issue-20343.rs": {
   "status": "compile",
-  "msg": "error: expected an expression at byte 366 (found P(\"::\")) (line 20)",
+  "msg": "error: expected '(' at byte 457 (found P(\")\")) (line 23)",
   "detail": ""
  },
  "tests/ui/const-ptr/pointer-address-stability.rs": {
@@ -833,9 +827,7 @@
   "detail": ""
  },
  "tests/ui/methods/method-argument-inference-associated-type.rs": {
-  "status": "compile",
-  "msg": "error: unknown type Request in fn ClientMap2::call",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/methods/method-recursive-blanket-impl.rs": {
   "status": "compile",
@@ -898,9 +890,7 @@
   "status": "pass"
  },
  "tests/ui/box/unit/unique-swap.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `swap`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/box/unit/unique-ffi-symbols.rs": {
   "status": "compile",
@@ -926,7 +916,7 @@
  "tests/ui/box/empty-alloc-deref-rvalue.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/72dcb053cdfb6832.39482.c:4:66: error: assigning to 'char' from incompatible type 'void'\n    4 |   (*({ char* __b = malloc(sizeof(char) ? sizeof(char) : 1); *__b = ({ }); __b; }));\n      |                                                                  "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/72dcb053cdfb6832.58338.c:4:66: error: assigning to 'char' from incompatible type 'void'\n    4 |   (*({ char* __b = malloc(sizeof(char) ? sizeof(char) : 1); *__b = ({ }); __b; }));\n      |                                                                  "
  },
  "tests/ui/box/match-box-deref-codegen.rs": {
   "status": "compile",
@@ -956,7 +946,7 @@
  },
  "tests/ui/statics/issue-17718-static-unsafe-interior.rs": {
   "status": "compile",
-  "msg": "error: in const CONST: unknown function `UnsafeCell::new`",
+  "msg": "error: in const CONST: type mismatch in value: expected UnsafeCell<isize>, found i32",
   "detail": ""
  },
  "tests/ui/statics/static-methods-in-traits.rs": {
@@ -999,13 +989,13 @@
  },
  "tests/ui/zero-sized/write-volatile-zst.rs": {
   "status": "compile",
-  "msg": "error: expected an expression at byte 122 (found P(\"::\")) (line 6)",
+  "msg": "error: in fn main: unknown function `std::ptr::write_volatile`",
   "detail": ""
  },
  "tests/ui/zero-sized/zero-sized-btreemap-insert.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/56333c0ca4263809.39546.c:74:1074: error: variable has incomplete type 'void'\n   74 |   ({ uint64_t v_lo_4 = ((uint64_t)0ULL); uint64_t v_hi_5 = c_N; for (uint64_t v_k_6 = v_lo_4; v_k_6 < v_hi_5; v_k_6++) { uint64_t v_i_3 = v_k_6; uint64_t v_len_7 = v_i_"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/56333c0ca4263809.58387.c:74:1074: error: variable has incomplete type 'void'\n   74 |   ({ uint64_t v_lo_4 = ((uint64_t)0ULL); uint64_t v_hi_5 = c_N; for (uint64_t v_k_6 = v_lo_4; v_k_6 < v_hi_5; v_k_6++) { uint64_t v_i_3 = v_k_6; uint64_t v_len_7 = v_i_"
  },
  "tests/ui/zero-sized/zero-sized-binary-heap-push.rs": {
   "status": "compile",
@@ -1262,7 +1252,7 @@
  "tests/ui/overloaded/overloaded-index-assoc-list.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f6071fe547cf9d66.40210.c:43:94: error: incomplete definition of type 'struct S_AssociationPair__S_int32_t'\n   43 | static void fl_free_AAssociationPair_S_int32_t_e(S_AssociationPair__S_int32_t* v) { if (((*v).m_key).cap) free(((*v).m_key).p);  }\n      |"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f6071fe547cf9d66.58778.c:43:94: error: incomplete definition of type 'struct S_AssociationPair__S_int32_t'\n   43 | static void fl_free_AAssociationPair_S_int32_t_e(S_AssociationPair__S_int32_t* v) { if (((*v).m_key).cap) free(((*v).m_key).p);  }\n      |"
  },
  "tests/ui/uniform-paths/same-crate.rs": {
   "status": "compile",
@@ -1280,33 +1270,29 @@
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-basic.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 105 (found P(\"<\")) (line 11)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/843c2a71f7776642.58789.c:4:3: error: use of undeclared identifier 'UNRESOLVED_ASint32_t_T'\n    4 |   UNRESOLVED_ASint32_t_T v_x_1 = ((int64_t)22ULL);\n      |   ^"
  },
  "tests/ui/associated-types/assoc-type-method-call-via-blanket-impl.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected D, found i32",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/associated-types-method.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in method receiver: expected Resources, found Res",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/associated-types-in-impl-generics.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 64 (found P(\"<\")) (line 5)",
+  "msg": "error: in fn main: no method `grab` with 0 argument(s) on Struct (not supported yet)",
   "detail": ""
  },
  "tests/ui/associated-types/issue-25700-2.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected Untyped, found i32",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5aac7bd864adc78e.58830.c:26:75: error: unknown type name 'UNRESOLVED_ASAMap_uint32_t_cl1048576_e_Input'\n   26 | struct S_Iter__AMap_uint32_t_cl1048576_e { S_Map__uint32_t_cl1048576 m_0; UNRESOLVED_ASAMap_uint32_t_cl1048576_e_Input m_1; };\n      |       "
  },
  "tests/ui/associated-types/associated-types-sugar-path.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected A, found i32",
+  "msg": "error: in fn main: type mismatch in value: expected <_>::A, found i32",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-iterator-binding.rs": {
@@ -1316,23 +1302,21 @@
  },
  "tests/ui/associated-types/issue-54467.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 397 (found P(\"<\")) (line 26)",
+  "msg": "error: expected '>' at byte 427 (found P(\"::\")) (line 26)",
   "detail": ""
  },
  "tests/ui/associated-types/ret-associated-type.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 136 (found P(\"<\")) (line 6)",
+  "msg": "error: in fn main: <_>::Output cannot be formatted with {} (no impl Display; use {:?})",
   "detail": ""
  },
  "tests/ui/associated-types/recursive-enum-with-assoc-type-selfref.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected SelfRef, found Box<X<BP>>",
+  "msg": "error: in fn main: type mismatch in value: expected RP<>, found RP",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-in-inherent-method.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 64 (found P(\"<\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/associated-types-projection-in-object-type.rs": {
   "status": "compile",
@@ -1351,7 +1335,7 @@
  },
  "tests/ui/associated-types/associated-types-ref-in-struct-literal.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected Bar, found i32",
+  "msg": "error: in fn main: type mismatch in value: expected <_>::Bar, found i32",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-from-supertrait.rs": {
@@ -1361,7 +1345,7 @@
  },
  "tests/ui/associated-types/nested-fnonce-output-projection.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in pattern: expected Output, found i32",
+  "msg": "error: in fn main: type mismatch in pattern: expected <_>::Output, found i32",
   "detail": ""
  },
  "tests/ui/associated-types/issue-55846.rs": {
@@ -1376,61 +1360,53 @@
  },
  "tests/ui/associated-types/assoc-type-add-output-via-operator-syntax.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 124 (found P(\"<\")) (line 6)",
+  "msg": "error: expected '>' at byte 139 (found P(\"::\")) (line 6)",
   "detail": ""
  },
  "tests/ui/associated-types/issue-47139-1.rs": {
   "status": "pass"
  },
  "tests/ui/associated-types/method-on-impl-with-assoc-type-projection.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in method receiver: expected Resources, found Res",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/assoc-type-in-extern-fn-signature.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 225 (found P(\"<\")) (line 12)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/b5979c8ebb049b37.58888.c:1:\n/Users/rohansharma/flint/conformance/cache/h-6b8cc5f2c057a515.h:211:21: error: a parameter list without types is only allowed in a function definition\n  211 | int32_t issue_28983(UNRESOLVED_ASuint32_t_T)"
  },
  "tests/ui/associated-types/associated-types-issue-21212.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 320 (found P(\"<\")) (line 12)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/assoc-type-layout-unsized-allowed-sized-used.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected Container, found u8",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/f54d75cf8938cafd.58906.c:1:\n/Users/rohansharma/flint/conformance/cache/h-ba43246b3cac1b9c.h:217:30: error: unknown type name 'UNRESOLVED_ASuint16_t_Container'\n  217 | struct S_Wrapper__uint16_t { UNRESOLVED_ASuint16_t_Container* m_"
  },
  "tests/ui/associated-types/associated-types-return.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 132 (found P(\"<\")) (line 7)",
+  "msg": "error: expected '(' at byte 453 (found P(\")\")) (line 28)",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-normalize-unifield-struct.rs": {
-  "status": "compile",
-  "msg": "error: in fn now: type mismatch in value: expected State, found Y",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/f6e247f0ae4650e1.58915.c:1:\n/Users/rohansharma/flint/conformance/cache/h-7a8dc9686c632752.h:221:25: error: unknown type name 'UNRESOLVED_ASNX_State'\n  221 | struct S_DateTime__NX { UNRESOLVED_ASNX_State m_offset; };"
  },
  "tests/ui/associated-types/issue-27901.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 123 (found P(\"<\")) (line 4)",
+  "msg": "error: in fn main: cannot cast fn(&str) -> (&str, u8) as fn(&str) -> (&str, <&str>::Item)",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-simple.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 64 (found P(\"<\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/associated-types-binding-in-trait.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 241 (found P(\"<\")) (line 10)",
+  "msg": "error: in fn Vec::bit_iter: store or return of an iterator is not supported yet; consume it with a for loop or .collect()",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-bound.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 327 (found P(\"<\")) (line 21)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/associated-types-enum-field-numbered.rs": {
   "status": "compile",
@@ -1441,9 +1417,7 @@
   "status": "pass"
  },
  "tests/ui/associated-types/associated-types-in-fn.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 64 (found P(\"<\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/issue-23208.rs": {
   "status": "compile",
@@ -1460,21 +1434,19 @@
  },
  "tests/ui/associated-types/associated-types-struct-field-numbered.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected Value, found Option<i32>",
+  "msg": "error: in fn foo::<i32, i32>: type mismatch in value: expected i32, found u32",
   "detail": ""
  },
  "tests/ui/associated-types/assoc-type-ref-in-tuple-return.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 219 (found P(\"<\")) (line 12)",
+  "msg": "error: expected '>' at byte 235 (found P(\"::\")) (line 12)",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-projection-in-where-clause.rs": {
   "status": "pass"
  },
  "tests/ui/associated-types/associated-types-in-default-method.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 64 (found P(\"<\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/associated-item-long-paths.rs": {
   "status": "compile",
@@ -1488,12 +1460,12 @@
  },
  "tests/ui/associated-types/associated-types-projection-from-known-type-in-impl.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 386 (found P(\"<\")) (line 22)",
+  "msg": "error: in fn main: no method `non_zero` with 0 argument(s) on i32 (not supported yet)",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-struct-field-named.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected Value, found Option<i32>",
+  "msg": "error: in fn foo::<i32, i32>: type mismatch in value: expected i32, found u32",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-normalize-in-bounds-binding.rs": {
@@ -1512,17 +1484,17 @@
  },
  "tests/ui/associated-types/issue-18655.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 71 (found P(\"<\")) (line 4)",
+  "msg": "error: expected identifier at byte 505 (found P(\",\")) (line 21)",
   "detail": ""
  },
  "tests/ui/associated-types/sized-recursive-type-via-associated-type.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `std::mem::size_of`",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/361b6be2d2fac5a4.59061.c:1:\n/Users/rohansharma/flint/conformance/cache/h-72b3443bbfddbb8d.h:216:26: error: unknown type name 'UNRESOLVED_ASv_NM_Back'\n  216 | struct T_v_ASv_NM_Back { UNRESOLVED_ASv_NM_Back* p; uint64_t len, cap; };"
  },
  "tests/ui/associated-types/projection-as-type-alias.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 267 (found P(\"<\")) (line 14)",
+  "msg": "error: in fn main: type mismatch in value: expected Bool, found bool",
   "detail": ""
  },
  "tests/ui/associated-types/normalize-assoc-types.rs": {
@@ -1535,7 +1507,7 @@
  },
  "tests/ui/associated-types/associated-types-eq-obj.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 138 (found P(\"<\")) (line 7)",
+  "msg": "error: expected '>' at byte 270 (found P(\"=\")) (line 17)",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-issue-20220.rs": {
@@ -1543,7 +1515,7 @@
  },
  "tests/ui/associated-types/associated-types-binding-in-where-clause.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 132 (found P(\"<\")) (line 7)",
+  "msg": "error: expected '(' at byte 373 (found P(\")\")) (line 23)",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-doubleendediterator-object.rs": {
@@ -1552,18 +1524,18 @@
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-constant-type.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 365 (found P(\"<\")) (line 24)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ec325342ebe31255.59093.c:13:3: error: use of undeclared identifier 'UNRESOLVED_ASint64_t_Opposite'\n   13 |   UNRESOLVED_ASint64_t_Opposite v_x_1 = f_get(((int64_t)22ULL));\n      |   ^"
  },
  "tests/ui/associated-types/associated-types-ref-from-struct.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected V, found i32",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/59bfed05e52b827c.59103.c:10:49: error: unknown type name 'UNRESOLVED_ASNEqI32_V'\n   10 | struct S_TesterPair__NEqI32 { S_EqI32 m_tester; UNRESOLVED_ASNEqI32_V m_value; };\n      |                                                 ^"
  },
  "tests/ui/associated-types/associated-types-project-from-type-param-via-bound-in-where.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected Item, found i32",
+  "msg": "error: in fn main: unknown variable `PhantomData`",
   "detail": ""
  },
  "tests/ui/associated-types/assoc-type-projection-in-default-method.rs": {
@@ -1573,13 +1545,11 @@
  },
  "tests/ui/associated-types/assoc-type-in-struct-constructor.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected T, found ()",
+  "msg": "error: in fn foo::<u8>: type mismatch in value: expected <_>::T, found ()",
   "detail": ""
  },
  "tests/ui/associated-types/same-name-assoc-type-and-method.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 268 (found P(\"<\")) (line 18)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/associated-types-duplicate-binding-in-env-hrtb.rs": {
   "status": "pass"
@@ -1642,7 +1612,7 @@
  },
  "tests/ui/traits/dyn-trait.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 90 (found Lifetime(\"static\")) (line 8)",
+  "msg": "error: expected identifier at byte 223 (found P(\"(\")) (line 11)",
   "detail": ""
  },
  "tests/ui/traits/tryfrominterror-result-comparison.rs": {
@@ -1716,7 +1686,7 @@
  "tests/ui/traits/issue-5008-borrowed-traitobject-method-call.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e453ce104f2676f6.40609.c:21:17: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   21 |   f_print_name(((fl_dyn)((&v_thing_1))));\n      |                 ^       ~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e453ce104f2676f6.59278.c:21:17: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   21 |   f_print_name(((fl_dyn)((&v_thing_1))));\n      |                 ^       ~~~~~~~~~~~~~~"
  },
  "tests/ui/traits/issue-38033.rs": {
   "status": "compile",
@@ -1750,7 +1720,7 @@
  "tests/ui/traits/trait-object-mut-to-shared-coercion.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/cc3ff0683f1b1769.40662.c:22:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   22 |   fl_dyn v_obj_2 = ((fl_dyn)((&v_x_1)));\n      |                     ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/cc3ff0683f1b1769.59317.c:22:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   22 |   fl_dyn v_obj_2 = ((fl_dyn)((&v_x_1)));\n      |                     ^       ~~~~~~~~~~"
  },
  "tests/ui/traits/copy-trait-implicit-copy.rs": {
   "status": "pass"
@@ -1758,7 +1728,7 @@
  "tests/ui/traits/region-pointer-simple.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1e6e1023d7596764.40679.c:9:19: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    9 |   fl_dyn v_b_2 = ((fl_dyn)((&v_a_1)));\n      |                   ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1e6e1023d7596764.59334.c:9:19: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    9 |   fl_dyn v_b_2 = ((fl_dyn)((&v_a_1)));\n      |                   ^       ~~~~~~~~~~"
  },
  "tests/ui/traits/issue-3979-generics.rs": {
   "status": "pass"
@@ -1849,7 +1819,7 @@
  "tests/ui/traits/upcast_reorder.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/81d0efc6f8572254.40814.c:11:19: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   11 |   fl_dyn v_b_2 = ((fl_dyn)((&v_a_1)));\n      |                   ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/81d0efc6f8572254.59428.c:11:19: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   11 |   fl_dyn v_b_2 = ((fl_dyn)((&v_a_1)));\n      |                   ^       ~~~~~~~~~~"
  },
  "tests/ui/traits/superdefault-generics.rs": {
   "status": "pass"
@@ -1857,7 +1827,7 @@
  "tests/ui/traits/trait-object-lifetime-bounds-7563.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5daadc9276c214a0.40837.c:16:11: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   16 |   return ((fl_dyn)((*v_self).m_pa));\n      |           ^       ~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5daadc9276c214a0.59445.c:16:11: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   16 |   return ((fl_dyn)((*v_self).m_pa));\n      |           ^       ~~~~~~~~~~~~~~~~"
  },
  "tests/ui/traits/encoder-trait-bounds-regression.rs": {
   "status": "compile",
@@ -1877,7 +1847,7 @@
  "tests/ui/traits/fn-type-trait-impl-15444.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/79f760c4023dc445.40849.c:2:45: error: unknown type name 'T_fp2_int64_t_int64_t_r_int64_t_e'\n    2 | void f_bar__fp2_int64_t_int64_t_r_int64_t_e(T_fp2_int64_t_int64_t_r_int64_t_e* a0);\n      |                                             ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/79f760c4023dc445.59456.c:2:45: error: unknown type name 'T_fp2_int64_t_int64_t_r_int64_t_e'\n    2 | void f_bar__fp2_int64_t_int64_t_r_int64_t_e(T_fp2_int64_t_int64_t_r_int64_t_e* a0);\n      |                                             ^"
  },
  "tests/ui/traits/safety-ok.rs": {
   "status": "pass"
@@ -2002,7 +1972,7 @@
  "tests/ui/traits/inheritance/cast-without-call-to-supertrait.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/39e837bafaa08908.41096.c:11:22: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   11 |   fl_dyn v_afoo_2 = ((fl_dyn)(v_a_1));\n      |                      ^       ~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/39e837bafaa08908.59616.c:11:22: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   11 |   fl_dyn v_afoo_2 = ((fl_dyn)(v_a_1));\n      |                      ^       ~~~~~~~"
  },
  "tests/ui/traits/inheritance/visibility.rs": {
   "status": "compile",
@@ -2046,7 +2016,7 @@
  },
  "tests/ui/traits/object/lifetime-first.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 89 (found Lifetime(\"static\")) (line 7)",
+  "msg": "error: in fn main: type mismatch in value: expected (dyn Display), found u8",
   "detail": ""
  },
  "tests/ui/traits/object/dyn-iter-box-and-ref-impl-iter.rs": {
@@ -2080,9 +2050,9 @@
   "detail": ""
  },
  "tests/ui/traits/object/ambiguity-vtable-segfault.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 750 (found P(\"<\")) (line 27)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/871cc2a85a2cfef3.59681.c:13:14: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   13 |   f_foo__DQ(((fl_dyn)((&((int32_t[1]){ ((int32_t)1ULL) })[0]))));\n      |              ^       ~~~~~~~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/traits/object/exclusion.rs": {
   "status": "compile",
@@ -2092,7 +2062,7 @@
  "tests/ui/traits/object/trait-object-lifetime-conversion.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/31d7b78e6199eea9.41192.c:2:1: error: unknown type name 'T_fb1_rint32_t_r_u_e'\n    2 | T_fb1_rint32_t_r_u_e* f_id(T_fb1_rint32_t_r_u_e* a0);\n      | ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/31d7b78e6199eea9.59690.c:2:1: error: unknown type name 'T_fb1_rint32_t_r_u_e'\n    2 | T_fb1_rint32_t_r_u_e* f_id(T_fb1_rint32_t_r_u_e* a0);\n      | ^"
  },
  "tests/ui/traits/object/auto-dedup.rs": {
   "status": "compile",
@@ -2118,7 +2088,7 @@
  "tests/ui/traits/trait-implementation-restriction-5988.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5577ef424730d0a9.41236.c:5:20: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    5 |   fl_dyn v_br_2 = ((fl_dyn)((&v_a_1)));\n      |                    ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5577ef424730d0a9.59720.c:5:20: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    5 |   fl_dyn v_br_2 = ((fl_dyn)((&v_a_1)));\n      |                    ^       ~~~~~~~~~~"
  },
  "tests/ui/traits/bug-7295.rs": {
   "status": "pass"
@@ -2170,7 +2140,7 @@
  "tests/ui/traits/bound/generic_trait.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/23e07ed0b9644412.41302.c:7:19: error: cannot take the address of an rvalue of type 'int'\n    7 |   f_unit__create((&0));\n      |                   ^~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/23e07ed0b9644412.59772.c:7:19: error: cannot take the address of an rvalue of type 'int'\n    7 |   f_unit__create((&0));\n      |                   ^~"
  },
  "tests/ui/traits/bound/basic.rs": {
   "status": "pass"
@@ -2211,7 +2181,7 @@
  },
  "tests/ui/traits/virtual-call-parameter-handling.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `black_box`",
+  "msg": "error: in fn main: cannot cast fn(&dyn Trait) -> () as fn(&dyn Trait) -> ()",
   "detail": ""
  },
  "tests/ui/traits/trait-upcasting/issue-11515-upcast-fn_mut-fn.rs": {
@@ -2271,9 +2241,9 @@
   "detail": ""
  },
  "tests/ui/traits/method-on-deeply-nested-struct-perf.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::size_of_val`",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f36b7a8c3b00aba7.59850.c:49:47: error: unknown type name 'S_S3__AS3_AS4_uint8_t_e_e'; did you mean 'T_o_B_AS4_AS4_uint8_t_e_e'?\n   49 | static void fl_free_AS3_AS3_AS4_uint8_t_e_e_e(S_S3__AS3_AS4_uint8_t_e_e* v);\n      |                                 "
  },
  "tests/ui/traits/impl-2.rs": {
   "status": "pass"
@@ -2295,7 +2265,7 @@
  },
  "tests/ui/recursion/future-stream-buffer-unordered-40003.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 3521 (found P(\"<<\")) (line 165)",
+  "msg": "error: expected '<' at byte 3088 (found P(\"<<\")) (line 147)",
   "detail": ""
  },
  "tests/ui/recursion/instantiable.rs": {
@@ -2319,9 +2289,7 @@
   "detail": ""
  },
  "tests/ui/ptr_ops/ptr-swap-basic.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `swap`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/ptr_ops/ptr-swap-overlapping-regions.rs": {
   "status": "compile",
@@ -2359,13 +2327,11 @@
  },
  "tests/ui/match/match-string-slice.rs": {
   "status": "compile",
-  "msg": "error: expected an expression at byte 187 (found P(\"::\")) (line 6)",
+  "msg": "error: in fn parse_args: cannot dereference String",
   "detail": ""
  },
  "tests/ui/match/guard-pattern-ordering-14865.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 207 (found P(\"..\")) (line 13)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/match/issue-114691.rs": {
   "status": "pass"
@@ -2374,9 +2340,7 @@
   "status": "pass"
  },
  "tests/ui/match/issue-113012.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 91 (found P(\"=>\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/match/range-arm-and-ref-arm.rs": {
   "status": "compile",
@@ -2397,7 +2361,7 @@
  },
  "tests/ui/match/aggregate-array-eq.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 710 (found ByteStr(\"ABCD\")) (line 22)",
+  "msg": "error: in const FROM_ABCD: type mismatch in value: expected [u8; 4], found [u8]",
   "detail": ""
  },
  "tests/ui/match/match-ref-option-pattern.rs": {
@@ -2409,7 +2373,7 @@
  "tests/ui/match/issue-36401.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/2a3729f2c063ae0e.41809.c:1:\n/Users/rohansharma/flint/conformance/cache/h-313b9df632b2df01.h:213:8: error: unknown type name 'T_a1_t2_uint8_t_NEvent_e'\n  213 | extern T_a1_t2_uint8_t_NEvent_e g_XTERM_SINGLE_BYTES;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/2a3729f2c063ae0e.60137.c:1:\n/Users/rohansharma/flint/conformance/cache/h-313b9df632b2df01.h:213:8: error: unknown type name 'T_a1_t2_uint8_t_NEvent_e'\n  213 | extern T_a1_t2_uint8_t_NEvent_e g_XTERM_SINGLE_BYTES;"
  },
  "tests/ui/match/issue-33498.rs": {
   "status": "compile",
@@ -2441,9 +2405,7 @@
   "status": "pass"
  },
  "tests/ui/match/pattern-deref-miscompile.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 60 (found ByteStr(\".\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/match/match-usize-min-max-pattern.rs": {
   "status": "compile",
@@ -2473,9 +2435,7 @@
   "detail": ""
  },
  "tests/ui/match/multiple-refutable-patterns-13867.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 317 (found P(\"..\")) (line 14)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/match/match-borrowed-str.rs": {
   "status": "pass"
@@ -2559,7 +2519,7 @@
  "tests/ui/cast/negative-integer-cast-to-pointer.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5f1c823fa1a9a7ad.42156.c:10:11: error: variable has incomplete type 'void'\n   10 |   ({ void v_l_1 = (*((void*)(((uint64_t)(~((uint64_t)0ULL)))))); void v_r_2 = (*f_foo(((int8_t)0ULL), ((int8_t)1ULL))); if (!(1)) { char* __mb = 0; size_t __ml = 0; FILE*"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5f1c823fa1a9a7ad.60373.c:10:11: error: variable has incomplete type 'void'\n   10 |   ({ void v_l_1 = (*((void*)(((uint64_t)(~((uint64_t)0ULL)))))); void v_r_2 = (*f_foo(((int8_t)0ULL), ((int8_t)1ULL))); if (!(1)) { char* __mb = 0; size_t __ml = 0; FILE*"
  },
  "tests/ui/cast/cast-to-infer-ty.rs": {
   "status": "compile",
@@ -2622,7 +2582,7 @@
  },
  "tests/ui/layout/null-pointer-optimization.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 720 (found P(\"..\")) (line 23)",
+  "msg": "error: macro stringify! is not supported yet at byte 927 (found P(\")\")) (line 30)",
   "detail": ""
  },
  "tests/ui/layout/issue-60431-unsized-tail-behind-projection.rs": {
@@ -2636,8 +2596,8 @@
   "detail": ""
  },
  "tests/ui/layout/null-pointer-optimization-sizes.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::size_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/layout/aggregate-lang/union-offsets.rs": {
@@ -2652,7 +2612,7 @@
  },
  "tests/ui/layout/aggregate-lang/struct-offsets.rs": {
   "status": "compile",
-  "msg": "error: expected an expression at byte 806 (found P(\"::\")) (line 40)",
+  "msg": "error: expected ')' at byte 806 (found P(\"!\")) (line 40)",
   "detail": ""
  },
  "tests/ui/layout/aggregate-lang/struct-size.rs": {
@@ -2916,7 +2876,7 @@
  },
  "tests/ui/enum/enum-univariant-repr.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::size_of`",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected [i32; 3], found &[i32]",
   "detail": ""
  },
  "tests/ui/enum/struct-like-variant-match.rs": {
@@ -2935,7 +2895,7 @@
  },
  "tests/ui/enum/enum-discrim-width-stuff.rs": {
   "status": "compile",
-  "msg": "error: expected an expression at byte 1108 (found P(\"::\")) (line 43)",
+  "msg": "error: type E defined twice",
   "detail": ""
  },
  "tests/ui/enum/issue-42747.rs": {
@@ -2964,7 +2924,7 @@
  },
  "tests/ui/enum/enum-clike-ffi-as-int.rs": {
   "status": "compile",
-  "msg": "error: expected an expression at byte 856 (found P(\"::\")) (line 30)",
+  "msg": "error: in fn main: cannot cast fn(usize) -> Foo as fn(usize) -> Foo",
   "detail": ""
  },
  "tests/ui/enum/issue-23304-1.rs": {
@@ -2982,8 +2942,8 @@
   "status": "pass"
  },
  "tests/ui/enum/enum-discrim-manual-sizing.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `size_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/supertrait-shadowing/trivially-false-subtrait.rs": {
@@ -2994,7 +2954,7 @@
  "tests/ui/repeat-expr/repeat-expr-in-static.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/11285c71942c48ed.42565.c:1:\n/Users/rohansharma/flint/conformance/cache/h-5fc4e55ce18296cb.h:211:8: error: unknown type name 'T_a4_int64_t'; did you mean '__int64_t'?\n  211 | extern T_a4_int64_t g_FOO;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/11285c71942c48ed.60677.c:1:\n/Users/rohansharma/flint/conformance/cache/h-5fc4e55ce18296cb.h:211:8: error: unknown type name 'T_a4_int64_t'; did you mean '__int64_t'?\n  211 | extern T_a4_int64_t g_FOO;"
  },
  "tests/ui/include-macros/normalization.rs": {
   "status": "compile",
@@ -3022,9 +2982,9 @@
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2093-infer-outlives/privacy.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 347 (found P(\"<\")) (line 11)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/4ee85920b48c38e6.60690.c:1:\n/Users/rohansharma/flint/conformance/cache/h-5fd4ff236b416173.h:211:42: error: unknown type name 'UNRESOLVED_ASAFoo__e_Out'\n  211 | struct T_o_rASAFoo__e_Out { uint8_t tag; UNRESOLVED_ASAFoo__e_Out* val;"
  },
  "tests/ui/rfcs/rfc-1623-static/rfc1623.rs": {
   "status": "compile",
@@ -3045,8 +3005,8 @@
   "status": "pass"
  },
  "tests/ui/rfcs/rfc-2151-raw-identifiers/attr.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::size_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2151-raw-identifiers/items.rs": {
@@ -3071,9 +3031,7 @@
   "status": "pass"
  },
  "tests/ui/rfcs/rfc-2008-non-exhaustive/structs_same_crate.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 501 (found Int(\"0\")) (line 25)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-2175-or-if-while-let/basic.rs": {
   "status": "compile",
@@ -3084,9 +3042,7 @@
   "status": "pass"
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/tuple-struct.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 236 (found P(\"..\")) (line 13)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/range.rs": {
   "status": "pass"
@@ -3098,7 +3054,7 @@
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/tuple.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 110 (found P(\"..\")) (line 6)",
+  "msg": "error: expected ',' after match arm at byte 229 (found P(\"=>\")) (line 10)",
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/struct.rs": {
@@ -3126,9 +3082,7 @@
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/lit-ok.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 515 (found ByteStr(\"abc\")) (line 27)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/ref-region.rs": {
   "status": "pass"
@@ -3200,17 +3154,17 @@
  "tests/ui/rfcs/rfc-1445-restrict-constants-in-patterns/rfc1445/eq-allows-match-on-ty-in-macro.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e1d6242f0c810627.42793.c:5:38: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    5 |   ({ S_Foo v_m_2 = v_y_1; if ((v_m_2 == c_FOO)) { if (1) { ({ }); goto v_mend_3; } } if (1) { if (1) { ({ }); goto v_mend_3; }"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e1d6242f0c810627.60899.c:5:38: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    5 |   ({ S_Foo v_m_2 = v_y_1; if ((v_m_2 == c_FOO)) { if (1) { ({ }); goto v_mend_3; } } if (1) { if (1) { ({ }); goto v_mend_3; }"
  },
  "tests/ui/rfcs/rfc-1445-restrict-constants-in-patterns/rfc1445/eq-allows-match.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e1d6242f0c810627.42801.c:5:38: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    5 |   ({ S_Foo v_m_2 = v_y_1; if ((v_m_2 == c_FOO)) { if (1) { ({ }); goto v_mend_3; } } if (1) { if (1) { ({ }); goto v_mend_3; }"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e1d6242f0c810627.60907.c:5:38: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    5 |   ({ S_Foo v_m_2 = v_y_1; if ((v_m_2 == c_FOO)) { if (1) { ({ }); goto v_mend_3; } } if (1) { if (1) { ({ }); goto v_mend_3; }"
  },
  "tests/ui/rfcs/rfc-1445-restrict-constants-in-patterns/match-empty-array-allowed-without-eq-issue-62336.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/c79b58416b67310c.42809.c:12:51: error: invalid operands to binary expression ('T_a0_NB' (aka 'struct T_a0_NB') and 'T_a0_NB')\n   12 |   ({ T_a0_NB v_m_1 = ((T_a0_NB){ 0 }); if ((v_m_1 == c_FOO)) { if (1) { ({ }); goto v_mend_2; } } fl_panic(\"internal er"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/c79b58416b67310c.60915.c:12:51: error: invalid operands to binary expression ('T_a0_NB' (aka 'struct T_a0_NB') and 'T_a0_NB')\n   12 |   ({ T_a0_NB v_m_1 = ((T_a0_NB){ 0 }); if ((v_m_1 == c_FOO)) { if (1) { ({ }); goto v_mend_2; } } fl_panic(\"internal er"
  },
  "tests/ui/rfcs/rfc-1445-restrict-constants-in-patterns/phantom-data-is-structurally-matchable.rs": {
   "status": "compile",
@@ -3269,7 +3223,7 @@
  "tests/ui/async-await/issues/issue-55809.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/0bdfac28c3aa6cbf.42952.c:16:8: error: variable has incomplete type 'void'\n   16 |   void v_v_1 = a0;\n      |        ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/0bdfac28c3aa6cbf.61005.c:16:8: error: variable has incomplete type 'void'\n   16 |   void v_v_1 = a0;\n      |        ^"
  },
  "tests/ui/async-await/issues/issue-54752-async-block.rs": {
   "status": "pass"
@@ -3288,9 +3242,9 @@
   "status": "skip"
  },
  "tests/ui/async-await/future-sizes/future-as-arg.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `std::mem::size_of_val`",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e5184c74ee9502a7.61024.c:18:8: error: variable has incomplete type 'void'\n   18 |   void v_fut_1 = a0;\n      |        ^"
  },
  "tests/ui/std/issue-3563-3.rs": {
   "status": "compile",
@@ -3328,8 +3282,8 @@
   "status": "pass"
  },
  "tests/ui/expr/if/attrs/gate-whole-expr.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
+  "status": "compile",
+  "msg": "error: expected ';' or '}' at byte 101 (found Ident(\"if\")) (line 9)",
   "detail": ""
  },
  "tests/ui/expr/if/if-ret.rs": {
@@ -3355,7 +3309,7 @@
  "tests/ui/expr/compound-assignment/eval-order.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1e2dd6a24e7c4e5c.43167.c:33:11: error: variable has incomplete type 'void'\n   33 |   ({ void v_oa_6 = ({ ({ S_Side __x = ((S_Side){ .tag = 1 }); T_v_NSide* v_sq_5 = &v_side_order_2; v_sq_5->p = fl_grow(v_sq_5->p, &v_sq_5->cap, v_sq_5->len + 1, sizeof *v"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1e2dd6a24e7c4e5c.61130.c:33:11: error: variable has incomplete type 'void'\n   33 |   ({ void v_oa_6 = ({ ({ S_Side __x = ((S_Side){ .tag = 1 }); T_v_NSide* v_sq_5 = &v_side_order_2; v_sq_5->p = fl_grow(v_sq_5->p, &v_sq_5->cap, v_sq_5->len + 1, sizeof *v"
  },
  "tests/ui/expr/if-generic.rs": {
   "status": "pass"
@@ -3366,7 +3320,7 @@
  "tests/ui/expr/return-in-block-tuple.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/45eaa6cb3500aff5.43213.c:12:23: error: initializing 'char' with an expression of incompatible type 'void'\n   12 |   ((T_t1_u_e){ .m_0 = ({ ({ return; }); }) });\n      |                       ^~~~~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/45eaa6cb3500aff5.61156.c:12:23: error: initializing 'char' with an expression of incompatible type 'void'\n   12 |   ((T_t1_u_e){ .m_0 = ({ ({ return; }); }) });\n      |                       ^~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/expr/block-generic.rs": {
   "status": "pass"
@@ -3397,7 +3351,7 @@
  },
  "tests/ui/array-slice-vec/huge-largest-array.rs": {
   "status": "compile",
-  "msg": "error: expected array length at byte 121 (found P(\"(\")) (line 8)",
+  "msg": "error: expected array length at byte 241 (found P(\"(\")) (line 13)",
   "detail": ""
  },
  "tests/ui/array-slice-vec/vec-macro-rvalue-scope.rs": {
@@ -3463,7 +3417,7 @@
  "tests/ui/array-slice-vec/new-style-fixed-length-vec.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/71d2b4180e6b29a9.43489.c:1:\n/Users/rohansharma/flint/conformance/cache/h-7e0ae85d2004f9c1.h:211:8: error: unknown type name 'T_a3_int64_t'; did you mean '__int64_t'?\n  211 | extern T_a3_int64_t g_FOO;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/71d2b4180e6b29a9.61302.c:1:\n/Users/rohansharma/flint/conformance/cache/h-7e0ae85d2004f9c1.h:211:8: error: unknown type name 'T_a3_int64_t'; did you mean '__int64_t'?\n  211 | extern T_a3_int64_t g_FOO;"
  },
  "tests/ui/array-slice-vec/driftsort-off-by-one-issue-136103.rs": {
   "status": "pass"
@@ -3515,7 +3469,7 @@
  },
  "tests/ui/array-slice-vec/vec-macro-with-brackets.rs": {
   "status": "compile",
-  "msg": "error: expected an expression at byte 221 (found P(\"::\")) (line 14)",
+  "msg": "error: in fn main: unknown function `std::vec::Vec::new`",
   "detail": ""
  },
  "tests/ui/array-slice-vec/rcvr-borrowed-to-slice.rs": {
@@ -3719,9 +3673,7 @@
   "detail": ""
  },
  "tests/ui/imports/import-in-block.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `replace`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/imports/reexport-star.rs": {
   "status": "pass"
@@ -3901,8 +3853,8 @@
   "detail": ""
  },
  "tests/ui/packed/packed-tuple-struct-size.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::align_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/packed/packed-struct-vec.rs": {
@@ -3916,8 +3868,8 @@
   "detail": ""
  },
  "tests/ui/packed/packed-struct-generic-layout.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::transmute`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/packed/issue-118537-field-offset.rs": {
@@ -3930,8 +3882,8 @@
   "status": "skip"
  },
  "tests/ui/packed/packed-struct-layout.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::transmute`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/packed/packed-struct-optimized-enum.rs": {
@@ -3940,9 +3892,7 @@
   "detail": ""
  },
  "tests/ui/packed/misaligned-reference-drop-field-99838.rs": {
-  "status": "compile",
-  "msg": "error: in fn U16::drop: unknown function `hint::black_box`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/packed/packed-struct-generic-size.rs": {
   "status": "compile",
@@ -3950,18 +3900,18 @@
   "detail": ""
  },
  "tests/ui/packed/packed-tuple-struct-layout.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::transmute`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/packed/packed-c-style-struct.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::align_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/packed/packed-struct-size.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::align_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/binding/match-larger-const.rs": {
@@ -3990,7 +3940,7 @@
  },
  "tests/ui/binding/pat-tuple-4.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 118 (found P(\"..\")) (line 6)",
+  "msg": "error: in fn tuple: `..` only works inside a slice pattern",
   "detail": ""
  },
  "tests/ui/binding/match-str.rs": {
@@ -4006,7 +3956,7 @@
  },
  "tests/ui/binding/pat-tuple-5.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 109 (found P(\"..\")) (line 7)",
+  "msg": "error: struct S defined twice",
   "detail": ""
  },
  "tests/ui/binding/match-with-ret-arm.rs": {
@@ -4029,9 +3979,7 @@
   "status": "pass"
  },
  "tests/ui/binding/pat-tuple-1.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 78 (found P(\"..\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/binding/match-unsized.rs": {
   "status": "compile",
@@ -4107,9 +4055,9 @@
   "status": "pass"
  },
  "tests/ui/binding/match-bot-2.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/223f0c0c0afdc480.44882.c:5:18: error: variable has incomplete type 'void'\n    5 |   return ({ void v_m_1 = ({ return ((int64_t)1ULL); }); int64_t v_mr_3; if ((v_m_1 == ((int32_t)2ULL))) { if (1) { v_mr_3 = ((int64_t)3ULL); goto v_mend_2; } } if (1) { if"
+  "status": "compile",
+  "msg": "error: in fn a: cannot compare !",
+  "detail": ""
  },
  "tests/ui/binding/match-ref-unsized.rs": {
   "status": "compile",
@@ -4200,9 +4148,7 @@
   "detail": ""
  },
  "tests/ui/binding/pat-tuple-6.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 81 (found P(\"..\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/binding/pattern-in-closure.rs": {
   "status": "pass"
@@ -4225,12 +4171,12 @@
  },
  "tests/ui/binding/match-byte-array-patterns.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 118 (found ByteStr(\"true\")) (line 7)",
+  "msg": "error: in fn main: type mismatch in pattern: expected [u8; 4], found &[u8]",
   "detail": ""
  },
  "tests/ui/binding/pat-tuple-2.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 70 (found P(\"..\")) (line 5)",
+  "msg": "error: in fn tuple: `..` only works inside a slice pattern",
   "detail": ""
  },
  "tests/ui/binding/match-pattern-lit.rs": {
@@ -4264,9 +4210,7 @@
   "status": "pass"
  },
  "tests/ui/binding/pat-tuple-3.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 91 (found P(\"..\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/binding/use-uninit-match2.rs": {
   "status": "pass"
@@ -4328,17 +4272,15 @@
  "tests/ui/codegen/box-deref-segfault-misopt.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f255e1b8063a1eb9.45527.c:29:320: error: variable has incomplete type 'void'\n   29 |   ({ T_o_t2_uint8_t_B_NInstruction_e v_src_6 = v_instrs_1; T_o_u v_acc_18 = { 0 }; for (int v_k_5 = v_src_6.tag; v_k_5; v_k_5 = 0) { T_t2_uint8_t_B_NInstruction_e v_ov_7"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f255e1b8063a1eb9.62675.c:29:320: error: variable has incomplete type 'void'\n   29 |   ({ T_o_t2_uint8_t_B_NInstruction_e v_src_6 = v_instrs_1; T_o_u v_acc_18 = { 0 }; for (int v_k_5 = v_src_6.tag; v_k_5; v_k_5 = 0) { T_t2_uint8_t_B_NInstruction_e v_ov_7"
  },
  "tests/ui/codegen/mono-respects-abi-alignment.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/aad32c3bec4b467a.45535.c:1:\n/Users/rohansharma/flint/conformance/cache/h-3168f07cac0e3677.h:223:8: error: unknown type name 'S_S__NA'\n  223 | extern S_S__NA g_CA;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/aad32c3bec4b467a.62683.c:1:\n/Users/rohansharma/flint/conformance/cache/h-3168f07cac0e3677.h:223:8: error: unknown type name 'S_S__NA'\n  223 | extern S_S__NA g_CA;"
  },
  "tests/ui/codegen/dont-miscompile-enums.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `std::hint::black_box`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/codegen/issue-16602-1.rs": {
   "status": "compile",
@@ -4348,29 +4290,27 @@
  "tests/ui/codegen/adt-nested-match-misopt.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e4e9243e3482c22c.45545.c:47:311: error: variable has incomplete type 'void'\n   47 |   ({ for (;;) { ({ ({ T_o_NE v_m_5 = v_status_1; if ((v_m_5.tag)) { S_E v_infix_or_postfix_8 = v_m_5.val; if (1) { ({ S_E v_m_9 = v_infix_or_postfix_8; if ((v_m_9.tag =="
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e4e9243e3482c22c.62709.c:47:311: error: variable has incomplete type 'void'\n   47 |   ({ for (;;) { ({ ({ T_o_NE v_m_5 = v_status_1; if ((v_m_5.tag)) { S_E v_infix_or_postfix_8 = v_m_5.val; if (1) { ({ S_E v_m_9 = v_infix_or_postfix_8; if ((v_m_9.tag =="
  },
  "tests/ui/codegen/assign-expr-unit-type.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4ffb152cb224502b.45553.c:14:11: error: variable has incomplete type 'void'\n   14 |   ({ void v_l_4 = 0; void v_r_5 = ({ }); if (!(1)) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"assertion `left == right` failed\","
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4ffb152cb224502b.62717.c:14:11: error: variable has incomplete type 'void'\n   14 |   ({ void v_l_4 = 0; void v_r_5 = ({ }); if (!(1)) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"assertion `left == right` failed\","
  },
  "tests/ui/codegen/issue-55976.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ef0ab2ebfe64dc8a.45561.c:18:33: error: unknown type name 'T_fb1_ruint8_t_r_u_e'; did you mean 'T_v_fb1_ruint8_t_r_u_e'?\n   18 | struct T_v_fb1_ruint8_t_r_u_e { T_fb1_ruint8_t_r_u_e* p; uint64_t len, cap; };\n      |                                 ^~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ef0ab2ebfe64dc8a.62725.c:18:33: error: unknown type name 'T_fb1_ruint8_t_r_u_e'; did you mean 'T_v_fb1_ruint8_t_r_u_e'?\n   18 | struct T_v_fb1_ruint8_t_r_u_e { T_fb1_ruint8_t_r_u_e* p; uint64_t len, cap; };\n      |                                 ^~~~~~"
  },
  "tests/ui/codegen/shift-right-operand-mutation.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `size_of`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/codegen/sret-aliasing-rules.rs": {
   "status": "pass"
  },
  "tests/ui/codegen/correctly-monomorphize-generic-drop-impl.rs": {
-  "status": "compile",
-  "msg": "error: in fn S::new::<u8, u16>: unknown function `mem::size_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/codegen/dynamic-size-of-prefix-correctly-36278.rs": {
@@ -4383,7 +4323,7 @@
  },
  "tests/ui/codegen/issue-101585-128bit-repeat.rs": {
   "status": "compile",
-  "msg": "error: unknown type i128 in fn min_array_ok",
+  "msg": "error: unknown type i128 in fn min_array_nok",
   "detail": ""
  },
  "tests/ui/codegen/static-array-comparison-7012.rs": {
@@ -4432,17 +4372,15 @@
  },
  "tests/ui/cfg/conditional-compile-arch.rs": {
   "status": "compile",
-  "msg": "error: function main defined twice",
+  "msg": "error: no fn main",
   "detail": ""
  },
  "tests/ui/cfg/cfg-target-vendor.rs": {
-  "status": "compile",
-  "msg": "error: function main defined twice",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/cfg/cfg_stmt_expr.rs": {
   "status": "compile",
-  "msg": "error: macro undefined_macro! is not supported yet at byte 413 (found P(\";\")) (line 25)",
+  "msg": "error: expected an expression at byte 591 (found P(\"#\")) (line 35)",
   "detail": ""
  },
  "tests/ui/cfg/cfg-match-arm.rs": {
@@ -4452,7 +4390,7 @@
  },
  "tests/ui/cfg/struct-field-empty.rs": {
   "status": "compile",
-  "msg": "error: unknown type int in S",
+  "msg": "error: no fn main",
   "detail": ""
  },
  "tests/ui/cfg/cfg-attr-crate.rs": {
@@ -4460,7 +4398,7 @@
  },
  "tests/ui/cfg/conditional-compile.rs": {
   "status": "compile",
-  "msg": "error: `Ident(\"mod\")` items are not supported yet at byte 2417 (found Ident(\"mod\")) (line 156)",
+  "msg": "error: function f defined twice",
   "detail": ""
  },
  "tests/ui/cfg/conditional-compilation-struct-11085.rs": {
@@ -4469,9 +4407,7 @@
   "detail": ""
  },
  "tests/ui/cfg/cfg-target-abi.rs": {
-  "status": "compile",
-  "msg": "error: function main defined twice",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/cfg/cfg-false-use-item.rs": {
   "status": "pass"
@@ -4498,7 +4434,7 @@
  "tests/ui/lifetimes/rvalue-lifetime-drop-timing.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/67f7c63bd78bb2f3.45796.c:82:36: error: cannot take the address of an rvalue of type 'S_AddFlags' (aka 'struct S_AddFlags')\n   82 |   ({ ({ ({ S_AddFlags* v_let_16 = (&({ T_a1_NAddFlags v_ix_15 = ((T_a1_NAddFlags){ .a = { f_add_flags(((uint64_t)1ULL)) } "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/67f7c63bd78bb2f3.62926.c:82:36: error: cannot take the address of an rvalue of type 'S_AddFlags' (aka 'struct S_AddFlags')\n   82 |   ({ ({ ({ S_AddFlags* v_let_16 = (&({ T_a1_NAddFlags v_ix_15 = ((T_a1_NAddFlags){ .a = { f_add_flags(((uint64_t)1ULL)) } "
  },
  "tests/ui/lifetimes/any-lifetime-escape-higher-rank.rs": {
   "status": "compile",
@@ -4525,7 +4461,7 @@
  },
  "tests/ui/lifetimes/trait-method-lifetime-bounds.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 107 (found P(\"::\")) (line 5)",
+  "msg": "error: in fn main: unknown variable `std::marker::PhantomData`",
   "detail": ""
  },
  "tests/ui/lifetimes/ref-pattern-lifetime-annotation-13665.rs": {
@@ -4556,7 +4492,7 @@
  },
  "tests/ui/abi/nullable-pointer-ffi-compat.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::transmute`",
+  "msg": "error: in fn main: cannot cast fn(&isize) -> Option<&isize> as fn(&isize) -> Option<&isize>",
   "detail": ""
  },
  "tests/ui/abi/extern/extern-call-indirect.rs": {
@@ -4629,9 +4565,7 @@
   "status": "skip"
  },
  "tests/ui/coherence/coherence-impl-in-fn.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 138 (found P(\"::\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/coherence/coherence-rfc447-constrained.rs": {
   "status": "compile",
@@ -4646,7 +4580,7 @@
  },
  "tests/ui/try-trait/try-operator-various-contexts.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 2191 (found P(\"..\")) (line 114)",
+  "msg": "error: type Error contains itself by value (use Box for recursive types)",
   "detail": ""
  },
  "tests/ui/borrowck/borrowck-freeze-frozen-mut.rs": {
@@ -4705,9 +4639,7 @@
   "status": "pass"
  },
  "tests/ui/borrowck/borrowck-mut-uniq.rs": {
-  "status": "compile",
-  "msg": "error: in fn add_int: unknown function `swap`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/borrowck/region-checker-map-closure-13665.rs": {
   "status": "pass"
@@ -4857,9 +4789,7 @@
   "status": "pass"
  },
  "tests/ui/attributes/repr-on-single-variant-Enum.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `std::mem::size_of`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/attributes/inner-attrs-impl-cfg.rs": {
   "status": "compile",
@@ -4898,9 +4828,7 @@
   "status": "pass"
  },
  "tests/ui/binop/infer-rhs-type.rs": {
-  "status": "compile",
-  "msg": "error: function main defined twice",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/binop/compound-assign-by-ref.rs": {
   "status": "pass"
@@ -4925,9 +4853,9 @@
   "status": "pass"
  },
  "tests/ui/binop/binops.rs": {
-  "status": "compile",
-  "msg": "error: expected an expression at byte 946 (found P(\"::\")) (line 41)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/12e1ef44cc6ae8a1.63453.c:68:11: error: variable has incomplete type 'void'\n   68 |   ({ void v_l_1 = ({ }); void v_r_2 = ({ }); if (!(1)) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"assertion `left == right` fail"
  },
  "tests/ui/binop/augmented-assignment.rs": {
   "status": "compile",
@@ -4993,7 +4921,7 @@
  "tests/ui/macros/conditional-debug-macro-on.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1c6f1070efbc7c8c.46693.c:4:13: error: variable has incomplete type 'void'\n    4 |   ({ { void v_fa_1 = ({ ({ if (true) { ({ ({ return; }); }); } else { ({ }); } }); }); fputs(\"()\", stdout); } fputs(\"\\n\", stdout); });\n      |             ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1c6f1070efbc7c8c.63541.c:4:13: error: variable has incomplete type 'void'\n    4 |   ({ { void v_fa_1 = ({ ({ if (true) { ({ ({ return; }); }); } else { ({ }); } }); }); fputs(\"()\", stdout); } fputs(\"\\n\", stdout); });\n      |             ^"
  },
  "tests/ui/macros/issue-37175.rs": {
   "status": "compile",
@@ -5021,7 +4949,7 @@
  "tests/ui/macros/macro-self-mutability-7911.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1ba79250b8d4122b.46721.c:9:11: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    9 |   return ((fl_dyn)((&(*v_self).m_bar)));\n      |           ^       ~~~~~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1ba79250b8d4122b.63562.c:9:11: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    9 |   return ((fl_dyn)((&(*v_self).m_bar)));\n      |           ^       ~~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/macros/macro-nested_stmt_macros.rs": {
   "status": "pass"
@@ -5097,7 +5025,7 @@
  },
  "tests/ui/macros/cfg-expr.rs": {
   "status": "compile",
-  "msg": "error: function BAR defined twice",
+  "msg": "?",
   "detail": ""
  },
  "tests/ui/macros/macro-block-nonterminal.rs": {
@@ -5123,9 +5051,7 @@
   "detail": ""
  },
  "tests/ui/macros/macro-variable-unused-reporting-5718.rs": {
-  "status": "compile",
-  "msg": "error: in fn bar: unknown function `std::mem::transmute`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/macro-pat-neg-lit.rs": {
   "status": "pass"
@@ -5144,7 +5070,7 @@
  "tests/ui/macros/macro-literal.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/fcc7ee11feee6c07.46995.c:32:174: error: variable has incomplete type 'void'\n   32 |   ({ const char* v_l_72 = ((*({ (&((fl_string[1]){ ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"macro caught expr: \", __ms); { v"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/fcc7ee11feee6c07.63747.c:32:174: error: variable has incomplete type 'void'\n   32 |   ({ const char* v_l_72 = ((*({ (&((fl_string[1]){ ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"macro caught expr: \", __ms); { v"
  },
  "tests/ui/macros/macro-2.rs": {
   "status": "pass"
@@ -5358,9 +5284,7 @@
   "detail": ""
  },
  "tests/ui/drop/no-drop-flag-size.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `size_of`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/drop/drop-once-on-move.rs": {
   "status": "compile",
@@ -5393,7 +5317,7 @@
  "tests/ui/drop/issue-48962.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/9e56ed30827cfd65.47453.c:1:\n/Users/rohansharma/flint/conformance/cache/h-00b56949a401e7cc.h:213:8: error: unknown type name 'T_a3_uint64_t'; did you mean '__uint64_t'?\n  213 | extern T_a3_uint64_t g_ORDER;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/9e56ed30827cfd65.64040.c:1:\n/Users/rohansharma/flint/conformance/cache/h-00b56949a401e7cc.h:213:8: error: unknown type name 'T_a3_uint64_t'; did you mean '__uint64_t'?\n  213 | extern T_a3_uint64_t g_ORDER;"
  },
  "tests/ui/drop/issue-21486.rs": {
   "status": "compile",
@@ -5436,7 +5360,7 @@
  "tests/ui/drop/static-issue-17302.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/0e66654486ff0783.47492.c:1:\n/Users/rohansharma/flint/conformance/cache/h-ef75c963a5820f21.h:215:8: error: unknown type name 'T_a2_b'\n  215 | extern T_a2_b g_DROPPED;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/0e66654486ff0783.64073.c:1:\n/Users/rohansharma/flint/conformance/cache/h-ef75c963a5820f21.h:215:8: error: unknown type name 'T_a2_b'\n  215 | extern T_a2_b g_DROPPED;"
  },
  "tests/ui/drop/issue-90752-raw-ptr-shenanigans.rs": {
   "status": "compile",
@@ -5444,9 +5368,7 @@
   "detail": ""
  },
  "tests/ui/drop/drop-trait-generic.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 68 (found P(\"::\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/drop/drop-on-ret.rs": {
   "status": "pass"
@@ -5488,7 +5410,7 @@
  "tests/ui/drop/drop-on-untaken-arm-raw-ptr.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/b8b94d4fbb444787.47586.c:1:\n/Users/rohansharma/flint/conformance/cache/h-47d9a699faff592f.h:205:82: error: unknown type name 'T_fb0__r_u_e'\n  205 | struct S_Handler { uint32_t tag; union { struct { char _e; } v_Default; struct { T_"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/b8b94d4fbb444787.64146.c:1:\n/Users/rohansharma/flint/conformance/cache/h-47d9a699faff592f.h:205:82: error: unknown type name 'T_fb0__r_u_e'\n  205 | struct S_Handler { uint32_t tag; union { struct { char _e; } v_Default; struct { T_"
  },
  "tests/ui/drop/drop-uninhabited-enum.rs": {
   "status": "pass"
@@ -5545,13 +5467,11 @@
   "status": "pass"
  },
  "tests/ui/drop/drop-noncopyable-raw-pointer.rs": {
-  "status": "compile",
-  "msg": "error: in fn NonCopyable::drop: unknown function `transmute`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/structs-enums/enum-layout-optimization.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::size_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/structs-enums/enum-vec-initializer.rs": {
@@ -5560,9 +5480,7 @@
   "detail": ""
  },
  "tests/ui/structs-enums/issue-1701.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 349 (found P(\"..\")) (line 14)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/structs-enums/discrim-explicit-23030.rs": {
   "status": "compile",
@@ -5572,7 +5490,7 @@
  "tests/ui/structs-enums/enum-nullable-const-null-with-fields.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/719b3158118127f0.47672.c:1:\n/Users/rohansharma/flint/conformance/cache/h-de76566a9982abf3.h:211:8: error: unknown type name 'T_R_u_B_int64_t_e'\n  211 | extern T_R_u_B_int64_t_e g_C;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/719b3158118127f0.64252.c:1:\n/Users/rohansharma/flint/conformance/cache/h-de76566a9982abf3.h:211:8: error: unknown type name 'T_R_u_B_int64_t_e'\n  211 | extern T_R_u_B_int64_t_e g_C;"
  },
  "tests/ui/structs-enums/enum-alignment.rs": {
   "status": "compile",
@@ -5580,9 +5498,7 @@
   "detail": ""
  },
  "tests/ui/structs-enums/tag-align-dyn-u64.rs": {
-  "status": "compile",
-  "msg": "error: in fn is_u64_aligned: unknown function `mem::transmute`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/structs-enums/small-enums-with-fields.rs": {
   "status": "compile",
@@ -5610,7 +5526,7 @@
  },
  "tests/ui/structs-enums/nonzero-enum.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 414 (found P(\"..\")) (line 24)",
+  "msg": "error: in fn main: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/structs-enums/tuple-struct-destructuring.rs": {
@@ -5620,13 +5536,13 @@
   "status": "pass"
  },
  "tests/ui/structs-enums/multiple-reprs.rs": {
-  "status": "compile",
-  "msg": "error: in fn c_enum_min_size: unknown function `size_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/structs-enums/enum-non-c-like-repr-c.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::zeroed`",
+  "msg": "error: in fn main: tuple pattern against ()",
   "detail": ""
  },
  "tests/ui/structs-enums/generic-recursive-list-struct.rs": {
@@ -5676,54 +5592,48 @@
   "status": "pass"
  },
  "tests/ui/structs-enums/enum-discrim-autosizing.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `size_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/structs-enums/align-struct.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::align_of`",
+  "msg": "error: in fn main: UnionContainsAlign literal needs all 2 fields",
   "detail": ""
  },
  "tests/ui/structs-enums/tag.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 515 (found P(\"..\")) (line 19)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/structs-enums/align-enum.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::align_of`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/structs-enums/numeric-fields.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 98 (found Int(\"0\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/structs-enums/expr-if-struct.rs": {
   "status": "pass"
  },
  "tests/ui/structs-enums/enum-non-c-like-repr-c-and-int.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::zeroed`",
+  "msg": "error: in fn main: tuple pattern against ()",
   "detail": ""
  },
  "tests/ui/structs-enums/functional-struct-upd.rs": {
   "status": "pass"
  },
  "tests/ui/structs-enums/tag-align-u64.rs": {
-  "status": "compile",
-  "msg": "error: in fn is_u64_aligned: unknown function `mem::transmute`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/structs-enums/tag-align-dyn-variants.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `std::mem::align_of`",
+  "msg": "error: in fn variant_data_is_aligned::<f64, f64>: type mismatch in value: expected &_, found f64",
   "detail": ""
  },
  "tests/ui/structs-enums/enum-non-c-like-repr-int.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::zeroed`",
+  "msg": "error: in fn main: tuple pattern against ()",
   "detail": ""
  },
  "tests/ui/structs-enums/codegen-tag-static-padding.rs": {
@@ -5773,11 +5683,11 @@
  "tests/ui/type/unit-type-basic-usages.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/33f57344b7a73463.48081.c:5:8: error: variable has incomplete type 'void'\n    5 |   void v_u_1 = a0;\n      |        ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/33f57344b7a73463.64607.c:5:8: error: variable has incomplete type 'void'\n    5 |   void v_u_1 = a0;\n      |        ^"
  },
  "tests/ui/generic-associated-types/issue-76826.rs": {
   "status": "compile",
-  "msg": "error: in fn Windows::for_each::<i32, closure>: unknown type",
+  "msg": "error: in fn Windows::next::<i32>: ranges can only be used in `for` loops, iterator chains, slicing and patterns for now",
   "detail": ""
  },
  "tests/ui/generic-associated-types/const-generics-gat-in-trait-return-type-2.rs": {
@@ -5807,7 +5717,7 @@
  },
  "tests/ui/generic-associated-types/streaming_iterator.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 364 (found P(\"<\")) (line 13)",
+  "msg": "error: expected '>' at byte 733 (found P(\"<\")) (line 19)",
   "detail": ""
  },
  "tests/ui/span/unused-warning-point-at-identifier.rs": {
@@ -5878,7 +5788,7 @@
  "tests/ui/functions-closures/call-closure-from-overloaded-op.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4574fba495ba03d9.48280.c:13:31: error: unknown type name 'T_fp0__r_int64_t_e'; did you mean 'T_v_fp0__r_int64_t_e'?\n   13 | struct T_v_fp0__r_int64_t_e { T_fp0__r_int64_t_e* p; uint64_t len, cap; };\n      |                               ^~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4574fba495ba03d9.64733.c:13:31: error: unknown type name 'T_fp0__r_int64_t_e'; did you mean 'T_v_fp0__r_int64_t_e'?\n   13 | struct T_v_fp0__r_int64_t_e { T_fp0__r_int64_t_e* p; uint64_t len, cap; };\n      |                               ^~~~~~~~~~~~~~~~"
  },
  "tests/ui/functions-closures/copy-closure.rs": {
   "status": "pass"
@@ -5898,7 +5808,7 @@
  },
  "tests/ui/functions-closures/fn-item-type-zero-sized.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `size_of_val`",
+  "msg": "error: in fn main: unknown variable `size_of`",
   "detail": ""
  },
  "tests/ui/functions-closures/fn-bare-assign.rs": {
@@ -5913,9 +5823,7 @@
   "status": "pass"
  },
  "tests/ui/functions-closures/fn-bare-size.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::size_of`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/functions-closures/bare-fn-implements-fn-mut.rs": {
   "status": "pass"
@@ -5934,8 +5842,8 @@
   "detail": ""
  },
  "tests/ui/functions-closures/nullable-pointer-opt-closures.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::size_of_val`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/functions-closures/closure-bounds-can-capture-chan.rs": {
@@ -5984,9 +5892,7 @@
   "detail": ""
  },
  "tests/ui/structs/struct-size-with-drop-2895.rs": {
-  "status": "compile",
-  "msg": "error: function main defined twice",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/structs/trie-node-structure-usage-3389.rs": {
   "status": "pass"
@@ -6095,7 +6001,7 @@
  },
  "tests/ui/self/self-impl-2.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 1003 (found P(\"<\")) (line 52)",
+  "msg": "error: expected '>' at byte 1023 (found P(\"::\")) (line 52)",
   "detail": ""
  },
  "tests/ui/self/arbitrary_self_types_trait.rs": {
@@ -6149,7 +6055,7 @@
  },
  "tests/ui/half-open-range-patterns/range_pat_interactions0.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 465 (found P(\"=>\")) (line 17)",
+  "msg": "error: expected identifier at byte 504 (found P(\"..\")) (line 18)",
   "detail": ""
  },
  "tests/ui/unsafe/unsafe-fn-called-from-unsafe-fn.rs": {
@@ -6270,12 +6176,12 @@
  "tests/ui/static/static-struct-initialization-5688.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/e28b0db937cc14a9.49073.c:1:\n/Users/rohansharma/flint/conformance/cache/h-701b5117ff6aa527.h:217:8: error: unknown type name 'T_sl_NX'\n  217 | extern T_sl_NX g_V;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/e28b0db937cc14a9.65296.c:1:\n/Users/rohansharma/flint/conformance/cache/h-701b5117ff6aa527.h:217:8: error: unknown type name 'T_sl_NX'\n  217 | extern T_sl_NX g_V;"
  },
  "tests/ui/static/static-list-initialization-5917.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/450b1cefa487d3c8.49081.c:14:75: error: use of undeclared identifier 'T_a3_int64_t'\n   14 | void fl_init_statics(void) { g_t = ((S_T){ .m_0 = ((T_sl_int64_t){ ((*(&((T_a3_int64_t[1]){ ((T_a3_int64_t){ .a = { ((int64_t)5ULL), ((int64_t)4ULL), ((int64_t)3U"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/450b1cefa487d3c8.65304.c:14:75: error: use of undeclared identifier 'T_a3_int64_t'\n   14 | void fl_init_statics(void) { g_t = ((S_T){ .m_0 = ((T_sl_int64_t){ ((*(&((T_a3_int64_t[1]){ ((T_a3_int64_t){ .a = { ((int64_t)5ULL), ((int64_t)4ULL), ((int64_t)3U"
  },
  "tests/ui/static/issue-1660.rs": {
   "status": "pass"
@@ -6284,9 +6190,7 @@
   "status": "pass"
  },
  "tests/ui/numbers-arithmetic/integer-literal-suffix-inference-3.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `std::mem::size_of_val`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/numbers-arithmetic/div-mod.rs": {
   "status": "pass"
@@ -6319,7 +6223,7 @@
  "tests/ui/numbers-arithmetic/integer-literal-suffix-inference-2.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/bb13e1089625229e.49221.c:9:24: error: expected expression\n    9 |   f_foo(((void*)(((S__*)((&v_a_1))))));\n      |                        ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/bb13e1089625229e.65403.c:9:24: error: expected expression\n    9 |   f_foo(((void*)(((S__*)((&v_a_1))))));\n      |                        ^"
  },
  "tests/ui/numbers-arithmetic/arith-unsigned.rs": {
   "status": "pass"
@@ -6354,9 +6258,7 @@
   "status": "pass"
  },
  "tests/ui/numbers-arithmetic/bitwise-ops-platform.rs": {
-  "status": "compile",
-  "msg": "error: function target defined twice",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/numbers-arithmetic/float-int-invalid-const-cast.rs": {
   "status": "compile",
@@ -6411,12 +6313,12 @@
  "tests/ui/never_type/regress/never-type-fallback-option.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/939813b541d55a43.49464.c:12:44: error: initializing 'char' with an expression of incompatible type 'void'\n   12 |   T_o_u v_c_1 = ((T_o_u){ .tag = 1, .val = ({ ({ return; }); }) });\n      |                                            ^~~~~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/939813b541d55a43.65562.c:12:44: error: initializing 'char' with an expression of incompatible type 'void'\n   12 |   T_o_u v_c_1 = ((T_o_u){ .tag = 1, .val = ({ ({ return; }); }) });\n      |                                            ^~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/never_type/regress/never-as-function-argument.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/7a41e56fb3e7c0bc.49472.c:12:9: error: passing 'void' to parameter of incompatible type 'T_fb0__r_u_e' (aka 'struct T_fb0__r_u_e')\n   12 |   f_foo(({ for (;;) { ({ ({ fflush(stdout); exit(((int32_t)0ULL)); }); }); v_cont_2: ; } v_brk_1: ; }));\n      |   "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/7a41e56fb3e7c0bc.65570.c:12:9: error: passing 'void' to parameter of incompatible type 'T_fb0__r_u_e' (aka 'struct T_fb0__r_u_e')\n   12 |   f_foo(({ for (;;) { ({ ({ fflush(stdout); exit(((int32_t)0ULL)); }); }); v_cont_2: ; } v_brk_1: ; }));\n      |   "
  },
  "tests/ui/never_type/basic/never-result.rs": {
   "status": "skip"
@@ -6460,9 +6362,9 @@
   "status": "pass"
  },
  "tests/ui/higher-ranked/trait-bounds/infer-assoc-type-projection-type.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 239 (found P(\"<\")) (line 13)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/c5744aa856e19f62.65610.c:9:3: error: use of undeclared identifier 'UNRESOLVED_ASrNX_Output'\n    9 |   UNRESOLVED_ASrNX_Output v_y_2 = f_X__foo((&v_x_1));\n      |   ^"
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-closure-lifetime-infer.rs": {
   "status": "compile",
@@ -6497,7 +6399,7 @@
  },
  "tests/ui/higher-ranked/trait-bounds/assoc-type-projection-method.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 255 (found P(\"<\")) (line 6)",
+  "msg": "error: expected ';' at byte 350 (found P(\"]\")) (line 11)",
   "detail": ""
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-trait-object-passed-to-closure.rs": {
@@ -6538,7 +6440,7 @@
  },
  "tests/ui/autoref-autoderef/autoderef-privacy.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 444 (found P(\"::\")) (line 25)",
+  "msg": "error: in fn main: unknown function `foo::Bar::default`",
   "detail": ""
  },
  "tests/ui/autoref-autoderef/autoderef-and-borrow-method-receiver.rs": {
@@ -6604,9 +6506,7 @@
   "status": "pass"
  },
  "tests/ui/derives/deriving-with-repr-packed-3.rs": {
-  "status": "compile",
-  "msg": "error: in fn check_align: unknown function `mem::align_of`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/derives/derive-hrtb-for-bare-fn-field-with-lifetime.rs": {
   "status": "pass"
@@ -6634,7 +6534,7 @@
  },
  "tests/ui/derives/deriving-associated-types.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 579 (found P(\"<\")) (line 36)",
+  "msg": "error: expected '<' at byte 617 (found P(\"<<\")) (line 37)",
   "detail": ""
  },
  "tests/ui/derives/derive-hygiene-struct-builder.rs": {
@@ -6652,9 +6552,7 @@
   "detail": ""
  },
  "tests/ui/derives/eq-ord/deriving-cmp-shortcircuit.rs": {
-  "status": "compile",
-  "msg": "error: expected an expression at byte 853 (found P(\"::\")) (line 36)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/derives/eq-ord/deriving-cmp-generic-struct.rs": {
   "status": "pass"
@@ -6706,7 +6604,7 @@
  "tests/ui/derives/debug/derive-Debug-use-ufcs-tuple.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1220925b51fdeefb.49933.c:24:42: error: initializing 'char' with an expression of incompatible type 'void'\n   24 |   S_Foo__u v_foo_1 = ((S_Foo__u){ .m_0 = ({ }) });\n      |                                          ^~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1220925b51fdeefb.65909.c:24:42: error: initializing 'char' with an expression of incompatible type 'void'\n   24 |   S_Foo__u v_foo_1 = ((S_Foo__u){ .m_0 = ({ }) });\n      |                                          ^~~~~"
  },
  "tests/ui/derives/debug/derive-Debug-enum-variants.rs": {
   "status": "pass"
@@ -6746,7 +6644,7 @@
  "tests/ui/nll/issue-45696-no-variant-box-recur.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/0e2219fc7ce4123a.50027.c:21:63: error: incomplete definition of type 'struct T_t2_ND_ND_e'\n   21 | static void fl_free_ND(S_D* v) { fl_free_ND(&((*(*v).m_field)).m_0); fl_free_ND(&((*(*v).m_field)).m_1); free((*v).m_field);  }\n      |                   "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/0e2219fc7ce4123a.65970.c:21:63: error: incomplete definition of type 'struct T_t2_ND_ND_e'\n   21 | static void fl_free_ND(S_D* v) { fl_free_ND(&((*(*v).m_field)).m_0); fl_free_ND(&((*(*v).m_field)).m_1); free((*v).m_field);  }\n      |                   "
  },
  "tests/ui/nll/issue-24535-allow-mutable-borrow-in-match-guard.rs": {
   "status": "compile",
@@ -6762,12 +6660,12 @@
  "tests/ui/nll/issue-47589.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/6b074bb40fca3045.50072.c:25:85: error: incomplete definition of type 'struct S_AttachInfo__NResources'\n   25 | static void fl_free_AAttachInfo_NResources_e(S_AttachInfo__NResources* v) { if ((*v).tag == 0) { fl_free_NDescriptorSet(&(*(*v).u.v_NextDescri"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/a102942eb50357a9.65999.c:25:39: error: unknown type name 'S_DescriptorSet__'; did you mean 'S_DescriptorSet'?\n   25 | static void fl_free_ADescriptorSet__e(S_DescriptorSet__* v);\n      |                                       ^~~~~~~~~~~~~~~~~"
  },
  "tests/ui/nll/issue-50343.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/93f46e1ef313ac8c.50080.c:28:299: error: variable has incomplete type 'void'\n   28 |   ({ T_v_int32_t v_src_6 = ({ T_v_int32_t v_vl_4; v_vl_4.len = v_vl_4.cap = 1; v_vl_4.p = malloc((1 ? 1 : 1) * sizeof *v_vl_4.p); v_vl_4.p[0] = ((int32_t)42ULL); v_vl_4;"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/93f46e1ef313ac8c.66007.c:28:299: error: variable has incomplete type 'void'\n   28 |   ({ T_v_int32_t v_src_6 = ({ T_v_int32_t v_vl_4; v_vl_4.len = v_vl_4.cap = 1; v_vl_4.p = malloc((1 ? 1 : 1) * sizeof *v_vl_4.p); v_vl_4.p[0] = ((int32_t)42ULL); v_vl_4;"
  },
  "tests/ui/nll/issue-52057.rs": {
   "status": "pass"
@@ -6850,7 +6748,7 @@
  },
  "tests/ui/inference/issue-3743.rs": {
   "status": "compile",
-  "msg": "error: expected '<' at byte 518 (found P(\";\")) (line 25)",
+  "msg": "error: in fn main: type annotations needed to access field x",
   "detail": ""
  },
  "tests/ui/inference/issue-36053.rs": {
@@ -6860,7 +6758,7 @@
  },
  "tests/ui/union/union-nodrop.rs": {
   "status": "compile",
-  "msg": "error: in const Y: unknown function `ManuallyDrop::new`",
+  "msg": "error: in const Y: type mismatch in value: expected ManuallyDrop<_>, found NeedDrop",
   "detail": ""
  },
  "tests/ui/union/union-transmute.rs": {
@@ -6870,7 +6768,7 @@
  },
  "tests/ui/union/union-align.rs": {
   "status": "compile",
-  "msg": "error: in fn check_hybrid: unknown function `align_of`",
+  "msg": "error: in fn main: U16 literal needs all 2 fields",
   "detail": ""
  },
  "tests/ui/union/union_destructure.rs": {
@@ -6893,7 +6791,7 @@
  },
  "tests/ui/union/union-drop-assign.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `ManuallyDrop::new`",
+  "msg": "error: in fn main: type mismatch in value: expected ManuallyDrop<S>, found S",
   "detail": ""
  },
  "tests/ui/union/union-trait-impl.rs": {
@@ -6916,7 +6814,7 @@
  },
  "tests/ui/union/union-overwrite.rs": {
   "status": "compile",
-  "msg": "error: function check defined twice",
+  "msg": "error: in fn check: U literal needs all 2 fields",
   "detail": ""
  },
  "tests/ui/union/union-generic-rpass.rs": {
@@ -6925,9 +6823,7 @@
   "detail": ""
  },
  "tests/ui/union/union-drop.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `std::mem::forget`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/union/union-const-eval-field.rs": {
   "status": "compile",
@@ -6940,9 +6836,7 @@
   "detail": ""
  },
  "tests/ui/union/union-nonzero.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `size_of`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/union/union-modification.rs": {
   "status": "compile",
@@ -6993,7 +6887,7 @@
  },
  "tests/ui/enum-discriminant/niche-prefer-zero.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `std::mem::transmute`",
+  "msg": "error: in fn main: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/enum-discriminant/issue-90038.rs": {
@@ -7047,12 +6941,12 @@
  "tests/ui/suggestions/try-removing-the-field.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/68f26d8b03f205a2.50558.c:8:64: error: variable has incomplete type 'void'\n    8 |   S_Foo v_let_2 = v_x_1; int32_t v_foo_3 = v_let_2.m_foo; void v_bar_4 = v_let_2.m_bar;\n      |                                                                ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/68f26d8b03f205a2.66335.c:8:64: error: variable has incomplete type 'void'\n    8 |   S_Foo v_let_2 = v_x_1; int32_t v_foo_3 = v_let_2.m_foo; void v_bar_4 = v_let_2.m_bar;\n      |                                                                ^"
  },
  "tests/ui/suggestions/dont-try-removing-the-field.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4cc047c9c6e3c8dc.50566.c:16:97: error: variable has incomplete type 'void'\n   16 |   S_Foo v_let_2 = v_x_1; int32_t v_foo_3 = v_let_2.m_foo; int32_t v_bar_4 = v_let_2.m_bar; void v_baz_5 = v_let_2.m_baz;\n      |                                          "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4cc047c9c6e3c8dc.66343.c:16:97: error: variable has incomplete type 'void'\n   16 |   S_Foo v_let_2 = v_x_1; int32_t v_foo_3 = v_let_2.m_foo; int32_t v_bar_4 = v_let_2.m_bar; void v_baz_5 = v_let_2.m_baz;\n      |                                          "
  },
  "tests/ui/intrinsics/volatile-composite-types.rs": {
   "status": "compile",
@@ -7060,9 +6954,7 @@
   "detail": ""
  },
  "tests/ui/late-bound-lifetimes/issue-36381.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 466 (found P(\"<\")) (line 19)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/closures/no-unused-mut-warning-for-move-closure.rs": {
   "status": "compile",
@@ -7196,9 +7088,9 @@
   "detail": ""
  },
  "tests/ui/closures/region-obligations-closure-and-projection.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 446 (found P(\"<\")) (line 22)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/b4bc32321dc003ee.66542.c:15:49: error: cannot take the address of an rvalue of type 'int'\n   15 |   S_Foo__cl0 v_upvar_2 = ((S_Foo__cl0){ .m_0 = (&0) });\n      |                                                 ^~"
  },
  "tests/ui/closures/old-closure-arg-call-as.rs": {
   "status": "pass"
@@ -7295,9 +7187,7 @@
   "status": "pass"
  },
  "tests/ui/closures/2229_closure_analysis/run_pass/if-let-capture.rs": {
-  "status": "compile",
-  "msg": "error: in fn if_let_capture_size: unknown function `size_of_val`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/closures/2229_closure_analysis/run_pass/nested-closure.rs": {
   "status": "pass"
@@ -7379,9 +7269,7 @@
   "status": "pass"
  },
  "tests/ui/pattern/issue-6449.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 275 (found P(\"..\")) (line 18)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/pattern/pattern-match-arc-move.rs": {
   "status": "pass"
@@ -7393,7 +7281,7 @@
  },
  "tests/ui/pattern/ignore-all-the-things.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 224 (found P(\"..\")) (line 11)",
+  "msg": "error: in fn main: `..` only works inside a slice pattern",
   "detail": ""
  },
  "tests/ui/pattern/issue-8351-1.rs": {
@@ -7446,7 +7334,7 @@
  },
  "tests/ui/pattern/match-array-against-slice.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 213 (found ByteStr(\"food\")) (line 7)",
+  "msg": "error: in fn main: slice pattern against [u8]",
   "detail": ""
  },
  "tests/ui/pattern/issue-22546.rs": {
@@ -7471,9 +7359,7 @@
   "status": "pass"
  },
  "tests/ui/pattern/struct-wildcard-pattern-14308.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 151 (found P(\"..\")) (line 9)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/pattern/usefulness/irrefutable-unit.rs": {
   "status": "compile",
@@ -7548,7 +7434,7 @@
  "tests/ui/threads-sendsync/task-comm-chan-nil.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/88ecf7ab3ccb205d.51669.c:37:32: error: variable has incomplete type 'void'\n   37 |   ({ T_R_u_u_e v_r_5 = ({ void __x = ({ }); T_v_u* v_sq_4 = &(*v_tx_2); fl_chan_acquire(); v_sq_4->p = fl_grow(v_sq_4->p, &v_sq_4->cap, v_sq_4->len + 1, sizeof *v_sq_4->p"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/88ecf7ab3ccb205d.67079.c:37:32: error: variable has incomplete type 'void'\n   37 |   ({ T_R_u_u_e v_r_5 = ({ void __x = ({ }); T_v_u* v_sq_4 = &(*v_tx_2); fl_chan_acquire(); v_sq_4->p = fl_grow(v_sq_4->p, &v_sq_4->cap, v_sq_4->len + 1, sizeof *v_sq_4->p"
  },
  "tests/ui/threads-sendsync/std-sync-right-kind-impls.rs": {
   "status": "compile",
@@ -7716,12 +7602,12 @@
  "tests/ui/unboxed-closures/self-param-space-conflict-in-unboxed-closure-18685.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/eae2236317e79387.52052.c:6:23: error: array has incomplete element type 'void'\n    6 |   f_unit__bar((&((void[1]){ ({ }) })[0]));\n      |                       ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/eae2236317e79387.67316.c:6:23: error: array has incomplete element type 'void'\n    6 |   f_unit__bar((&((void[1]){ ({ }) })[0]));\n      |                       ^"
  },
  "tests/ui/unboxed-closures/unboxed-closures-call-fn-autoderef.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/d9664138e47be0d8.52060.c:2:23: error: unknown type name 'T_fp1_int64_t_r_int64_t_e'\n    2 | int64_t f_call_with_2(T_fp1_int64_t_r_int64_t_e* a0);\n      |                       ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/d9664138e47be0d8.67324.c:2:23: error: unknown type name 'T_fp1_int64_t_r_int64_t_e'\n    2 | int64_t f_call_with_2(T_fp1_int64_t_r_int64_t_e* a0);\n      |                       ^"
  },
  "tests/ui/unboxed-closures/unboxed-closures-blanket-fn-mut.rs": {
   "status": "compile",
@@ -7736,7 +7622,7 @@
  "tests/ui/unboxed-closures/unboxed-closures-extern-fn.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/82b5ae306b16472c.52070.c:2:44: error: unknown type name 'T_fp1_int64_t_r_int64_t_e'\n    2 | int64_t f_call_it__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_t a1);\n      |                                            ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/82b5ae306b16472c.67334.c:2:44: error: unknown type name 'T_fp1_int64_t_r_int64_t_e'\n    2 | int64_t f_call_it__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_t a1);\n      |                                            ^"
  },
  "tests/ui/type-alias-enum-variants/type-alias-enum-variants-pass.rs": {
   "status": "compile",
@@ -7777,9 +7663,7 @@
   "status": "pass"
  },
  "tests/ui/extern/windows-tcb-trash-13259.rs": {
-  "status": "compile",
-  "msg": "error: function test defined twice",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/extern/extern-pub.rs": {
   "status": "pass"
@@ -7923,22 +7807,20 @@
   "detail": ""
  },
  "tests/ui/typeck/unify-return-ty.rs": {
-  "status": "compile",
-  "msg": "error: in fn null::<isize>: unknown function `mem::transmute`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/typeck/inference-method-chain-diverging-fallback.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/86d33ea558874ae9.52348.c:29:12: error: initializing 'uint64_t' (aka 'unsigned long long') with an expression of incompatible type 'void'\n   29 |   uint64_t v_x_6 = ({ T_R_uint64_t_NParseIntError_e v_r_4 = ({ T_R_s_NParseIntError_e v_r_1 = f_produce__NPa"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/86d33ea558874ae9.67552.c:29:12: error: initializing 'uint64_t' (aka 'unsigned long long') with an expression of incompatible type 'void'\n   29 |   uint64_t v_x_6 = ({ T_R_uint64_t_NParseIntError_e v_r_4 = ({ T_R_s_NParseIntError_e v_r_1 = f_produce__NPa"
  },
  "tests/ui/typeck/ufcs-type-params.rs": {
   "status": "pass"
  },
  "tests/ui/typeck/nested-generic-traits-performance.rs": {
-  "status": "compile",
-  "msg": "error: unknown type Output in fn unit::build",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/54ccafee382cd337.67569.c:1115:12: error: use of undeclared identifier 'T_t2_t2_t2_t2_t2_t2_t2_t2_t2_u_u_e_u_e_u_e_u_e_u_e_u_e_u_e_u_e_ASu_Output_e'\n 1115 |   return ((T_t2_t2_t2_t2_t2_t2_t2_t2_t2_u_u_e_u_e_u_e_u_e_u_e_u_e_u_e_u_e_ASu_Output_e){ .m_0 = f"
  },
  "tests/ui/typeck/type-name-intrinsic-usage-61894.rs": {
   "status": "compile",
@@ -8019,7 +7901,7 @@
  "tests/ui/coercion/coerce-reborrow-imm-vec-rcvr.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/941e4bfc630eee58.52500.c:75:30: error: unknown type name 'T_v_int32_t'; did you mean '__int32_t'?\n   75 |   ({ T_v_uint64_t v_l_5 = ({ T_v_int32_t v_cs_4 = v_the_vec_2; T_v_int32_t __d = { malloc((v_cs_4.len ? v_cs_4.len : 1) * sizeof *v_cs_4.p), v_cs_4"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/941e4bfc630eee58.67659.c:75:30: error: unknown type name 'T_v_int32_t'; did you mean '__int32_t'?\n   75 |   ({ T_v_uint64_t v_l_5 = ({ T_v_int32_t v_cs_4 = v_the_vec_2; T_v_int32_t __d = { malloc((v_cs_4.len ? v_cs_4.len : 1) * sizeof *v_cs_4.p), v_cs_4"
  },
  "tests/ui/coercion/coerce-unsize-subtype.rs": {
   "status": "compile",
@@ -8040,7 +7922,7 @@
  "tests/ui/coercion/coerce-mut-trait-object-8248.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/9ca1c27191f2f132.52543.c:12:10: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   12 |   f_foo(((fl_dyn)((&v_b_1))));\n      |          ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/9ca1c27191f2f132.67687.c:12:10: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   12 |   f_foo(((fl_dyn)((&v_b_1))));\n      |          ^       ~~~~~~~~~~"
  },
  "tests/ui/coercion/basic-ptr-coercions.rs": {
   "status": "pass"
@@ -8054,7 +7936,7 @@
  "tests/ui/coercion/fn-item-to-dyn-any.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/2a66a984dac2667a.52599.c:12:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   12 |   fl_dyn v_let_1 = ((fl_dyn)((&f_foo)));\n      |                     ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/2a66a984dac2667a.67724.c:12:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   12 |   fl_dyn v_let_1 = ((fl_dyn)((&f_foo)));\n      |                     ^       ~~~~~~~~~~"
  },
  "tests/ui/coercion/coerce-unify.rs": {
   "status": "compile",
@@ -8091,7 +7973,7 @@
  },
  "tests/ui/coercion/issue-14589.rs": {
   "status": "compile",
-  "msg": "error: expected an expression at byte 411 (found P(\"::\")) (line 16)",
+  "msg": "error: in fn Test::new::<Box<dyn Foo>>: unknown variable `std::marker::PhantomData`",
   "detail": ""
  },
  "tests/ui/coercion/coerce-reborrow-imm-ptr-arg.rs": {
@@ -8156,7 +8038,7 @@
  },
  "tests/ui/mir/mir-typeck-normalize-fn-sig.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 574 (found P(\"<\")) (line 21)",
+  "msg": "error: expected '>' at byte 590 (found P(\"::\")) (line 21)",
   "detail": ""
  },
  "tests/ui/mir/mir_void_return_2.rs": {
@@ -8170,7 +8052,7 @@
  "tests/ui/mir/mir_static_subtype.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/6a43277154f9005a.52817.c:1:\n/Users/rohansharma/flint/conformance/cache/h-363bfb1cf47c44a2.h:211:8: error: unknown type name 'T_fp1_ru_r_u_e'\n  211 | extern T_fp1_ru_r_u_e g_X;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/6a43277154f9005a.67859.c:1:\n/Users/rohansharma/flint/conformance/cache/h-363bfb1cf47c44a2.h:211:8: error: unknown type name 'T_fp1_ru_r_u_e'\n  211 | extern T_fp1_ru_r_u_e g_X;"
  },
  "tests/ui/mir/mir_autoderef.rs": {
   "status": "compile",
@@ -8183,9 +8065,7 @@
   "detail": ""
  },
  "tests/ui/mir/mir_call_with_associated_type.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 111 (found P(\"<\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/mir/mir_temp_promotions.rs": {
   "status": "compile",
@@ -8197,7 +8077,7 @@
  },
  "tests/ui/mir/mir_early_return_scope.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 194 (found P(\"::\")) (line 8)",
+  "msg": "error: in fn inner: cannot dereference ConnWrap",
   "detail": ""
  },
  "tests/ui/mir/mir_augmented_assignments.rs": {
@@ -8211,7 +8091,7 @@
  "tests/ui/mir/mir_build_match_comparisons.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/dcb223d1a0b9ffb3.52859.c:41:101: error: invalid operands to binary expression ('T_o_int8_t' (aka 'struct T_o_int8_t') and 'T_o_int8_t')\n   41 |   return ({ T_o_int8_t v_m_2 = ((T_o_int8_t){ .tag = 1, .val = v_x_1 }); int32_t v_mr_4; if ((v_m_2 == c_U)) "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/dcb223d1a0b9ffb3.67915.c:41:101: error: invalid operands to binary expression ('T_o_int8_t' (aka 'struct T_o_int8_t') and 'T_o_int8_t')\n   41 |   return ({ T_o_int8_t v_m_2 = ((T_o_int8_t){ .tag = 1, .val = v_x_1 }); int32_t v_mr_4; if ((v_m_2 == c_U)) "
  },
  "tests/ui/mir/mir_codegen_call_converging.rs": {
   "status": "pass"
@@ -8234,9 +8114,9 @@
   "status": "pass"
  },
  "tests/ui/mir/mir_struct_with_assoc_ty.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 212 (found P(\"<\")) (line 15)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/35cf9e93bc153437.67970.c:1:\n/Users/rohansharma/flint/conformance/cache/h-41bd55ca8f732182.h:204:17: error: unknown type name 'UNRESOLVED_ASAGlobal_a2_uint32_t_e_Data'\n  204 | struct S_Data { UNRESOLVED_ASAGlobal_a2_uint32_t_e_Data "
  },
  "tests/ui/foreign/foreign-int-types.rs": {
   "status": "pass"
@@ -8258,7 +8138,7 @@
  "tests/ui/consts/issue-33537.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/42778518b09d6927.53010.c:21:27: error: expected expression\n   21 |   return ((int8_t*)(((S__*)(({ const char* __s = \"foo\"; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; })))));\n      |                           ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/42778518b09d6927.67998.c:21:27: error: expected expression\n   21 |   return ((int8_t*)(((S__*)(({ const char* __s = \"foo\"; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; })))));\n      |                           ^"
  },
  "tests/ui/consts/issue-29914-2.rs": {
   "status": "pass"
@@ -8343,9 +8223,7 @@
   "status": "pass"
  },
  "tests/ui/consts/transmute-const.rs": {
-  "status": "compile",
-  "msg": "error: in const TRANSMUTED_U32: unknown function `mem::transmute`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/issue-13902.rs": {
   "status": "pass"
@@ -8446,21 +8324,21 @@
  "tests/ui/consts/const-fn-nested.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/08be13b753468ef7.53240.c:4:23: error: call to undeclared function 'f_sub'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]\n    4 |   ({ uint32_t v_l_1 = c_X; uint32_t v_r_2 = ((uint32_t)22ULL); if (!((v_"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/08be13b753468ef7.68159.c:4:23: error: call to undeclared function 'f_sub'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]\n    4 |   ({ uint32_t v_l_1 = c_X; uint32_t v_r_2 = ((uint32_t)22ULL); if (!((v_"
  },
  "tests/ui/consts/packed_pattern.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ce778ed0ceb306b4.53248.c:4:248: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    4 |   ({ S_Foo v_m_1 = c_FOO; if ((v_m_1.m_field.m_0 == ((int64_t)5ULL)) && (v_m_1.m_field.m_1 == ((uint32_t)6ULL)) && (v_m_1.m_f"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ce778ed0ceb306b4.68167.c:4:248: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    4 |   ({ S_Foo v_m_1 = c_FOO; if ((v_m_1.m_field.m_0 == ((int64_t)5ULL)) && (v_m_1.m_field.m_1 == ((uint32_t)6ULL)) && (v_m_1.m_f"
  },
  "tests/ui/consts/match-const-fn-structs.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/68e9597c9acebdc1.53256.c:5:99: error: invalid operands to binary expression ('S_A' (aka 'struct S_A') and 'S_A')\n    5 |   const char* v_a_str_4 = ({ S_A v_m_1 = f_new(((uint32_t)42ULL)); const char* v_mr_3; if ((v_m_1 == c_A_1)) { if (1) { v_mr_3 = \"A "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/68e9597c9acebdc1.68175.c:5:99: error: invalid operands to binary expression ('S_A' (aka 'struct S_A') and 'S_A')\n    5 |   const char* v_a_str_4 = ({ S_A v_m_1 = f_new(((uint32_t)42ULL)); const char* v_mr_3; if ((v_m_1 == c_A_1)) { if (1) { v_mr_3 = \"A "
  },
  "tests/ui/consts/oncecell-const-init-57781.rs": {
   "status": "compile",
-  "msg": "error: in const OnceCell::INIT: unknown function `UnsafeCell::new`",
+  "msg": "error: in const OnceCell::INIT: type mismatch in value: expected UnsafeCell<Option<T>>, found Option<_>",
   "detail": ""
  },
  "tests/ui/consts/const-fields-and-indexing.rs": {
@@ -8506,7 +8384,7 @@
  "tests/ui/consts/const-rec-and-tup.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/ddb33a0a2b03dde9.53353.c:1:\n/Users/rohansharma/flint/conformance/cache/h-d87dbad0388c4a9c.h:223:8: error: unknown type name 'T_t2_int32_t_int32_t_e'; did you mean 'T_t2_int64_t_int64_t_e'?\n  223 | extern T_t2_int32_t_int32_t_e g_x;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/ddb33a0a2b03dde9.68238.c:1:\n/Users/rohansharma/flint/conformance/cache/h-d87dbad0388c4a9c.h:223:8: error: unknown type name 'T_t2_int32_t_int32_t_e'; did you mean 'T_t2_int64_t_int64_t_e'?\n  223 | extern T_t2_int32_t_int32_t_e g_x;"
  },
  "tests/ui/consts/const-fn-val.rs": {
   "status": "compile",
@@ -8548,9 +8426,7 @@
   "status": "pass"
  },
  "tests/ui/consts/const-eval/issue-64908.rs": {
-  "status": "compile",
-  "msg": "error: in fn new::<()>: unknown function `std::mem::size_of`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-extern-fn/const-extern-fn.rs": {
   "status": "compile",
@@ -8611,12 +8487,12 @@
  "tests/ui/consts/repeat_match.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1b34a4c88c239b1c.53474.c:12:29: error: cannot take the address of an rvalue of type 'T_a1_uint8_t' (aka 'struct T_a1_uint8_t')\n   12 |   ({ T_a1_uint8_t* v_m_1 = (&c_X); if (((*v_m_1) == c_X)) { if (1) { ({ fputs(\"a\\n\", stdout); }); goto v_mend_2; } } i"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1b34a4c88c239b1c.68332.c:12:29: error: cannot take the address of an rvalue of type 'T_a1_uint8_t' (aka 'struct T_a1_uint8_t')\n   12 |   ({ T_a1_uint8_t* v_m_1 = (&c_X); if (((*v_m_1) == c_X)) { if (1) { ({ fputs(\"a\\n\", stdout); }); goto v_mend_2; } } i"
  },
  "tests/ui/consts/const-enum-vector.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/7bf7ae5053d9c72f.53482.c:1:\n/Users/rohansharma/flint/conformance/cache/h-1cf59f4276f070b0.h:213:8: error: unknown type name 'T_a3_NE'\n  213 | extern T_a3_NE g_C;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/7bf7ae5053d9c72f.68340.c:1:\n/Users/rohansharma/flint/conformance/cache/h-1cf59f4276f070b0.h:213:8: error: unknown type name 'T_a3_NE'\n  213 | extern T_a3_NE g_C;"
  },
  "tests/ui/consts/rvalue-static-promotion.rs": {
   "status": "compile",
@@ -8650,7 +8526,7 @@
  "tests/ui/consts/issue-37222.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/40114b9701add08c.53542.c:1:\n/Users/rohansharma/flint/conformance/cache/h-65bd0980d93fe08c.h:215:8: error: unknown type name 'T_a2_NFoo'\n  215 | extern T_a2_NFoo g_FOO;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/40114b9701add08c.68379.c:1:\n/Users/rohansharma/flint/conformance/cache/h-65bd0980d93fe08c.h:215:8: error: unknown type name 'T_a2_NFoo'\n  215 | extern T_a2_NFoo g_FOO;"
  },
  "tests/ui/consts/const-region-ptrs.rs": {
   "status": "compile",
@@ -8660,7 +8536,7 @@
  "tests/ui/consts/issue-17718-borrow-interior.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/d45a458460d46c79.53551.c:1:\n/Users/rohansharma/flint/conformance/cache/h-d538827f00940720.h:216:8: error: unknown type name 'T_a1_uint64_t'; did you mean '__uint64_t'?\n  216 | extern T_a1_uint64_t g_D;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/d45a458460d46c79.68388.c:1:\n/Users/rohansharma/flint/conformance/cache/h-d538827f00940720.h:216:8: error: unknown type name 'T_a1_uint64_t'; did you mean '__uint64_t'?\n  216 | extern T_a1_uint64_t g_D;"
  },
  "tests/ui/consts/const-fn-const-eval.rs": {
   "status": "compile",
@@ -8681,7 +8557,7 @@
  "tests/ui/consts/promotion-mutable-ref.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/c3c6487d2a348eab.53577.c:1:\n/Users/rohansharma/flint/conformance/cache/h-fe909c70a550be7a.h:212:8: error: unknown type name 'T_sl_int32_t'; did you mean '__int32_t'?\n  212 | extern T_sl_int32_t g_TEST2;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/c3c6487d2a348eab.68407.c:1:\n/Users/rohansharma/flint/conformance/cache/h-fe909c70a550be7a.h:212:8: error: unknown type name 'T_sl_int32_t'; did you mean '__int32_t'?\n  212 | extern T_sl_int32_t g_TEST2;"
  },
  "tests/ui/consts/offset_from.rs": {
   "status": "compile",
@@ -8696,7 +8572,7 @@
  "tests/ui/consts/issue-21721.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/e72826cdff730aff.53587.c:1:\n/Users/rohansharma/flint/conformance/cache/h-a06de3a820a54f01.h:211:8: error: unknown type name 'T_o_t2_u_ruint8_t_e'\n  211 | extern T_o_t2_u_ruint8_t_e g_NONE;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/e72826cdff730aff.68417.c:1:\n/Users/rohansharma/flint/conformance/cache/h-a06de3a820a54f01.h:211:8: error: unknown type name 'T_o_t2_u_ruint8_t_e'\n  211 | extern T_o_t2_u_ruint8_t_e g_NONE;"
  },
  "tests/ui/consts/issue-23968-const-not-overflow.rs": {
   "status": "pass"
@@ -8736,14 +8612,10 @@
   "detail": ""
  },
  "tests/ui/consts/issue-broken-mir.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 105 (found ByteStr(\"1234\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-enum-byref-self.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 179 (found P(\"..\")) (line 11)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/static-mut-refs.rs": {
   "status": "compile",
@@ -8753,17 +8625,15 @@
  "tests/ui/consts/issue-46553.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/31caf9241898a6c6.53685.c:1:\n/Users/rohansharma/flint/conformance/cache/h-0b9c3255206516fd.h:211:8: error: unknown type name 'S_Data__int32_t'\n  211 | extern S_Data__int32_t g_DATA;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/31caf9241898a6c6.68508.c:1:\n/Users/rohansharma/flint/conformance/cache/h-0b9c3255206516fd.h:211:8: error: unknown type name 'S_Data__int32_t'\n  211 | extern S_Data__int32_t g_DATA;"
  },
  "tests/ui/consts/const-enum-vec-ptr.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/3a4de17144742511.53693.c:1:\n/Users/rohansharma/flint/conformance/cache/h-86bdc776ebcc68b3.h:213:8: error: unknown type name 'T_sl_NE'\n  213 | extern T_sl_NE g_C;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/3a4de17144742511.68516.c:1:\n/Users/rohansharma/flint/conformance/cache/h-86bdc776ebcc68b3.h:213:8: error: unknown type name 'T_sl_NE'\n  213 | extern T_sl_NE g_C;"
  },
  "tests/ui/consts/const-negation.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-enum-struct.rs": {
   "status": "pass"
@@ -8776,7 +8646,7 @@
  "tests/ui/consts/ice-48279.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/51aede86369c894a.53749.c:16:93: error: invalid operands to binary expression ('S_NonZeroU32' (aka 'struct S_NonZeroU32') and 'S_NonZeroU32')\n   16 |   ({ T_o_NNonZeroU32 v_m_1 = ((T_o_NNonZeroU32){ .tag = 0 }); if ((v_m_1.tag) && (v_m_1.val == c_FOO_ATO"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/51aede86369c894a.68559.c:16:93: error: invalid operands to binary expression ('S_NonZeroU32' (aka 'struct S_NonZeroU32') and 'S_NonZeroU32')\n   16 |   ({ T_o_NNonZeroU32 v_m_1 = ((T_o_NNonZeroU32){ .tag = 0 }); if ((v_m_1.tag) && (v_m_1.val == c_FOO_ATO"
  },
  "tests/ui/consts/return-in-const-fn.rs": {
   "status": "compile",
@@ -8827,12 +8697,12 @@
  "tests/ui/consts/control-flow/short-circuit.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e84190427b6b2ea8.53801.c:4:12: error: invalid operands to binary expression ('int' and 'void')\n    4 |   ({ if (!(c_TRUE)) { fl_panic(\"assertion failed\"); } });\n      |            ^~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e84190427b6b2ea8.68596.c:4:12: error: invalid operands to binary expression ('int' and 'void')\n    4 |   ({ if (!(c_TRUE)) { fl_panic(\"assertion failed\"); } });\n      |            ^~~~~~"
  },
  "tests/ui/consts/control-flow/short-circuit-let.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/159f2f1ed16af5ba.53809.c:6:22: error: invalid operands to binary expression ('int' and 'void')\n    6 |   bool v_x_1 = (true && ({ return false; }));\n      |                 ~~~~ ^  ~~~~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/159f2f1ed16af5ba.68604.c:6:22: error: invalid operands to binary expression ('int' and 'void')\n    6 |   bool v_x_1 = (true && ({ return false; }));\n      |                 ~~~~ ^  ~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/consts/control-flow/basics.rs": {
   "status": "pass"
@@ -8840,15 +8710,13 @@
  "tests/ui/consts/packed_pattern2.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/eecbba24b2d76031.53832.c:4:170: error: invalid operands to binary expression ('S_Bar' (aka 'struct S_Bar') and 'S_Bar')\n    4 |   ({ S_Bar v_m_1 = c_FOO; if ((v_m_1.m_a.m_field.m_0 == ((uint8_t)5ULL)) && (v_m_1.m_a.m_field.m_1 == ((uint16_t)6ULL))) { if"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/eecbba24b2d76031.68621.c:4:170: error: invalid operands to binary expression ('S_Bar' (aka 'struct S_Bar') and 'S_Bar')\n    4 |   ({ S_Bar v_m_1 = c_FOO; if ((v_m_1.m_a.m_field.m_0 == ((uint8_t)5ULL)) && (v_m_1.m_a.m_field.m_1 == ((uint16_t)6ULL))) { if"
  },
  "tests/ui/consts/const-enum-cast.rs": {
   "status": "pass"
  },
  "tests/ui/consts/const-adt-align-mismatch.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `mem::size_of`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-int-overflowing-rpass.rs": {
   "status": "compile",
@@ -8879,9 +8747,9 @@
   "detail": ""
  },
  "tests/ui/consts/issue-90762.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `std::mem::forget`",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/6e38dd97d8aee8a0.68677.c:1:\n/Users/rohansharma/flint/conformance/cache/h-1290c75e3ed42f9c.h:213:8: error: unknown type name 'T_a3_b'\n  213 | extern T_a3_b g_FOO;"
  },
  "tests/ui/consts/const-nullary-univariant-enum.rs": {
   "status": "pass"
@@ -8912,14 +8780,14 @@
  "tests/ui/consts/issue-54582.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/f7b51ddc8aa5b9d3.53936.c:1:\n/Users/rohansharma/flint/conformance/cache/h-acbaddbb731911a6.h:213:8: error: unknown type name 'T_a1_t2_rDStage_s_e'\n  213 | extern T_a1_t2_rDStage_s_e g_ARRAY;"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/f7b51ddc8aa5b9d3.68708.c:1:\n/Users/rohansharma/flint/conformance/cache/h-acbaddbb731911a6.h:213:8: error: unknown type name 'T_a1_t2_rDStage_s_e'\n  213 | extern T_a1_t2_rDStage_s_e g_ARRAY;"
  },
  "tests/ui/consts/locals-in-const-fn.rs": {
   "status": "pass"
  },
  "tests/ui/consts/load-preserves-partial-init.rs": {
   "status": "compile",
-  "msg": "error: in fn make_1u8_bag::<usize>: unknown function `core::mem::size_of`",
+  "msg": "error: in fn make_1u8_bag::<usize>: BagOfBits literal needs all 2 fields",
   "detail": ""
  },
  "tests/ui/consts/const-region-ptrs-noncopy.rs": {
@@ -8970,9 +8838,7 @@
   "status": "pass"
  },
  "tests/ui/consts/const-enum-byref.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 142 (found P(\"..\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/deref_in_pattern.rs": {
   "status": "compile",
@@ -9032,7 +8898,7 @@
  },
  "tests/ui/for-loop-while/for-loop-has-unit-body.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown function `std::mem::zeroed`",
+  "msg": "error: in fn main: mem::zeroed needs a type",
   "detail": ""
  },
  "tests/ui/for-loop-while/loop-diverges.rs": {
@@ -9073,9 +8939,7 @@
   "status": "pass"
  },
  "tests/ui/for-loop-while/for-loop-mut-ref-element.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `std::iter::once`",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/for-loop-while/foreach-external-iterators.rs": {
   "status": "pass"
@@ -9083,7 +8947,7 @@
  "tests/ui/for-loop-while/loop-labeled-break-value.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ea2efbe39e6b96be.54359.c:4:28: error: initializing 'int32_t' (aka 'int') with an expression of incompatible type 'void'\n    4 |   ({ for (;;) { ({ int32_t v_let_7 = ({ for (;;) { ({ ({ goto v_brk_1; }); }); v_cont_5: ; } v_brk_4: ; }); }); v_cont_2: ; }"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ea2efbe39e6b96be.68985.c:4:28: error: initializing 'int32_t' (aka 'int') with an expression of incompatible type 'void'\n    4 |   ({ for (;;) { ({ int32_t v_let_7 = ({ for (;;) { ({ ({ goto v_brk_1; }); }); v_cont_5: ; } v_brk_4: ; }); }); v_cont_2: ; }"
  },
  "tests/ui/for-loop-while/loop-scope.rs": {
   "status": "pass"
@@ -9094,7 +8958,7 @@
  "tests/ui/for-loop-while/nested-loop-break-unit.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/fc4dcb342309fb73.54400.c:4:12: error: initializing 'uint64_t' (aka 'unsigned long long') with an expression of incompatible type 'void'\n    4 |   uint64_t v__x_7 = ({ for (;;) { ({ ({ for (;;) { ({ ({ goto v_brk_4; }); }); v_cont_5: ; } v_brk_4: ; }); }"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/fc4dcb342309fb73.69010.c:4:12: error: initializing 'uint64_t' (aka 'unsigned long long') with an expression of incompatible type 'void'\n    4 |   uint64_t v__x_7 = ({ for (;;) { ({ ({ for (;;) { ({ ({ goto v_brk_4; }); }); v_cont_5: ; } v_brk_4: ; }); }"
  },
  "tests/ui/for-loop-while/for-destruct.rs": {
   "status": "pass"
@@ -9130,14 +8994,14 @@
  "tests/ui/for-loop-while/break-value.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/34a1a1fa923cdde0.54509.c:9:29: error: passing 'void' to parameter of incompatible type 'int64_t' (aka 'long long')\n    9 |   ({ for (;;) { ({ f_int_id(({ goto v_brk_1; })); }); v_cont_2: ; } v_brk_1: ; });\n      |                             ^~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/34a1a1fa923cdde0.69076.c:9:29: error: passing 'void' to parameter of incompatible type 'int64_t' (aka 'long long')\n    9 |   ({ for (;;) { ({ f_int_id(({ goto v_brk_1; })); }); v_cont_2: ; } v_brk_1: ; });\n      |                             ^~~~~~~~~~~"
  },
  "tests/ui/for-loop-while/while-cont.rs": {
   "status": "pass"
  },
  "tests/ui/for-loop-while/for-loop-lifetime-of-unbound-values.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: unknown function `std::iter::once`",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/for-loop-while/while-with-break.rs": {
@@ -9217,12 +9081,12 @@
  },
  "tests/ui/associated-type-bounds/struct-bounds.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 446 (found P(\"<\")) (line 20)",
+  "msg": "error: expected '(' at byte 514 (found P(\")\")) (line 23)",
   "detail": ""
  },
  "tests/ui/associated-type-bounds/union-bounds.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 553 (found P(\"<\")) (line 21)",
+  "msg": "error: expected '>' at byte 853 (found P(\"::\")) (line 36)",
   "detail": ""
  },
  "tests/ui/associated-type-bounds/rpit.rs": {
@@ -9232,7 +9096,7 @@
  },
  "tests/ui/associated-type-bounds/enum-bounds.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 482 (found P(\"<\")) (line 21)",
+  "msg": "error: expected identifier at byte 882 (found P(\"<<\")) (line 40)",
   "detail": ""
  },
  "tests/ui/drop-bounds/drop-bounds-impl-drop.rs": {
@@ -9296,9 +9160,7 @@
   "detail": ""
  },
  "tests/ui/process/windows-exit-code-still-active.rs": {
-  "status": "compile",
-  "msg": "error: function main defined twice",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/c-variadic/copy.rs": {
   "status": "skip"

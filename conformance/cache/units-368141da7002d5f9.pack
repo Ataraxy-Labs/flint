@@ -1,0 +1,38 @@
+16
+88c1a95da706a722126
+8
+f_follow33
+uint64_t f_follow(const char* a0)75
+uint64_t f_follow(const char* a0) {
+  ({ fl_panic("explicit panic"); });
+}
+0
+16
+1acf2c1575561ccc264
+6
+f_main17
+void f_main(void)191
+#ifndef D_T_fp1_s_r_uint64_t_e
+#define D_T_fp1_s_r_uint64_t_e
+typedef uint64_t (*T_fp1_s_r_uint64_t_e)(const char*);
+#endif
+void f_main(void) {
+  f_parser__fp1_s_r_uint64_t_e(f_follow);
+  
+}
+1
+6
+parser28
+[FnPtr([Str], Int("usize"))]16
+ee28344435f95d01288
+28
+f_parser__fp1_s_r_uint64_t_e182
+#ifndef D_T_fp1_s_r_uint64_t_e
+#define D_T_fp1_s_r_uint64_t_e
+typedef uint64_t (*T_fp1_s_r_uint64_t_e)(const char*);
+#endif
+void f_parser__fp1_s_r_uint64_t_e(T_fp1_s_r_uint64_t_e a0)66
+void f_parser__fp1_s_r_uint64_t_e(T_fp1_s_r_uint64_t_e a0) {
+  
+}
+0
