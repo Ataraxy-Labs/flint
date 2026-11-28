@@ -235,6 +235,7 @@ fn main() {
         eprintln!("error: {}", line_col(&src, &m));
         exit(1)
     };
+    syntax::set_source(&o.input.to_string_lossy(), &src);
     let lx = syntax::lex(&src).unwrap_or_else(|e| fail(e));
     let mut prog = syntax::parse(&lx).unwrap_or_else(|e| fail(e));
     if prog.funcs.iter().any(|f| f.name == "main" && matches!(f.ret, syntax::Ty::Res(..))) {

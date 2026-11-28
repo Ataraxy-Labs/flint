@@ -524,6 +524,58 @@ pub struct Parser<'a> {
     enum_discr: HashMap<String, i64>,                           // "Enum::Variant" -> discriminant, for constant evaluation
     const_env: std::cell::RefCell<Vec<HashMap<String, i128>>>,  // locals of the const fn being evaluated
     alias_src: std::rc::Rc<HashMap<String, Vec<Tok>>>,          // every item-level `type X = ..;`, for aliases used before their declaration
+    mod_names: Vec<String>,                                     // the enclosing `mod` blocks, for module_path!
+}
+
+thread_local! {
+    // the source file (path, text) being compiled, for file! / line! / column! / module_path! / include_str!
+    static SOURCE: std::cell::RefCell<(String, std::rc::Rc<String>)> = Default::default();
+}
+
+pub fn set_source(path: &str, text: &str) {
+    SOURCE.with(|s| *s.borrow_mut() = (path.to_string(), std::rc::Rc::new(text.to_string())));
+}
+
+// a token's text, as stringify! prints it
+fn tok_text(t: &Tok) -> String {
+    match t {
+        Tok::Ident(s) => s.strip_suffix("__r").map(|b| format!("r#{}", b)).unwrap_or_else(|| s.clone()),
+        Tok::Int(s) | Tok::Float(s) => s.clone(),
+        Tok::Str(s) => format!("{:?}", s),
+        Tok::ByteStr(s) => format!("b{:?}", s),
+        Tok::Char(c) => format!("{:?}", char::from_u32(*c).unwrap_or('?')),
+        Tok::Lifetime(l) => format!("'{}", l),
+        Tok::P(p) => p.to_string(),
+        Tok::Eof => String::new(),
+    }
+}
+
+// stringify!: source spacing where the tokens come straight from the source, rustc's pretty-printer spacing otherwise
+fn tts_to_string(t: &[Tok], pos: &[usize]) -> String {
+    let src = SOURCE.with(|s| s.borrow().1.clone());
+    let mut out = String::new();
+    for k in 0..t.len() {
+        let cur = tok_text(&t[k]);
+        if k > 0 {
+            let prev = tok_text(&t[k - 1]);
+            let space = if pos[k] > pos[k - 1] && src.len() >= pos[k] && src.get(pos[k - 1]..pos[k]).map_or(false, |g| g.starts_with(prev.as_str())) {
+                // both tokens from the source: was there whitespace between them?
+                src[pos[k - 1] + prev.len()..pos[k]].chars().any(|c| c.is_whitespace())
+            } else {
+                let tight_after = matches!(prev.as_str(), "(" | "[" | "." | "::" | "#" | "$" | "&" | "!" | "'");
+                let tight_before = matches!(cur.as_str(), "," | ";" | "." | ")" | "]" | "?" | "::" | ":")
+                    || (cur == "(" && matches!(t[k - 1], Tok::Ident(_)))
+                    || (cur == "!" && matches!(t[k - 1], Tok::Ident(_)))
+                    || (cur == "[" && matches!(t[k - 1], Tok::Ident(_) | Tok::P(")") | Tok::P("]")));
+                !(tight_after || tight_before)
+            };
+            if space {
+                out.push(' ');
+            }
+        }
+        out.push_str(&cur);
+    }
+    out
 }
 
 type R<T> = Result<T, String>;
@@ -542,7 +594,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)) };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![] };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
@@ -728,9 +780,13 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         } else if p.is_kw("mod") && matches!(p.peek_at(2), Tok::P("{")) {
             p.i += 3; // mod NAME {  ... the closing brace is skipped below
             p.mod_depth += 1;
+            if let Tok::Ident(m) = p.t[p.i - 2].clone() {
+                p.mod_names.push(m);
+            }
         } else if p.mod_depth > 0 && p.is("}") {
             p.i += 1;
             p.mod_depth -= 1;
+            p.mod_names.pop();
         } else if p.is_kw("type") {
             // type alias: `type Grid = Vec<Vec<u8>>;`
             p.i += 1;
@@ -1141,6 +1197,11 @@ impl<'a> Parser<'a> {
         }
         if self.is_kw("Fn") || self.is_kw("FnMut") || self.is_kw("FnOnce") {
             return Err(self.err("bare Fn types need dyn or impl"));
+        }
+        if matches!(self.peek(), Tok::Ident(n) if self.macros.contains_key(n)) && self.peek_at(1) == &Tok::P("!") {
+            // a macro in type position
+            self.expand_at(false)?;
+            return self.ty();
         }
         self.eat("::");
         let mut n = self.ident()?;
@@ -2001,6 +2062,11 @@ impl<'a> Parser<'a> {
         Ok(first)
     }
 
+    // the expansion of a pattern macro spliced at i: one pattern (possibly an or-pattern)
+    fn pat_in_parens_expansion(&mut self) -> R<Pat> {
+        self.pat()
+    }
+
     fn lit_pat_expr(&mut self) -> R<Option<Expr>> {
         let neg = self.is("-") && matches!(self.peek_at(1), Tok::Int(_) | Tok::Float(_));
         if neg {
@@ -2021,6 +2087,18 @@ impl<'a> Parser<'a> {
     }
 
     fn pat1(&mut self) -> R<Pat> {
+        if matches!(self.peek(), Tok::Ident(_)) && self.peek_at(1) == &Tok::P("!") {
+            // a macro in pattern position
+            if matches!(self.peek(), Tok::Ident(n) if self.macros.contains_key(n)) {
+                self.expand_at(false)?;
+                let start = self.i;
+                let _ = start;
+                return self.pat_in_parens_expansion();
+            }
+            if self.builtin_lit_macro()? {
+                return self.pat1();
+            }
+        }
         if self.eat("&") {
             self.eat_kw("mut");
             return Ok(Pat::Ref(Box::new(self.pat1()?)));
@@ -2376,6 +2454,84 @@ impl<'a> Parser<'a> {
         self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{") || (matches!(self.peek(), Tok::Lifetime(_)) && matches!(self.peek_at(1), Tok::P(":"))) || ((self.is_kw("unsafe") || self.is_kw("async") || self.is_kw("const")) && matches!(self.peek_at(1), Tok::P("{")))
     }
 
+    // built-in macros that produce a literal token: stringify!, concat!, line!, column!, file!, module_path!,
+    // include_str!. The invocation at i is replaced by the literal; returns false if there is none here.
+    fn builtin_lit_macro(&mut self) -> R<bool> {
+        let name = match (self.peek(), self.peek_at(1), self.peek_at(2)) {
+            (Tok::Ident(n), Tok::P("!"), Tok::P("(") | Tok::P("[") | Tok::P("{")) => n.clone(),
+            _ => return Ok(false),
+        };
+        if self.macros.contains_key(&name) || !matches!(name.as_str(), "stringify" | "concat" | "line" | "column" | "file" | "module_path" | "include_str" | "include_bytes" | "env") {
+            return Ok(false);
+        }
+        let start = self.i;
+        let at = self.pos[start];
+        let (path, src) = SOURCE.with(|s| s.borrow().clone());
+        self.i += 2;
+        let lit = match name.as_str() {
+            "stringify" => {
+                let open = self.i;
+                let inner = self.group()?;
+                Tok::Str(tts_to_string(&inner, &self.pos[open + 1..open + 1 + inner.len()]))
+            }
+            "line" | "column" => {
+                self.group()?;
+                let before = &src[..at.min(src.len())];
+                let line = before.matches('\n').count() + 1;
+                let col = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+                Tok::Int(format!("{}u32", if name == "line" { line } else { col }))
+            }
+            "file" => {
+                self.group()?;
+                Tok::Str(path.clone())
+            }
+            "module_path" => {
+                self.group()?;
+                let stem = std::path::Path::new(&path).file_stem().and_then(|x| x.to_str()).unwrap_or("main").replace('-', "_");
+                let mut v = vec![stem];
+                v.extend(self.mod_names.iter().cloned());
+                Tok::Str(v.join("::"))
+            }
+            _ => {
+                // concat!(..) / include_str!("f") / env!("X"): arguments are expressions that must fold to literals
+                let close = match self.peek() {
+                    Tok::P("(") => ")",
+                    Tok::P("[") => "]",
+                    _ => "}",
+                };
+                self.i += 1;
+                let mut parts = Vec::new();
+                while !self.eat(close) {
+                    let e = self.expr()?;
+                    parts.push(lit_string(&e).ok_or_else(|| self.err(&format!("{}! needs literal arguments", name)))?);
+                    if !self.eat(",") {
+                        self.expect(close)?;
+                        break;
+                    }
+                }
+                let joined = parts.concat();
+                match name.as_str() {
+                    "concat" => Tok::Str(joined),
+                    "env" => Tok::Str(std::env::var(&joined).map_err(|_| self.err(&format!("environment variable `{}` not defined at compile time", joined)))?),
+                    _ => {
+                        let dir = std::path::Path::new(&path).parent().map(|d| d.to_path_buf()).unwrap_or_default();
+                        let bytes = std::fs::read(dir.join(&joined)).map_err(|e| self.err(&format!("{}!: cannot read {}: {}", name, joined, e)))?;
+                        if name == "include_str" {
+                            Tok::Str(String::from_utf8_lossy(&bytes).to_string())
+                        } else {
+                            Tok::ByteStr(String::from_utf8_lossy(&bytes).to_string())
+                        }
+                    }
+                }
+            }
+        };
+        let end = self.i;
+        self.t.splice(start..end, [lit]);
+        self.pos.splice(start..end, [at]);
+        self.i = start;
+        Ok(true)
+    }
+
     // a block-like expression (if / match / loop / { .. }) in statement or match-arm position: it ends at
     // its closing brace unless `.method()` or `?` follows, in which case the whole expression continues
     fn block_like_expr(&mut self) -> R<Expr> {
@@ -2578,6 +2734,7 @@ impl<'a> Parser<'a> {
         self.no_struct = false;
         let mut fmt = None;
         let mut a = Vec::new();
+        while matches!(self.peek(), Tok::Ident(n) if n == "concat" || n == "stringify") && self.builtin_lit_macro()? {}
         if let Tok::Str(f) = self.peek().clone() {
             if matches!(self.peek_at(1), Tok::P(",") | Tok::P(")") | Tok::P("]") | Tok::P("}")) {
                 self.i += 1;
@@ -2839,6 +2996,32 @@ impl<'a> Parser<'a> {
                     self.i -= 1;
                     self.expand_at(true)?;
                     return self.primary();
+                }
+                if self.is("!") {
+                    self.i -= 1;
+                    if self.builtin_lit_macro()? {
+                        return self.primary();
+                    }
+                    self.i += 1;
+                }
+                if self.is("!") && s == "cfg" {
+                    self.i += 1;
+                    let inner = self.group()?;
+                    return Ok(Expr::Bool(cfg_true(&inner)));
+                }
+                if self.is("!") && s == "option_env" {
+                    self.i += 1;
+                    let inner = self.group()?;
+                    let v = match inner.first() {
+                        Some(Tok::Str(k)) => std::env::var(k).ok(),
+                        _ => None,
+                    };
+                    let mut sp = self.sub_parser(&lex(&match v {
+                        Some(v) => format!("{{ let __oe: Option<&'static str> = Some({:?}); __oe }}", v),
+                        None => "{ let __oe: Option<&'static str> = None; __oe }".to_string(),
+                    })?.toks[..]);
+                    sp.t.pop();
+                    return sp.expr();
                 }
                 if self.is("!") && s == "matches" {
                     self.i += 1;
@@ -3115,6 +3298,28 @@ fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
     m
 }
 
+// a literal expression's text, for concat!
+fn lit_string(e: &Expr) -> Option<String> {
+    Some(match e {
+        Expr::Str(s) => s.clone(),
+        Expr::Int(s) | Expr::Float(s) => {
+            let mut t = s.clone();
+            for suf in ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64"] {
+                if !s.starts_with("0x") && t.ends_with(suf) {
+                    t.truncate(t.len() - suf.len());
+                    break;
+                }
+            }
+            t
+        }
+        Expr::Char(c) => char::from_u32(*c)?.to_string(),
+        Expr::Bool(b) => b.to_string(),
+        Expr::Un("-", x) => format!("-{}", lit_string(x)?),
+        Expr::Block(b) if b.stmts.is_empty() => lit_string(b.tail.as_deref()?)?,
+        _ => return None,
+    })
+}
+
 // `if <let chain> { t } else { e }` as nested if / if let (the else branch is repeated at each level)
 fn chain_if(items: Vec<(Option<Pat>, Expr)>, t: Block, el: Option<Box<Expr>>) -> Expr {
     let mut body = t;
@@ -3211,7 +3416,7 @@ impl<'a> Parser<'a> {
     fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
         let mut t = toks.to_vec();
         t.push(Tok::Eof);
-        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone() }
+        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone() }
     }
 
     // resolve named constants, tuple fields and array indexing down to a literal-ish expression
@@ -3498,6 +3703,18 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
                     // what follows this fragment in the pattern (a literal token), if anything
                     let follow = p.get(i + 4).filter(|x| **x != Tok::P("$")).cloned();
                     let n = match frag.as_str() {
+                        "vis" => {
+                            // possibly empty: pub, pub(crate), pub(in path)
+                            if t.get(j) == Some(&Tok::Ident("pub".into())) {
+                                if t.get(j + 1) == Some(&Tok::P("(")) && matches!(t.get(j + 2), Some(Tok::Ident(k)) if k == "crate" || k == "self" || k == "super" || k == "in") {
+                                    1 + tree_len(t, j + 1)
+                                } else {
+                                    1
+                                }
+                            } else {
+                                0
+                            }
+                        }
                         "ident" | "lifetime" => {
                             if matches!(t.get(j), Some(Tok::Ident(_)) | Some(Tok::Lifetime(_))) { 1 } else { return None }
                         }
@@ -3526,7 +3743,23 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
                         _ => {
                             // expr / ty / pat / path / stmt / item: token trees up to a separator
                             let mut k = j;
+                            let mut angle = 0i32; // inside `<..>` of a type or path
+                            let typeish = frag == "ty" || frag == "path";
                             while k < t.len() {
+                                if typeish {
+                                    let was = angle;
+                                    match &t[k] {
+                                        Tok::P("<") => angle += 1,
+                                        Tok::P("<<") => angle += 2,
+                                        Tok::P(">") if angle > 0 => angle -= 1,
+                                        Tok::P(">>") if angle > 1 => angle -= 2,
+                                        _ => {}
+                                    }
+                                    if angle > 0 || was > 0 {
+                                        k += tree_len(t, k);
+                                        continue;
+                                    }
+                                }
                                 if let Some(f) = &follow {
                                     if &t[k] == f {
                                         break;
@@ -3536,7 +3769,7 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
                                     if matches!(t[k], Tok::P(",") | Tok::P(";") | Tok::P("=>")) {
                                         break;
                                     }
-                                } else if matches!(t[k], Tok::P(",") | Tok::P(";") | Tok::P("=>") | Tok::P("=")) && frag != "item" {
+                                } else if matches!(t[k], Tok::P(",") | Tok::P(";") | Tok::P("=>") | Tok::P("=")) && frag != "item" && !(frag == "meta" && t[k] == Tok::P("=")) {
                                     break;
                                 }
                                 k += tree_len(t, k);
