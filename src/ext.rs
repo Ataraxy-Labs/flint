@@ -168,7 +168,8 @@ impl<'a> Fx<'a> {
             return Err(format!("{} takes {} arguments, given {}", name, params.len(), args.len()));
         }
         for (a, p) in args.iter().zip(&params) {
-            let (c, _) = self.expr_coerce(a, p)?;
+            let (c, ct) = self.expr_coerce(a, p)?;
+            self.consume(a, &ct);
             cs.push(c);
         }
         let cname = self.request(name, &gargs);
@@ -368,7 +369,7 @@ impl<'a> Fx<'a> {
     }
 
     fn std_call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
-        let n = name.trim_start_matches("std::").trim_start_matches("core::");
+        let n = name.trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("collections::").trim_start_matches("rc::").trim_start_matches("cell::");
         let exp = expect.map(|t| self.resolve(t));
         Ok(Some(match (n, args.len()) {
             ("process::exit", 1) => {
@@ -421,6 +422,47 @@ impl<'a> Fx<'a> {
                 };
                 self.use_ty(&t);
                 (format!("(({}){{ 0 }})", cty(&t)), t)
+            }
+            ("thread::spawn" | "spawn", 1) => {
+                // runs the thread to completion now; its JoinHandle carries the result
+                let f = self.callable(&args[0])?;
+                let (c, t) = self.invoke(&f, vec![])?;
+                let rt = Ty::Res(Box::new(t.clone()), Box::new(Ty::Unit));
+                self.use_ty(&rt);
+                if matches!(self.resolve(&t), Ty::Unit | Ty::Never) {
+                    (format!("({{ {}; ({}){{ .tag = 0 }}; }})", c, cty(&rt)), rt)
+                } else {
+                    (format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), c), rt)
+                }
+            }
+            ("thread::sleep", 1) => {
+                let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u64"))?;
+                (format!("({{ uint64_t __us = {}; struct timespec __ts = {{ (time_t)(__us / 1000000), (long)(__us % 1000000) * 1000 }}; nanosleep(&__ts, 0); }})", c), Ty::Unit)
+            }
+            ("time::Duration::from_secs" | "Duration::from_secs", 1) => (format!("((uint64_t)({}) * 1000000ULL)", self.expr_coerce(&args[0], &Ty::Int("u64"))?.0), Ty::Int("u64")),
+            ("time::Duration::from_millis" | "Duration::from_millis", 1) => (format!("((uint64_t)({}) * 1000ULL)", self.expr_coerce(&args[0], &Ty::Int("u64"))?.0), Ty::Int("u64")),
+            ("time::Duration::from_micros" | "Duration::from_micros", 1) => (self.expr_coerce(&args[0], &Ty::Int("u64"))?.0, Ty::Int("u64")),
+            ("sync::mpsc::channel" | "mpsc::channel" | "channel", 0) => {
+                let el = self.new_var();
+                let q = Ty::Rc(Box::new(Ty::Vec(Box::new(el))));
+                let t = Ty::Tuple(vec![q.clone(), q.clone()]);
+                self.use_ty(&t);
+                self.use_ty(&Ty::Vec(Box::new(self.resolve(&match &q { Ty::Rc(v) => (**v).clone(), _ => unreachable!() }))));
+                (format!("({{ void* __q = calloc(1, 64); ({}){{ .m_0 = __q, .m_1 = __q }}; }})", cty(&t)), t)
+            }
+            ("drop" | "mem::drop", 1) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                self.consume(&args[0], &t);
+                let mut call = String::new();
+                if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
+                    if self.g.impls.contains(&(n.clone(), "Drop".into())) {
+                        if let Some((name, gargs)) = self.resolve_method(&self.resolve(&t), "drop")? {
+                            let cname = self.request(&name, &gargs);
+                            call = format!("{}(&__dv); ", cname);
+                        }
+                    }
+                }
+                (format!("({{ {} __dv = {}; {}}})", cty(&t), c, call), Ty::Unit)
             }
             ("io::stdin" | "stdin", 0) => ("((S_Stdin){ 0 })".into(), Ty::Named("Stdin".into())),
             ("io::stdout" | "stdout", 0) => ("((S_Stdout){ 0 })".into(), Ty::Named("Stdout".into())),
@@ -1264,6 +1306,7 @@ impl<'a> Fx<'a> {
                 (format!("({{ {0} {1} = {2}; {1}.tag ? {1} : ({3}); }})", ct, tmp, c, o), t.clone())
             }
             // ---- Result
+            (Ty::Res(..), "join", 0) => (c.to_string(), t.clone()),
             (Ty::Res(..), "is_ok" | "is_err", 0) => (format!("({}{}.tag)", if m == "is_ok" { "!" } else { "" }, c), Ty::Bool),
             (Ty::Res(o, e), "unwrap" | "expect", _) => {
                 let msg = if m == "expect" { self.str_arg(args.first())? } else { "\"called `Result::unwrap()` on an `Err` value\"".into() };
@@ -1541,6 +1584,17 @@ impl<'a> Fx<'a> {
                 }
                 let (x, _) = self.expr_coerce(&args[0], &el)?;
                 (format!("({{ {0} __x = {1}; {2} {3}->p = fl_grow({3}->p, &{3}->cap, {3}->len + 1, sizeof *{3}->p); {3}->p[{3}->len++] = __x; }})", fty(&el), x, bind, base), Ty::Unit)
+            }
+            ("send", 1) if is_vec => {
+                let (x, _) = self.expr_coerce(&args[0], &el)?;
+                let rt = Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Unit));
+                self.use_ty(&rt);
+                (format!("({{ {0} __x = {1}; {2} {3}->p = fl_grow({3}->p, &{3}->cap, {3}->len + 1, sizeof *{3}->p); {3}->p[{3}->len++] = __x; ({4}){{ .tag = 0 }}; }})", fty(&el), x, bind, base, cty(&rt)), rt)
+            }
+            ("recv" | "try_recv", 0) if is_vec => {
+                let rt = Ty::Res(Box::new(el.clone()), Box::new(Ty::Unit));
+                self.use_ty(&rt);
+                (wrap(format!("{0} __r = {{ 0 }}; if ({1}->len) {{ __r.u.ok = {1}->p[0]; memmove({1}->p, {1}->p + 1, ({1}->len - 1) * sizeof *{1}->p); {1}->len--; }} else __r.tag = 1; __r;", cty(&rt), base)), rt)
             }
             ("pop", 0) if is_vec => {
                 let ot = opt(self, el.clone());

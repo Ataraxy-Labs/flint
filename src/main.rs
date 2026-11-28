@@ -32,18 +32,45 @@ struct Opts {
     cache: PathBuf,
     stats: bool,
     emit_c: bool,
+    run: Option<Vec<String>>, // `flint run`: arguments for the program
 }
 
 fn parse_args() -> Opts {
     let a: Vec<String> = std::env::args().collect();
-    if a.len() < 3 || a[1] != "build" {
-        eprintln!("usage: flint build FILE.rs [-o OUT] [-O0|-O1|-O2] [-j N] [--cache DIR] [--stats] [--emit-c]");
+    if a.len() < 3 || (a[1] != "build" && a[1] != "run") {
+        eprintln!("usage: flint build|run FILE.rs|PROJECT_DIR [-o OUT] [-O0|-O1|-O2] [-j N] [--cache DIR] [--stats] [--emit-c] [-- ARGS]");
         exit(2);
     }
-    let input = PathBuf::from(&a[2]);
+    // a Cargo project: build src/main.rs into target/flint/<name>
+    let mut input = PathBuf::from(&a[2]);
+    let mut out = input.with_extension("");
+    let dir = if input.is_dir() { Some(input.clone()) } else if input.file_name().map_or(false, |f| f == "Cargo.toml") { input.parent().map(|p| p.to_path_buf()) } else { None };
+    if let Some(dir) = dir {
+        let toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_else(|_| {
+            eprintln!("flint: no Cargo.toml in {}", dir.display());
+            exit(2)
+        });
+        let mut name = "main".to_string();
+        let mut section = String::new();
+        for line in toml.lines() {
+            let l = line.trim();
+            if l.starts_with('[') {
+                section = l.to_string();
+            } else if section == "[package]" && l.starts_with("name") {
+                name = l.split('=').nth(1).unwrap_or("").trim().trim_matches('"').to_string();
+            } else if section == "[dependencies]" && !l.is_empty() && !l.starts_with('#') {
+                eprintln!("flint: crates.io dependencies are not supported yet ({})", l);
+                exit(2);
+            }
+        }
+        input = dir.join("src/main.rs");
+        out = dir.join("target/flint").join(&name);
+        std::fs::create_dir_all(dir.join("target/flint")).ok();
+    }
     let mut o = Opts {
-        out: input.with_extension(""),
+        out,
         input,
+        run: if a[1] == "run" { Some(vec![]) } else { None },
         opt: "-O1".into(),
         jobs: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
         cache: dirs_cache(),
@@ -66,6 +93,10 @@ fn parse_args() -> Opts {
                 o.cache = PathBuf::from(&a[i]);
             }
             "--stats" => o.stats = true,
+            "--" => {
+                o.run = Some(a[i + 1..].to_vec());
+                break;
+            }
             "--emit-c" => o.emit_c = true,
             s if s.starts_with("-O") => o.opt = s.to_string(),
             s => {
@@ -332,5 +363,12 @@ fn main() {
             ms(t_all)
         );
     }
-    let _ = Path::new(&o.out);
+    if let Some(args) = &o.run {
+        let exe = if o.out.is_absolute() || o.out.components().count() > 1 { o.out.clone() } else { Path::new(".").join(&o.out) };
+        let st = Command::new(&exe).args(args).status().unwrap_or_else(|e| {
+            eprintln!("flint: cannot run {}: {}", exe.display(), e);
+            exit(1)
+        });
+        exit(st.code().unwrap_or(1));
+    }
 }

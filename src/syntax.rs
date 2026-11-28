@@ -17,7 +17,7 @@ pub enum Tok {
 const PUNCT: &[&str] = &[
     "<<=", ">>=", "...", "..=", "::", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=",
     "&=", "|=", "^=", "<<", ">>", "..", "+", "-", "*", "/", "%", "=", "<", ">", "!", "&", "|", "^", "(", ")", "{",
-    "}", "[", "]", ",", ";", ":", ".", "#", "?", "@", "'",
+    "}", "[", "]", ",", ";", ":", ".", "#", "?", "@", "'", "$",
 ];
 
 pub struct Lexed {
@@ -313,6 +313,7 @@ pub struct Func {
 
 #[derive(Debug, Clone)]
 pub struct Struct {
+    pub copy: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub fields: Vec<(String, Ty)>,
@@ -321,6 +322,7 @@ pub struct Struct {
 
 #[derive(Debug, Clone)]
 pub struct Enum {
+    pub copy: bool,
     pub name: String,
     pub generics: Vec<String>,
     // variant name, payload fields (names are "0", "1".. for tuple variants), is_struct_variant
@@ -345,8 +347,11 @@ pub struct Trait {
 }
 
 pub struct Parser<'a> {
-    t: &'a [Tok],
-    pos: &'a [usize],
+    t: Vec<Tok>,
+    pos: Vec<usize>,
+    _l: std::marker::PhantomData<&'a ()>,
+    macros: HashMap<String, Vec<(Vec<Tok>, Vec<Tok>)>>,
+    expansions: usize,
     i: usize,
     self_ty: Option<Ty>,
     self_name: Option<String>,
@@ -358,6 +363,7 @@ pub struct Parser<'a> {
     aliases: HashMap<String, Ty>,
     impl_n: usize,
     impl_params: Vec<String>,
+    derives: Vec<String>,
 }
 
 type R<T> = Result<T, String>;
@@ -376,11 +382,14 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: &lx.toks, pos: &lx.pos, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), impl_n: 0, impl_params: vec![] };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![] };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
         p.vis();
+        if !p.is_kw("struct") && !p.is_kw("enum") {
+            p.derives.clear();
+        }
         if p.is_kw("fn") {
             prog.funcs.push(p.func(None, vec![], None)?);
         } else if p.is_kw("struct") {
@@ -501,6 +510,13 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             let t = p.ty()?;
             p.expect(";")?;
             p.aliases.insert(n, t);
+        } else if p.eat(";") {
+        } else if p.is_kw("macro_rules") && matches!(p.peek_at(1), Tok::P("!")) {
+            p.macro_def()?;
+        } else if matches!(p.peek(), Tok::Ident(n) if p.macros.contains_key(n)) && matches!(p.peek_at(1), Tok::P("!")) {
+            // an item-position invocation: splice the expansion in place
+            p.expand_at(false)?;
+            p.eat(";");
         } else if p.is_kw("mod") || p.is_kw("macro_rules") {
             return Err(p.err(&format!("`{:?}` items are not supported yet", p.peek())));
         } else {
@@ -571,6 +587,15 @@ impl<'a> Parser<'a> {
             self.i += 1;
             self.eat("!");
             self.expect("[")?;
+            if self.is_kw("derive") {
+                let mut k = self.i;
+                while k < self.t.len() && self.t[k] != Tok::P("]") {
+                    if let Tok::Ident(d) = &self.t[k] {
+                        self.derives.push(d.clone());
+                    }
+                    k += 1;
+                }
+            }
             let mut depth = 1;
             while depth > 0 {
                 match self.peek() {
@@ -758,6 +783,9 @@ impl<'a> Parser<'a> {
             // (no reference counts and no runtime borrow checks: memory is never freed yet)
             "Rc" | "Arc" => Ty::Rc(Box::new(self.type_args()?.remove(0))),
             "RefCell" | "Cell" | "Mutex" | "RwLock" => self.type_args()?.remove(0),
+            "Sender" | "Receiver" | "SyncSender" => Ty::Rc(Box::new(Ty::Vec(Box::new(self.type_args()?.remove(0))))),
+            "JoinHandle" => Ty::Res(Box::new(self.type_args()?.remove(0)), Box::new(Ty::Unit)),
+            "Duration" => Ty::Int("u64"), // microseconds
             "VecDeque" | "Weak" => return Err(self.err(&format!("{} is not supported yet", short))),
             _ if self.gparams.iter().any(|g| *g == short) => Ty::Param(short),
             _ => {
@@ -769,6 +797,115 @@ impl<'a> Parser<'a> {
                 }
             }
         })
+    }
+
+    // ---- macro_rules!
+    fn group(&mut self) -> R<Vec<Tok>> {
+        // a delimited token group at i; returns its inner tokens and moves past it
+        let (open, close) = match self.peek() {
+            Tok::P("(") => ("(", ")"),
+            Tok::P("[") => ("[", "]"),
+            Tok::P("{") => ("{", "}"),
+            _ => return Err(self.err("expected ( [ or {")),
+        };
+        self.i += 1;
+        let start = self.i;
+        let mut depth = 0;
+        loop {
+            match self.peek() {
+                Tok::P(p) if *p == open || matches!(*p, "(" | "[" | "{") => depth += 1,
+                Tok::P(p) if (*p == close && depth == 0) => break,
+                Tok::P(")") | Tok::P("]") | Tok::P("}") => depth -= 1,
+                Tok::Eof => return Err(self.err("unclosed macro group")),
+                _ => {}
+            }
+            self.i += 1;
+        }
+        let inner = self.t[start..self.i].to_vec();
+        self.i += 1;
+        let _ = open;
+        Ok(inner)
+    }
+
+    fn macro_def(&mut self) -> R<()> {
+        self.i += 2; // macro_rules !
+        let name = self.ident()?;
+        let body = self.group()?;
+        let mut arms = Vec::new();
+        let mut j = 0;
+        let take_group = |toks: &[Tok], j: &mut usize| -> R<Vec<Tok>> {
+            let close = match toks.get(*j) {
+                Some(Tok::P("(")) => ")",
+                Some(Tok::P("[")) => "]",
+                Some(Tok::P("{")) => "}",
+                _ => return Err("macro_rules! arms look like (pattern) => { body }".into()),
+            };
+            *j += 1;
+            let start = *j;
+            let mut depth = 0;
+            while *j < toks.len() {
+                match &toks[*j] {
+                    Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
+                    Tok::P(p) if *p == close && depth == 0 => break,
+                    Tok::P(")") | Tok::P("]") | Tok::P("}") => depth -= 1,
+                    _ => {}
+                }
+                *j += 1;
+            }
+            let g = toks[start..*j].to_vec();
+            *j += 1;
+            Ok(g)
+        };
+        while j < body.len() {
+            let pat = take_group(&body, &mut j)?;
+            if body.get(j) != Some(&Tok::P("=>")) {
+                return Err(format!("macro {}: expected => in an arm", name));
+            }
+            j += 1;
+            let out = take_group(&body, &mut j)?;
+            arms.push((pat, out));
+            if body.get(j) == Some(&Tok::P(";")) {
+                j += 1;
+            }
+        }
+        self.eat(";");
+        self.macros.insert(name, arms);
+        Ok(())
+    }
+
+    // replace the invocation at i (`name ! (...)`) by its expansion; in expression position wrap it in braces
+    fn expand_at(&mut self, as_expr: bool) -> R<()> {
+        self.expansions += 1;
+        if self.expansions > 20000 {
+            return Err(self.err("macro expansion does not terminate"));
+        }
+        let start = self.i;
+        let name = self.ident()?;
+        self.expect("!")?;
+        let args = self.group()?;
+        let end = self.i;
+        let arms = self.macros.get(&name).cloned().unwrap();
+        let mut out = None;
+        for (pat, body) in &arms {
+            let mut b = HashMap::new();
+            if let Some(n) = mmatch(pat, &args, &mut b) {
+                if n == args.len() {
+                    out = Some(transcribe(body, &b)?);
+                    break;
+                }
+            }
+        }
+        let mut out = out.ok_or_else(|| format!("no rule of macro {}! matches this invocation at byte {}", name, self.pos[start]))?;
+        if as_expr {
+            out.insert(0, Tok::P("{"));
+            out.push(Tok::P("}"));
+        }
+        let p = self.pos[start];
+        let n = out.len();
+        self.t.splice(start..end, out);
+        self.pos.splice(start..end, std::iter::repeat(p).take(n));
+        self.i = start;
+        Ok(())
     }
 
     fn dyn_trait(&mut self) -> R<Ty> {
@@ -799,7 +936,7 @@ impl<'a> Parser<'a> {
         self.where_clause()?;
         if self.eat(";") {
             self.gparams.clear();
-            return Ok(Struct { name, generics, fields, tuple: false });
+            return Ok(Struct { copy: std::mem::take(&mut self.derives).iter().any(|d| d == "Copy"), name, generics, fields, tuple: false });
         }
         if self.eat("(") {
             let mut k = 0;
@@ -815,7 +952,7 @@ impl<'a> Parser<'a> {
             self.where_clause()?;
             self.expect(";")?;
             self.gparams.clear();
-            return Ok(Struct { name, generics, fields, tuple: true });
+            return Ok(Struct { copy: std::mem::take(&mut self.derives).iter().any(|d| d == "Copy"), name, generics, fields, tuple: true });
         }
         self.expect("{")?;
         while !self.eat("}") {
@@ -830,7 +967,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.gparams.clear();
-        Ok(Struct { name, generics, fields, tuple: false })
+        Ok(Struct { copy: std::mem::take(&mut self.derives).iter().any(|d| d == "Copy"), name, generics, fields, tuple: false })
     }
 
     fn enm(&mut self) -> R<Enum> {
@@ -877,7 +1014,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.gparams.clear();
-        Ok(Enum { name, generics, variants })
+        Ok(Enum { copy: std::mem::take(&mut self.derives).iter().any(|d| d == "Copy"), name, generics, variants })
     }
 
     // `<'a, T: Bound + Other, U>` -> ["T", "U"]
@@ -1209,6 +1346,10 @@ impl<'a> Parser<'a> {
                 while !self.eat(";") {
                     self.i += 1;
                 }
+                continue;
+            }
+            if self.is_kw("macro_rules") && matches!(self.peek_at(1), Tok::P("!")) {
+                self.macro_def()?;
                 continue;
             }
             if self.is_kw("fn") || self.is_kw("struct") || self.is_kw("enum") {
@@ -1596,6 +1737,11 @@ impl<'a> Parser<'a> {
                     "async" | "unsafe" => return Err(self.err(&format!("`{}` is not supported yet", s))),
                     _ => {}
                 }
+                if self.is("!") && self.macros.contains_key(&s) {
+                    self.i -= 1;
+                    self.expand_at(true)?;
+                    return self.primary();
+                }
                 if self.is("!") && s == "vec" {
                     self.i += 1;
                     let close = if self.eat("[") { "]" } else if self.eat("(") { ")" } else { self.expect("{")?; "}" };
@@ -1746,4 +1892,252 @@ impl<'a> Parser<'a> {
             None
         })
     }
+}
+
+// ---- macro_rules! matching and transcription
+#[derive(Debug, Clone)]
+enum Bind {
+    One(Vec<Tok>, bool), // tokens, is an expression (wrapped in parens when substituted)
+    Many(Vec<HashMap<String, Bind>>),
+}
+
+fn tree_len(t: &[Tok], i: usize) -> usize {
+    // length of the token tree starting at i
+    match t.get(i) {
+        Some(Tok::P("(")) | Some(Tok::P("[")) | Some(Tok::P("{")) => {
+            let mut depth = 0;
+            let mut j = i;
+            while j < t.len() {
+                match &t[j] {
+                    Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
+                    Tok::P(")") | Tok::P("]") | Tok::P("}") => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return j + 1 - i;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            t.len() - i
+        }
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+// the end of a repetition group `$( ... )` in a pattern or body starting at the `(`
+fn rep_group(p: &[Tok], i: usize) -> (Vec<Tok>, usize) {
+    let n = tree_len(p, i);
+    (p[i + 1..i + n - 1].to_vec(), i + n)
+}
+
+// match pattern `p` against input `t`; returns how many input tokens were consumed
+fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> {
+    let mut i = 0; // pattern
+    let mut j = 0; // input
+    while i < p.len() {
+        if p[i] == Tok::P("$") {
+            match p.get(i + 1) {
+                Some(Tok::Ident(name)) if p.get(i + 2) == Some(&Tok::P(":")) => {
+                    let frag = match p.get(i + 3) {
+                        Some(Tok::Ident(f)) => f.clone(),
+                        _ => return None,
+                    };
+                    // what follows this fragment in the pattern (a literal token), if anything
+                    let follow = p.get(i + 4).filter(|x| **x != Tok::P("$")).cloned();
+                    let n = match frag.as_str() {
+                        "ident" | "lifetime" => {
+                            if matches!(t.get(j), Some(Tok::Ident(_)) | Some(Tok::Lifetime(_))) { 1 } else { return None }
+                        }
+                        "literal" => {
+                            let neg = t.get(j) == Some(&Tok::P("-"));
+                            let k = j + neg as usize;
+                            match t.get(k) {
+                                Some(Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Char(_)) => 1 + neg as usize,
+                                Some(Tok::Ident(x)) if x == "true" || x == "false" => 1,
+                                _ => return None,
+                            }
+                        }
+                        "tt" => {
+                            let n = tree_len(t, j);
+                            if n == 0 {
+                                return None;
+                            }
+                            n
+                        }
+                        "block" => {
+                            if t.get(j) != Some(&Tok::P("{")) {
+                                return None;
+                            }
+                            tree_len(t, j)
+                        }
+                        _ => {
+                            // expr / ty / pat / path / stmt / item: token trees up to a separator
+                            let mut k = j;
+                            while k < t.len() {
+                                if let Some(f) = &follow {
+                                    if &t[k] == f {
+                                        break;
+                                    }
+                                }
+                                if frag == "expr" || frag == "stmt" {
+                                    if matches!(t[k], Tok::P(",") | Tok::P(";") | Tok::P("=>")) {
+                                        break;
+                                    }
+                                } else if matches!(t[k], Tok::P(",") | Tok::P(";") | Tok::P("=>") | Tok::P("=")) && frag != "item" {
+                                    break;
+                                }
+                                k += tree_len(t, k);
+                            }
+                            if k == j {
+                                return None;
+                            }
+                            k - j
+                        }
+                    };
+                    b.insert(name.clone(), Bind::One(t[j..j + n].to_vec(), frag == "expr"));
+                    j += n;
+                    i += 4;
+                }
+                Some(Tok::P("(")) => {
+                    let (inner, after) = rep_group(p, i + 1);
+                    // optional separator, then * + ?
+                    let (sep, op, next) = match (p.get(after), p.get(after + 1)) {
+                        (Some(Tok::P(o)), _) if matches!(*o, "*" | "+" | "?") => (None, *o, after + 1),
+                        (Some(s), Some(Tok::P(o))) if matches!(*o, "*" | "+" | "?") => (Some(s.clone()), *o, after + 2),
+                        _ => return None,
+                    };
+                    let mut iters = Vec::new();
+                    loop {
+                        if op == "?" && iters.len() == 1 {
+                            break;
+                        }
+                        if !iters.is_empty() {
+                            if let Some(s) = &sep {
+                                if t.get(j) != Some(s) {
+                                    break;
+                                }
+                            }
+                        }
+                        let jj = if !iters.is_empty() && sep.is_some() { j + 1 } else { j };
+                        if jj >= t.len() {
+                            break;
+                        }
+                        let mut bi = HashMap::new();
+                        match mmatch(&inner, &t[jj..], &mut bi) {
+                            Some(n) if n > 0 => {
+                                iters.push(bi);
+                                j = jj + n;
+                            }
+                            _ => break,
+                        }
+                    }
+                    if op == "+" && iters.is_empty() {
+                        return None;
+                    }
+                    // names bound inside the repetition
+                    let mut names = Vec::new();
+                    let mut k = 0;
+                    while k < inner.len() {
+                        if inner[k] == Tok::P("$") {
+                            if let Some(Tok::Ident(n)) = inner.get(k + 1) {
+                                names.push(n.clone());
+                            }
+                        }
+                        k += 1;
+                    }
+                    for n in names {
+                        b.insert(n, Bind::Many(iters.clone()));
+                    }
+                    i = next;
+                }
+                _ => return None,
+            }
+        } else {
+            if t.get(j) != Some(&p[i]) {
+                return None;
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    Some(j)
+}
+
+fn transcribe(body: &[Tok], b: &HashMap<String, Bind>) -> Result<Vec<Tok>, String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < body.len() {
+        if body[i] == Tok::P("$") {
+            match body.get(i + 1) {
+                Some(Tok::Ident(n)) if b.contains_key(n) => {
+                    match &b[n] {
+                        Bind::One(toks, is_expr) => {
+                            if *is_expr && toks.len() > 1 {
+                                out.push(Tok::P("("));
+                                out.extend(toks.iter().cloned());
+                                out.push(Tok::P(")"));
+                            } else {
+                                out.extend(toks.iter().cloned());
+                            }
+                        }
+                        Bind::Many(_) => return Err(format!("macro variable ${} is still repeating here", n)),
+                    }
+                    i += 2;
+                    continue;
+                }
+                Some(Tok::P("(")) => {
+                    let (inner, after) = rep_group(body, i + 1);
+                    let (sep, next) = match (body.get(after), body.get(after + 1)) {
+                        (Some(Tok::P(o)), _) if matches!(*o, "*" | "+" | "?") => (None, after + 1),
+                        (Some(s), Some(Tok::P(o))) if matches!(*o, "*" | "+" | "?") => (Some(s.clone()), after + 2),
+                        _ => return Err("bad repetition in macro body".into()),
+                    };
+                    // iterate as many times as the repeating variables used inside
+                    let mut count = None;
+                    let mut k = 0;
+                    while k < inner.len() {
+                        if inner[k] == Tok::P("$") {
+                            if let Some(Tok::Ident(n)) = inner.get(k + 1) {
+                                if let Some(Bind::Many(v)) = b.get(n) {
+                                    count = Some(v.len());
+                                }
+                            }
+                        }
+                        k += 1;
+                    }
+                    let count = count.ok_or("a macro repetition uses no repeating variable")?;
+                    for it in 0..count {
+                        if it > 0 {
+                            if let Some(s) = &sep {
+                                out.push(s.clone());
+                            }
+                        }
+                        let mut bi = b.clone();
+                        for (n, v) in b {
+                            if let Bind::Many(iters) = v {
+                                if let Some(m) = iters.get(it) {
+                                    if let Some(x) = m.get(n) {
+                                        bi.insert(n.clone(), x.clone());
+                                    }
+                                    for (n2, v2) in m {
+                                        bi.insert(n2.clone(), v2.clone());
+                                    }
+                                }
+                            }
+                        }
+                        out.extend(transcribe(&inner, &bi)?);
+                    }
+                    i = next;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(body[i].clone());
+        i += 1;
+    }
+    Ok(out)
 }
