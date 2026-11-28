@@ -431,6 +431,10 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 }
                 return;
             }
+            if let Ty::FnPtr(..) | Ty::FnBox(..) = &**i {
+                // a function pointer typedef cannot be declared ahead: define it fully
+                return composite_defs(i, g, out, seen);
+            }
             fwd_def(i, out, seen);
             return;
         }
@@ -3277,7 +3281,13 @@ impl<'a> Fx<'a> {
                     _ if ps.is_empty() && self.g.consts.contains_key(name.as_str()) => {
                         let (c, t) = self.var(name, Some(&ty))?;
                         self.unify(&ty, &t, "pattern")?;
-                        conds.push(if ty == Ty::Str { format!("(strcmp({}, {}) == 0)", code, c) } else { format!("({} == {})", code, c) });
+                        let rt = self.resolve(&ty);
+                        conds.push(if rt == Ty::Str { format!("(strcmp({}, {}) == 0)", code, c) } else if matches!(rt, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool) { format!("({} == {})", code, c) } else {
+                            // a constant of a compound type compares by PartialEq
+                            let (a, b) = (self.fresh("la"), self.fresh("lb"));
+                            let eq = self.eq_code(&a, &b, &rt)?;
+                            format!("({{ {0} {1} = {2}; {0} {3} = {4}; {5}; }})", fty(&rt), a, sval(&rt, code), b, sval(&rt, &c), eq)
+                        });
                     }
                     _ if ps.is_empty() && !name.contains("::") => {
                         binds.push((name.clone(), ty.clone(), code.to_string()));
