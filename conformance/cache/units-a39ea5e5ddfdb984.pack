@@ -1,0 +1,53 @@
+16
+fa30dfb4913e9b252564
+6
+f_main17
+void f_main(void)2529
+#ifndef F_T_v_int32_t
+#define F_T_v_int32_t
+typedef struct T_v_int32_t T_v_int32_t;
+#endif
+#ifndef F_T_t2_rv_int32_t_rv_int32_t_e
+#define F_T_t2_rv_int32_t_rv_int32_t_e
+typedef struct T_t2_rv_int32_t_rv_int32_t_e T_t2_rv_int32_t_rv_int32_t_e;
+#endif
+#ifndef D_T_t2_rv_int32_t_rv_int32_t_e
+#define D_T_t2_rv_int32_t_rv_int32_t_e
+struct T_t2_rv_int32_t_rv_int32_t_e { T_v_int32_t* m_0; T_v_int32_t* m_1; };
+#endif
+#ifndef F_T_v_v_int32_t
+#define F_T_v_v_int32_t
+typedef struct T_v_v_int32_t T_v_v_int32_t;
+#endif
+#ifndef D_T_v_v_int32_t
+#define D_T_v_v_int32_t
+struct T_v_v_int32_t { T_v_int32_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_v_int32_t
+#define D_T_v_int32_t
+struct T_v_int32_t { int32_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_T_R_u_u_e
+#define F_T_R_u_u_e
+typedef struct T_R_u_u_e T_R_u_u_e;
+#endif
+#ifndef D_T_R_u_u_e
+#define D_T_R_u_u_e
+struct T_R_u_u_e { uint8_t tag; union { char ok; char err; } u; };
+#endif
+#ifndef F_T_R_int32_t_u_e
+#define F_T_R_int32_t_u_e
+typedef struct T_R_int32_t_u_e T_R_int32_t_u_e;
+#endif
+#ifndef D_T_R_int32_t_u_e
+#define D_T_R_int32_t_u_e
+struct T_R_int32_t_u_e { uint8_t tag; union { int32_t ok; char err; } u; };
+#endif
+void f_main(void) {
+  T_t2_rv_int32_t_rv_int32_t_e v_let_1 = ({ void* __q = calloc(1, 64); (T_t2_rv_int32_t_rv_int32_t_e){ .m_0 = __q, .m_1 = __q }; }); T_v_int32_t* v_tx_2 = v_let_1.m_0; T_v_int32_t* v_rx_3 = v_let_1.m_1;
+  ({ int32_t __x = ((int32_t)42ULL); T_v_int32_t* v_sq_4 = &(*v_tx_2); fl_chan_acquire(); v_sq_4->p = fl_grow(v_sq_4->p, &v_sq_4->cap, v_sq_4->len + 1, sizeof *v_sq_4->p); v_sq_4->p[v_sq_4->len++] = __x; fl_chan_release(); (T_R_u_u_e){ .tag = 0 }; });
+  T_R_int32_t_u_e v_r_6 = ({ T_v_int32_t* v_sq_5 = &(*v_rx_3); T_R_int32_t_u_e __r = { 0 }; for (;;) { int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (v_sq_5->len) { __r.u.ok = v_sq_5->p[0]; memmove(v_sq_5->p, v_sq_5->p + 1, (v_sq_5->len - 1) * sizeof *v_sq_5->p); v_sq_5->len--; fl_chan_release(); break; } fl_chan_release(); if (!1 || __idle) { __r.tag = 1; break; } sched_yield(); } __r; });
+  ({ { T_R_int32_t_u_e v_fa_7 = v_r_6; { T_R_int32_t_u_e v_dv_8 = v_fa_7; if (!v_dv_8.tag) { fputs("Ok", stdout); fl_open(stdout, "(", "(", 1); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_dv_8.u.ok)); fl_out(stdout, __b, 0, 0, ' ', 1); } fl_close(stdout, ")", ")", 1); } else { fputs("Err", stdout); fl_open(stdout, "(", "(", 1); fputs("()", stdout); fl_close(stdout, ")", ")", 1); } } } fputs("\n", stdout); });
+  
+}
+0

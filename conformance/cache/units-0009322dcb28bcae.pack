@@ -1,0 +1,28 @@
+16
+d9016daad0c78c6a228
+27
+f_NonZeroU32__new_unchecked53
+S_NonZeroU32 f_NonZeroU32__new_unchecked(uint32_t a0)136
+S_NonZeroU32 f_NonZeroU32__new_unchecked(uint32_t a0) {
+  uint32_t v_value_1 = a0;
+  return ((S_NonZeroU32){ .m_value = v_value_1 });
+}
+0
+16
+170e702628a32ad0565
+6
+f_main17
+void f_main(void)531
+#ifndef F_T_o_NNonZeroU32
+#define F_T_o_NNonZeroU32
+typedef struct T_o_NNonZeroU32 T_o_NNonZeroU32;
+#endif
+#ifndef D_T_o_NNonZeroU32
+#define D_T_o_NNonZeroU32
+struct T_o_NNonZeroU32 { uint8_t tag; S_NonZeroU32 val; };
+#endif
+void f_main(void) {
+  ({ T_o_NNonZeroU32 v_m_1 = ((T_o_NNonZeroU32){ .tag = 0 }); if ((v_m_1.tag) && (v_m_1.val == c_FOO_ATOM)) { if (1) { ({ }); goto v_mend_2; } } if (1) { if (1) { ({ }); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; });
+  
+}
+0

@@ -1,0 +1,40 @@
+16
+d6f4e69fad3ef9bb146
+21
+f_Temporary__do_stuff47
+bool f_Temporary__do_stuff(S_Temporary* v_self)67
+bool f_Temporary__do_stuff(S_Temporary* v_self) {
+  return true;
+}
+0
+16
+95d9939a1a6f4900212
+17
+f_Temporary__drop43
+void f_Temporary__drop(S_Temporary* v_self)140
+void f_Temporary__drop(S_Temporary* v_self) {
+  ({ (c_DROPPED = ((int64_t)((uint64_t)(c_DROPPED) + (uint64_t)(((int64_t)1ULL))))); });
+  
+}
+0
+16
+89c00a5d2c2d9693211
+8
+f_borrow27
+S_Temporary* f_borrow(void)165
+S_Temporary* f_borrow(void) {
+  return ({ S_Temporary* __b = malloc(sizeof(S_Temporary) ? sizeof(S_Temporary) : 1); *__b = ((S_Temporary){ ._unit = 0 }); __b; });
+}
+0
+16
+2cb4b43b899afdbf1498
+6
+f_main17
+void f_main(void)1463
+void f_main(void) {
+  int64_t v_i_1 = ((int64_t)0ULL);
+  ({ while (f_Temporary__do_stuff(f_borrow())) { ({ (v_i_1 = ((int64_t)((uint64_t)(v_i_1) + (uint64_t)(((int64_t)1ULL))))); ({ ({ int64_t v_l_4 = c_DROPPED; int64_t v_r_5 = v_i_1; if (!((v_l_4 == v_r_5))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); }); ({ if ((v_i_1 > ((int64_t)5ULL))) { ({ ({ goto v_brk_2; }); }); } else { ({ }); } }); }); v_cont_3: ; } v_brk_2: ; });
+  ({ if (f_Temporary__do_stuff(f_borrow())) { ({ ({ ({ int64_t v_l_6 = c_DROPPED; int64_t v_r_7 = ((int64_t)((uint64_t)(v_i_1) + (uint64_t)(((int64_t)1ULL)))); if (!((v_l_6 == v_r_7))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_6)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_7)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); }); }); } else { ({ }); } });
+  
+}
+0

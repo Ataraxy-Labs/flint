@@ -1,0 +1,48 @@
+16
+69cb2facd419c358794
+6
+f_main17
+void f_main(void)760
+#ifndef F_T_o_NTest
+#define F_T_o_NTest
+typedef struct T_o_NTest T_o_NTest;
+#endif
+#ifndef D_T_o_NTest
+#define D_T_o_NTest
+struct T_o_NTest { uint8_t tag; S_Test val; };
+#endif
+void f_main(void) {
+  ({ if (!((!f_test(((T_o_NTest){ .tag = 1, .val = ((S_Test){ .tag = 0 }) }))))) { fl_panic("assertion failed"); } });
+  ({ if (!(f_test(((T_o_NTest){ .tag = 1, .val = ((S_Test){ .tag = 1 }) })))) { fl_panic("assertion failed"); } });
+  ({ if (!((!f_test(((T_o_NTest){ .tag = 1, .val = ((S_Test){ .tag = 2 }) }))))) { fl_panic("assertion failed"); } });
+  ({ if (!(f_test(((T_o_NTest){ .tag = 1, .val = ((S_Test){ .tag = 3 }) })))) { fl_panic("assertion failed"); } });
+  ({ if (!((!f_test(((T_o_NTest){ .tag = 0 }))))) { fl_panic("assertion failed"); } });
+  
+}
+0
+16
+173faec4abc80b8f844
+6
+f_test202
+#ifndef F_T_o_NTest
+#define F_T_o_NTest
+typedef struct T_o_NTest T_o_NTest;
+#endif
+#ifndef D_T_o_NTest
+#define D_T_o_NTest
+struct T_o_NTest { uint8_t tag; S_Test val; };
+#endif
+bool f_test(T_o_NTest a0)624
+#ifndef F_T_o_NTest
+#define F_T_o_NTest
+typedef struct T_o_NTest T_o_NTest;
+#endif
+#ifndef D_T_o_NTest
+#define D_T_o_NTest
+struct T_o_NTest { uint8_t tag; S_Test val; };
+#endif
+bool f_test(T_o_NTest a0) {
+  T_o_NTest v_x_1 = a0;
+  return ({ T_o_NTest v_m_2 = v_x_1; bool v_mr_4; if ((v_m_2.tag) && (((v_m_2.val.tag == 1)) || ((v_m_2.val.tag == 3)))) { if (1) { v_mr_4 = true; goto v_mend_3; } } if ((v_m_2.tag)) { if (1) { v_mr_4 = false; goto v_mend_3; } } if ((!v_m_2.tag)) { if (1) { v_mr_4 = false; goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+}
+0

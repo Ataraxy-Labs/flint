@@ -1,0 +1,11 @@
+16
+fc202428b1566927338
+6
+f_main17
+void f_main(void)304
+void f_main(void) {
+  int64_t v_x_1 = ((int64_t)3ULL);
+  ({ fputs("&x=", stdout); { uint64_t v_fa_2 = ((uint64_t)((*((int64_t*)((&v_x_1)))))); { char __b[80]; fl_radix(__b, (uint64_t)(v_fa_2) & (~0ULL >> (64 - 64)), 'x'); fl_out_prefixed(stdout, "", __b, 0, 0, ' ', 0); } } fputs("\n", stdout); });
+  
+}
+0

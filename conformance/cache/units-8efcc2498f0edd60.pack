@@ -1,0 +1,12 @@
+16
+43a7d02f65d56921772
+6
+f_main17
+void f_main(void)738
+void f_main(void) {
+  ({ ({ for (;;) { ({ ({ goto v_brk_1; }); ({ { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("failed", __ms); fclose(__ms); fl_panic(__mb); } }); }); v_cont_2: ; } v_brk_1: ; }); });
+  ({ for (;;) { ({ ({ ({ goto v_brk_4; }); }); ({ { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("failed", __ms); fclose(__ms); fl_panic(__mb); } }); }); v_cont_5: ; } v_brk_4: ; });
+  ({ for (;;) { ({ ({ ({ for (;;) { ({ ({ goto v_brk_10; }); }); v_cont_11: ; } v_brk_10: ; }); }); ({ { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("failed", __ms); fclose(__ms); fl_panic(__mb); } }); }); v_cont_8: ; } v_brk_7: ; });
+  
+}
+0

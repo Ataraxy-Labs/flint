@@ -1,0 +1,42 @@
+16
+d1f60b019968888486
+5
+f_bar16
+void f_bar(void)55
+void f_bar(void) {
+  ({ return; });
+  (!f_foo());
+  
+}
+0
+16
+a163d70d4470c3f0136
+5
+f_baz16
+void f_baz(void)104
+void f_baz(void) {
+  ({ return; });
+  ({ if ((strcmp("", "") == 0)) { ({ }); } else { ({ }); } });
+  
+}
+0
+16
+0241d428b5a3aa8a68
+5
+f_foo16
+bool f_foo(void)37
+bool f_foo(void) {
+  return false;
+}
+0
+16
+44b41d3886f9d63480
+6
+f_main17
+void f_main(void)47
+void f_main(void) {
+  f_bar();
+  f_baz();
+  
+}
+0

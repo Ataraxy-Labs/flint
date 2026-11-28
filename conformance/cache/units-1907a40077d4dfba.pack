@@ -1,0 +1,43 @@
+16
+ae6d91afaed8e0f3696
+19
+f___flint_user_main302
+#ifndef F_T_R_u_NBoxError_e
+#define F_T_R_u_NBoxError_e
+typedef struct T_R_u_NBoxError_e T_R_u_NBoxError_e;
+#endif
+#ifndef D_T_R_u_NBoxError_e
+#define D_T_R_u_NBoxError_e
+struct T_R_u_NBoxError_e { uint8_t tag; union { char ok; S_BoxError err; } u; };
+#endif
+T_R_u_NBoxError_e f___flint_user_main(void)362
+#ifndef F_T_R_u_NBoxError_e
+#define F_T_R_u_NBoxError_e
+typedef struct T_R_u_NBoxError_e T_R_u_NBoxError_e;
+#endif
+#ifndef D_T_R_u_NBoxError_e
+#define D_T_R_u_NBoxError_e
+struct T_R_u_NBoxError_e { uint8_t tag; union { char ok; S_BoxError err; } u; };
+#endif
+T_R_u_NBoxError_e f___flint_user_main(void) {
+  return ((T_R_u_NBoxError_e){ .tag = 0, .u.ok = 0 });
+}
+0
+16
+c2da3356ffd4bfac778
+6
+f_main17
+void f_main(void)744
+#ifndef F_T_R_u_NBoxError_e
+#define F_T_R_u_NBoxError_e
+typedef struct T_R_u_NBoxError_e T_R_u_NBoxError_e;
+#endif
+#ifndef D_T_R_u_NBoxError_e
+#define D_T_R_u_NBoxError_e
+struct T_R_u_NBoxError_e { uint8_t tag; union { char ok; S_BoxError err; } u; };
+#endif
+void f_main(void) {
+  ({ T_R_u_NBoxError_e v_m_1 = f___flint_user_main(); if ((v_m_1.tag == 0)) { if (1) { ({ }); goto v_mend_2; } } if ((v_m_1.tag == 1)) { S_BoxError v_e_4 = v_m_1.u.err; if (1) { ({ ({ fputs("Error: ", stderr); { S_BoxError v_fa_5 = v_e_4; fputs((v_fa_5).m_dbg.p, stderr); } fputs("\n", stderr); }); ({ fflush(stdout); exit(((int32_t)1ULL)); }); }); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; });
+  
+}
+0

@@ -1,0 +1,115 @@
+16
+3a47b937a5210c3758
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+7ee4e433e6a41766295
+12
+f_use_op_rhs32
+void f_use_op_rhs(fl_string* a0)239
+void f_use_op_rhs(fl_string* a0) {
+  fl_string* v_s_1 = a0;
+  ({ const char* __t = ((*({ (&((fl_string[1]){ ({ const char* __t = " "; fl_str_from(__t, strlen(__t)); }) })[0]); }))).p; fl_str_push_str(&(*v_s_1), __t, strlen(__t)); });
+  
+}
+0
+16
+9c9a92a1dab04320222
+11
+f_use_slice158
+#ifndef D_T_sl_uint8_t
+#define D_T_sl_uint8_t
+typedef struct T_sl_uint8_t { uint8_t* p; uint64_t len; } T_sl_uint8_t;
+#endif
+void f_use_slice(T_sl_uint8_t a0)41
+void f_use_slice(T_sl_uint8_t a0) {
+  
+}
+0
+16
+18cf1c2380c438c6234
+15
+f_use_slice_mut162
+#ifndef D_T_sl_uint8_t
+#define D_T_sl_uint8_t
+typedef struct T_sl_uint8_t { uint8_t* p; uint64_t len; } T_sl_uint8_t;
+#endif
+void f_use_slice_mut(T_sl_uint8_t a0)45
+void f_use_slice_mut(T_sl_uint8_t a0) {
+  
+}
+0
+16
+0568ae530bb2f27f2207
+9
+f_use_vec227
+#ifndef F_T_v_uint8_t
+#define F_T_v_uint8_t
+typedef struct T_v_uint8_t T_v_uint8_t;
+#endif
+#ifndef D_T_v_uint8_t
+#define D_T_v_uint8_t
+struct T_v_uint8_t { uint8_t* p; uint64_t len, cap; };
+#endif
+void f_use_vec(T_v_uint8_t a0)1958
+#ifndef F_T_v_uint8_t
+#define F_T_v_uint8_t
+typedef struct T_v_uint8_t T_v_uint8_t;
+#endif
+#ifndef D_T_v_uint8_t
+#define D_T_v_uint8_t
+struct T_v_uint8_t { uint8_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_sl_uint8_t
+#define D_T_sl_uint8_t
+typedef struct T_sl_uint8_t { uint8_t* p; uint64_t len; } T_sl_uint8_t;
+#endif
+void f_use_vec(T_v_uint8_t a0) {
+  T_v_uint8_t v_v_1 = a0;
+  f_use_slice_mut(({ T_v_uint8_t* v_sl_2__p = &v_v_1; T_v_uint8_t v_sl_2 = *v_sl_2__p; uint64_t __a = 0, __b = v_sl_2.len; fl_range_check(__a, __b, v_sl_2.len); (T_sl_uint8_t){ v_sl_2__p->p + __a, __b - __a }; }));
+  f_use_slice_mut(({ T_v_uint8_t* __v = &(*(&v_v_1)); (T_sl_uint8_t){ __v->p, __v->len }; }));
+  f_use_slice_mut(({ T_v_uint8_t* __v = &(*(*(*(&((T_v_uint8_t**[1]){ (&((T_v_uint8_t*[1]){ (&v_v_1) })[0]) })[0])))); (T_sl_uint8_t){ __v->p, __v->len }; }));
+  f_use_slice(({ T_v_uint8_t* v_sl_3__p = &v_v_1; T_v_uint8_t v_sl_3 = *v_sl_3__p; uint64_t __a = 0, __b = v_sl_3.len; fl_range_check(__a, __b, v_sl_3.len); (T_sl_uint8_t){ v_sl_3__p->p + __a, __b - __a }; }));
+  f_use_slice(({ T_v_uint8_t* __v = &(*(&v_v_1)); (T_sl_uint8_t){ __v->p, __v->len }; }));
+  f_use_slice(({ T_v_uint8_t* __v = &(*(*(*(*(*(*(&((T_v_uint8_t*****[1]){ (&((T_v_uint8_t****[1]){ (&((T_v_uint8_t***[1]){ (&((T_v_uint8_t**[1]){ (&((T_v_uint8_t*[1]){ (&v_v_1) })[0]) })[0]) })[0]) })[0]) })[0]))))))); (T_sl_uint8_t){ __v->p, __v->len }; }));
+  f_use_slice(({ T_v_uint8_t* __v = &(*(*(*(*(*(*(&((T_v_uint8_t*****[1]){ (&((T_v_uint8_t****[1]){ (&((T_v_uint8_t***[1]){ (&((T_v_uint8_t**[1]){ (&((T_v_uint8_t*[1]){ (&v_v_1) })[0]) })[0]) })[0]) })[0]) })[0]))))))); (T_sl_uint8_t){ __v->p, __v->len }; }));
+  f_use_slice(({ T_v_uint8_t* __v = &(*(*(*(*(*(*(&((T_v_uint8_t*****[1]){ (&((T_v_uint8_t****[1]){ (&((T_v_uint8_t***[1]){ (&((T_v_uint8_t**[1]){ (&((T_v_uint8_t*[1]){ (&v_v_1) })[0]) })[0]) })[0]) })[0]) })[0]))))))); (T_sl_uint8_t){ __v->p, __v->len }; }));
+  free((v_v_1).p); 
+}
+0
+16
+8819b422b7ee87691654
+13
+f_use_vec_ref126
+#ifndef F_T_v_uint8_t
+#define F_T_v_uint8_t
+typedef struct T_v_uint8_t T_v_uint8_t;
+#endif
+void f_use_vec_ref(T_v_uint8_t* a0)1501
+#ifndef F_T_v_uint8_t
+#define F_T_v_uint8_t
+typedef struct T_v_uint8_t T_v_uint8_t;
+#endif
+#ifndef D_T_v_uint8_t
+#define D_T_v_uint8_t
+struct T_v_uint8_t { uint8_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_sl_uint8_t
+#define D_T_sl_uint8_t
+typedef struct T_sl_uint8_t { uint8_t* p; uint64_t len; } T_sl_uint8_t;
+#endif
+void f_use_vec_ref(T_v_uint8_t* a0) {
+  T_v_uint8_t* v_v_1 = a0;
+  f_use_slice(({ T_v_uint8_t* v_sl_2__p = &(*v_v_1); T_v_uint8_t v_sl_2 = *v_sl_2__p; uint64_t __a = 0, __b = v_sl_2.len; fl_range_check(__a, __b, v_sl_2.len); (T_sl_uint8_t){ v_sl_2__p->p + __a, __b - __a }; }));
+  f_use_slice(({ T_v_uint8_t* __v = &(*v_v_1); (T_sl_uint8_t){ __v->p, __v->len }; }));
+  f_use_slice(({ T_v_uint8_t* __v = &(*(*(*(*(*(*(*(&((T_v_uint8_t******[1]){ (&((T_v_uint8_t*****[1]){ (&((T_v_uint8_t****[1]){ (&((T_v_uint8_t***[1]){ (&((T_v_uint8_t**[1]){ (&v_v_1) })[0]) })[0]) })[0]) })[0]) })[0])))))))); (T_sl_uint8_t){ __v->p, __v->len }; }));
+  f_use_slice(({ T_v_uint8_t* __v = &(*(*(*(*(*(*(*(&((T_v_uint8_t******[1]){ (&((T_v_uint8_t*****[1]){ (&((T_v_uint8_t****[1]){ (&((T_v_uint8_t***[1]){ (&((T_v_uint8_t**[1]){ (&v_v_1) })[0]) })[0]) })[0]) })[0]) })[0])))))))); (T_sl_uint8_t){ __v->p, __v->len }; }));
+  f_use_slice(({ T_v_uint8_t* __v = &(*(*(*(*(*(*(*(&((T_v_uint8_t******[1]){ (&((T_v_uint8_t*****[1]){ (&((T_v_uint8_t****[1]){ (&((T_v_uint8_t***[1]){ (&((T_v_uint8_t**[1]){ (&v_v_1) })[0]) })[0]) })[0]) })[0]) })[0])))))))); (T_sl_uint8_t){ __v->p, __v->len }; }));
+  
+}
+0

@@ -1,0 +1,19 @@
+16
+8451548a15e7532c87
+5
+f_get16
+bool f_get(void)56
+bool f_get(void) {
+  return (false || c_ERROR_CONST);
+}
+0
+16
+a19e028d7893c4ee460
+6
+f_main17
+void f_main(void)426
+void f_main(void) {
+  ({ bool v_l_1 = f_get(); bool v_r_2 = true; if (!((v_l_1 == v_r_2))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_out(__ms, (v_l_1) ? "true" : "false", 0, 0, ' ', 0); fputs("\n right: ", __ms); fl_out(__ms, (v_r_2) ? "true" : "false", 0, 0, ' ', 0); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

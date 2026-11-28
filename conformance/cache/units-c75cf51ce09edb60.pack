@@ -1,0 +1,32 @@
+16
+a7a0a89bc229b49d164
+5
+f_bar25
+int64_t f_bar(int64_t a0)123
+int64_t f_bar(int64_t a0) {
+  int64_t v_x_1 = a0;
+  return ((int64_t)((uint64_t)(v_x_1) * (uint64_t)(((int64_t)2ULL))));
+}
+0
+16
+cffd06f455d1d9b884
+5
+f_foo19
+int64_t f_foo(void)50
+int64_t f_foo(void) {
+  return ((int64_t)3ULL);
+}
+0
+16
+236c753095ba5c401574
+6
+f_main17
+void f_main(void)1539
+void f_main(void) {
+  int64_t* v_val_2 = (&((int64_t[1]){ ({ int64_t v_d_1 = ((int64_t)2ULL); if (v_d_1 == 0) fl_panic("attempt to calculate the remainder with a divisor of zero"); (int64_t)(f_foo() % v_d_1); }) })[0]);
+  ({ int64_t v_l_3 = (*v_val_2); int64_t v_r_4 = ((int64_t)1ULL); if (!((v_l_3 == v_r_4))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  int64_t* v_val2_6 = (&((int64_t[1]){ ({ int64_t v_d_5 = ((int64_t)3ULL); if (v_d_5 == 0) fl_panic("attempt to calculate the remainder with a divisor of zero"); (int64_t)(f_bar(((int64_t)((uint64_t)(((int64_t)1ULL)) + (uint64_t)(((int64_t)1ULL))))) % v_d_5); }) })[0]);
+  ({ int64_t v_l_7 = (*v_val2_6); int64_t v_r_8 = ((int64_t)1ULL); if (!((v_l_7 == v_r_8))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_7)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_8)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

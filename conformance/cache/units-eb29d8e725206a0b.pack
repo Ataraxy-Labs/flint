@@ -1,0 +1,18 @@
+16
+5609863dc735fd6255
+5
+f_foo16
+void f_foo(void)24
+void f_foo(void) {
+  
+}
+0
+16
+b091a89784f3dc6a58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

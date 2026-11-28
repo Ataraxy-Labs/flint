@@ -1,0 +1,30 @@
+16
+e506afcef16a5386863
+17
+f_Cached__get_ref135
+#ifndef F_S_Cached__
+#define F_S_Cached__
+typedef struct S_Cached__ S_Cached__;
+#endif
+fl_string* f_Cached__get_ref(S_Cached__* v_self)698
+#ifndef F_S_Cached__
+#define F_S_Cached__
+typedef struct S_Cached__ S_Cached__;
+#endif
+#ifndef D_S_Cached__
+#define D_S_Cached__
+struct S_Cached__ { uint32_t tag; union { struct { fl_string* m_0; } v_Ref; struct { fl_string* m_0; } v_Owned; } u; };
+#endif
+fl_string* f_Cached__get_ref(S_Cached__* v_self) {
+  return ({ S_Cached__ v_m_1 = (*v_self); fl_string* v_mr_3; if ((v_m_1.tag == 0)) { fl_string* v_r_4 = v_m_1.u.v_Ref.m_0; if (1) { v_mr_3 = v_r_4; goto v_mend_2; } } if ((v_m_1.tag == 1)) { fl_string* v_rc_5 = v_m_1.u.v_Owned.m_0; if (1) { v_mr_3 = (&(*(*(&v_rc_5)))); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; v_mr_3; });
+}
+0
+16
+9482b822c3f813d458
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

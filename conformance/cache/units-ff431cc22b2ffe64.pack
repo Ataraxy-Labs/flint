@@ -1,0 +1,10 @@
+16
+0de876bcaab39641470
+6
+f_main17
+void f_main(void)436
+void f_main(void) {
+  ({ uint32_t v_l_1 = ((uint32_t)(((uint8_t)(((uint8_t)0ULL) + ((uint8_t)0ULL))))); uint32_t v_r_2 = ((uint32_t)0); if (!((v_l_1 == v_r_2))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_char(__ms, v_l_1); fputs("\n right: ", __ms); fl_dbg_char(__ms, v_r_2); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

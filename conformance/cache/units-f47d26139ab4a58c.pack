@@ -1,0 +1,68 @@
+16
+c69a3e0e115a4ec4789
+13
+f_has_mut_vec234
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+int64_t f_has_mut_vec(T_v_int64_t a0)529
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_T_sl_int64_t
+#define D_T_sl_int64_t
+typedef struct T_sl_int64_t { int64_t* p; uint64_t len; } T_sl_int64_t;
+#endif
+int64_t f_has_mut_vec(T_v_int64_t a0) {
+  T_v_int64_t v_v_1 = a0;
+  int64_t __ret = f_want_slice(({ T_v_int64_t* __v = &(*(&v_v_1)); (T_sl_int64_t){ __v->p, __v->len }; })); free((v_v_1).p); return __ret;
+}
+0
+16
+4f50b012f57965bd988
+6
+f_main17
+void f_main(void)954
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+void f_main(void) {
+  ({ int64_t v_l_2 = f_has_mut_vec(({ T_v_int64_t v_vl_1; v_vl_1.len = v_vl_1.cap = 3; v_vl_1.p = malloc((3 ? 3 : 1) * sizeof *v_vl_1.p); v_vl_1.p[0] = ((int64_t)1ULL); v_vl_1.p[1] = ((int64_t)2ULL); v_vl_1.p[2] = ((int64_t)3ULL); v_vl_1; })); int64_t v_r_3 = ((int64_t)6ULL); if (!((v_l_2 == v_r_3))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0
+16
+b99cfdb1a8f555b8698
+12
+f_want_slice162
+#ifndef D_T_sl_int64_t
+#define D_T_sl_int64_t
+typedef struct T_sl_int64_t { int64_t* p; uint64_t len; } T_sl_int64_t;
+#endif
+int64_t f_want_slice(T_sl_int64_t a0)511
+#ifndef D_T_sl_int64_t
+#define D_T_sl_int64_t
+typedef struct T_sl_int64_t { int64_t* p; uint64_t len; } T_sl_int64_t;
+#endif
+int64_t f_want_slice(T_sl_int64_t a0) {
+  T_sl_int64_t v_v_1 = a0;
+  int64_t v_sum_2 = ((int64_t)0ULL);
+  ({ T_sl_int64_t v_src_7 = v_v_1; for (uint64_t v_k_6 = 0; v_k_6 < v_src_7.len; v_k_6++) { int64_t* v_el_8 = (&v_src_7.p[v_k_6]); int64_t* v_i_9 = v_el_8; ({ (v_sum_2 = ((int64_t)((uint64_t)(v_sum_2) + (uint64_t)((*v_i_9))))); }); v_cont_4: ; } v_brk_3: ;  });
+  return v_sum_2;
+}
+0

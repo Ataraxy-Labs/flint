@@ -1,0 +1,29 @@
+16
+eaf01dc8db7d71af76
+6
+f_main17
+void f_main(void)43
+void f_main(void) {
+  f_x();
+  f_y();
+  
+}
+0
+16
+a5dbe17f3966ef4485
+3
+f_x17
+int64_t f_x(void)55
+int64_t f_x(void) {
+  ({ return ((int64_t)1ULL); });
+}
+0
+16
+67dfb370c58f928e85
+3
+f_y17
+int64_t f_y(void)55
+int64_t f_y(void) {
+  ({ return ((int64_t)1ULL); });
+}
+0

@@ -1,0 +1,55 @@
+16
+47f9f7d2a7e61c79554
+12
+f_check_strs49
+bool f_check_strs(const char* a0, const char* a1)481
+bool f_check_strs(const char* a0, const char* a1) {
+  const char* v_actual_1 = a0;
+  const char* v_expected_2 = a1;
+  ({ if ((strcmp(v_actual_1, v_expected_2) != 0)) { ({ ({ fputs("Found ", stdout); { const char* v_fa_3 = v_actual_1; fl_out(stdout, v_fa_3, 0, 0, ' ', 0); } fputs(", but expected ", stdout); { const char* v_fa_4 = v_expected_2; fl_out(stdout, v_fa_4, 0, 0, ' ', 0); } fputs("\n", stdout); }); ({ return false; }); }); } else { ({ }); } });
+  ({ return true; });
+}
+0
+16
+8ff92e4d770bbf564976
+6
+f_main17
+void f_main(void)4941
+#ifndef F_T_hm_S_int32_t_e
+#define F_T_hm_S_int32_t_e
+typedef struct T_hm_S_int32_t_e T_hm_S_int32_t_e;
+#endif
+#ifndef D_T_hm_S_int32_t_e
+#define D_T_hm_S_int32_t_e
+struct T_hm_S_int32_t_e { fl_string* k; int32_t* v; uint64_t len, cap; int64_t* ix; uint64_t icap; };
+#endif
+#ifndef F_T_o_int32_t
+#define F_T_o_int32_t
+typedef struct T_o_int32_t T_o_int32_t;
+#endif
+#ifndef D_T_o_int32_t
+#define D_T_o_int32_t
+struct T_o_int32_t { uint8_t tag; int32_t val; };
+#endif
+#ifndef HP_fl_m_hm_S_int32_t_e
+#define HP_fl_m_hm_S_int32_t_e
+static int64_t fl_m_hm_S_int32_t_e_find(T_hm_S_int32_t_e* m, fl_string* key);
+static void fl_m_hm_S_int32_t_e_rehash(T_hm_S_int32_t_e* m, uint64_t icap);
+static int64_t fl_m_hm_S_int32_t_e_put(T_hm_S_int32_t_e* m, fl_string key, int32_t val, int* existed);
+static int fl_m_hm_S_int32_t_e_del(T_hm_S_int32_t_e* m, fl_string* key, int32_t* out);
+#endif
+#ifndef HB_fl_m_hm_S_int32_t_e
+#define HB_fl_m_hm_S_int32_t_e
+static int64_t fl_m_hm_S_int32_t_e_find(T_hm_S_int32_t_e* m, fl_string* key) { if (!m->icap) return -1; uint64_t mask = m->icap - 1, i = (fl_hash_bytes(((*key)).p, ((*key)).len)) & mask; for (;;) { int64_t e = m->ix[i]; if (e == -1) return -1; if ((m->k[e].len == (*key).len && memcmp(m->k[e].p, (*key).p, m->k[e].len) == 0)) return e; i = (i + 1) & mask; } }
+static void fl_m_hm_S_int32_t_e_rehash(T_hm_S_int32_t_e* m, uint64_t icap) { if (!icap) icap = 16; m->ix = malloc(icap * sizeof *m->ix); memset(m->ix, 0xff, icap * sizeof *m->ix); m->icap = icap; for (uint64_t j = 0; j < m->len; j++) { uint64_t i = (fl_hash_bytes((m->k[j]).p, (m->k[j]).len)) & (icap - 1); while (m->ix[i] != -1) i = (i + 1) & (icap - 1); m->ix[i] = (int64_t)j; } }
+static int64_t fl_m_hm_S_int32_t_e_put(T_hm_S_int32_t_e* m, fl_string key, int32_t val, int* existed) { int64_t e = fl_m_hm_S_int32_t_e_find(m, &key); if (e >= 0) { m->v[e] = val; *existed = 1; return e; } *existed = 0; if ((m->len + 1) * 2 > m->icap) fl_m_hm_S_int32_t_e_rehash(m, m->icap ? m->icap * 2 : 16); uint64_t c1 = m->cap, c2 = m->cap; m->k = fl_grow(m->k, &c1, m->len + 1, sizeof *m->k); m->v = fl_grow(m->v, &c2, m->len + 1, sizeof *m->v); m->cap = c1; uint64_t mask = m->icap - 1, i = (fl_hash_bytes((key).p, (key).len)) & mask; while (m->ix[i] != -1) i = (i + 1) & mask; m->k[m->len] = key; m->v[m->len] = val; m->ix[i] = (int64_t)m->len; return (int64_t)m->len++; }
+static int fl_m_hm_S_int32_t_e_del(T_hm_S_int32_t_e* m, fl_string* key, int32_t* out) { int64_t e = fl_m_hm_S_int32_t_e_find(m, key); if (e < 0) return 0; if (out) *out = m->v[e]; m->len--; for (uint64_t j = (uint64_t)e; j < m->len; j++) { m->k[j] = m->k[j + 1]; m->v[j] = m->v[j + 1]; } fl_m_hm_S_int32_t_e_rehash(m, m->icap); return 1; }
+#endif
+void f_main(void) {
+  T_hm_S_int32_t_e v_table_1 = ((T_hm_S_int32_t_e){ 0 });
+  ({ T_hm_S_int32_t_e* __m = &v_table_1; fl_string __k = ({ const char* __t = "one"; fl_str_from(__t, strlen(__t)); }); int32_t __v = ((int32_t)1ULL); int64_t __e = fl_m_hm_S_int32_t_e_find(__m, &__k); T_o_int32_t __o = { 0 }; if (__e >= 0) { __o.tag = 1; __o.val = __m->v[__e]; __m->v[__e] = __v; } else { int __x; fl_m_hm_S_int32_t_e_put(__m, __k, __v, &__x); } __o; });
+  ({ T_hm_S_int32_t_e* __m = &v_table_1; fl_string __k = ({ const char* __t = "two"; fl_str_from(__t, strlen(__t)); }); int32_t __v = ((int32_t)2ULL); int64_t __e = fl_m_hm_S_int32_t_e_find(__m, &__k); T_o_int32_t __o = { 0 }; if (__e >= 0) { __o.tag = 1; __o.val = __m->v[__e]; __m->v[__e] = __v; } else { int __x; fl_m_hm_S_int32_t_e_put(__m, __k, __v, &__x); } __o; });
+  ({ if (!((f_check_strs(((*(&((fl_string[1]){ ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); { T_hm_S_int32_t_e v_fa_2 = v_table_1; { T_hm_S_int32_t_e v_dv_3 = v_fa_2; fputs("{", __ms); for (uint64_t __j = 0; __j < (v_dv_3).len; __j++) { if (__j) fputs(", ", __ms); fl_dbg_str(__ms, ((v_dv_3).k[__j]).p); fputs(": ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)((v_dv_3).v[__j])); fl_out(__ms, __b, 0, 0, ' ', 1); } } fputs("}", __ms); } } fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }) })[0]))).p, "{\"one\": 1, \"two\": 2}") || f_check_strs(((*(&((fl_string[1]){ ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); { T_hm_S_int32_t_e v_fa_4 = v_table_1; { T_hm_S_int32_t_e v_dv_5 = v_fa_4; fputs("{", __ms); for (uint64_t __j = 0; __j < (v_dv_5).len; __j++) { if (__j) fputs(", ", __ms); fl_dbg_str(__ms, ((v_dv_5).k[__j]).p); fputs(": ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)((v_dv_5).v[__j])); fl_out(__ms, __b, 0, 0, ' ', 1); } } fputs("}", __ms); } } fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }) })[0]))).p, "{\"two\": 2, \"one\": 1}")))) { fl_panic("assertion failed"); } });
+  for (uint64_t __fj = 0; __fj < (v_table_1).len; __fj++) { if (((v_table_1).k[__fj]).cap) free(((v_table_1).k[__fj]).p); } free((v_table_1).k); free((v_table_1).v); free((v_table_1).ix); 
+}
+0

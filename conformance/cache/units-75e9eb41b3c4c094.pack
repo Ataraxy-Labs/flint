@@ -1,0 +1,38 @@
+16
+b1076dec0e899633330
+9
+f_A__drop27
+void f_A__drop(S_A* v_self)283
+#ifndef F_T_a2_b
+#define F_T_a2_b
+typedef struct T_a2_b T_a2_b;
+#endif
+#ifndef D_T_a2_b
+#define D_T_a2_b
+struct T_a2_b { bool a[2]; };
+#endif
+void f_A__drop(S_A* v_self) {
+  S_A v_let_1 = (*v_self); uint64_t v_i_2 = v_let_1.m_0;
+  ({ (c_DROPPED.a[fl_idx(v_i_2, 2)] = true); });
+  
+}
+0
+16
+8df8752d659d0840581
+6
+f_main17
+void f_main(void)547
+#ifndef F_T_a2_b
+#define F_T_a2_b
+typedef struct T_a2_b T_a2_b;
+#endif
+#ifndef D_T_a2_b
+#define D_T_a2_b
+struct T_a2_b { bool a[2]; };
+#endif
+void f_main(void) {
+  ({ ({ S_Foo v_upd_1 = ((S_Foo){ .m__a = ((S_A){ .m_0 = ((uint64_t)1ULL) }), .m__b = ((int64_t)2ULL) }); (S_Foo){ .m__a = ((S_A){ .m_0 = ((uint64_t)0ULL) }), .m__b = v_upd_1.m__b }; }); });
+  ({ ({ if (!(c_DROPPED.a[fl_idx(((uint64_t)0ULL), 2)])) { fl_panic("assertion failed"); } }); ({ if (!(c_DROPPED.a[fl_idx(((uint64_t)1ULL), 2)])) { fl_panic("assertion failed"); } }); });
+  
+}
+0

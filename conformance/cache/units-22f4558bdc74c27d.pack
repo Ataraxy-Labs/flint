@@ -1,0 +1,10 @@
+16
+cd77c5ccbe0ea06b91
+6
+f_main17
+void f_main(void)58
+void f_main(void) {
+  uint32_t v_let_1 = c_Foo__BAR;
+  
+}
+0

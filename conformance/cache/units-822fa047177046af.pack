@@ -1,0 +1,19 @@
+16
+d543cb292335223290
+5
+f_ice22
+void f_ice(S_Empty a0)53
+void f_ice(S_Empty a0) {
+  S_Empty v__a_1 = a0;
+  
+}
+0
+16
+7cf49986c0d2b16c58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

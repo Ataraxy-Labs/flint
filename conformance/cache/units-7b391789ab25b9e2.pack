@@ -1,0 +1,94 @@
+16
+c35947e567c83cd01171
+7
+f_box_118
+void f_box_1(void)1134
+void f_box_1(void) {
+  S_MetaData v_m_1 = ((S_MetaData){ .m_x = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("x", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }), .m_name = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("name", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }) });
+  S_Data v_d_2 = ((S_Data){ .m_m = v_m_1 });
+  S_BoxedData v_b_3 = ((S_BoxedData){ .m_0 = ({ S_Data* __b = malloc(sizeof(S_Data) ? sizeof(S_Data) : 1); *__b = v_d_2; __b; }) });
+  S_EvenMoreBoxedData v_e_4 = ((S_EvenMoreBoxedData){ .m_0 = ({ S_BoxedData* __b = malloc(sizeof(S_BoxedData) ? sizeof(S_BoxedData) : 1); *__b = v_b_3; __b; }) });
+  
+  ((*(*v_e_4.m_0).m_0).m_m.m_name = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("not-name", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }));
+  ({ ({ ((*(*v_e_4.m_0).m_0).m_m.m_x = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("not-x", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; })); }); });
+  
+}
+0
+16
+32ba1cb4905ef7e61102
+7
+f_box_218
+void f_box_2(void)1065
+void f_box_2(void) {
+  S_MetaData v_m_1 = ((S_MetaData){ .m_x = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("x", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }), .m_name = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("name", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }) });
+  S_Data v_d_2 = ((S_Data){ .m_m = v_m_1 });
+  S_BoxedData v_b_3 = ((S_BoxedData){ .m_0 = ({ S_Data* __b = malloc(sizeof(S_Data) ? sizeof(S_Data) : 1); *__b = v_d_2; __b; }) });
+  S_EvenMoreBoxedData v_e_4 = ((S_EvenMoreBoxedData){ .m_0 = ({ S_BoxedData* __b = malloc(sizeof(S_BoxedData) ? sizeof(S_BoxedData) : 1); *__b = v_b_3; __b; }) });
+  
+  ({ { fl_string v_fa_5 = (*(*v_e_4.m_0).m_0).m_m.m_name; fl_out(stdout, (v_fa_5).p, 0, 0, ' ', 0); } fputs("\n", stdout); });
+  ({ ({ ((*(*v_e_4.m_0).m_0).m_m.m_x = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("not-x", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; })); }); });
+  
+}
+0
+16
+eaae1f995af96bdf1102
+7
+f_box_318
+void f_box_3(void)1065
+void f_box_3(void) {
+  S_MetaData v_m_1 = ((S_MetaData){ .m_x = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("x", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }), .m_name = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("name", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }) });
+  S_Data v_d_2 = ((S_Data){ .m_m = v_m_1 });
+  S_BoxedData v_b_3 = ((S_BoxedData){ .m_0 = ({ S_Data* __b = malloc(sizeof(S_Data) ? sizeof(S_Data) : 1); *__b = v_d_2; __b; }) });
+  S_EvenMoreBoxedData v_e_4 = ((S_EvenMoreBoxedData){ .m_0 = ({ S_BoxedData* __b = malloc(sizeof(S_BoxedData) ? sizeof(S_BoxedData) : 1); *__b = v_b_3; __b; }) });
+  
+  ((*(*v_e_4.m_0).m_0).m_m.m_x = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("not-x", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }));
+  ({ ({ ({ { fl_string v_fa_5 = (*(*v_e_4.m_0).m_0).m_m.m_name; fl_out(stdout, (v_fa_5).p, 0, 0, ' ', 0); } fputs("\n", stdout); }); }); });
+  
+}
+0
+16
+5a1918a1a1e693761035
+7
+f_box_418
+void f_box_4(void)999
+void f_box_4(void) {
+  S_MetaData v_m_1 = ((S_MetaData){ .m_x = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("x", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }), .m_name = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("name", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }) });
+  S_Data v_d_2 = ((S_Data){ .m_m = v_m_1 });
+  S_BoxedData v_b_3 = ((S_BoxedData){ .m_0 = ({ S_Data* __b = malloc(sizeof(S_Data) ? sizeof(S_Data) : 1); *__b = v_d_2; __b; }) });
+  S_EvenMoreBoxedData v_e_4 = ((S_EvenMoreBoxedData){ .m_0 = ({ S_BoxedData* __b = malloc(sizeof(S_BoxedData) ? sizeof(S_BoxedData) : 1); *__b = v_b_3; __b; }) });
+  
+  ({ { fl_string v_fa_5 = (*(*v_e_4.m_0).m_0).m_m.m_x; fl_out(stdout, (v_fa_5).p, 0, 0, ' ', 0); } fputs("\n", stdout); });
+  ({ ({ ({ { fl_string v_fa_6 = (*(*v_e_4.m_0).m_0).m_m.m_name; fl_out(stdout, (v_fa_6).p, 0, 0, ' ', 0); } fputs("\n", stdout); }); }); });
+  
+}
+0
+16
+81e3261a4684b7d31039
+7
+f_box_518
+void f_box_5(void)1002
+void f_box_5(void) {
+  S_MetaData v_m_1 = ((S_MetaData){ .m_x = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("x", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }), .m_name = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("name", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }) });
+  S_Data v_d_2 = ((S_Data){ .m_m = v_m_1 });
+  S_BoxedData v_b_3 = ((S_BoxedData){ .m_0 = ({ S_Data* __b = malloc(sizeof(S_Data) ? sizeof(S_Data) : 1); *__b = v_d_2; __b; }) });
+  S_EvenMoreBoxedData v_e_4 = ((S_EvenMoreBoxedData){ .m_0 = ({ S_BoxedData* __b = malloc(sizeof(S_BoxedData) ? sizeof(S_BoxedData) : 1); *__b = v_b_3; __b; }) });
+  
+  ({ { fl_string v_fa_5 = (*(*v_e_4.m_0).m_0).m_m.m_name; fl_out(stdout, (v_fa_5).p, 0, 0, ' ', 0); } fputs("\n", stdout); });
+  ({ ({ ({ { fl_string v_fa_6 = (*(*v_e_4.m_0).m_0).m_m.m_name; fl_out(stdout, (v_fa_6).p, 0, 0, ' ', 0); } fputs("\n", stdout); }); }); });
+  
+}
+0
+16
+f31e2d47bd67e5b6123
+6
+f_main17
+void f_main(void)90
+void f_main(void) {
+  f_box_1();
+  f_box_2();
+  f_box_3();
+  f_box_4();
+  f_box_5();
+  
+}
+0

@@ -1,0 +1,22 @@
+16
+bc09b40445f56550200
+6
+f_main17
+void f_main(void)141
+void f_main(void) {
+  f_f__B_int32_t(({ int32_t* __b = malloc(sizeof(int32_t) ? sizeof(int32_t) : 1); *__b = ((int32_t)5ULL); __b; }));
+  
+}
+1
+1
+f19
+[Boxed(Int("i32"))]16
+d2983843a98486ad135
+14
+f_f__B_int32_t32
+void f_f__B_int32_t(int32_t* a0)78
+void f_f__B_int32_t(int32_t* a0) {
+  int32_t* v__x_1 = a0;
+  free(v__x_1); 
+}
+0

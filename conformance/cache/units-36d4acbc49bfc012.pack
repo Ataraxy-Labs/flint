@@ -1,0 +1,10 @@
+16
+0f139e73cd0a0bd9287
+6
+f_main17
+void f_main(void)253
+void f_main(void) {
+  int32_t v__x_2 = ({ int32_t v_if_1; if (true) { v_if_1 = ({ ((int32_t)10ULL); }); } else { ({ ({ if (true) { ({ ({ fl_panic("explicit panic"); }); }); } else { ({ ({ fl_panic("explicit panic"); }); }); } }); }); } v_if_1; });
+  
+}
+0

@@ -1,0 +1,49 @@
+16
+a9c5726e6daa70ca67
+9
+f_alignof20
+void f_alignof(void)28
+void f_alignof(void) {
+  
+}
+0
+16
+92db44bca679fc6a94
+6
+f_main17
+void f_main(void)61
+void f_main(void) {
+  ({ });
+  ({ });
+  ({ });
+  ({ });
+  
+}
+0
+16
+ce50191ed57aa7d471
+10
+f_offsetof21
+void f_offsetof(void)29
+void f_offsetof(void) {
+  
+}
+0
+16
+57b0bc25f535334a58
+6
+f_pure17
+void f_pure(void)25
+void f_pure(void) {
+  
+}
+0
+16
+0e3d06586ae7e8a964
+8
+f_sizeof19
+void f_sizeof(void)27
+void f_sizeof(void) {
+  
+}
+0

@@ -1,0 +1,20 @@
+16
+487ddab6827422f5102
+3
+f_f14
+void f_f(void)75
+void f_f(void) {
+  ({ fputs("This is a bare function\n", stdout); });
+  
+}
+0
+16
+401d939251e6b34e67
+6
+f_main17
+void f_main(void)34
+void f_main(void) {
+  f_f();
+  
+}
+0

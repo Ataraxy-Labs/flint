@@ -1,0 +1,11 @@
+16
+f56c9f2444535902179
+6
+f_main17
+void f_main(void)145
+void f_main(void) {
+  ({ if (!(c_TRUE)) { fl_panic("assertion failed"); } });
+  ({ if (!((!c_FALSE))) { fl_panic("assertion failed"); } });
+  
+}
+0

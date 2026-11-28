@@ -1,0 +1,29 @@
+16
+4237806c91998cc41024
+5
+f_foo25
+S_T f_foo(S_T a0, S_T a1)983
+#ifndef F_T_t2_NT_NT_e
+#define F_T_t2_NT_NT_e
+typedef struct T_t2_NT_NT_e T_t2_NT_NT_e;
+#endif
+#ifndef D_T_t2_NT_NT_e
+#define D_T_t2_NT_NT_e
+struct T_t2_NT_NT_e { S_T m_0; S_T m_1; };
+#endif
+S_T f_foo(S_T a0, S_T a1) {
+  S_T v_a_1 = a0;
+  S_T v_b_2 = a1;
+  return ({ T_t2_NT_NT_e v_m_3 = ((T_t2_NT_NT_e){ .m_0 = v_a_1, .m_1 = v_b_2 }); S_T v_mr_5; if ((v_m_3.m_0.tag == 0) && (v_m_3.m_1.tag == 0)) { int64_t v_x_6 = v_m_3.m_0.u.v_A.m_0; int64_t v_y_7 = v_m_3.m_1.u.v_A.m_0; if (1) { v_mr_5 = ((S_T){ .tag = 0, .u.v_A.m_0 = ((int64_t)((uint64_t)(v_x_6) + (uint64_t)(v_y_7))) }); goto v_mend_4; } } if ((v_m_3.m_0.tag == 1) && (v_m_3.m_1.tag == 1)) { double v_x_8 = v_m_3.m_0.u.v_B.m_0; double v_y_9 = v_m_3.m_1.u.v_B.m_0; if (1) { v_mr_5 = ((S_T){ .tag = 1, .u.v_B.m_0 = (v_x_8 + v_y_9) }); goto v_mend_4; } } if (1) { if (1) { ({ fl_panic("explicit panic"); }); goto v_mend_4; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_4: ; v_mr_5; });
+}
+0
+16
+71e077d0f9f60bf2170
+6
+f_main17
+void f_main(void)136
+void f_main(void) {
+  f_foo(((S_T){ .tag = 0, .u.v_A.m_0 = ((int64_t)1ULL) }), ((S_T){ .tag = 0, .u.v_A.m_0 = ((int64_t)2ULL) }));
+  
+}
+0

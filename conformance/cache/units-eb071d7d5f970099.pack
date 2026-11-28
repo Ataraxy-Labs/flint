@@ -1,0 +1,19 @@
+16
+337679fd9cc3f1ad173
+6
+f_main17
+void f_main(void)139
+void f_main(void) {
+  f_multiple_named_lifetimes((&((uint8_t[1]){ ((uint8_t)22ULL) })[0]), (&((uint8_t[1]){ ((uint8_t)44ULL) })[0]));
+  
+}
+0
+16
+72944334f283c599159
+26
+f_multiple_named_lifetimes57
+void f_multiple_named_lifetimes(uint8_t* a0, uint8_t* a1)65
+void f_multiple_named_lifetimes(uint8_t* a0, uint8_t* a1) {
+  
+}
+0

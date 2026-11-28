@@ -1,0 +1,20 @@
+16
+3d43bc242e273f9258
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+c963407763315f0173
+3
+f_x14
+void f_x(void)46
+void f_x(void) {
+  bool v_t_1 = true;
+  
+  
+}
+0

@@ -1,0 +1,28 @@
+16
+90a2e994e9c5eba4181
+6
+f_Font19
+S_Font f_Font(void)145
+S_Font f_Font(void) {
+  return ((S_Font){ .m_fontbuf = ((uint64_t)0ULL), .m_cairo_font = ((uint64_t)0ULL), .m_font_dtor = ((uint64_t)0ULL) });
+}
+0
+16
+ffbf7c65430b38cf97
+12
+f_Font__drop33
+void f_Font__drop(S_Font* v_self)41
+void f_Font__drop(S_Font* v_self) {
+  
+}
+0
+16
+4d248a632feb3396180
+6
+f_main17
+void f_main(void)146
+void f_main(void) {
+  S_Font* v__f_1 = ({ S_Font* __b = malloc(sizeof(S_Font) ? sizeof(S_Font) : 1); *__b = f_Font(); __b; });
+  free(v__f_1); 
+}
+0

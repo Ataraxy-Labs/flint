@@ -1,0 +1,34 @@
+16
+50afa0f97fe852c3413
+9
+f_A__drop96
+#ifndef F_S_A__
+#define F_S_A__
+typedef struct S_A__ S_A__;
+#endif
+void f_A__drop(S_A__* v_self)297
+#ifndef F_S_A__
+#define F_S_A__
+typedef struct S_A__ S_A__;
+#endif
+#ifndef D_S_A__
+#define D_S_A__
+struct S_A__ { int32_t* m_0; };
+#endif
+void f_A__drop(S_A__* v_self) {
+  ({ int32_t* v_pl_1 = &(*(*v_self).m_0); *v_pl_1 = ((int32_t)((uint64_t)((*v_pl_1)) + (uint64_t)(((int32_t)1ULL)))); });
+  
+}
+0
+16
+2792877c211de69b1004
+6
+f_main17
+void f_main(void)970
+void f_main(void) {
+  int32_t v_cnt_1 = ((int32_t)0ULL);
+  ({ int32_t v_lo_5 = ((int32_t)0ULL); int32_t v_hi_6 = ((int32_t)2ULL); for (int32_t v_k_7 = v_lo_5; v_k_7 < v_hi_6; v_k_7++) { int32_t v_i_4 = v_k_7; int32_t v_i_8 = v_i_4; ({ S_A v_a_9 = ((S_A){ .m_0 = (&v_cnt_1) }); ({ if ((v_i_8 == ((int32_t)1ULL))) { ({ ({ goto v_brk_2; }); }); } else { ({ }); } }); ({ S_A __dv = v_a_9; f_A__drop(&__dv); }); }); v_cont_3: ; } v_brk_2: ;  });
+  ({ int32_t v_l_10 = v_cnt_1; int32_t v_r_11 = ((int32_t)2ULL); if (!((v_l_10 == v_r_11))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_10)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_11)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

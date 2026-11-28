@@ -1,0 +1,40 @@
+16
+67cf064d59c45c6c185
+5
+f_Foo35
+S_Foo f_Foo(int64_t a0, int64_t a1)134
+S_Foo f_Foo(int64_t a0, int64_t a1) {
+  int64_t v_x_1 = a0;
+  int64_t v_y_2 = a1;
+  return ((S_Foo){ .m_x = v_x_1, .m_y = v_y_2 });
+}
+0
+16
+ba052c6e5fc76e51182
+14
+f_Foo__product37
+int64_t f_Foo__product(S_Foo* v_self)119
+int64_t f_Foo__product(S_Foo* v_self) {
+  return ((int64_t)((uint64_t)((*v_self).m_x) * (uint64_t)((*v_self).m_y)));
+}
+0
+16
+ed0f8d9748048197170
+10
+f_Foo__sum33
+int64_t f_Foo__sum(S_Foo* v_self)115
+int64_t f_Foo__sum(S_Foo* v_self) {
+  return ((int64_t)((uint64_t)((*v_self).m_x) + (uint64_t)((*v_self).m_y)));
+}
+0
+16
+39eef90c043892d9481
+6
+f_main17
+void f_main(void)447
+void f_main(void) {
+  S_Foo v_foo_1 = f_Foo(((int64_t)3ULL), ((int64_t)20ULL));
+  ({ { int64_t v_fa_2 = f_Foo__sum((&v_foo_1)); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_2)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs(" ", stdout); { int64_t v_fa_3 = f_Foo__product((&v_foo_1)); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_3)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); });
+  
+}
+0

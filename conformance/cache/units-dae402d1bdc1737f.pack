@@ -1,0 +1,19 @@
+16
+611b79dc82c3ee8c597
+6
+f_main17
+void f_main(void)563
+#ifndef F_T_a8_int32_t
+#define F_T_a8_int32_t
+typedef struct T_a8_int32_t T_a8_int32_t;
+#endif
+#ifndef D_T_a8_int32_t
+#define D_T_a8_int32_t
+struct T_a8_int32_t { int32_t a[8]; };
+#endif
+void f_main(void) {
+  T_a8_int32_t v_xs_1 = ((T_a8_int32_t){ .a = { ((int32_t)13ULL), ((int32_t)1ULL), ((int32_t)5ULL), ((int32_t)2ULL), ((int32_t)3ULL), ((int32_t)1ULL), ((int32_t)21ULL), ((int32_t)8ULL) } });
+  ({ T_a8_int32_t v_iflet_2 = v_xs_1; if ((8 >= 1) && (v_iflet_2.a[0] >= ((int32_t)3ULL) && v_iflet_2.a[0] <= ((int32_t)14ULL))) { ({ }); } else { ({ }); } });
+  
+}
+0

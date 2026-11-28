@@ -1,0 +1,57 @@
+  0/2263
+  200/2263
+  400/2263
+  600/2263
+  800/2263
+  1000/2263
+  1200/2263
+  1400/2263
+  1600/2263
+  1800/2263
+  2000/2263
+  2200/2263
+
+== 2263 tests, 72 skipped (rustc itself rejects them as written)
+== flint passes 695 / 2191 = 31.7%   compile errors 1395  C-backend errors 72  wrong output 27  timeouts 2
+
+== top failure causes:
+   153  error: impl blocks for this type are not supported yet
+   137  error: expected identifier
+   118  error: generic traits are not supported yet
+    76  error: expected ';' or '}'
+    76  error: items inside functions are not supported yet
+    72  flint: internal error, the C backend rejected generated code:
+    69  error:  unknown function `_`
+    47  error: expected ';'
+    43  error: expected '>'
+    43  error: expected an item (fn, struct, enum, impl, const)
+    42  error: explicit enum discriminants are not supported yet
+    39  error: function and closure types are not supported yet
+    34  error: const generics are not supported yet
+    25  error: expected an expression
+    23  error: expected ']'
+    21  error: expected ')'
+    20  error: associated consts are not supported yet
+    18  error: expected '='
+    14  error:  function `_` used as a value (function pointers are not supported yet)
+    13  error:  type annotations needed: a value's type could not be inferred
+     9  error: array length must be a literal or a const
+     8  error:  refutable pattern in `_` (use `_` or `_`)
+     8  error:  ranges can only be used in `_` loops, iterator chains, slicing and patterns for now
+     7  error: expected '{'
+     7  error: expected '=>'
+     7  error:  cannot dereference isize
+     6  error:  unknown variable `_`
+     6  error:  cannot dereference iN
+     6  error:  cannot dereference String
+     6  error: expected fn
+     6  error: expected ':'
+     6  error: function main defined twice (overlapping impls are not supported yet)
+     5  error:  `_` without a value needs a plain name
+     5  error: expected '}'
+     5  error:  use of moved value: `_` (it was moved earlier; clone it or borrow it instead)
+     5  error: expected '('
+     5  error:  tuple pattern against ()
+     5  error: repeat length must be a literal or a const
+     4  error: expected '<'
+     4  error: expected array length

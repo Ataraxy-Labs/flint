@@ -1,0 +1,21 @@
+16
+1992ad54a46ce68a726
+13
+f_Shape__area49
+double f_Shape__area(S_Shape* v_self, S_Shape a0)652
+double f_Shape__area(S_Shape* v_self, S_Shape a0) {
+  S_Shape v_sh_1 = a0;
+  return ({ S_Shape v_m_2 = v_sh_1; double v_mr_4; if ((v_m_2.tag == 0)) { double v_size_5 = v_m_2.u.v_Circle.m_1; if (1) { v_mr_4 = ((3.141592653589793 * v_size_5) * v_size_5); goto v_mend_3; } } if ((v_m_2.tag == 1)) { double v_x_6 = v_m_2.u.v_Rectangle.m_0.m_x; double v_y_7 = v_m_2.u.v_Rectangle.m_0.m_y; double v_x2_8 = v_m_2.u.v_Rectangle.m_1.m_x; double v_y2_9 = v_m_2.u.v_Rectangle.m_1.m_y; if (1) { v_mr_4 = ((v_x2_8 - v_x_6) * (v_y2_9 - v_y_7)); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+}
+0
+16
+235b5e840726da0c364
+6
+f_main17
+void f_main(void)330
+void f_main(void) {
+  S_Shape v_s_1 = ((S_Shape){ .tag = 0, .u.v_Circle.m_0 = ((S_Point){ .m_x = 1.0, .m_y = 2.0 }), .u.v_Circle.m_1 = 3.0 });
+  ({ { double v_fa_2 = f_Shape__area((&v_s_1), v_s_1); { char __b[400]; fl_f64(__b, sizeof __b, (double)(v_fa_2), 0); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); });
+  
+}
+0

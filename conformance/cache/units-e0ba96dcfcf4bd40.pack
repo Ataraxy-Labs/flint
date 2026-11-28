@@ -1,0 +1,51 @@
+16
+73634f9f105449941030
+6
+f_main17
+void f_main(void)996
+#ifndef F_T_o_int64_t
+#define F_T_o_int64_t
+typedef struct T_o_int64_t T_o_int64_t;
+#endif
+#ifndef D_T_o_int64_t
+#define D_T_o_int64_t
+struct T_o_int64_t { uint8_t tag; int64_t val; };
+#endif
+void f_main(void) {
+  T_o_int64_t v_x_1 = ((T_o_int64_t){ .tag = 0 });
+  T_o_int64_t v_y_2 = ((T_o_int64_t){ .tag = 1, .val = ((int64_t)3ULL) });
+  ({ int64_t v_l_4 = ({ T_o_int64_t v_o_3 = (*f_select((&v_x_1), (&v_y_2))); if (!v_o_3.tag) fl_panic("called `Option::unwrap()` on a `None` value"); v_o_3.val; }); int64_t v_r_5 = ((int64_t)3ULL); if (!((v_l_4 == v_r_5))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0
+16
+66e2306f41cef5441285
+8
+f_select146
+#ifndef F_T_o_int64_t
+#define F_T_o_int64_t
+typedef struct T_o_int64_t T_o_int64_t;
+#endif
+T_o_int64_t* f_select(T_o_int64_t* a0, T_o_int64_t* a1)1118
+#ifndef F_T_o_int64_t
+#define F_T_o_int64_t
+typedef struct T_o_int64_t T_o_int64_t;
+#endif
+#ifndef D_T_o_int64_t
+#define D_T_o_int64_t
+struct T_o_int64_t { uint8_t tag; int64_t val; };
+#endif
+#ifndef F_T_t2_ro_int64_t_ro_int64_t_e
+#define F_T_t2_ro_int64_t_ro_int64_t_e
+typedef struct T_t2_ro_int64_t_ro_int64_t_e T_t2_ro_int64_t_ro_int64_t_e;
+#endif
+#ifndef D_T_t2_ro_int64_t_ro_int64_t_e
+#define D_T_t2_ro_int64_t_ro_int64_t_e
+struct T_t2_ro_int64_t_ro_int64_t_e { T_o_int64_t* m_0; T_o_int64_t* m_1; };
+#endif
+T_o_int64_t* f_select(T_o_int64_t* a0, T_o_int64_t* a1) {
+  T_o_int64_t* v_x_1 = a0;
+  T_o_int64_t* v_y_2 = a1;
+  return ({ T_t2_ro_int64_t_ro_int64_t_e v_m_3 = ((T_t2_ro_int64_t_ro_int64_t_e){ .m_0 = v_x_1, .m_1 = v_y_2 }); T_o_int64_t* v_mr_5; if ((!(*v_m_3.m_0).tag) && (!(*v_m_3.m_1).tag)) { if (1) { v_mr_5 = v_x_1; goto v_mend_4; } } if (((*v_m_3.m_0).tag)) { if (1) { v_mr_5 = v_x_1; goto v_mend_4; } } if ((!(*v_m_3.m_0).tag) && ((*v_m_3.m_1).tag)) { if (1) { v_mr_5 = v_y_2; goto v_mend_4; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_4: ; v_mr_5; });
+}
+0

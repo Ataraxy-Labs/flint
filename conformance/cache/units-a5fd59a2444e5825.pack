@@ -1,0 +1,24 @@
+16
+295797f6f65c27fc247
+6
+f_main17
+void f_main(void)213
+void f_main(void) {
+  ({ uint64_t v_x_1 = ((uint64_t)0ULL); 0; });
+  ({ uint64_t v_x_2 = ((uint64_t)0ULL); 0; });
+  ({ uint64_t v_x_3 = ((uint64_t)0ULL); 0; });
+  ({ uint64_t v_x_4 = ((uint64_t)0ULL); 0; });
+  
+}
+0
+16
+8203078daac9eac4129
+5
+f_set24
+void f_set(uint64_t* a0)90
+void f_set(uint64_t* a0) {
+  uint64_t* v_x_1 = a0;
+  ((*v_x_1) = ((uint64_t)42ULL));
+  
+}
+0

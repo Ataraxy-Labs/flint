@@ -1,0 +1,19 @@
+16
+5ac1c30f2d42cd9d58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+c83a5f6adaf35f2479
+5
+f_zum16
+void f_zum(void)48
+void f_zum(void) {
+  int64_t v__b_1 = c_a;
+  
+}
+0

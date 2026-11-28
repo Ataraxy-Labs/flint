@@ -1,0 +1,22 @@
+16
+ae283c64662df440534
+6
+f_main17
+void f_main(void)500
+#ifndef F_T_a3_int64_t
+#define F_T_a3_int64_t
+typedef struct T_a3_int64_t T_a3_int64_t;
+#endif
+#ifndef D_T_a3_int64_t
+#define D_T_a3_int64_t
+struct T_a3_int64_t { int64_t a[3]; };
+#endif
+#ifndef D_T_sl_int64_t
+#define D_T_sl_int64_t
+typedef struct T_sl_int64_t { int64_t* p; uint64_t len; } T_sl_int64_t;
+#endif
+void f_main(void) {
+  T_sl_int64_t v__x_1 = ((T_sl_int64_t){ ((*(&((T_a3_int64_t[1]){ ((T_a3_int64_t){ .a = { ((int64_t)1ULL), ((int64_t)2ULL), ((int64_t)3ULL) } }) })[0]))).a, 3 });
+  
+}
+0

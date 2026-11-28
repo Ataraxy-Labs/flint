@@ -1,0 +1,30 @@
+16
+2ebde37b9b03f08f103
+11
+f_const_mir23
+float f_const_mir(void)58
+float f_const_mir(void) {
+  return 9007199791611905.0f;
+}
+0
+16
+71d7486fec5d03ea2007
+6
+f_main17
+void f_main(void)1972
+#ifndef F_T_R_f32_NParseFloatError_e
+#define F_T_R_f32_NParseFloatError_e
+typedef struct T_R_f32_NParseFloatError_e T_R_f32_NParseFloatError_e;
+#endif
+#ifndef D_T_R_f32_NParseFloatError_e
+#define D_T_R_f32_NParseFloatError_e
+struct T_R_f32_NParseFloatError_e { uint8_t tag; union { float ok; S_ParseFloatError err; } u; };
+#endif
+void f_main(void) {
+  const char* v_original_1 = "9007199791611905.0";
+  const char* v_expected_2 = "9007200000000000";
+  ({ const char* v_l_4 = (({ float v_ts_3 = f_const_mir(); char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); { char __b[400]; fl_f64(__b, sizeof __b, (double)(v_ts_3), 0); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; })).p; const char* v_r_5 = v_expected_2; if (!((strcmp(v_l_4, v_r_5) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_4); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_5); fclose(__ms); fl_panic(__mb); } });
+  ({ const char* v_l_8 = (({ float v_ts_7 = ({ T_R_f32_NParseFloatError_e v_r_6 = ({ const char* __ps = v_original_1; fl_parsed __p = fl_parse_float(__ps); (T_R_f32_NParseFloatError_e){ .tag = !__p.ok, .u.ok = (float)__p.f }; }); if (v_r_6.tag) fl_panic("called `Result::unwrap()` on an `Err` value"); v_r_6.u.ok; }); char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); { char __b[400]; fl_f64(__b, sizeof __b, (double)(v_ts_7), 0); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; })).p; const char* v_r_9 = v_expected_2; if (!((strcmp(v_l_8, v_r_9) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_8); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_9); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

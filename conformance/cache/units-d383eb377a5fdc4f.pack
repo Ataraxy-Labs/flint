@@ -1,0 +1,11 @@
+16
+f85cbcaf09cc7bc4231
+6
+f_main17
+void f_main(void)197
+void f_main(void) {
+  ({ { void v_fa_1 = ({ ({ if (true) { ({ ({ return; }); }); } else { ({ }); } }); }); fputs("()", stdout); } fputs("\n", stdout); });
+  ({ fl_panic("explicit panic"); });
+  
+}
+0

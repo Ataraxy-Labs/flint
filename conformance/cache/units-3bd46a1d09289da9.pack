@@ -1,0 +1,18 @@
+16
+171273d631c71f74527
+6
+f_main17
+void f_main(void)493
+#ifndef F_T_t2_s_s_e
+#define F_T_t2_s_s_e
+typedef struct T_t2_s_s_e T_t2_s_s_e;
+#endif
+#ifndef D_T_t2_s_s_e
+#define D_T_t2_s_s_e
+struct T_t2_s_s_e { const char* m_0; const char* m_1; };
+#endif
+void f_main(void) {
+  ({ { T_t2_s_s_e v_fa_1 = ((T_t2_s_s_e){ .m_0 = "hi there!", .m_1 = "you" }); { T_t2_s_s_e v_dv_2 = v_fa_1; fl_open(stdout, "(", "(", 1);fl_dbg_str(stdout, v_dv_2.m_0);fl_sep(stdout);fl_dbg_str(stdout, v_dv_2.m_1);fl_close(stdout, ")", ")", 1); } } fputs("\n", stdout); });
+  
+}
+0

@@ -1,0 +1,30 @@
+16
+37dcef7f3657bc8166
+3
+f_f14
+void f_f(void)39
+void f_f(void) {
+  ({ return; });
+  
+}
+0
+16
+8425f82e176df5d958
+3
+f_g14
+void f_g(void)31
+void f_g(void) {
+  f_f();
+  
+}
+0
+16
+167d51bdcfcd09cd75
+6
+f_main17
+void f_main(void)42
+void f_main(void) {
+  ({ return; });
+  
+}
+0

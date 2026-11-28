@@ -1,0 +1,26 @@
+16
+00f42f8b0d8bddca1297
+6
+f_main17
+void f_main(void)1262
+#ifndef F_T_t2_uint64_t_NFoo_e
+#define F_T_t2_uint64_t_NFoo_e
+typedef struct T_t2_uint64_t_NFoo_e T_t2_uint64_t_NFoo_e;
+#endif
+#ifndef D_T_t2_uint64_t_NFoo_e
+#define D_T_t2_uint64_t_NFoo_e
+struct T_t2_uint64_t_NFoo_e { uint64_t m_0; S_Foo m_1; };
+#endif
+#ifndef F_T_a2_t2_uint64_t_NFoo_e
+#define F_T_a2_t2_uint64_t_NFoo_e
+typedef struct T_a2_t2_uint64_t_NFoo_e T_a2_t2_uint64_t_NFoo_e;
+#endif
+#ifndef D_T_a2_t2_uint64_t_NFoo_e
+#define D_T_a2_t2_uint64_t_NFoo_e
+struct T_a2_t2_uint64_t_NFoo_e { T_t2_uint64_t_NFoo_e a[2]; };
+#endif
+void f_main(void) {
+  ({ T_a2_t2_uint64_t_NFoo_e v_m_1 = c_LIST; if ((2 == 2) && (v_m_1.a[0].m_0 == ((uint64_t)51ULL)) && (v_m_1.a[0].m_1.tag == 1) && (v_m_1.a[0].m_1.u.v_B.m_y == ((uint64_t)42ULL)) && (v_m_1.a[0].m_1.u.v_B.m_z.tag == 0) && (v_m_1.a[1].m_0 == ((uint64_t)52ULL)) && (v_m_1.a[1].m_1.tag == 1) && (v_m_1.a[1].m_1.u.v_B.m_y == ((uint64_t)45ULL)) && (v_m_1.a[1].m_1.u.v_B.m_z.tag == 0)) { if (1) { ({ }); goto v_mend_2; } } if (1) { if (1) { ({ ({ { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("trivial match failed", __ms); fclose(__ms); fl_panic(__mb); } }); }); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; });
+  
+}
+0

@@ -1,0 +1,20 @@
+16
+8f3c2fb535b0ba6f153
+5
+f_foo21
+void f_foo(fl_dyn a0)116
+void f_foo(fl_dyn a0) {
+  fl_dyn v_x_1 = a0;
+  ({ fl_dyn __d = v_x_1; ((void (*)(void*))__d.vt[0])(__d.d); });
+  
+}
+0
+16
+3d6d2aedfffd089f58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

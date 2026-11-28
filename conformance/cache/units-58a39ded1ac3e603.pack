@@ -1,0 +1,14 @@
+16
+2303c08b8123c820817
+6
+f_main17
+void f_main(void)783
+void f_main(void) {
+  int8_t v_x_1 = ((int8_t)(-(int8_t)((int8_t)12ULL)));
+  int8_t v_y_2 = ((int8_t)(-(int8_t)((int8_t)12ULL)));
+  (v_x_1 = ((int8_t)((uint64_t)(v_x_1) + (uint64_t)(((int8_t)1ULL)))));
+  (v_x_1 = ((int8_t)((uint64_t)(v_x_1) - (uint64_t)(((int8_t)1ULL)))));
+  ({ int8_t v_l_3 = v_x_1; int8_t v_r_4 = v_y_2; if (!((v_l_3 == v_r_4))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

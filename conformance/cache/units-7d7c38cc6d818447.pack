@@ -1,0 +1,18 @@
+16
+6e701c690a17c6f258
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+30de45ce98264870126
+15
+f_option____foo40
+bool f_option____foo(S_option__* v_self)60
+bool f_option____foo(S_option__* v_self) {
+  return true;
+}
+0

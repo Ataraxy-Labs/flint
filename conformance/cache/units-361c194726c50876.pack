@@ -1,0 +1,74 @@
+16
+d1f10d4ec9f6c427125
+15
+f_also_redstone26
+void f_also_redstone(void)73
+void f_also_redstone(void) {
+  ({ fputs("Whatever.\n", stdout); });
+  
+}
+0
+16
+a276d696d47486ef84
+4
+f_f115
+void f_f1(void)55
+void f_f1(void) {
+  ({ fputs("f1\n", stdout); });
+  
+}
+0
+16
+fe741eb800eab67184
+4
+f_f215
+void f_f2(void)55
+void f_f2(void) {
+  ({ fputs("f2\n", stdout); });
+  
+}
+0
+16
+b37c0693c511126c84
+4
+f_f315
+void f_f3(void)55
+void f_f3(void) {
+  ({ fputs("f3\n", stdout); });
+  
+}
+0
+16
+e8f02be565d4364a84
+4
+f_f415
+void f_f4(void)55
+void f_f4(void) {
+  ({ fputs("f4\n", stdout); });
+  
+}
+0
+16
+06527b87dd20ae2d130
+6
+f_main17
+void f_main(void)97
+void f_main(void) {
+  f_f1();
+  f_f2();
+  f_f4();
+  f_nameless_fear();
+  f_also_redstone();
+  
+}
+0
+16
+8d9fc4690d4fb5cf120
+15
+f_nameless_fear26
+void f_nameless_fear(void)68
+void f_nameless_fear(void) {
+  ({ fputs("Boo!\n", stdout); });
+  
+}
+0

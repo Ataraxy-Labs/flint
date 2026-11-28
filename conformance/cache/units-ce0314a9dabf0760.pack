@@ -1,0 +1,10 @@
+16
+4ae40142602ed844634
+6
+f_main17
+void f_main(void)600
+void f_main(void) {
+  ({ { int32_t v_fa_4 = ({ S_color v_m_1 = ((S_color){ .tag = 0 }); int32_t v_mr_3; if ((v_m_1.tag == 0)) { if (1) { v_mr_3 = ({ ((int32_t)1ULL); }); goto v_mend_2; } } if ((v_m_1.tag == 1)) { if (1) { v_mr_3 = ({ ((int32_t)2ULL); }); goto v_mend_2; } } if ((v_m_1.tag == 2)) { if (1) { v_mr_3 = ({ ((int32_t)3ULL); }); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; v_mr_3; }); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_4)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); });
+  
+}
+0

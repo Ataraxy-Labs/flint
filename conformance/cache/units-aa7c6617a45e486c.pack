@@ -1,0 +1,10 @@
+16
+e637c060bd49b25e70
+6
+f_main17
+void f_main(void)37
+void f_main(void) {
+  ({ 0; });
+  
+}
+0

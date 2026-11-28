@@ -1,0 +1,66 @@
+16
+2a80a6a854461dff204
+9
+f_foo__eq40
+bool f_foo__eq(S_foo* v_self, S_foo* a0)144
+bool f_foo__eq(S_foo* v_self, S_foo* a0) {
+  S_foo* v_other_1 = a0;
+  return (((uint64_t)((*v_self)).tag) == ((uint64_t)((*v_other_1)).tag));
+}
+0
+16
+3f59b30edd05a071178
+9
+f_foo__ne40
+bool f_foo__ne(S_foo* v_self, S_foo* a0)118
+bool f_foo__ne(S_foo* v_self, S_foo* a0) {
+  S_foo* v_other_1 = a0;
+  return (!f_foo__eq((&(*v_self)), v_other_1));
+}
+0
+16
+b5d21b09704e76c05703
+6
+f_main17
+void f_main(void)5668
+#ifndef F_T_t3_int32_t_int32_t_int32_t_e
+#define F_T_t3_int32_t_int32_t_int32_t_e
+typedef struct T_t3_int32_t_int32_t_int32_t_e T_t3_int32_t_int32_t_int32_t_e;
+#endif
+#ifndef D_T_t3_int32_t_int32_t_int32_t_e
+#define D_T_t3_int32_t_int32_t_int32_t_e
+struct T_t3_int32_t_int32_t_int32_t_e { int32_t m_0; int32_t m_1; int32_t m_2; };
+#endif
+#ifndef HP_fl_eq_Nfoo
+#define HP_fl_eq_Nfoo
+static bool fl_eq_Nfoo(S_foo* a, S_foo* b);
+#endif
+#ifndef HP_fl_dbg_Nfoo
+#define HP_fl_dbg_Nfoo
+static void fl_dbg_Nfoo(FILE* __st, S_foo* v);
+#endif
+#ifndef HB_fl_eq_Nfoo
+#define HB_fl_eq_Nfoo
+static bool fl_eq_Nfoo(S_foo* a, S_foo* b) { return ((*a).tag == (*b).tag && ((*a).tag == 0 ? (1) : ((*a).tag == 1 ? (1) : 0))); }
+#endif
+#ifndef HB_fl_dbg_Nfoo
+#define HB_fl_dbg_Nfoo
+static void fl_dbg_Nfoo(FILE* __st, S_foo* v) { if ((*v).tag == 0) { fputs("large", __st); } if ((*v).tag == 1) { fputs("small", __st); }  }
+#endif
+void f_main(void) {
+  T_t3_int32_t_int32_t_int32_t_e v_a_1 = ((T_t3_int32_t_int32_t_int32_t_e){ .m_0 = ((int32_t)1ULL), .m_1 = ((int32_t)2ULL), .m_2 = ((int32_t)3ULL) });
+  T_t3_int32_t_int32_t_int32_t_e v_b_2 = ((T_t3_int32_t_int32_t_int32_t_e){ .m_0 = ((int32_t)1ULL), .m_1 = ((int32_t)2ULL), .m_2 = ((int32_t)3ULL) });
+  ({ T_t3_int32_t_int32_t_int32_t_e v_l_3 = v_a_1; T_t3_int32_t_int32_t_int32_t_e v_r_4 = v_b_2; if (!((1 && (v_l_3.m_0 == v_r_4.m_0) && (v_l_3.m_1 == v_r_4.m_1) && (v_l_3.m_2 == v_r_4.m_2)))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_open(__ms, "(", "(", 1);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_3.m_0)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_sep(__ms);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_3.m_1)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_sep(__ms);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_3.m_2)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_close(__ms, ")", ")", 1); fputs("\n right: ", __ms); fl_open(__ms, "(", "(", 1);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_4.m_0)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_sep(__ms);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_4.m_1)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_sep(__ms);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_4.m_2)); fl_out(__ms, __b, 0, 0, ' ', 1); }fl_close(__ms, ")", ")", 1); fclose(__ms); fl_panic(__mb); } });
+  ({ if (!(({ T_t3_int32_t_int32_t_int32_t_e v_ea_5 = v_a_1; T_t3_int32_t_int32_t_int32_t_e v_eb_6 = ((T_t3_int32_t_int32_t_int32_t_e){ .m_0 = ((int32_t)1ULL), .m_1 = ((int32_t)2ULL), .m_2 = ((int32_t)4ULL) }); !((1 && (v_ea_5.m_0 == v_eb_6.m_0) && (v_ea_5.m_1 == v_eb_6.m_1) && (v_ea_5.m_2 == v_eb_6.m_2))); }))) { fl_panic("assertion failed"); } });
+  ({ if (!(({ T_t3_int32_t_int32_t_int32_t_e v_ca_7 = v_a_1; T_t3_int32_t_int32_t_int32_t_e v_cb_8 = ((T_t3_int32_t_int32_t_int32_t_e){ .m_0 = ((int32_t)1ULL), .m_1 = ((int32_t)2ULL), .m_2 = ((int32_t)4ULL) }); (({ int __c = 0; if (!__c) __c = ((v_ca_7.m_0 > v_cb_8.m_0) - (v_ca_7.m_0 < v_cb_8.m_0)); if (!__c) __c = ((v_ca_7.m_1 > v_cb_8.m_1) - (v_ca_7.m_1 < v_cb_8.m_1)); if (!__c) __c = ((v_ca_7.m_2 > v_cb_8.m_2) - (v_ca_7.m_2 < v_cb_8.m_2)); __c; })) < 0; }))) { fl_panic("assertion failed"); } });
+  ({ if (!(({ T_t3_int32_t_int32_t_int32_t_e v_ca_9 = v_a_1; T_t3_int32_t_int32_t_int32_t_e v_cb_10 = ((T_t3_int32_t_int32_t_int32_t_e){ .m_0 = ((int32_t)1ULL), .m_1 = ((int32_t)2ULL), .m_2 = ((int32_t)4ULL) }); (({ int __c = 0; if (!__c) __c = ((v_ca_9.m_0 > v_cb_10.m_0) - (v_ca_9.m_0 < v_cb_10.m_0)); if (!__c) __c = ((v_ca_9.m_1 > v_cb_10.m_1) - (v_ca_9.m_1 < v_cb_10.m_1)); if (!__c) __c = ((v_ca_9.m_2 > v_cb_10.m_2) - (v_ca_9.m_2 < v_cb_10.m_2)); __c; })) <= 0; }))) { fl_panic("assertion failed"); } });
+  ({ if (!(({ T_t3_int32_t_int32_t_int32_t_e v_ca_11 = ((T_t3_int32_t_int32_t_int32_t_e){ .m_0 = ((int32_t)1ULL), .m_1 = ((int32_t)2ULL), .m_2 = ((int32_t)4ULL) }); T_t3_int32_t_int32_t_int32_t_e v_cb_12 = v_a_1; (({ int __c = 0; if (!__c) __c = ((v_ca_11.m_0 > v_cb_12.m_0) - (v_ca_11.m_0 < v_cb_12.m_0)); if (!__c) __c = ((v_ca_11.m_1 > v_cb_12.m_1) - (v_ca_11.m_1 < v_cb_12.m_1)); if (!__c) __c = ((v_ca_11.m_2 > v_cb_12.m_2) - (v_ca_11.m_2 < v_cb_12.m_2)); __c; })) > 0; }))) { fl_panic("assertion failed"); } });
+  ({ if (!(({ T_t3_int32_t_int32_t_int32_t_e v_ca_13 = ((T_t3_int32_t_int32_t_int32_t_e){ .m_0 = ((int32_t)1ULL), .m_1 = ((int32_t)2ULL), .m_2 = ((int32_t)4ULL) }); T_t3_int32_t_int32_t_int32_t_e v_cb_14 = v_a_1; (({ int __c = 0; if (!__c) __c = ((v_ca_13.m_0 > v_cb_14.m_0) - (v_ca_13.m_0 < v_cb_14.m_0)); if (!__c) __c = ((v_ca_13.m_1 > v_cb_14.m_1) - (v_ca_13.m_1 < v_cb_14.m_1)); if (!__c) __c = ((v_ca_13.m_2 > v_cb_14.m_2) - (v_ca_13.m_2 < v_cb_14.m_2)); __c; })) >= 0; }))) { fl_panic("assertion failed"); } });
+  S_foo v_x_15 = ((S_foo){ .tag = 0 });
+  S_foo v_y_16 = ((S_foo){ .tag = 1 });
+  ({ if (!((!({ S_foo* v_oa_17 = (&((S_foo[1]){ v_y_16 })[0]); S_foo v_or_18 = v_x_15; f_foo__eq((&v_or_18), v_oa_17); })))) { fl_panic("assertion failed"); } });
+  ({ S_foo v_l_19 = v_x_15; S_foo v_r_20 = ((S_foo){ .tag = 0 }); if (!(fl_eq_Nfoo(&v_l_19, &v_r_20))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_Nfoo(__ms, &v_l_19); fputs("\n right: ", __ms); fl_dbg_Nfoo(__ms, &v_r_20); fclose(__ms); fl_panic(__mb); } });
+  ({ if (!((!({ S_foo* v_oa_21 = (&((S_foo[1]){ ((S_foo){ .tag = 1 }) })[0]); S_foo v_or_22 = v_x_15; f_foo__eq((&v_or_22), v_oa_21); })))) { fl_panic("assertion failed"); } });
+  
+}
+0

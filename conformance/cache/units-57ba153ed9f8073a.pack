@@ -1,0 +1,28 @@
+16
+87d05ad84b23b6c481
+9
+f_B__init27
+void f_B__init(S_B* v_self)35
+void f_B__init(S_B* v_self) {
+  
+}
+0
+16
+a9f71bf52c38a3e0359
+6
+f_main17
+void f_main(void)325
+#ifndef F_T_a1_NB
+#define F_T_a1_NB
+typedef struct T_a1_NB T_a1_NB;
+#endif
+#ifndef D_T_a1_NB
+#define D_T_a1_NB
+struct T_a1_NB { S_B a[1]; };
+#endif
+void f_main(void) {
+  T_a1_NB v_b_1 = ((T_a1_NB){ .a = { ((S_B){ ._unit = 0 }) } });
+  f_B__init((&v_b_1.a[fl_idx(((uint64_t)(((uint64_t)1ULL) - ((uint64_t)1ULL))), 1)]));
+  
+}
+0

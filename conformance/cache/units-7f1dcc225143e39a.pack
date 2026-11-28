@@ -1,0 +1,52 @@
+16
+0e789f83675b49fe963
+13
+f_Field__drop35
+void f_Field__drop(S_Field* v_self)903
+void f_Field__drop(S_Field* v_self) {
+  ({ fputs("Dropping field ", stdout); { uint64_t v_fa_1 = (*v_self).m_number; { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_fa_1)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); });
+  ({ uint64_t v_l_2 = (*(*v_self).m_state); uint64_t v_r_3 = (*v_self).m_number; if (!((v_l_2 == v_r_3))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ((*(*v_self).m_state) = ((uint64_t)((*(*v_self).m_state) + ((uint64_t)1ULL))));
+  
+}
+0
+16
+f272f254894d036a249
+12
+f_Field__new47
+S_Field f_Field__new(uint64_t a0, uint64_t* a1)178
+S_Field f_Field__new(uint64_t a0, uint64_t* a1) {
+  uint64_t v_number_1 = a0;
+  uint64_t* v_state_2 = a1;
+  return ((S_Field){ .m_number = v_number_1, .m_state = v_state_2 });
+}
+0
+16
+69b707a448147177792
+19
+f_HasDropImpl__drop47
+void f_HasDropImpl__drop(S_HasDropImpl* v_self)714
+void f_HasDropImpl__drop(S_HasDropImpl* v_self) {
+  ({ fputs("HasDropImpl.drop()\n", stdout); });
+  ({ uint64_t v_l_1 = (*(*v_self).m__one.m_state); uint64_t v_r_2 = ((uint64_t)0ULL); if (!((v_l_1 == v_r_2))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_1)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ((*(*v_self).m__one.m_state) = ((uint64_t)1ULL));
+  
+}
+0
+16
+bbcf5bab9f48d5a91844
+6
+f_main17
+void f_main(void)1809
+void f_main(void) {
+  uint64_t* v_state_1 = ({ uint64_t* __b = malloc(sizeof(uint64_t) ? sizeof(uint64_t) : 1); *__b = ((uint64_t)1ULL); __b; });
+  S_NoDropImpl v_noImpl_2 = ((S_NoDropImpl){ .m__one = f_Field__new(((uint64_t)1ULL), v_state_1), .m__two = f_Field__new(((uint64_t)2ULL), v_state_1), .m__three = f_Field__new(((uint64_t)3ULL), v_state_1) });
+  ({ S_NoDropImpl __dv = v_noImpl_2; });
+  ({ uint64_t v_l_3 = (*v_state_1); uint64_t v_r_4 = ((uint64_t)4ULL); if (!((v_l_3 == v_r_4))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ((*v_state_1) = ((uint64_t)0ULL));
+  S_HasDropImpl v_hasImpl_5 = ((S_HasDropImpl){ .m__one = f_Field__new(((uint64_t)1ULL), v_state_1), .m__two = f_Field__new(((uint64_t)2ULL), v_state_1), .m__three = f_Field__new(((uint64_t)3ULL), v_state_1) });
+  ({ S_HasDropImpl __dv = v_hasImpl_5; f_HasDropImpl__drop(&__dv); });
+  ({ uint64_t v_l_6 = (*v_state_1); uint64_t v_r_7 = ((uint64_t)4ULL); if (!((v_l_6 == v_r_7))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_6)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_7)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

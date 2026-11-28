@@ -1,0 +1,18 @@
+16
+73216e1c5f55068b824
+6
+f_main17
+void f_main(void)790
+#ifndef F_T_o_int64_t
+#define F_T_o_int64_t
+typedef struct T_o_int64_t T_o_int64_t;
+#endif
+#ifndef D_T_o_int64_t
+#define D_T_o_int64_t
+struct T_o_int64_t { uint8_t tag; int64_t val; };
+#endif
+void f_main(void) {
+  ({ S_Foo v_m_1 = ((S_Foo){ .m_foo = true, .m_bar = ((T_o_int64_t){ .tag = 1, .val = ((int64_t)10ULL) }), .m_baz = ((int64_t)20ULL) }); if ((v_m_1.m_foo == true) && (v_m_1.m_bar.tag)) { if (1) { ({ }); goto v_mend_2; } } if ((v_m_1.m_foo == false) && (!v_m_1.m_bar.tag)) { if (1) { ({ }); goto v_mend_2; } } if ((v_m_1.m_foo == true) && (!v_m_1.m_bar.tag)) { if (1) { ({ }); goto v_mend_2; } } if ((v_m_1.m_foo == false) && (v_m_1.m_bar.tag)) { if (1) { ({ }); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; });
+  
+}
+0

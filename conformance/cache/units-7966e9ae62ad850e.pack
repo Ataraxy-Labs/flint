@@ -1,0 +1,11 @@
+16
+366649579fbcc84f168
+6
+f_main17
+void f_main(void)134
+void f_main(void) {
+  S_Struct v_s_1 = ((S_Struct){ .m_x = ((int32_t)10ULL), .m_y = ((int32_t)10ULL), .m_s = fl_str_new() });
+  
+  
+}
+0

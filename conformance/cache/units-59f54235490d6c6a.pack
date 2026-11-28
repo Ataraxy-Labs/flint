@@ -1,0 +1,94 @@
+16
+0043f6a0f37c69a3156
+11
+f_Foo__bar131
+void f_Foo__bar1(S_Foo* v_self)102
+void f_Foo__bar1(S_Foo* v_self) {
+  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)7ULL)))); });
+  
+}
+0
+16
+1949fc25e19c0114155
+11
+f_Foo__bar230
+void f_Foo__bar2(S_Foo v_self)102
+void f_Foo__bar2(S_Foo v_self) {
+  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)11ULL)))); });
+  
+}
+0
+16
+918abd8be121f925155
+11
+f_Foo__bar330
+void f_Foo__bar3(S_Foo v_self)102
+void f_Foo__bar3(S_Foo v_self) {
+  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)13ULL)))); });
+  
+}
+0
+16
+4e545c1516bf0f98452
+10
+f_Foo__baz29
+void f_Foo__baz(S_Foo v_self)401
+void f_Foo__baz(S_Foo v_self) {
+  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)17ULL)))); });
+  f_Foo__foo1((&v_self));
+  f_Foo__foo2(v_self);
+  f_Foo__foo3((*({ S_Foo* __b = malloc(sizeof(S_Foo) ? sizeof(S_Foo) : 1); *__b = v_self; __b; })));
+  f_Foo__bar1((&v_self));
+  f_Foo__bar2(v_self);
+  f_Foo__bar3((*({ S_Foo* __b = malloc(sizeof(S_Foo) ? sizeof(S_Foo) : 1); *__b = v_self; __b; })));
+  
+}
+0
+16
+f8622a3a9a0340dd156
+11
+f_Foo__foo131
+void f_Foo__foo1(S_Foo* v_self)102
+void f_Foo__foo1(S_Foo* v_self) {
+  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)2ULL)))); });
+  
+}
+0
+16
+5825a6d4a41028ae154
+11
+f_Foo__foo230
+void f_Foo__foo2(S_Foo v_self)101
+void f_Foo__foo2(S_Foo v_self) {
+  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)3ULL)))); });
+  
+}
+0
+16
+e6bb4f2b1cf55c00154
+11
+f_Foo__foo330
+void f_Foo__foo3(S_Foo v_self)101
+void f_Foo__foo3(S_Foo v_self) {
+  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)5ULL)))); });
+  
+}
+0
+16
+5d7b60c9b6e24b721363
+6
+f_main17
+void f_main(void)1328
+void f_main(void) {
+  S_Foo v_x_1 = ((S_Foo){ ._unit = 0 });
+  f_Foo__foo1((&v_x_1));
+  f_Foo__foo2(v_x_1);
+  f_Foo__foo3((*({ S_Foo* __b = malloc(sizeof(S_Foo) ? sizeof(S_Foo) : 1); *__b = v_x_1; __b; })));
+  f_Foo__bar1((&v_x_1));
+  f_Foo__bar2(v_x_1);
+  f_Foo__bar3((*({ S_Foo* __b = malloc(sizeof(S_Foo) ? sizeof(S_Foo) : 1); *__b = v_x_1; __b; })));
+  f_Foo__baz(v_x_1);
+  ({ ({ uint64_t v_l_2 = c_COUNT; uint64_t v_r_3 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)2ULL) * ((uint64_t)2ULL))) * ((uint64_t)3ULL))) * ((uint64_t)3ULL))) * ((uint64_t)5ULL))) * ((uint64_t)5ULL))) * ((uint64_t)7ULL))) * ((uint64_t)7ULL))) * ((uint64_t)11ULL))) * ((uint64_t)11ULL))) * ((uint64_t)13ULL))) * ((uint64_t)13ULL))) * ((uint64_t)17ULL))); if (!((v_l_2 == v_r_3))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); });
+  
+}
+0

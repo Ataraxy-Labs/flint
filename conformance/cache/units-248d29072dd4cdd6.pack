@@ -1,0 +1,49 @@
+16
+fe6d93a29ca6595a1155
+11
+f_Pair__say158
+#ifndef F_S_Pair__s_int64_t
+#define F_S_Pair__s_int64_t
+typedef struct S_Pair__s_int64_t S_Pair__s_int64_t;
+#endif
+void f_Pair__say(S_Pair__s_int64_t* v_self)973
+#ifndef F_S_Pair__s_int64_t
+#define F_S_Pair__s_int64_t
+typedef struct S_Pair__s_int64_t S_Pair__s_int64_t;
+#endif
+#ifndef D_S_Pair__s_int64_t
+#define D_S_Pair__s_int64_t
+struct S_Pair__s_int64_t { const char* m_0; int64_t m_1; };
+#endif
+#ifndef HP_fl_dbg_APair_s_int64_t_e
+#define HP_fl_dbg_APair_s_int64_t_e
+static void fl_dbg_APair_s_int64_t_e(FILE* __st, S_Pair__s_int64_t* v);
+#endif
+#ifndef HB_fl_dbg_APair_s_int64_t_e
+#define HB_fl_dbg_APair_s_int64_t_e
+static void fl_dbg_APair_s_int64_t_e(FILE* __st, S_Pair__s_int64_t* v) { fputs("Pair", __st);fl_open(__st, "(", "(", 1);fl_dbg_str(__st, (*v).m_0);fl_sep(__st);{ char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)((*v).m_1)); fl_out(__st, __b, 0, 0, ' ', 1); }fl_close(__st, ")", ")", 1); }
+#endif
+void f_Pair__say(S_Pair__s_int64_t* v_self) {
+  ({ { S_Pair__s_int64_t* v_fa_1 = v_self; { S_Pair__s_int64_t v_dv_2 = (*v_fa_1); fl_dbg_APair_s_int64_t_e(stdout, &v_dv_2); } } fputs("\n", stdout); });
+  
+}
+0
+16
+90b92845fcbe595b457
+6
+f_main17
+void f_main(void)423
+#ifndef F_S_Pair__s_int64_t
+#define F_S_Pair__s_int64_t
+typedef struct S_Pair__s_int64_t S_Pair__s_int64_t;
+#endif
+#ifndef D_S_Pair__s_int64_t
+#define D_S_Pair__s_int64_t
+struct S_Pair__s_int64_t { const char* m_0; int64_t m_1; };
+#endif
+void f_main(void) {
+  S_Pair__s_int64_t* v_result_1 = (&((S_Pair__s_int64_t[1]){ ((S_Pair__s_int64_t){ .m_0 = "shane", .m_1 = ((int64_t)1ULL) }) })[0]);
+  f_Pair__say(v_result_1);
+  
+}
+0

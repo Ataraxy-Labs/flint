@@ -1,0 +1,20 @@
+16
+c385be97a2f704c5237
+8
+f_decode24
+fl_string f_decode(void)194
+fl_string f_decode(void) {
+  ({ for (;;) { ({ uint64_t v_ch_start_4; ({ goto v_brk_1; }); }); v_cont_2: ; } v_brk_1: ; });
+  return ({ const char* __t = ""; fl_str_from(__t, strlen(__t)); });
+}
+0
+16
+e5ae3fa68f77713a166
+6
+f_main17
+void f_main(void)132
+void f_main(void) {
+  ({ { fl_string v_fa_1 = f_decode(); fl_out(stdout, (v_fa_1).p, 0, 0, ' ', 0); } fputs("\n", stdout); });
+  
+}
+0

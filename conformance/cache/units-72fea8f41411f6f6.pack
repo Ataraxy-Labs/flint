@@ -1,0 +1,21 @@
+16
+06f0652ca1a76d7e677
+3
+f_m20
+int64_t f_m(S_t3 a0)643
+int64_t f_m(S_t3 a0) {
+  S_t3 v_input_1 = a0;
+  ({ S_t3 v_m_2 = v_input_1; if ((v_m_2.tag == 0) && (v_m_2.u.v_c.m_0.m_x.tag == 0)) { int64_t v_m_5 = v_m_2.u.v_c.m_0.m_x.u.v_a.m_0; if (1) { ({ ({ return v_m_5; }); }); goto v_mend_3; } } if ((v_m_2.tag == 0) && (v_m_2.u.v_c.m_0.m_x.tag == 1)) { uint64_t v_m_6 = v_m_2.u.v_c.m_0.m_x.u.v_b.m_0; int64_t v_y_7 = v_m_2.u.v_c.m_0.m_y; uint64_t v_z_8 = v_m_2.u.v_c.m_1; if (1) { ({ ({ return ((int64_t)((uint64_t)(((int64_t)(((uint64_t)(v_m_6 + v_z_8))))) + (uint64_t)(v_y_7))); }); }); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; });
+}
+0
+16
+f39e7437b6542aa41415
+6
+f_main17
+void f_main(void)1380
+void f_main(void) {
+  ({ int64_t v_l_1 = f_m(((S_t3){ .tag = 0, .u.v_c.m_0 = ((S_T2){ .m_x = ((S_t1){ .tag = 0, .u.v_a.m_0 = ((int64_t)10ULL) }), .m_y = ((int64_t)5ULL) }), .u.v_c.m_1 = ((uint64_t)4ULL) })); int64_t v_r_2 = ((int64_t)10ULL); if (!((v_l_1 == v_r_2))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_1)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ int64_t v_l_3 = f_m(((S_t3){ .tag = 0, .u.v_c.m_0 = ((S_T2){ .m_x = ((S_t1){ .tag = 1, .u.v_b.m_0 = ((uint64_t)10ULL) }), .m_y = ((int64_t)5ULL) }), .u.v_c.m_1 = ((uint64_t)4ULL) })); int64_t v_r_4 = ((int64_t)19ULL); if (!((v_l_3 == v_r_4))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

@@ -1,0 +1,110 @@
+16
+dff62d0ef45909794421
+6
+f_main17
+void f_main(void)4386
+#ifndef F_T_hm_uint64_t_S_e
+#define F_T_hm_uint64_t_S_e
+typedef struct T_hm_uint64_t_S_e T_hm_uint64_t_S_e;
+#endif
+#ifndef D_T_hm_uint64_t_S_e
+#define D_T_hm_uint64_t_S_e
+struct T_hm_uint64_t_S_e { uint64_t* k; fl_string* v; uint64_t len, cap; int64_t* ix; uint64_t icap; };
+#endif
+#ifndef F_T_o_S
+#define F_T_o_S
+typedef struct T_o_S T_o_S;
+#endif
+#ifndef D_T_o_S
+#define D_T_o_S
+struct T_o_S { uint8_t tag; fl_string val; };
+#endif
+#ifndef HP_fl_m_hm_uint64_t_S_e
+#define HP_fl_m_hm_uint64_t_S_e
+static int64_t fl_m_hm_uint64_t_S_e_find(T_hm_uint64_t_S_e* m, uint64_t* key);
+static void fl_m_hm_uint64_t_S_e_rehash(T_hm_uint64_t_S_e* m, uint64_t icap);
+static int64_t fl_m_hm_uint64_t_S_e_put(T_hm_uint64_t_S_e* m, uint64_t key, fl_string val, int* existed);
+static int fl_m_hm_uint64_t_S_e_del(T_hm_uint64_t_S_e* m, uint64_t* key, fl_string* out);
+#endif
+#ifndef HB_fl_m_hm_uint64_t_S_e
+#define HB_fl_m_hm_uint64_t_S_e
+static int64_t fl_m_hm_uint64_t_S_e_find(T_hm_uint64_t_S_e* m, uint64_t* key) { if (!m->icap) return -1; uint64_t mask = m->icap - 1, i = (fl_mix((uint64_t)((*key)))) & mask; for (;;) { int64_t e = m->ix[i]; if (e == -1) return -1; if ((m->k[e] == (*key))) return e; i = (i + 1) & mask; } }
+static void fl_m_hm_uint64_t_S_e_rehash(T_hm_uint64_t_S_e* m, uint64_t icap) { if (!icap) icap = 16; m->ix = malloc(icap * sizeof *m->ix); memset(m->ix, 0xff, icap * sizeof *m->ix); m->icap = icap; for (uint64_t j = 0; j < m->len; j++) { uint64_t i = (fl_mix((uint64_t)(m->k[j]))) & (icap - 1); while (m->ix[i] != -1) i = (i + 1) & (icap - 1); m->ix[i] = (int64_t)j; } }
+static int64_t fl_m_hm_uint64_t_S_e_put(T_hm_uint64_t_S_e* m, uint64_t key, fl_string val, int* existed) { int64_t e = fl_m_hm_uint64_t_S_e_find(m, &key); if (e >= 0) { m->v[e] = val; *existed = 1; return e; } *existed = 0; if ((m->len + 1) * 2 > m->icap) fl_m_hm_uint64_t_S_e_rehash(m, m->icap ? m->icap * 2 : 16); uint64_t c1 = m->cap, c2 = m->cap; m->k = fl_grow(m->k, &c1, m->len + 1, sizeof *m->k); m->v = fl_grow(m->v, &c2, m->len + 1, sizeof *m->v); m->cap = c1; uint64_t mask = m->icap - 1, i = (fl_mix((uint64_t)(key))) & mask; while (m->ix[i] != -1) i = (i + 1) & mask; m->k[m->len] = key; m->v[m->len] = val; m->ix[i] = (int64_t)m->len; return (int64_t)m->len++; }
+static int fl_m_hm_uint64_t_S_e_del(T_hm_uint64_t_S_e* m, uint64_t* key, fl_string* out) { int64_t e = fl_m_hm_uint64_t_S_e_find(m, key); if (e < 0) return 0; if (out) *out = m->v[e]; m->len--; for (uint64_t j = (uint64_t)e; j < m->len; j++) { m->k[j] = m->k[j + 1]; m->v[j] = m->v[j + 1]; } fl_m_hm_uint64_t_S_e_rehash(m, m->icap); return 1; }
+#endif
+void f_main(void) {
+  T_hm_uint64_t_S_e* v_map_1 = (&((T_hm_uint64_t_S_e[1]){ ((T_hm_uint64_t_S_e){ 0 }) })[0]);
+  ({ T_hm_uint64_t_S_e* __m = &(*v_map_1); uint64_t __k = ((uint64_t)22ULL); fl_string __v = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("Hello, world", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }); int64_t __e = fl_m_hm_uint64_t_S_e_find(__m, &__k); T_o_S __o = { 0 }; if (__e >= 0) { __o.tag = 1; __o.val = __m->v[__e]; __m->v[__e] = __v; } else { int __x; fl_m_hm_uint64_t_S_e_put(__m, __k, __v, &__x); } __o; });
+  ({ T_hm_uint64_t_S_e* __m = &(*v_map_1); uint64_t __k = ((uint64_t)44ULL); fl_string __v = ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("Goodbye, world", __ms); fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; }); int64_t __e = fl_m_hm_uint64_t_S_e_find(__m, &__k); T_o_S __o = { 0 }; if (__e >= 0) { __o.tag = 1; __o.val = __m->v[__e]; __m->v[__e] = __v; } else { int __x; fl_m_hm_uint64_t_S_e_put(__m, __k, __v, &__x); } __o; });
+  f_process_or_insert_default(v_map_1, ((uint64_t)22ULL));
+  f_process_or_insert_default(v_map_1, ((uint64_t)66ULL));
+  ({ const char* v_l_3 = ((*({ T_hm_uint64_t_S_e* __m = &(*v_map_1); uint64_t v_key_2 = (*(&((uint64_t[1]){ ((uint64_t)66ULL) })[0])); int64_t __e = fl_m_hm_uint64_t_S_e_find(__m, &v_key_2); if (__e < 0) fl_panic("key not found in map"); &__m->v[__e]; }))).p; const char* v_r_4 = ""; if (!((strcmp(v_l_3, v_r_4) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_3); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_4); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0
+16
+86b664b95179776e486
+9
+f_process30
+void f_process(const char* a0)436
+void f_process(const char* a0) {
+  const char* v_x_1 = a0;
+  ({ const char* v_l_2 = v_x_1; const char* v_r_3 = "Hello, world"; if (!((strcmp(v_l_2, v_r_3) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_2); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_3); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0
+16
+d09dca0e3455c5a93987
+27
+f_process_or_insert_default183
+#ifndef F_T_hm_uint64_t_S_e
+#define F_T_hm_uint64_t_S_e
+typedef struct T_hm_uint64_t_S_e T_hm_uint64_t_S_e;
+#endif
+void f_process_or_insert_default(T_hm_uint64_t_S_e* a0, uint64_t a1)3763
+#ifndef F_T_hm_uint64_t_S_e
+#define F_T_hm_uint64_t_S_e
+typedef struct T_hm_uint64_t_S_e T_hm_uint64_t_S_e;
+#endif
+#ifndef D_T_hm_uint64_t_S_e
+#define D_T_hm_uint64_t_S_e
+struct T_hm_uint64_t_S_e { uint64_t* k; fl_string* v; uint64_t len, cap; int64_t* ix; uint64_t icap; };
+#endif
+#ifndef F_T_o_rS
+#define F_T_o_rS
+typedef struct T_o_rS T_o_rS;
+#endif
+#ifndef D_T_o_rS
+#define D_T_o_rS
+struct T_o_rS { uint8_t tag; fl_string* val; };
+#endif
+#ifndef F_T_o_S
+#define F_T_o_S
+typedef struct T_o_S T_o_S;
+#endif
+#ifndef D_T_o_S
+#define D_T_o_S
+struct T_o_S { uint8_t tag; fl_string val; };
+#endif
+#ifndef HP_fl_m_hm_uint64_t_S_e
+#define HP_fl_m_hm_uint64_t_S_e
+static int64_t fl_m_hm_uint64_t_S_e_find(T_hm_uint64_t_S_e* m, uint64_t* key);
+static void fl_m_hm_uint64_t_S_e_rehash(T_hm_uint64_t_S_e* m, uint64_t icap);
+static int64_t fl_m_hm_uint64_t_S_e_put(T_hm_uint64_t_S_e* m, uint64_t key, fl_string val, int* existed);
+static int fl_m_hm_uint64_t_S_e_del(T_hm_uint64_t_S_e* m, uint64_t* key, fl_string* out);
+#endif
+#ifndef HB_fl_m_hm_uint64_t_S_e
+#define HB_fl_m_hm_uint64_t_S_e
+static int64_t fl_m_hm_uint64_t_S_e_find(T_hm_uint64_t_S_e* m, uint64_t* key) { if (!m->icap) return -1; uint64_t mask = m->icap - 1, i = (fl_mix((uint64_t)((*key)))) & mask; for (;;) { int64_t e = m->ix[i]; if (e == -1) return -1; if ((m->k[e] == (*key))) return e; i = (i + 1) & mask; } }
+static void fl_m_hm_uint64_t_S_e_rehash(T_hm_uint64_t_S_e* m, uint64_t icap) { if (!icap) icap = 16; m->ix = malloc(icap * sizeof *m->ix); memset(m->ix, 0xff, icap * sizeof *m->ix); m->icap = icap; for (uint64_t j = 0; j < m->len; j++) { uint64_t i = (fl_mix((uint64_t)(m->k[j]))) & (icap - 1); while (m->ix[i] != -1) i = (i + 1) & (icap - 1); m->ix[i] = (int64_t)j; } }
+static int64_t fl_m_hm_uint64_t_S_e_put(T_hm_uint64_t_S_e* m, uint64_t key, fl_string val, int* existed) { int64_t e = fl_m_hm_uint64_t_S_e_find(m, &key); if (e >= 0) { m->v[e] = val; *existed = 1; return e; } *existed = 0; if ((m->len + 1) * 2 > m->icap) fl_m_hm_uint64_t_S_e_rehash(m, m->icap ? m->icap * 2 : 16); uint64_t c1 = m->cap, c2 = m->cap; m->k = fl_grow(m->k, &c1, m->len + 1, sizeof *m->k); m->v = fl_grow(m->v, &c2, m->len + 1, sizeof *m->v); m->cap = c1; uint64_t mask = m->icap - 1, i = (fl_mix((uint64_t)(key))) & mask; while (m->ix[i] != -1) i = (i + 1) & mask; m->k[m->len] = key; m->v[m->len] = val; m->ix[i] = (int64_t)m->len; return (int64_t)m->len++; }
+static int fl_m_hm_uint64_t_S_e_del(T_hm_uint64_t_S_e* m, uint64_t* key, fl_string* out) { int64_t e = fl_m_hm_uint64_t_S_e_find(m, key); if (e < 0) return 0; if (out) *out = m->v[e]; m->len--; for (uint64_t j = (uint64_t)e; j < m->len; j++) { m->k[j] = m->k[j + 1]; m->v[j] = m->v[j + 1]; } fl_m_hm_uint64_t_S_e_rehash(m, m->icap); return 1; }
+#endif
+void f_process_or_insert_default(T_hm_uint64_t_S_e* a0, uint64_t a1) {
+  T_hm_uint64_t_S_e* v_map_1 = a0;
+  uint64_t v_key_2 = a1;
+  ({ T_o_rS v_m_4 = ({ T_hm_uint64_t_S_e* __m = &(*v_map_1); uint64_t v_key_3 = (*(&v_key_2)); int64_t __e = fl_m_hm_uint64_t_S_e_find(__m, &v_key_3); __e >= 0 ? (T_o_rS){ .tag = 1, .val = &__m->v[__e] } : (T_o_rS){ .tag = 0 }; }); if ((v_m_4.tag)) { fl_string* v_value_7 = v_m_4.val; if (1) { ({ f_process(((*v_value_7)).p); }); goto v_mend_5; } } if ((!v_m_4.tag)) { if (1) { ({ ({ T_hm_uint64_t_S_e* __m = &(*v_map_1); uint64_t __k = v_key_2; fl_string __v = ({ const char* __t = ""; fl_str_from(__t, strlen(__t)); }); int64_t __e = fl_m_hm_uint64_t_S_e_find(__m, &__k); T_o_S __o = { 0 }; if (__e >= 0) { __o.tag = 1; __o.val = __m->v[__e]; __m->v[__e] = __v; } else { int __x; fl_m_hm_uint64_t_S_e_put(__m, __k, __v, &__x); } __o; }); }); goto v_mend_5; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_5: ; });
+  
+}
+0

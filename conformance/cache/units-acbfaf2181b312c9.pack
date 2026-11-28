@@ -1,0 +1,57 @@
+16
+accefcb4afc9f475952
+12
+f_check_expr23
+void f_check_expr(void)905
+void f_check_expr(void) {
+  uint64_t* v_let_1 = (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]);
+  uint64_t** v_let_2 = (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]);
+  uint64_t*** v_let_3 = (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]);
+  uint64_t*** v_let_4 = (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]);
+  uint64_t**** v_let_5 = (&((uint64_t***[1]){ (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]) })[0]);
+  uint64_t**** v_let_6 = (&((uint64_t***[1]){ (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]) })[0]);
+  uint64_t***** v_let_7 = (&((uint64_t****[1]){ (&((uint64_t***[1]){ (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]) })[0]) })[0]);
+  
+}
+0
+16
+05dd0c2faba491ff949
+11
+f_check_pat22
+void f_check_pat(void)904
+void f_check_pat(void) {
+  uint64_t* v_let_1 = (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]);
+  uint64_t** v_let_2 = (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]);
+  uint64_t*** v_let_3 = (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]);
+  uint64_t*** v_let_4 = (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]);
+  uint64_t**** v_let_5 = (&((uint64_t***[1]){ (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]) })[0]);
+  uint64_t**** v_let_6 = (&((uint64_t***[1]){ (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]) })[0]);
+  uint64_t***** v_let_7 = (&((uint64_t****[1]){ (&((uint64_t***[1]){ (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]) })[0]) })[0]);
+  
+}
+0
+16
+98d11bae9c9f30b5946
+10
+f_check_ty21
+void f_check_ty(void)903
+void f_check_ty(void) {
+  uint64_t* v_let_1 = (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]);
+  uint64_t** v_let_2 = (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]);
+  uint64_t*** v_let_3 = (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]);
+  uint64_t*** v_let_4 = (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]);
+  uint64_t**** v_let_5 = (&((uint64_t***[1]){ (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]) })[0]);
+  uint64_t**** v_let_6 = (&((uint64_t***[1]){ (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]) })[0]);
+  uint64_t***** v_let_7 = (&((uint64_t****[1]){ (&((uint64_t***[1]){ (&((uint64_t**[1]){ (&((uint64_t*[1]){ (&((uint64_t[1]){ ((uint64_t)1ULL) })[0]) })[0]) })[0]) })[0]) })[0]);
+  
+}
+0
+16
+6651e7e133ff5ab458
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

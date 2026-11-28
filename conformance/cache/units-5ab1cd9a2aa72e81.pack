@@ -1,0 +1,27 @@
+16
+0405c6738e2743d990
+6
+f_func21
+uint64_t f_func(void)53
+uint64_t f_func(void) {
+  return ((uint64_t)3ULL);
+}
+0
+16
+378d591e1aea3428133
+20
+f_func_complete_span35
+uint64_t f_func_complete_span(void)67
+uint64_t f_func_complete_span(void) {
+  return ((uint64_t)3ULL);
+}
+0
+16
+858bd72a35e5a51858
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

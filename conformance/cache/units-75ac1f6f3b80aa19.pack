@@ -1,0 +1,60 @@
+16
+e09e2f5ddc3a5fc36990
+6
+f_main17
+void f_main(void)6955
+#ifndef F_T_hs_NXYZ_e
+#define F_T_hs_NXYZ_e
+typedef struct T_hs_NXYZ_e T_hs_NXYZ_e;
+#endif
+#ifndef D_T_hs_NXYZ_e
+#define D_T_hs_NXYZ_e
+struct T_hs_NXYZ_e { S_XYZ* k; char* v; uint64_t len, cap; int64_t* ix; uint64_t icap; };
+#endif
+#ifndef F_T_o_rNXYZ
+#define F_T_o_rNXYZ
+typedef struct T_o_rNXYZ T_o_rNXYZ;
+#endif
+#ifndef D_T_o_rNXYZ
+#define D_T_o_rNXYZ
+struct T_o_rNXYZ { uint8_t tag; S_XYZ* val; };
+#endif
+#ifndef HP_fl_m_hs_NXYZ_e
+#define HP_fl_m_hs_NXYZ_e
+static int64_t fl_m_hs_NXYZ_e_find(T_hs_NXYZ_e* m, S_XYZ* key);
+static void fl_m_hs_NXYZ_e_rehash(T_hs_NXYZ_e* m, uint64_t icap);
+static int64_t fl_m_hs_NXYZ_e_put(T_hs_NXYZ_e* m, S_XYZ key, char val, int* existed);
+static int fl_m_hs_NXYZ_e_del(T_hs_NXYZ_e* m, S_XYZ* key, char* out);
+#endif
+#ifndef HP_fl_hash_NXYZ
+#define HP_fl_hash_NXYZ
+static uint64_t fl_hash_NXYZ(S_XYZ* v);
+#endif
+#ifndef HP_fl_eq_NXYZ
+#define HP_fl_eq_NXYZ
+static bool fl_eq_NXYZ(S_XYZ* a, S_XYZ* b);
+#endif
+#ifndef HB_fl_hash_NXYZ
+#define HB_fl_hash_NXYZ
+static uint64_t fl_hash_NXYZ(S_XYZ* v) { uint64_t __h = 17; __h = __h * 31 + fl_mix((uint64_t)((*v).m_x)); __h = __h * 31 + fl_mix((uint64_t)((*v).m_y)); __h = __h * 31 + fl_mix((uint64_t)((*v).m_z)); return __h; }
+#endif
+#ifndef HB_fl_eq_NXYZ
+#define HB_fl_eq_NXYZ
+static bool fl_eq_NXYZ(S_XYZ* a, S_XYZ* b) { return (1 && ((*a).m_x == (*b).m_x) && ((*a).m_y == (*b).m_y) && ((*a).m_z == (*b).m_z)); }
+#endif
+#ifndef HB_fl_m_hs_NXYZ_e
+#define HB_fl_m_hs_NXYZ_e
+static int64_t fl_m_hs_NXYZ_e_find(T_hs_NXYZ_e* m, S_XYZ* key) { if (!m->icap) return -1; uint64_t mask = m->icap - 1, i = (fl_hash_NXYZ(&(*key))) & mask; for (;;) { int64_t e = m->ix[i]; if (e == -1) return -1; if (fl_eq_NXYZ(&m->k[e], &(*key))) return e; i = (i + 1) & mask; } }
+static void fl_m_hs_NXYZ_e_rehash(T_hs_NXYZ_e* m, uint64_t icap) { if (!icap) icap = 16; m->ix = malloc(icap * sizeof *m->ix); memset(m->ix, 0xff, icap * sizeof *m->ix); m->icap = icap; for (uint64_t j = 0; j < m->len; j++) { uint64_t i = (fl_hash_NXYZ(&m->k[j])) & (icap - 1); while (m->ix[i] != -1) i = (i + 1) & (icap - 1); m->ix[i] = (int64_t)j; } }
+static int64_t fl_m_hs_NXYZ_e_put(T_hs_NXYZ_e* m, S_XYZ key, char val, int* existed) { int64_t e = fl_m_hs_NXYZ_e_find(m, &key); if (e >= 0) { m->v[e] = val; *existed = 1; return e; } *existed = 0; if ((m->len + 1) * 2 > m->icap) fl_m_hs_NXYZ_e_rehash(m, m->icap ? m->icap * 2 : 16); uint64_t c1 = m->cap, c2 = m->cap; m->k = fl_grow(m->k, &c1, m->len + 1, sizeof *m->k); m->v = fl_grow(m->v, &c2, m->len + 1, sizeof *m->v); m->cap = c1; uint64_t mask = m->icap - 1, i = (fl_hash_NXYZ(&key)) & mask; while (m->ix[i] != -1) i = (i + 1) & mask; m->k[m->len] = key; m->v[m->len] = val; m->ix[i] = (int64_t)m->len; return (int64_t)m->len++; }
+static int fl_m_hs_NXYZ_e_del(T_hs_NXYZ_e* m, S_XYZ* key, char* out) { int64_t e = fl_m_hs_NXYZ_e_find(m, key); if (e < 0) return 0; if (out) *out = m->v[e]; m->len--; for (uint64_t j = (uint64_t)e; j < m->len; j++) { m->k[j] = m->k[j + 1]; m->v[j] = m->v[j + 1]; } fl_m_hs_NXYZ_e_rehash(m, m->icap); return 1; }
+#endif
+void f_main(void) {
+  T_hs_NXYZ_e v_connected_1 = ((T_hs_NXYZ_e){ 0 });
+  T_hs_NXYZ_e v_border_2 = ((T_hs_NXYZ_e){ 0 });
+  S_XYZ v_middle_3 = ((S_XYZ){ .m_x = ((int64_t)0ULL), .m_y = ((int64_t)0ULL), .m_z = ((int64_t)0ULL) });
+  ({ T_hs_NXYZ_e* __m = &v_border_2; S_XYZ __k = v_middle_3; int __x; fl_m_hs_NXYZ_e_put(__m, __k, 0, &__x); !__x; });
+  ({ while (((!({ T_hs_NXYZ_e* __m = &v_border_2; __m->len == 0; })) && (({ T_hs_NXYZ_e* __m = &v_connected_1; __m->len; }) < ((uint64_t)10000ULL)))) { ({ S_XYZ v_choice_14 = (*({ T_o_rNXYZ v_o_13 = ({ T_hs_NXYZ_e* v_src_10 = &v_border_2; T_o_rNXYZ v_acc_12 = { 0 }; for (uint64_t v_k_9 = 0; v_k_9 < v_src_10->len; v_k_9++) { S_XYZ* v_se_11 = (&v_src_10->k[v_k_9]); v_acc_12.tag = 1; v_acc_12.val = v_se_11; goto v_brk_6; v_cont_7: ; } v_brk_6: ; v_acc_12; }); if (!v_o_13.tag) fl_panic("called `Option::unwrap()` on a `None` value"); v_o_13.val; })); ({ T_hs_NXYZ_e* __m = &v_border_2; S_XYZ v_key_15 = (*(&v_choice_14)); char __o; fl_m_hs_NXYZ_e_del(__m, &v_key_15, &__o); }); ({ T_hs_NXYZ_e* __m = &v_connected_1; S_XYZ __k = v_choice_14; int __x; fl_m_hs_NXYZ_e_put(__m, __k, 0, &__x); !__x; }); S_XYZ v_cxp_16 = ((S_XYZ){ .m_x = ((int64_t)((uint64_t)(v_choice_14.m_x) + (uint64_t)(((int64_t)1ULL)))), .m_y = v_choice_14.m_y, .m_z = v_choice_14.m_z }); S_XYZ v_cxm_17 = ((S_XYZ){ .m_x = ((int64_t)((uint64_t)(v_choice_14.m_x) - (uint64_t)(((int64_t)1ULL)))), .m_y = v_choice_14.m_y, .m_z = v_choice_14.m_z }); S_XYZ v_cyp_18 = ((S_XYZ){ .m_x = v_choice_14.m_x, .m_y = ((int64_t)((uint64_t)(v_choice_14.m_y) + (uint64_t)(((int64_t)1ULL)))), .m_z = v_choice_14.m_z }); S_XYZ v_cym_19 = ((S_XYZ){ .m_x = v_choice_14.m_x, .m_y = ((int64_t)((uint64_t)(v_choice_14.m_y) - (uint64_t)(((int64_t)1ULL)))), .m_z = v_choice_14.m_z }); S_XYZ v_czp_20 = ((S_XYZ){ .m_x = v_choice_14.m_x, .m_y = v_choice_14.m_y, .m_z = ((int64_t)((uint64_t)(v_choice_14.m_z) + (uint64_t)(((int64_t)1ULL)))) }); S_XYZ v_czm_21 = ((S_XYZ){ .m_x = v_choice_14.m_x, .m_y = v_choice_14.m_y, .m_z = ((int64_t)((uint64_t)(v_choice_14.m_z) - (uint64_t)(((int64_t)1ULL)))) }); ({ if ((!({ T_hs_NXYZ_e* __m = &v_connected_1; S_XYZ v_key_22 = (*(&v_cxp_16)); fl_m_hs_NXYZ_e_find(__m, &v_key_22) >= 0; }))) { ({ ({ T_hs_NXYZ_e* __m = &v_border_2; S_XYZ __k = v_cxp_16; int __x; fl_m_hs_NXYZ_e_put(__m, __k, 0, &__x); !__x; }); }); } else { ({ }); } }); ({ if ((!({ T_hs_NXYZ_e* __m = &v_connected_1; S_XYZ v_key_23 = (*(&v_cxm_17)); fl_m_hs_NXYZ_e_find(__m, &v_key_23) >= 0; }))) { ({ ({ T_hs_NXYZ_e* __m = &v_border_2; S_XYZ __k = v_cxm_17; int __x; fl_m_hs_NXYZ_e_put(__m, __k, 0, &__x); !__x; }); }); } else { ({ }); } }); ({ if ((!({ T_hs_NXYZ_e* __m = &v_connected_1; S_XYZ v_key_24 = (*(&v_cyp_18)); fl_m_hs_NXYZ_e_find(__m, &v_key_24) >= 0; }))) { ({ ({ T_hs_NXYZ_e* __m = &v_border_2; S_XYZ __k = v_cyp_18; int __x; fl_m_hs_NXYZ_e_put(__m, __k, 0, &__x); !__x; }); }); } else { ({ }); } }); ({ if ((!({ T_hs_NXYZ_e* __m = &v_connected_1; S_XYZ v_key_25 = (*(&v_cym_19)); fl_m_hs_NXYZ_e_find(__m, &v_key_25) >= 0; }))) { ({ ({ T_hs_NXYZ_e* __m = &v_border_2; S_XYZ __k = v_cym_19; int __x; fl_m_hs_NXYZ_e_put(__m, __k, 0, &__x); !__x; }); }); } else { ({ }); } }); ({ if ((!({ T_hs_NXYZ_e* __m = &v_connected_1; S_XYZ v_key_26 = (*(&v_czp_20)); fl_m_hs_NXYZ_e_find(__m, &v_key_26) >= 0; }))) { ({ ({ T_hs_NXYZ_e* __m = &v_border_2; S_XYZ __k = v_czp_20; int __x; fl_m_hs_NXYZ_e_put(__m, __k, 0, &__x); !__x; }); }); } else { ({ }); } }); ({ if ((!({ T_hs_NXYZ_e* __m = &v_connected_1; S_XYZ v_key_27 = (*(&v_czm_21)); fl_m_hs_NXYZ_e_find(__m, &v_key_27) >= 0; }))) { ({ ({ T_hs_NXYZ_e* __m = &v_border_2; S_XYZ __k = v_czm_21; int __x; fl_m_hs_NXYZ_e_put(__m, __k, 0, &__x); !__x; }); }); } else { ({ }); } }); }); v_cont_5: ; } v_brk_4: ; });
+  free((v_border_2).k); free((v_border_2).v); free((v_border_2).ix); free((v_connected_1).k); free((v_connected_1).v); free((v_connected_1).ix); 
+}
+0

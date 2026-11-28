@@ -1,0 +1,70 @@
+16
+d6184708b90a706c507
+5
+f_bad42
+void f_bad(const char* a0, const char* a1)449
+#ifndef F_T_a2_s
+#define F_T_a2_s
+typedef struct T_a2_s T_a2_s;
+#endif
+#ifndef D_T_a2_s
+#define D_T_a2_s
+struct T_a2_s { const char* a[2]; };
+#endif
+#ifndef D_T_sl_s
+#define D_T_sl_s
+typedef struct T_sl_s { const char** p; uint64_t len; } T_sl_s;
+#endif
+void f_bad(const char* a0, const char* a1) {
+  const char* v_a_1 = a0;
+  const char* v_b_2 = a1;
+  f_foo(((T_sl_s){ ((*(&((T_a2_s[1]){ ((T_a2_s){ .a = { v_a_1, v_b_2 } }) })[0]))).a, 2 }));
+  
+}
+0
+16
+3c103cad33e43169171
+5
+f_foo126
+#ifndef D_T_sl_s
+#define D_T_sl_s
+typedef struct T_sl_s { const char** p; uint64_t len; } T_sl_s;
+#endif
+void f_foo(T_sl_s a0)29
+void f_foo(T_sl_s a0) {
+  
+}
+0
+16
+46b19c0bd3ef1b60510
+6
+f_good43
+void f_good(const char* a0, const char* a1)450
+#ifndef F_T_a2_s
+#define F_T_a2_s
+typedef struct T_a2_s T_a2_s;
+#endif
+#ifndef D_T_a2_s
+#define D_T_a2_s
+struct T_a2_s { const char* a[2]; };
+#endif
+#ifndef D_T_sl_s
+#define D_T_sl_s
+typedef struct T_sl_s { const char** p; uint64_t len; } T_sl_s;
+#endif
+void f_good(const char* a0, const char* a1) {
+  const char* v_a_1 = a0;
+  const char* v_b_2 = a1;
+  f_foo(((T_sl_s){ ((*(&((T_a2_s[1]){ ((T_a2_s){ .a = { v_a_1, v_b_2 } }) })[0]))).a, 2 }));
+  
+}
+0
+16
+38a5b66b0dcb620b58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

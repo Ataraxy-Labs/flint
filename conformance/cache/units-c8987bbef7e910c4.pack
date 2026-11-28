@@ -1,0 +1,10 @@
+16
+554c867fcc2766d2101
+6
+f_main17
+void f_main(void)68
+void f_main(void) {
+  ({ uint64_t __dv = ((uint64_t)2ULL); });
+  
+}
+0

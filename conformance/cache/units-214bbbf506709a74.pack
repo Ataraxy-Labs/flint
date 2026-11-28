@@ -1,0 +1,17 @@
+16
+af4ef2ff834dd4fd1564
+6
+f_main17
+void f_main(void)1529
+void f_main(void) {
+  const char* v_s_1 = "\342\230\203";
+  ({ const char* v_l_2 = v_s_1; const char* v_r_3 = "\342\230\203"; if (!((strcmp(v_l_2, v_r_3) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_2); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_3); fclose(__ms); fl_panic(__mb); } });
+  const char* v_s_4 = "\342\250\220\342\250\201\342\252\240";
+  ({ const char* v_l_5 = v_s_4; const char* v_r_6 = "\342\250\220\342\250\201\342\252\240"; if (!((strcmp(v_l_5, v_r_6) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_5); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_6); fclose(__ms); fl_panic(__mb); } });
+  const char* v_s_7 = "\\{20}";
+  fl_string v_correct_s_8 = ({ const char* __t = "\\"; fl_str_from(__t, strlen(__t)); });
+  ({ const char* __t = "{20}"; fl_str_push_str(&v_correct_s_8, __t, strlen(__t)); });
+  ({ const char* v_l_9 = v_s_7; const char* v_r_10 = (v_correct_s_8).p; if (!((strcmp(v_l_9, v_r_10) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_9); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_10); fclose(__ms); fl_panic(__mb); } });
+  if ((v_correct_s_8).cap) free((v_correct_s_8).p); 
+}
+0
