@@ -2258,7 +2258,9 @@ impl<'a> Fx<'a> {
                 if matches!(self.resolve(&t), Ty::Unit) {
                     return Ok((format!("({{ {}; (void*)&fl_unit; }})", c), Ty::Ref(Box::new(Ty::Unit), *m)));
                 }
-                let code = if is_lvalue(x) { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) };
+                // a function item is not a place: `&f` points at a temporary fn pointer
+                let fn_item = matches!(&**x, Expr::Var(n) if self.lookup(n).is_none()) && matches!(self.resolve(&t), Ty::FnPtr(..));
+                let code = if is_lvalue(x) && !fn_item { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) };
                 (code, Ty::Ref(Box::new(t), *m))
             }
             Expr::Deref(x) => {
@@ -2279,6 +2281,15 @@ impl<'a> Fx<'a> {
                 } else {
                     from
                 };
+                // `as *const _`: the inferred parts come from the operand
+                if has_var(&self.deep(&t)) {
+                    if self.fits(&t, &from) {
+                        self.unify(&t, &from, "cast")?;
+                    } else if from == Ty::Str {
+                        self.unify(&t, &Ty::Ref(Box::new(Ty::Int("u8")), false), "cast")?;
+                    }
+                }
+                let t = self.deep(&t);
                 // `as` also performs the implicit coercions (&T as &dyn Trait, &Vec<T> as &[T], ...)
                 if matches!((&from, &t), (Ty::Ref(..), Ty::Ref(..)) | (Ty::Boxed(_), Ty::Boxed(_))) && !self.fits(&t, &from) {
                     if let Some(cc) = self.coerce(&c, &from, &t) {

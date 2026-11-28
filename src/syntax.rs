@@ -931,6 +931,10 @@ impl<'a> Parser<'a> {
         if self.eat("!") {
             return Ok(Ty::Never);
         }
+        if matches!(self.peek(), Tok::Ident(k) if k == "_") {
+            self.i += 1;
+            return Ok(Ty::Var(u32::MAX)); // "infer this"
+        }
         if self.is("*") && (matches!(self.peek_at(1), Tok::Ident(k) if k == "const" || k == "mut")) {
             self.i += 1;
             let m = self.ident()? == "mut";
