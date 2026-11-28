@@ -1744,6 +1744,12 @@ impl<'a> Fx<'a> {
                     self.scopes.last_mut().unwrap().push((n.clone(), ty, cn));
                     return Ok(line);
                 }
+                if matches!(p, Pat::Wild) && !is_lvalue(e) {
+                    // `let _ = value;`: nothing binds the value, it is dropped right away
+                    let tmp = self.fresh("let");
+                    let drops = self.drop_calls(&[("_".to_string(), ty.clone(), tmp.clone())])?;
+                    return Ok(format!("{{ {} {} = {}; {} }}", cty(&ty), tmp, c, drops));
+                }
                 let tmp = self.fresh("let");
                 let (mut line, tmp) = if pat_has_ref(p) && is_addressable(e) {
                     (format!("{}* {} = &({});", cty(&ty), tmp, c), format!("(*{})", tmp))
@@ -1758,7 +1764,21 @@ impl<'a> Fx<'a> {
                 }
                 Ok(line)
             }
-            Stmt::Expr(e) => Ok(format!("{};", self.expr(e, None)?.0)),
+            Stmt::Expr(e) => {
+                let (c, t) = self.expr(e, None)?;
+                // a value-producing call whose result has a Drop impl: the temporary dies at the `;`
+                if matches!(e, Expr::Call(..) | Expr::MCall(..) | Expr::StructLit(..)) {
+                    if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
+                        if self.g.impls.contains(&(n, "Drop".to_string())) {
+                            let tmp = self.fresh("tmp");
+                            self.use_ty(&t);
+                            let drops = self.drop_calls(&[("_".to_string(), t.clone(), tmp.clone())])?;
+                            return Ok(format!("{{ {} {} = {}; {} }}", cty(&t), tmp, c, drops));
+                        }
+                    }
+                }
+                Ok(format!("{};", c))
+            }
             Stmt::LetElse(p, t, e, els) => {
                 let t = t.as_ref().map(|t| self.src_ty(t));
                 let (c, ty) = match &t {
@@ -2363,7 +2383,9 @@ impl<'a> Fx<'a> {
             Expr::Cast(x, t) => {
                 let t = self.src_ty(t);
                 let (c, from) = self.expr(x, None)?;
-                let (c, from) = if matches!(t, Ty::Ref(..)) || matches!(self.resolve(&from), Ty::Ref(..)) && t.is_int() && !matches!(self.resolve(&from), Ty::Ref(ref i, _) if i.is_num()) { (c, self.resolve(&from)) } else { self.deref_code(&c, &from) };
+                // `p as *const T as usize`: the inner cast made a raw pointer, its address is the value
+                let raw_src = matches!(&**x, Expr::Cast(_, Ty::Ref(..)));
+                let (c, from) = if matches!(t, Ty::Ref(..)) || matches!(self.resolve(&from), Ty::Ref(..)) && t.is_int() && (raw_src || !matches!(self.resolve(&from), Ty::Ref(ref i, _) if i.is_num())) { (c, self.resolve(&from)) } else { self.deref_code(&c, &from) };
                 let from = if is_flex(&from) {
                     self.unify(&Ty::Int("i32"), &from, "cast")?;
                     Ty::Int("i32")
