@@ -1,5 +1,5 @@
 16
-43fcaf05ee7fe93d554
+7ef3e23bdd94b98d554
 5
 f_bar19
 int32_t f_bar(void)519
@@ -16,7 +16,7 @@ int32_t f_bar(void) {
 }
 0
 16
-5f72085279b635bb294
+c976c9f57e959e29294
 5
 f_foo19
 int8_t* f_foo(void)259
@@ -29,7 +29,7 @@ int8_t* f_foo(void) {
 }
 0
 16
-01571e704c6dfdf71309
+51ffc84eb2d32e2e1309
 6
 f_main17
 void f_main(void)1274

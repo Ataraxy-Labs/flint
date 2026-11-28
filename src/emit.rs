@@ -35,6 +35,7 @@ pub struct Globals {
     pub overloads: HashMap<String, Vec<String>>,
     pub statics: HashMap<String, Ty>,
     pub assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)>,
+    pub uses: Vec<(String, String)>,
 }
 
 // a closure passed to a generic function: its body is expanded inside the callee, reaching captured variables
@@ -147,7 +148,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     let traits = p.traits.iter().map(|t| t.name.clone()).collect();
     let trait_sigs = p.traits.iter().map(|t| (t.name.clone(), t.sigs.clone())).collect();
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc: p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect() })
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc: p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect(), uses: p.uses.clone() })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -3204,9 +3205,12 @@ impl<'a> Fx<'a> {
                         if !ps.is_empty() && ps.len() != fs.len() {
                             return Err(format!("pattern {} has {} parts, the variant has {}", name, ps.len(), fs.len()));
                         }
-                        conds.push(format!("({}.tag == {})", code, k));
+                        let only = vs.len() == 1;
+                        if !only {
+                            conds.push(format!("({}.tag == {})", code, k));
+                        }
                         for (q, (f, ft)) in ps.iter().zip(fs) {
-                            let (c, b) = self.pat_test(q, &format!("{}.u.v_{}.m_{}", code, vn, f), ft, by_ref, false)?;
+                            let (c, b) = self.pat_test(q, &format!("{}.u.v_{}.m_{}", code, vn, f), ft, by_ref, only && irrefutable)?;
                             conds.extend(c);
                             binds.extend(b);
                         }

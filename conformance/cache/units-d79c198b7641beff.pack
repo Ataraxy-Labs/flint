@@ -1,5 +1,5 @@
 16
-40daac9e852fce2a276
+a3dabd2397b7ffec276
 11
 f_Foo__drop31
 void f_Foo__drop(S_Foo* v_self)222
@@ -9,7 +9,7 @@ void f_Foo__drop(S_Foo* v_self) {
 }
 0
 16
-b09d3e649acbcc9e272
+e4687ae387cde60c272
 6
 f_main17
 void f_main(void)238
@@ -23,7 +23,7 @@ void f_main(void) {
 }
 0
 16
-fbe7f587a1c99fa4538
+aca6215335531cc7538
 23
 f_test1_only_copy_types34
 void f_test1_only_copy_types(void)469
@@ -43,7 +43,7 @@ void f_test1_only_copy_types(void) {
 }
 0
 16
-159a5eadf59c6bfb718
+6082267baa97e99a718
 36
 f_test2_only_copy_types_move_closure47
 void f_test2_only_copy_types_move_closure(void)623
@@ -63,7 +63,7 @@ void f_test2_only_copy_types_move_closure(void) {
 }
 0
 16
-c39a7b9e8e4b12a6543
+643b816c71c982b4543
 36
 f_test3_only_copy_types_move_closure47
 void f_test3_only_copy_types_move_closure(void)448
@@ -83,7 +83,7 @@ void f_test3_only_copy_types_move_closure(void) {
 }
 0
 16
-7960ccd9f584bec9549
+9407ce81b06591e9549
 45
 f_test4_insignificant_drop_non_drop_aggregate56
 void f_test4_insignificant_drop_non_drop_aggregate(void)436
@@ -103,7 +103,7 @@ void f_test4_insignificant_drop_non_drop_aggregate(void) {
 }
 0
 16
-613ca368b1fba757589
+d643dd4ba1dcc88d589
 43
 f_test5_significant_drop_non_drop_aggregate54
 void f_test5_significant_drop_non_drop_aggregate(void)480

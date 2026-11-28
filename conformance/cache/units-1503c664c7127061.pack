@@ -1,5 +1,5 @@
 16
-5fef88ca39cbb45b120
+0e22d3730d61bec1120
 10
 f_Point__x35
 int32_t f_Point__x(S_Point* v_self)64
@@ -8,7 +8,7 @@ int32_t f_Point__x(S_Point* v_self) {
 }
 0
 16
-57efc467d7ff7af8667
+40996d64694b4aea667
 6
 f_main17
 void f_main(void)633

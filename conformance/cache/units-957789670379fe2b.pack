@@ -1,5 +1,5 @@
 16
-c18bb08e8fadd3f3102
+cc69e2944793e07b102
 6
 f_A__f27
 int64_t f_A__f(S_A* v_self)59
@@ -8,7 +8,7 @@ int64_t f_A__f(S_A* v_self) {
 }
 0
 16
-189e86ce7bc5e34f102
+7d8f8700bcc0f9ba102
 6
 f_A__g27
 int64_t f_A__g(S_A* v_self)59
@@ -17,7 +17,7 @@ int64_t f_A__g(S_A* v_self) {
 }
 0
 16
-858aa232626ba0321368
+a2d7aab2c7a7f66e1368
 6
 f_main17
 void f_main(void)1333

@@ -1,5 +1,5 @@
 16
-6f7d21befc698d74836
+e0746b8df5540314836
 5
 f_foo129
 #ifndef F_T_o_uint32_t
@@ -22,7 +22,7 @@ uint32_t* f_foo(T_o_uint32_t** a0) {
 }
 0
 16
-eec8d66ed21616ff386
+892826e10aa32688386
 6
 f_main17
 void f_main(void)352

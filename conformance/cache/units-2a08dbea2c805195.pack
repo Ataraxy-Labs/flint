@@ -1,5 +1,5 @@
 16
-054ab9e0e4f56f9f817
+1c9fbe2c718cd102817
 6
 f_main17
 void f_main(void)679
@@ -36,7 +36,7 @@ works12
 [Int("i32")]10
 also_works12
 [Int("i32")]16
-4d2189384e0969f3690
+4f0ba419c9d28f69690
 21
 f_also_works__int32_t242
 #ifndef F_T_v_int32_t
@@ -62,7 +62,7 @@ T_v_int32_t f_also_works__int32_t(int32_t a0) {
 }
 0
 16
-9acbce92577a0ab5675
+6a9f0aefd5f49325675
 16
 f_works__int32_t237
 #ifndef F_T_v_int32_t
@@ -88,7 +88,7 @@ T_v_int32_t f_works__int32_t(int32_t a0) {
 }
 0
 16
-e980771bde589194715
+ae1cbfa6b6083729715
 22
 f_also_works__uint64_t253
 #ifndef F_T_v_uint64_t
@@ -114,7 +114,7 @@ T_v_uint64_t f_also_works__uint64_t(uint64_t a0) {
 }
 0
 16
-81e073fb9d86ff14700
+4a865a00c0f24a3f700
 17
 f_works__uint64_t248
 #ifndef F_T_v_uint64_t

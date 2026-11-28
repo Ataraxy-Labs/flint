@@ -1,5 +1,5 @@
 16
-5b2d39ce76ae3063199
+ef319dad83d230f7199
 5
 f_bar27
 uint64_t f_bar(uint64_t a0)156
@@ -11,7 +11,7 @@ uint64_t f_bar(uint64_t a0) {
 }
 0
 16
-4427ba010be30ff7215
+2327ef070b4908f9215
 5
 f_boo27
 uint64_t f_boo(uint64_t a0)172
@@ -22,7 +22,7 @@ uint64_t f_boo(uint64_t a0) {
 }
 0
 16
-350d0d6e79e6f8a5139
+db0086a129589991139
 5
 f_foo27
 uint64_t f_foo(uint64_t a0)97
@@ -33,7 +33,7 @@ uint64_t f_foo(uint64_t a0) {
 }
 0
 16
-ae3f1b9f6d570f65299
+f60d0a52abb22d51299
 6
 f_main17
 void f_main(void)265

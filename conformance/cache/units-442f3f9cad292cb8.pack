@@ -1,5 +1,5 @@
 16
-e480d03bb594f6f1153
+749aeab5aa3d3f10153
 10
 f_Foo__bar30
 void f_Foo__bar(S_Foo* v_self)101
@@ -9,7 +9,7 @@ void f_Foo__bar(S_Foo* v_self) {
 }
 0
 16
-5325bf551dc45e18151
+8684fee21871c939151
 10
 f_Foo__baz29
 void f_Foo__baz(S_Foo v_self)100
@@ -19,7 +19,7 @@ void f_Foo__baz(S_Foo v_self) {
 }
 0
 16
-98e8956e30bb8aef488
+9df5a381a00a4260488
 10
 f_Foo__foo40
 void f_Foo__foo(S_Foo v_self, S_Foo* a0)426
@@ -36,7 +36,7 @@ void f_Foo__foo(S_Foo v_self, S_Foo* a0) {
 }
 0
 16
-9a3b9d1f0d94c521151
+50c36a6328c3b445151
 10
 f_Foo__qux29
 void f_Foo__qux(S_Foo v_self)100
@@ -46,7 +46,7 @@ void f_Foo__qux(S_Foo v_self) {
 }
 0
 16
-3cce9ca7e9255e271119
+7b0e3ec69c411f9e1119
 6
 f_main17
 void f_main(void)1084

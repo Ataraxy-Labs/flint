@@ -1,5 +1,5 @@
 16
-a4a28c497ce597e8134
+24c34bffd2820c83134
 8
 f_B__bar18
 S_C f_B__bar(void)98
@@ -8,7 +8,7 @@ S_C f_B__bar(void) {
 }
 0
 16
-b9ac37675b91622a116
+ad7f5139ba49991c116
 8
 f_B__foo25
 uint32_t f_B__foo(S_B a0)73
@@ -18,7 +18,7 @@ uint32_t f_B__foo(S_B a0) {
 }
 0
 16
-5ed2d417519167a0229
+6364075a9f4d3d2b229
 6
 f_main17
 void f_main(void)163
@@ -36,7 +36,7 @@ B::baz6
 [Unit]6
 B::foz6
 [Unit]16
-1a3f05f2b57fdc2b183
+1bcc5c2917a16836183
 11
 f_B__foz__u25
 void f_B__foz__u(char a0)106
@@ -49,7 +49,7 @@ void f_B__foz__u(char a0) {
 11
 unit::dummy12
 [Named("D")]16
-3055a1c3052a269c142
+8aae123a18ffed5d142
 17
 f_unit__dummy__ND44
 void f_unit__dummy__ND(void* v_self, S_D a0)70
@@ -59,7 +59,7 @@ void f_unit__dummy__ND(void* v_self, S_D a0) {
 }
 0
 16
-b21678fdeaa584a074
+4eb0565d74c76b1974
 11
 f_B__baz__u22
 void f_B__baz__u(void)30

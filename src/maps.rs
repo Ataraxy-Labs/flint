@@ -17,6 +17,60 @@ impl<'a> Fx<'a> {
                 || self.g.traits.contains(n)
                 || n.rsplit_once("::").map_or(false, |(e, v)| self.g.enums.get(e).map_or(false, |d| d.variants.iter().any(|x| x.0 == v)))
         };
+        if exists(name) {
+            return name.to_string();
+        }
+        // `use` declarations: an alias for the first path segment, or a glob that brings names in
+        if self.lookup(name.split("::").next().unwrap_or("")).is_none() {
+            let (head, rest) = match name.split_once("::") {
+                Some((h, r)) => (h, Some(r)),
+                None => (name, None),
+            };
+            for (local, full) in self.g.uses.iter().rev() {
+                if local == head && full != name {
+                    let cand = match rest {
+                        Some(r) => format!("{}::{}", full, r),
+                        None => full.clone(),
+                    };
+                    let std = ["std::", "core::", "alloc::"].iter().any(|p| cand.starts_with(p));
+                    if std {
+                        // std paths are known by their last two segments (mem::swap, Arc::clone, Cow::Borrowed)
+                        let segs: Vec<&str> = cand.split("::").collect();
+                        let n = segs.len();
+                        return if n >= 2 { format!("{}::{}", segs[n - 2], segs[n - 1]) } else { cand.clone() };
+                    }
+                    let c = self.norm_plain(&cand);
+                    if exists(&c) {
+                        return c;
+                    }
+                }
+            }
+            if rest.is_none() {
+                for (local, full) in &self.g.uses {
+                    if local == "*" {
+                        let c = self.norm_plain(&format!("{}::{}", full, name));
+                        if exists(&c) {
+                            return c;
+                        }
+                    }
+                }
+            }
+        }
+        if !name.contains("::") {
+            return name.to_string();
+        }
+        self.norm_plain(name)
+    }
+
+    fn norm_plain(&self, name: &str) -> String {
+        let exists = |n: &str| {
+            self.g.funcs.contains_key(n)
+                || self.g.structs.contains_key(n)
+                || self.g.enums.contains_key(n)
+                || self.g.consts.contains_key(n)
+                || self.g.traits.contains(n)
+                || n.rsplit_once("::").map_or(false, |(e, v)| self.g.enums.get(e).map_or(false, |d| d.variants.iter().any(|x| x.0 == v)))
+        };
         if exists(name) || !name.contains("::") {
             return name.to_string();
         }

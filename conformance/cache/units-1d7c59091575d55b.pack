@@ -1,5 +1,5 @@
 16
-080778920448c898814
+4e30095b4b81f010814
 5
 f_foo24
 int64_t f_foo(S_Enum a0)774
@@ -9,7 +9,7 @@ int64_t f_foo(S_Enum a0) {
 }
 0
 16
-0270b83477f7bf35649
+cf0dee33c7536fc7649
 6
 f_main17
 void f_main(void)615

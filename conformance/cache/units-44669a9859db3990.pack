@@ -1,5 +1,5 @@
 16
-d98ac4249174c76c187
+991b439cbc1909ca187
 22
 f_SomeOtherStruct__get59
 uint64_t* f_SomeOtherStruct__get(S_SomeOtherStruct* v_self)95
@@ -8,7 +8,7 @@ uint64_t* f_SomeOtherStruct__get(S_SomeOtherStruct* v_self) {
 }
 0
 16
-1c77b5861c512e54160
+17d5947abfda57a2160
 17
 f_SomeStruct__get48
 int64_t* f_SomeStruct__get(S_SomeStruct* v_self)84
@@ -17,7 +17,7 @@ int64_t* f_SomeStruct__get(S_SomeStruct* v_self) {
 }
 0
 16
-9795040c3e006a55413
+b371a8dc6e6ceb3e413
 20
 f_isize__make_string47
 fl_string f_isize__make_string(int64_t* v_self)334
@@ -26,7 +26,7 @@ fl_string f_isize__make_string(int64_t* v_self) {
 }
 0
 16
-9082b843feb20a061437
+3d02f95b70caccdb1437
 6
 f_main17
 void f_main(void)1339
@@ -43,7 +43,7 @@ foo21
 [Named("SomeStruct")]3
 foo26
 [Named("SomeOtherStruct")]16
-f87d5bd53f1814e2247
+5bcd118c61825ec3247
 23
 f_foo__NSomeOtherStruct56
 fl_string f_foo__NSomeOtherStruct(S_SomeOtherStruct* a0)156
@@ -53,7 +53,7 @@ fl_string f_foo__NSomeOtherStruct(S_SomeOtherStruct* a0) {
 }
 0
 16
-2b0b64cd80c6bdac212
+78acf5ff5fd89112212
 18
 f_foo__NSomeStruct46
 fl_string f_foo__NSomeStruct(S_SomeStruct* a0)136
@@ -63,7 +63,7 @@ fl_string f_foo__NSomeStruct(S_SomeStruct* a0) {
 }
 0
 16
-b004904dffde82a7425
+c8f106739afb3eab425
 20
 f_usize__make_string48
 fl_string f_usize__make_string(uint64_t* v_self)345

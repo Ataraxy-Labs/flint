@@ -1,5 +1,5 @@
 16
-b908ec4a781afead67
+17c9b0b697aa6f3967
 5
 f_foo16
 bool f_foo(void)36
@@ -8,7 +8,7 @@ bool f_foo(void) {
 }
 0
 16
-d9b09001d54e5d90469
+18be450b9a5585d1469
 6
 f_main17
 void f_main(void)435

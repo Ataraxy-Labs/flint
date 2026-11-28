@@ -1,5 +1,5 @@
 16
-a4da7e0fa27873f8142
+50ddad0c4999304f142
 14
 f_Counter__get42
 uint64_t f_Counter__get(S_Counter* v_self)75
@@ -8,7 +8,7 @@ uint64_t f_Counter__get(S_Counter* v_self) {
 }
 0
 16
-0d6f677305c77cfa295
+c12ac8c5c5545db5295
 22
 f_Counter__get_and_inc50
 uint64_t f_Counter__get_and_inc(S_Counter* v_self)211
@@ -19,7 +19,7 @@ uint64_t f_Counter__get_and_inc(S_Counter* v_self) {
 }
 0
 16
-bc7b522cb9ee9d3b238
+60a7272cef010577238
 14
 f_Counter__inc44
 S_Counter* f_Counter__inc(S_Counter* v_self)168
@@ -29,7 +29,7 @@ S_Counter* f_Counter__inc(S_Counter* v_self) {
 }
 0
 16
-0af3bbcecd502fa9172
+c21a6a86df203458172
 14
 f_Counter__new37
 S_Counter f_Counter__new(uint64_t a0)109
@@ -39,7 +39,7 @@ S_Counter f_Counter__new(uint64_t a0) {
 }
 0
 16
-769be002f44e4e551368
+d9b49097868aa5bc1368
 6
 f_main17
 void f_main(void)1333

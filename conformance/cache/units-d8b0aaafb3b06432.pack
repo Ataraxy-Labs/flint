@@ -1,5 +1,5 @@
 16
-d4a16cf848c49a9b257
+8d49f9d4b074909e257
 5
 f_foo22
 void f_foo(int64_t a0)219
@@ -10,7 +10,7 @@ void f_foo(int64_t a0) {
 }
 0
 16
-db077adae419f33b225
+5fb8b9bce50dc9e2225
 6
 f_main17
 void f_main(void)191

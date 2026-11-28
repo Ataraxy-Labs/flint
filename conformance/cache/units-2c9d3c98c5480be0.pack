@@ -1,5 +1,5 @@
 16
-c9688d3282c4e5a0408
+6249744f13b2c74d408
 16
 f_f32__to_string41
 fl_string f_f32__to_string(float* v_self)339
@@ -8,7 +8,7 @@ fl_string f_f32__to_string(float* v_self) {
 }
 0
 16
-b7ff62c69f02af1a943
+7f4c5bd7fdbff4e3943
 6
 f_main17
 void f_main(void)863
@@ -23,7 +23,7 @@ print12
 [Int("i32")]5
 print14
 [Float("f64")]16
-32b75dae4fdf4896380
+85430fc30a455c71380
 12
 f_print__f6433
 fl_string f_print__f64(double a0)323
@@ -33,7 +33,7 @@ fl_string f_print__f64(double a0) {
 }
 0
 16
-166080e9b2a008d8405
+6b4937b461ac4e7f405
 16
 f_print__int32_t38
 fl_string f_print__int32_t(int32_t a0)339
@@ -43,7 +43,7 @@ fl_string f_print__int32_t(int32_t a0) {
 }
 0
 16
-8a2176880395342d435
+ba590b8db754dd2c435
 16
 f_u32__to_string44
 fl_string f_u32__to_string(uint32_t* v_self)363

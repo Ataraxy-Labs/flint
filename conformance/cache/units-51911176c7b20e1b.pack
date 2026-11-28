@@ -1,5 +1,5 @@
 16
-c71a53420db13fad2405
+cc23185b0f78e7ff2405
 6
 f_main17
 void f_main(void)2293
@@ -33,7 +33,7 @@ get_third12
 [Int("i32")]9
 get_third11
 [Int("u8")]16
-3aa5f6d9be021101987
+50156502bb1c5188987
 20
 f_get_third__uint8_t401
 #ifndef F_T_t3_uint8_t_uint8_t_uint8_t_e
@@ -60,7 +60,7 @@ uint8_t f_get_third__uint8_t(T_t3_uint8_t_uint8_t_uint8_t_e a0) {
 }
 0
 16
-a18157e604205362987
+72998f255777d475987
 20
 f_get_third__int32_t401
 #ifndef F_T_t3_int32_t_int32_t_int32_t_e

@@ -1,5 +1,5 @@
 16
-f44f667074113891301
+01064d7bdeae4133301
 12
 f_Foo__index48
 int64_t* f_Foo__index(S_Foo* v_self, int64_t a0)229
@@ -9,7 +9,7 @@ int64_t* f_Foo__index(S_Foo* v_self, int64_t a0) {
 }
 0
 16
-ac0b36375e1f38d4117
+d906b48a753eaabb117
 12
 f_isize__get36
 int64_t f_isize__get(int64_t v_self)58
@@ -18,7 +18,7 @@ int64_t f_isize__get(int64_t v_self) {
 }
 0
 16
-24d17b51bf8f333b149
+7ec7e5cf147e7d7f149
 21
 f_isize__get_from_ref46
 int64_t f_isize__get_from_ref(int64_t* v_self)71
@@ -27,7 +27,7 @@ int64_t f_isize__get_from_ref(int64_t* v_self) {
 }
 0
 16
-7176ed96b33bbdfd215
+5c0583357879e7b3215
 12
 f_isize__inc34
 void f_isize__inc(int64_t* v_self)157
@@ -37,7 +37,7 @@ void f_isize__inc(int64_t* v_self) {
 }
 0
 16
-3f26afb35a296524786
+acbdd0856fca8d47786
 6
 f_main17
 void f_main(void)752

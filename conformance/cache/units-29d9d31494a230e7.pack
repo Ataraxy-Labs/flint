@@ -1,5 +1,5 @@
 16
-e53573daf30410d3629
+f51944b2f51bf96a629
 6
 f_main17
 void f_main(void)571
@@ -11,7 +11,7 @@ void f_main(void) {
 6
 A::foo13
 [Named("#7")]16
-0b5b45eaa37e992a142
+f39e5a2172c70cdc142
 12
 f_A__foo__K727
 uint64_t f_A__foo__K7(void)92

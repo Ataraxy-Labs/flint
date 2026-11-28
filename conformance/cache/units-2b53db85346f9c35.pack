@@ -1,5 +1,5 @@
 16
-ee3438ced37c5467115
+bea9fa82f4188bf6115
 3
 f_C20
 S_C f_C(uint64_t a0)82
@@ -9,7 +9,7 @@ S_C f_C(uint64_t a0) {
 }
 0
 16
-86471665bd2df130110
+570468335df196a3110
 6
 f_main17
 void f_main(void)59
@@ -21,7 +21,7 @@ void f_main(void) {
 1
 f12
 [Named("C")]16
-4d5be4c68e97faf384
+42517226070fec0a84
 7
 f_f__NC20
 void f_f__NC(S_C a0)47

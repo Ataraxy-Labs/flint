@@ -1,5 +1,5 @@
 16
-906692d6575afbff110
+b60f3a657da62196110
 15
 f_Output__dummy38
 void f_Output__dummy(S_Output* v_self)46
@@ -8,7 +8,7 @@ void f_Output__dummy(S_Output* v_self) {
 }
 0
 16
-0556c03e76bb45e71413
+8f9dce80a40dbae81413
 6
 f_main17
 void f_main(void)1249
@@ -48,7 +48,7 @@ Test::new19
 [Boxed(Dyn("Foo"))]10
 Test::send19
 [Boxed(Dyn("Foo"))]16
-2a9cad8c657eabf9263
+e7054e3345e4a744263
 20
 f_Test__send__B_DFoo163
 #ifndef F_S_Test__B_DFoo
@@ -61,7 +61,7 @@ void f_Test__send__B_DFoo(S_Test__B_DFoo* v_self, fl_dyn a0) {
 }
 0
 16
-e74f3cbd06a99ee81135
+22d8beb5ab0fa2691135
 19
 f_Test__new__B_DFoo507
 #ifndef F_S_Test__B_DFoo
@@ -102,7 +102,7 @@ S_Test__B_DFoo f_Test__new__B_DFoo(void) {
 }
 0
 16
-622b5dd5fe733c03108
+eaac72a11bc62825108
 19
 f_Test__foo__B_DFoo35
 void f_Test__foo__B_DFoo(fl_dyn a0)43
@@ -111,7 +111,7 @@ void f_Test__foo__B_DFoo(fl_dyn a0) {
 }
 0
 16
-ce0ae7fb4bde821e93
+1fa6d74f9e8c2bfa93
 14
 f_send__B_DFoo30
 void f_send__B_DFoo(fl_dyn a0)38

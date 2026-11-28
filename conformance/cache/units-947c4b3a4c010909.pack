@@ -1,5 +1,5 @@
 16
-ea68b52b080ad4b1106
+9490679164adc7de106
 17
 f_A__take_mutably35
 void f_A__take_mutably(S_A* v_self)43
@@ -8,7 +8,7 @@ void f_A__take_mutably(S_A* v_self) {
 }
 0
 16
-00cb260c3c221a73622
+88d1f25d4b8b67fa622
 6
 f_main17
 void f_main(void)561
@@ -32,7 +32,7 @@ void f_main(void) {
 8
 identity14
 [Int("usize")]16
-849f868c2e165bda159
+fcf411a08cb67ab8159
 20
 f_identity__uint64_t42
 uint64_t f_identity__uint64_t(uint64_t a0)86

@@ -1,5 +1,5 @@
 16
-3f2a9fbb6a09e9b258
+e9fc81f3d224efa558
 6
 f_main17
 void f_main(void)25
@@ -8,7 +8,7 @@ void f_main(void) {
 }
 0
 16
-0c561f5b9776e433212
+f38e389b1413d272212
 9
 f_use_foo27
 int32_t f_use_foo(S_Foo a0)165
@@ -19,7 +19,7 @@ int32_t f_use_foo(S_Foo a0) {
 }
 0
 16
-07b4afab10b682b2492
+670c76b163ea8573492
 11
 f_use_match26
 void f_use_match(S_Foo a0)443

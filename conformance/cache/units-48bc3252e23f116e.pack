@@ -1,5 +1,5 @@
 16
-fbea8d338cd36ecf327
+5fdcdfb5fa7b452a327
 12
 f_async_main23
 void f_async_main(void)211
@@ -18,7 +18,7 @@ foo_async17
 [Ref(Unit, true)]3
 bad6
 [Unit]16
-44683374148f3db2159
+e72a0a975d6d8da7159
 8
 f_bad__u25
 uint8_t f_bad__u(char a0)97
@@ -30,7 +30,7 @@ uint8_t f_bad__u(char a0) {
 9
 foo_async6
 [Unit]16
-34ae9730ae4feb50138
+c2701ecd7991aad5138
 14
 f_foo_async__u31
 uint8_t f_foo_async__u(char a0)82
@@ -40,7 +40,7 @@ uint8_t f_foo_async__u(char a0) {
 }
 0
 16
-89de64ca5e321a15144
+83a7dcc09eed6a30144
 15
 f_foo_async__ru33
 uint8_t f_foo_async__ru(void* a0)85
@@ -50,7 +50,7 @@ uint8_t f_foo_async__ru(void* a0) {
 }
 0
 16
-b2fdb25677566845162
+c4475cd789f30a21162
 9
 f_bad__ru27
 uint8_t f_bad__ru(void* a0)85
@@ -62,7 +62,7 @@ uint8_t f_bad__ru(void* a0) {
 9
 foo_async17
 [Ref(Unit, true)]16
-eb07241a4fd233f976
+5937c0f8ecaaa4a276
 6
 f_main17
 void f_main(void)43
