@@ -1,0 +1,10 @@
+[package]
+name = "flint"
+version = "0.1.0"
+edition = "2021"
+description = "A Rust-subset compiler whose unit of work is the function: fingerprinted, compiled in parallel, cached forever."
+
+[dependencies]
+
+[profile.release]
+opt-level = 3

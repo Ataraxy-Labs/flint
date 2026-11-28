@@ -1,0 +1,11 @@
+target/
+bench/*.rs
+bench/cache*/
+bench/inc*/
+bench/r[0-9]*
+bench/rd[0-9]*
+bench/f[0-9]*
+bench/fl[0-9]*
+tests/*_rustc
+tests/*_flint
+tests/*.txt
