@@ -2250,6 +2250,25 @@ impl<'a> Fx<'a> {
                         return self.slice(base, ix, *m);
                     }
                 }
+                if let Expr::Deref(y) = &**x {
+                    // &*p reborrows; &*string / &*vec / &**ref_string reach the unsized str / [T]
+                    let (c, t) = self.expr(y, None)?;
+                    return Ok(match self.resolve(&t) {
+                        Ty::String => (format!("({}).p", c), Ty::Str),
+                        Ty::Str => (c, Ty::Str),
+                        Ty::Vec(e) => {
+                            let st = Ty::Ref(Box::new(Ty::Slice(e.clone())), *m);
+                            let vt = Ty::Vec(e);
+                            self.use_ty(&st);
+                            self.use_ty(&vt);
+                            (format!("({{ {}* __v = &({}); ({}){{ __v->p, __v->len }}; }})", cty(&vt), c, cty(&st)), st)
+                        }
+                        Ty::Ref(i, _) if matches!(self.resolve(&i), Ty::Slice(_)) => (c, Ty::Ref(i, *m)),
+                        Ty::Ref(i, _) | Ty::Boxed(i) => (c, Ty::Ref(i, *m)),
+                        Ty::Var(_) => return Err("type annotations needed before dereferencing".into()),
+                        t => return Err(format!("cannot dereference {}", show(&self.deep(&t)))),
+                    });
+                }
                 let inner = match expect.map(|t| self.resolve(t)) {
                     Some(Ty::Ref(i, _)) if !matches!(self.resolve(&i), Ty::Slice(_)) => Some((*i).clone()),
                     _ => None,
@@ -2270,6 +2289,8 @@ impl<'a> Fx<'a> {
                 let (c, t) = self.expr(x, None)?;
                 match self.resolve(&t) {
                     Ty::Ref(i, _) | Ty::Boxed(i) => (format!("(*{})", c), *i),
+                    Ty::String => (format!("({}).p", c), Ty::Str), // *String: str
+                    Ty::Str => (c, Ty::Str),
                     Ty::Var(_) => return Err("type annotations needed before dereferencing".into()),
                     t => return Err(format!("cannot dereference {}", show(&self.deep(&t)))),
                 }
