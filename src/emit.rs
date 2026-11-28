@@ -25,6 +25,7 @@ pub struct Globals {
     pub consts: HashMap<String, Ty>,
     pub impls: HashSet<(String, String)>, // (type name, trait)
     pub traits: HashSet<String>,
+    pub trait_sigs: HashMap<String, Vec<Func>>,
 }
 
 pub fn globals(p: &Program) -> R<Globals> {
@@ -95,7 +96,8 @@ pub fn globals(p: &Program) -> R<Globals> {
     }
     let consts = p.consts.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
     let traits = p.traits.iter().map(|t| t.name.clone()).collect();
-    Ok(Globals { structs, enums, funcs, consts, impls, traits })
+    let trait_sigs = p.traits.iter().map(|t| (t.name.clone(), t.sigs.clone())).collect();
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -190,6 +192,9 @@ pub fn mangle(t: &Ty) -> String {
         Ty::Var(id) => format!("__TVM{}__", id),
         Ty::Closure(id) => format!("cl{}", id),
         Ty::Formatter => "F".into(),
+        Ty::Map(k, v, so) => format!("{}_{}_{}_e", if *so { "bm" } else { "hm" }, mangle(k), mangle(v)),
+        Ty::Set(k, so) => format!("{}_{}_e", if *so { "bs" } else { "hs" }, mangle(k)),
+        Ty::Dyn(t) => format!("D{}", t),
     }
 }
 
@@ -206,13 +211,15 @@ pub fn cty(t: &Ty) -> String {
         Ty::Ref(i, _) => match &**i {
             Ty::Slice(e) => format!("T_sl_{}", mangle(e)),
             Ty::Formatter => "FILE*".into(),
+            Ty::Dyn(_) => "fl_dyn".into(),
             _ => format!("{}*", cty(i)),
         },
         Ty::Slice(e) => format!("T_sl_{}", mangle(e)),
-        Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) => format!("T_{}", mangle(t)),
+        Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) | Ty::Map(..) | Ty::Set(..) => format!("T_{}", mangle(t)),
+        Ty::Dyn(_) => "fl_dyn".into(),
         Ty::App(n, a) => format!("S_{}__{}", n, a.iter().map(mangle).collect::<Vec<_>>().join("_")),
         Ty::String => "fl_string".into(),
-        Ty::Boxed(i) => format!("{}*", cty(i)),
+        Ty::Boxed(i) => if let Ty::Dyn(_) = **i { "fl_dyn".into() } else { format!("{}*", cty(i)) },
         Ty::Var(id) => format!("__TVC{}__", id),
         Ty::Param(n) => format!("PARAM_{}", n),
         Ty::Closure(_) => "int".into(),
@@ -269,6 +276,8 @@ pub fn subst(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
         Ty::Vec(i) => Ty::Vec(Box::new(subst(i, m))),
         Ty::Boxed(i) => Ty::Boxed(Box::new(subst(i, m))),
         Ty::Slice(i) => Ty::Slice(Box::new(subst(i, m))),
+        Ty::Map(k, v, so) => Ty::Map(Box::new(subst(k, m)), Box::new(subst(v, m)), *so),
+        Ty::Set(k, so) => Ty::Set(Box::new(subst(k, m)), *so),
         t => t.clone(),
     }
 }
@@ -296,7 +305,7 @@ pub fn enum_variants(g: &Globals, t: &Ty) -> Option<Vec<(String, Vec<(String, Ty
 }
 
 fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
-    if matches!(t, Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) | Ty::App(..)) {
+    if matches!(t, Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) | Ty::App(..) | Ty::Map(..) | Ty::Set(..)) {
         let n = cty(t);
         if seen.insert(format!("fwd {}", n)) {
             out.push(format!("#ifndef F_{0}\n#define F_{0}\ntypedef struct {0} {0};\n#endif\n", n));
@@ -320,6 +329,25 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
             return;
         }
         Ty::Slice(e) => return composite_defs(&Ty::Ref(Box::new(Ty::Slice(e.clone())), false), g, out, seen),
+        Ty::Map(k, v, _) => {
+            fwd_def(k, out, seen);
+            fwd_def(v, out, seen);
+            fwd_def(t, out, seen);
+            let n = cty(t);
+            if seen.insert(n.clone()) {
+                out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{ {1}* k; {2}* v; uint64_t len, cap; int64_t* ix; uint64_t icap; }};\n#endif\n", n, fty(k), fty(v)));
+            }
+            return;
+        }
+        Ty::Set(k, _) => {
+            fwd_def(k, out, seen);
+            fwd_def(t, out, seen);
+            let n = cty(t);
+            if seen.insert(n.clone()) {
+                out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{ {1}* k; char* v; uint64_t len, cap; int64_t* ix; uint64_t icap; }};\n#endif\n", n, fty(k)));
+            }
+            return;
+        }
         Ty::Vec(e) => {
             fwd_def(e, out, seen);
             fwd_def(t, out, seen);
@@ -583,6 +611,13 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     } else if ret != Ty::Unit && ret != Ty::Never && !diverges_block(&f.body) {
         return Err(format!("missing return value of type {}", show(&ret)));
     }
+    // map helpers, now that every key type is known (generating one may ask for another)
+    let mut done_maps = 0;
+    while done_maps < x.pending_maps.len() {
+        let t = x.pending_maps[done_maps].clone();
+        done_maps += 1;
+        x.gen_map_helpers(&t)?;
+    }
     let mut defs = Vec::new();
     let mut seen = HashSet::new();
     let used = std::mem::take(&mut x.used);
@@ -614,7 +649,8 @@ pub fn has_var(t: &Ty) -> bool {
         Ty::Var(_) | Ty::Param(_) => true,
         Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Vec(i) | Ty::Boxed(i) | Ty::Slice(i) => has_var(i),
         Ty::Tuple(ts) | Ty::App(_, ts) => ts.iter().any(has_var),
-        Ty::Res(a, b) => has_var(a) || has_var(b),
+        Ty::Res(a, b) | Ty::Map(a, b, _) => has_var(a) || has_var(b),
+        Ty::Set(a, _) => has_var(a),
         _ => false,
     }
 }
@@ -733,6 +769,7 @@ pub struct Fx<'a> {
     pub helper_bodies: Vec<String>,
     pub helper_done: std::collections::HashSet<String>,
     pub expanding: Option<String>,
+    pub pending_maps: Vec<Ty>,
 }
 
 pub fn is_flex(t: &Ty) -> bool {
@@ -759,6 +796,7 @@ impl<'a> Fx<'a> {
             helper_bodies: vec![],
             helper_done: Default::default(),
             expanding: None,
+            pending_maps: vec![],
         }
     }
 
@@ -772,6 +810,7 @@ impl<'a> Fx<'a> {
                 "dbg" => format!("static void {}(FILE* __st, {}* v)", name, ct),
                 "eq" => format!("static bool {}({}* a, {}* b)", name, ct, ct),
                 "cmp" => format!("static int {}({}* a, {}* b)", name, ct, ct),
+                "hash" => format!("static uint64_t {}({}* v)", name, ct),
                 _ => format!("static {} {}({}* v)", ct, name, ct),
             };
             self.helper_protos.push(format!("#ifndef HP_{0}\n#define HP_{0}\n{1};\n#endif\n", name, proto));
@@ -780,6 +819,10 @@ impl<'a> Fx<'a> {
                 "dbg" => self.debug_code("(*v)", t, "__st"),
                 "eq" => self.eq_code("(*a)", "(*b)", t).map(|e| format!("return {};", e)),
                 "cmp" => self.cmp_code("(*a)", "(*b)", t).map(|e| format!("return {};", e)),
+                "hash" => {
+                    self.expanding = None;
+                    self.hash_fields("(*v)", t)
+                }
                 _ => self.clone_code("(*v)", t).map(|e| format!("return {};", e)),
             };
             self.expanding = saved;
@@ -806,7 +849,7 @@ impl<'a> Fx<'a> {
 
     pub fn use_ty(&mut self, t: &Ty) {
         match t {
-            Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) | Ty::App(..) | Ty::Slice(_) => self.used.push(t.clone()),
+            Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) | Ty::App(..) | Ty::Slice(_) | Ty::Map(..) | Ty::Set(..) => self.used.push(t.clone()),
             Ty::Ref(i, _) | Ty::Boxed(i) => {
                 if let Ty::Slice(_) = **i {
                     self.used.push(t.clone());
@@ -836,6 +879,8 @@ impl<'a> Fx<'a> {
             Ty::Vec(i) => Ty::Vec(Box::new(self.freshen(i))),
             Ty::Boxed(i) => Ty::Boxed(Box::new(self.freshen(i))),
             Ty::Slice(i) => Ty::Slice(Box::new(self.freshen(i))),
+            Ty::Map(k, v, so) => Ty::Map(Box::new(self.freshen(k)), Box::new(self.freshen(v)), *so),
+            Ty::Set(k, so) => Ty::Set(Box::new(self.freshen(k)), *so),
             t => t.clone(),
         }
     }
@@ -926,6 +971,8 @@ impl<'a> Fx<'a> {
             Ty::Vec(i) => Ty::Vec(Box::new(self.deep(&i))),
             Ty::Boxed(i) => Ty::Boxed(Box::new(self.deep(&i))),
             Ty::Slice(i) => Ty::Slice(Box::new(self.deep(&i))),
+            Ty::Map(k, v, so) => Ty::Map(Box::new(self.deep(&k)), Box::new(self.deep(&v)), so),
+            Ty::Set(k, so) => Ty::Set(Box::new(self.deep(&k)), so),
             t => t,
         }
     }
@@ -978,10 +1025,11 @@ impl<'a> Fx<'a> {
             }
             (Ty::Array(a, n), Ty::Array(b, m)) if n == m => self.unify(a, b, what),
             (Ty::Opt(a), Ty::Opt(b)) | (Ty::Vec(a), Ty::Vec(b)) | (Ty::Boxed(a), Ty::Boxed(b)) | (Ty::Slice(a), Ty::Slice(b)) => self.unify(a, b, what),
-            (Ty::Res(a, b), Ty::Res(c, d)) => {
+            (Ty::Res(a, b), Ty::Res(c, d)) | (Ty::Map(a, b, _), Ty::Map(c, d, _)) => {
                 self.unify(a, c, what)?;
                 self.unify(b, d, what)
             }
+            (Ty::Set(a, _), Ty::Set(b, _)) => self.unify(a, b, what),
             _ => Err(format!("type mismatch in {}: expected {}, found {}", what, show(&self.deep(&want)), show(&self.deep(&got)))),
         }
     }
@@ -997,7 +1045,8 @@ impl<'a> Fx<'a> {
             (Ty::Tuple(a), Ty::Tuple(b)) | (Ty::App(_, a), Ty::App(_, b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.fits(x, y)) && (!matches!(w, Ty::App(..)) || matches!((&w, &g), (Ty::App(n, _), Ty::App(m, _)) if n == m)),
             (Ty::Array(a, n), Ty::Array(b, m)) => n == m && self.fits(a, b),
             (Ty::Opt(a), Ty::Opt(b)) | (Ty::Vec(a), Ty::Vec(b)) | (Ty::Boxed(a), Ty::Boxed(b)) | (Ty::Slice(a), Ty::Slice(b)) => self.fits(a, b),
-            (Ty::Res(a, b), Ty::Res(c, d)) => self.fits(a, c) && self.fits(b, d),
+            (Ty::Res(a, b), Ty::Res(c, d)) | (Ty::Map(a, b, _), Ty::Map(c, d, _)) => self.fits(a, c) && self.fits(b, d),
+            (Ty::Set(a, _), Ty::Set(b, _)) => self.fits(a, b),
             _ => false,
         }
     }
@@ -1005,6 +1054,15 @@ impl<'a> Fx<'a> {
     // implicit conversions at coercion sites: &String -> &str, &Vec<T> / &[T; N] -> &[T], &Box<T> -> &T, &&T -> &T
     pub fn coerce(&mut self, code: &str, from: &Ty, to: &Ty) -> Option<String> {
         let (from, to) = (self.resolve(from), self.resolve(to));
+        // Box<T> -> Box<dyn Trait>, &T -> &dyn Trait
+        if let (Ty::Boxed(a) | Ty::Ref(a, _), Ty::Boxed(b) | Ty::Ref(b, _)) = (&from, &to) {
+            if let (false, Ty::Dyn(tr)) = (matches!(**a, Ty::Dyn(_)), &**b) {
+                if matches!(from, Ty::Boxed(_)) == matches!(to, Ty::Boxed(_)) {
+                    let vt = self.vtable(tr, a).ok()?;
+                    return Some(format!("((fl_dyn){{ (void*)({}), {} }})", code, vt));
+                }
+            }
+        }
         match (&from, &to) {
             (Ty::Ref(..), Ty::Str) => {
                 let (c, t) = self.deref_code(code, &from);
@@ -1064,11 +1122,11 @@ impl<'a> Fx<'a> {
         let mut t = self.resolve(t);
         loop {
             match t {
-                Ty::Ref(ref i, _) if !matches!(**i, Ty::Slice(_) | Ty::Formatter) => {
+                Ty::Ref(ref i, _) if !matches!(**i, Ty::Slice(_) | Ty::Formatter | Ty::Dyn(_)) => {
                     c = format!("(*{})", c);
                     t = self.resolve(i);
                 }
-                Ty::Boxed(ref i) => {
+                Ty::Boxed(ref i) if !matches!(**i, Ty::Dyn(_)) => {
                     c = format!("(*{})", c);
                     t = self.resolve(i);
                 }
@@ -1228,6 +1286,10 @@ impl<'a> Fx<'a> {
             Expr::Un(op, x) => {
                 let (c, t) = self.expr(x, expect)?;
                 let (c, t) = self.deref_code(&c, &t);
+                let uop = if *op == "-" { "neg" } else { "!" };
+                if let Some(r) = self.user_op(uop, &c, &t, "", &Ty::Unit)? {
+                    return Ok(r);
+                }
                 match (*op, &t) {
                     ("-", t2) if t2.is_num() => {
                         if t2.is_int() {
@@ -1337,6 +1399,18 @@ impl<'a> Fx<'a> {
                     let (rc, rt) = self.expr(r, Some(&lt2))?;
                     let bop: &'static str = Box::leak(op[..op.len() - 1].to_string().into_boxed_str());
                     let (rc, rt) = self.deref_code(&rc, &rt);
+                    if let Ty::Named(_) | Ty::App(..) = self.resolve(&lt2) {
+                        // AddAssign if implemented, else a = a + b
+                        let am = match bop { "+" => "add_assign", "-" => "sub_assign", "*" => "mul_assign", "/" => "div_assign", _ => "" };
+                        let rl = self.resolve(&lt2);
+                        if let Some((name, gargs)) = self.resolve_method(&rl, am)? {
+                            let (c, _) = self.call_with_codes(&name, gargs, (format!("(&{})", lc2), Ty::Ref(Box::new(rl.clone()), true), true), vec![(rc, rt)])?;
+                            return Ok((c, Ty::Unit));
+                        }
+                        if let Some((c, _)) = self.user_op(bop, &lc2, &rl, &rc, &rt)? {
+                            return Ok((format!("({} = {})", lc2, c), Ty::Unit));
+                        }
+                    }
                     let code = self.arith(bop, &lc2, &lt2, &rc, &rt)?;
                     (format!("({} = {})", lc2, code), Ty::Unit)
                 }
@@ -1638,6 +1712,8 @@ impl<'a> Fx<'a> {
         if let Some((t, c)) = self.lookup(n) {
             return Ok((c, t));
         }
+        let normed = self.norm(n);
+        let n = normed.as_str();
         if let Some(t) = self.g.consts.get(n) {
             return Ok((format!("c_{}", n), t.clone()));
         }
@@ -1672,6 +1748,8 @@ impl<'a> Fx<'a> {
 
     pub fn variant(&self, path: &str, expect: Option<&Ty>) -> Option<(Ty, usize, Vec<(String, Ty)>)> {
         let path = path.trim_start_matches("std::cmp::").trim_start_matches("cmp::");
+        let normed = self.norm(path);
+        let path = normed.as_str();
         let (en, vn) = path.rsplit_once("::")?;
         let d = self.g.enums.get(en)?;
         let k = d.variants.iter().position(|v| v.0 == vn)?;
@@ -1768,6 +1846,23 @@ impl<'a> Fx<'a> {
             }
             self.unify(&lt, &rt, op)?;
             let t = self.resolve(&lt);
+            // a hand-written PartialEq / PartialOrd wins over the derived comparison
+            if let Ty::Named(_) | Ty::App(..) = &t {
+                let m = if matches!(op, "==" | "!=") { "eq" } else { "partial_cmp" };
+                if let Some((name, gargs)) = self.resolve_method(&t, m)? {
+                    let rref = Ty::Ref(Box::new(t.clone()), false);
+                    let rcode = format!("(&(({}[1]){{ {} }})[0])", cty(&t), rc);
+                    let (c, _) = self.call_with_codes(&name, gargs, (lc.clone(), t.clone(), false), vec![(rcode, rref)])?;
+                    return Ok(match op {
+                        "==" => (c, Ty::Bool),
+                        "!=" => (format!("(!{})", c), Ty::Bool),
+                        _ => {
+                            let test = match op { "<" => "== 0", "<=" => "!= 2", ">" => "== 2", _ => "!= 0" };
+                            (format!("({{ __typeof__({0}) __po = {0}; __po.tag && __po.val.tag {1}; }})", c, test), Ty::Bool)
+                        }
+                    });
+                }
+            }
             return Ok(match &t {
                 Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool => (format!("({} {} {})", lc, op, rc), Ty::Bool),
                 Ty::Var(_) => return Err(format!("type annotations needed before comparing with {}", op)),
@@ -1783,6 +1878,9 @@ impl<'a> Fx<'a> {
                     (format!("({{ {0} {1} = {2}; {0} {3} = {4}; ({5}) {6} 0; }})", cty(&t), a, lc, b, rc, c, op), Ty::Bool)
                 }
             });
+        }
+        if let Some(r) = self.user_op(op, &lc, &lt, &rc, &rt)? {
+            return Ok(r);
         }
         if op == "+" && matches!(self.resolve(&lt), Ty::String) {
             let rcs = self.as_cstr(&rc, &rt)?;
@@ -1945,6 +2043,7 @@ impl<'a> Fx<'a> {
         }
         Ok(match &t {
             Ty::String => format!("({{ fl_string __cs = {}; fl_str_from(__cs.p, __cs.len); }})", c),
+            Ty::Map(..) | Ty::Set(..) => self.map_clone(c, &t)?,
             Ty::Vec(e) => {
                 let k = self.fresh("k");
                 let src = self.fresh("cs");
@@ -2017,6 +2116,8 @@ impl<'a> Fx<'a> {
     }
 
     pub fn struct_lit(&mut self, n: &str, fs: &[(String, Expr)], expect: Option<&Ty>) -> R<(String, Ty)> {
+        let normed = self.norm(n);
+        let n = normed.as_str();
         let (fields, target, ty) = if let Some((ety, k, vf)) = self.variant(n, expect) {
             let vn = n.rsplit("::").next().unwrap().to_string();
             (vf, Some((k, vn)), ety)
@@ -2374,6 +2475,7 @@ impl<'a> Fx<'a> {
             }
             Ty::Ref(i, _) | Ty::Boxed(i) => self.debug_code(&format!("(*{})", c), i, stream)?,
             Ty::Vec(e) => self.seq_debug(c, e, stream)?,
+            Ty::Map(..) | Ty::Set(..) => self.map_debug(c, &t, stream)?,
             Ty::Tuple(ts) => {
                 let mut s = lit("(");
                 for (k, x) in ts.iter().enumerate() {
@@ -2590,7 +2692,7 @@ pub fn needs_deep_clone(g: &Globals, t: &Ty, depth: usize) -> bool {
         return true;
     }
     match t {
-        Ty::String | Ty::Vec(_) | Ty::Boxed(_) => true,
+        Ty::String | Ty::Vec(_) | Ty::Boxed(_) | Ty::Map(..) | Ty::Set(..) => true,
         Ty::Tuple(ts) => ts.iter().any(|x| needs_deep_clone(g, x, depth + 1)),
         Ty::Array(i, _) | Ty::Opt(i) => needs_deep_clone(g, i, depth + 1),
         Ty::Res(a, b) => needs_deep_clone(g, a, depth + 1) || needs_deep_clone(g, b, depth + 1),
@@ -2634,5 +2736,8 @@ pub fn show(t: &Ty) -> String {
         Ty::Var(_) => "_".into(),
         Ty::Closure(_) => "closure".into(),
         Ty::Formatter => "Formatter".into(),
+        Ty::Map(k, v, so) => format!("{}<{}, {}>", if *so { "BTreeMap" } else { "HashMap" }, show(k), show(v)),
+        Ty::Set(k, so) => format!("{}<{}>", if *so { "BTreeSet" } else { "HashSet" }, show(k)),
+        Ty::Dyn(t) => format!("dyn {}", t),
     }
 }

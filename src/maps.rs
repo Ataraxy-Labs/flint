@@ -1,0 +1,410 @@
+// HashMap / HashSet / BTreeMap / BTreeSet, dyn Trait vtables, operator overloading and module path lookup.
+//
+// Maps are dense arrays of keys and values (insertion order; sorted order for BTree*) plus an open-addressing
+// index of positions. Every operation is a static helper generated once per map type.
+
+use crate::emit::*;
+use crate::syntax::*;
+
+impl<'a> Fx<'a> {
+    // ---- module paths: geometry::shapes::area -> area, if that is what exists
+    pub fn norm(&self, name: &str) -> String {
+        let exists = |n: &str| {
+            self.g.funcs.contains_key(n)
+                || self.g.structs.contains_key(n)
+                || self.g.enums.contains_key(n)
+                || self.g.consts.contains_key(n)
+                || self.g.traits.contains(n)
+                || n.rsplit_once("::").map_or(false, |(e, v)| self.g.enums.get(e).map_or(false, |d| d.variants.iter().any(|x| x.0 == v)))
+        };
+        if exists(name) || !name.contains("::") {
+            return name.to_string();
+        }
+        let parts: Vec<&str> = name.split("::").collect();
+        for k in 1..parts.len() {
+            let c = parts[k..].join("::");
+            if exists(&c) {
+                return c;
+            }
+        }
+        name.to_string()
+    }
+
+    pub fn hash_code(&mut self, c: &str, t: &Ty) -> R<String> {
+        let t = self.deep(t);
+        Ok(match &t {
+            Ty::Int(_) | Ty::Char | Ty::Bool => format!("fl_mix((uint64_t)({}))", c),
+            Ty::Str => format!("({{ const char* __hs = {}; fl_hash_bytes(__hs, strlen(__hs)); }})", c),
+            Ty::String => format!("fl_hash_bytes(({0}).p, ({0}).len)", c),
+            Ty::Unit => "0".into(),
+            Ty::Ref(i, _) | Ty::Boxed(i) => self.hash_code(&format!("(*{})", c), i)?,
+            Ty::Tuple(ts) => {
+                let mut s = String::from("({ uint64_t __h = 17; ");
+                for (k, x) in ts.iter().enumerate() {
+                    s.push_str(&format!("__h = __h * 31 + {}; ", self.hash_code(&format!("{}.m_{}", c, k), x)?));
+                }
+                s.push_str("__h; })");
+                s
+            }
+            Ty::Array(e, n) => {
+                let inner = self.hash_code(&format!("{}.a[__k]", c), e)?;
+                format!("({{ uint64_t __h = 17; for (uint64_t __k = 0; __k < {}; __k++) __h = __h * 31 + {}; __h; }})", n, inner)
+            }
+            Ty::Vec(e) => {
+                let inner = self.hash_code(&format!("({}).p[__k]", c), e)?;
+                format!("({{ uint64_t __h = 17; for (uint64_t __k = 0; __k < ({}).len; __k++) __h = __h * 31 + {}; __h; }})", c, inner)
+            }
+            Ty::Opt(i) => {
+                let inner = self.hash_code(&format!("({}).val", c), i)?;
+                format!("(({0}).tag ? {1} + 1 : 0)", c, inner)
+            }
+            Ty::Named(_) | Ty::App(..) => {
+                let h = self.helper("hash", &t)?;
+                format!("{}(&{})", h, c)
+            }
+            _ => return Err(format!("{} cannot be a map key (no Hash)", show(&t))),
+        })
+    }
+
+    // body of the per-type hash helper: combine fields
+    pub fn hash_fields(&mut self, c: &str, t: &Ty) -> R<String> {
+        let mut s = String::from("uint64_t __h = 17; ");
+        if let Some((fs, _)) = struct_fields(self.g, t) {
+            for (f, ft) in &fs {
+                s.push_str(&format!("__h = __h * 31 + {}; ", self.hash_code(&format!("{}.m_{}", c, f), ft)?));
+            }
+        } else if let Some(vs) = enum_variants(self.g, t) {
+            s.push_str(&format!("__h = {}.tag; ", c));
+            for (k, (vn, fs, _)) in vs.iter().enumerate() {
+                s.push_str(&format!("if ({}.tag == {}) {{ ", c, k));
+                for (f, ft) in fs {
+                    s.push_str(&format!("__h = __h * 31 + {}; ", self.hash_code(&format!("{}.u.v_{}.m_{}", c, vn, f), ft)?));
+                }
+                s.push_str("} ");
+            }
+        }
+        s.push_str("return __h;");
+        Ok(s)
+    }
+
+    // generate find / rehash / put / del for a map or set type; returns the helper prefix
+    // the helper prefix for a map type; the helpers themselves are generated at the end of the function, once
+    // the key type is known (`let mut seen = HashSet::new();` learns its key type later)
+    pub fn map_helpers(&mut self, t: &Ty) -> R<String> {
+        self.pending_maps.push(t.clone());
+        Ok(format!("fl_m_{}", mangle(t)))
+    }
+
+    pub fn gen_map_helpers(&mut self, t: &Ty) -> R<String> {
+        let t = self.deep(t);
+        if has_var(&t) {
+            return Err(format!("type annotations needed for {}", show(&t)));
+        }
+        let (k, v, sorted) = match &t {
+            Ty::Map(k, v, s) => ((**k).clone(), Some((**v).clone()), *s),
+            Ty::Set(k, s) => ((**k).clone(), None, *s),
+            _ => unreachable!(),
+        };
+        let p = format!("fl_m_{}", mangle(&t));
+        if !self.helper_done.insert(p.clone()) {
+            return Ok(p);
+        }
+        let ct = cty(&t);
+        let kt = fty(&k);
+        let vt = v.as_ref().map(fty).unwrap_or_else(|| "char".into());
+        let protos = format!(
+            "static int64_t {p}_find({ct}* m, {kt}* key);\nstatic void {p}_rehash({ct}* m, uint64_t icap);\nstatic int64_t {p}_put({ct}* m, {kt} key, {vt} val, int* existed);\nstatic int {p}_del({ct}* m, {kt}* key, {vt}* out);\n"
+        );
+        self.helper_protos.push(format!("#ifndef HP_{p}\n#define HP_{p}\n{protos}#endif\n"));
+        let hk = self.hash_code("(*key)", &k)?;
+        let hj = self.hash_code("m->k[j]", &k)?;
+        let hn = self.hash_code("key", &k)?;
+        let eq = self.eq_code("m->k[e]", "(*key)", &k)?;
+        let place = if sorted {
+            let c = self.cmp_code("m->k[__p]", "key", &k)?;
+            format!(
+                "uint64_t __p = 0; while (__p < m->len && ({c}) < 0) __p++; memmove(m->k + __p + 1, m->k + __p, (m->len - __p) * sizeof *m->k); memmove(m->v + __p + 1, m->v + __p, (m->len - __p) * sizeof *m->v); m->k[__p] = key; m->v[__p] = val; m->len++; {p}_rehash(m, m->icap); return __p;"
+            )
+        } else {
+            format!("uint64_t mask = m->icap - 1, i = ({hn}) & mask; while (m->ix[i] != -1) i = (i + 1) & mask; m->k[m->len] = key; m->v[m->len] = val; m->ix[i] = (int64_t)m->len; return (int64_t)m->len++;")
+        };
+        let bodies = format!(
+            "static int64_t {p}_find({ct}* m, {kt}* key) {{ if (!m->icap) return -1; uint64_t mask = m->icap - 1, i = ({hk}) & mask; for (;;) {{ int64_t e = m->ix[i]; if (e == -1) return -1; if ({eq}) return e; i = (i + 1) & mask; }} }}\n\
+static void {p}_rehash({ct}* m, uint64_t icap) {{ if (!icap) icap = 16; m->ix = malloc(icap * sizeof *m->ix); memset(m->ix, 0xff, icap * sizeof *m->ix); m->icap = icap; for (uint64_t j = 0; j < m->len; j++) {{ uint64_t i = ({hj}) & (icap - 1); while (m->ix[i] != -1) i = (i + 1) & (icap - 1); m->ix[i] = (int64_t)j; }} }}\n\
+static int64_t {p}_put({ct}* m, {kt} key, {vt} val, int* existed) {{ int64_t e = {p}_find(m, &key); if (e >= 0) {{ m->v[e] = val; *existed = 1; return e; }} *existed = 0; if ((m->len + 1) * 2 > m->icap) {p}_rehash(m, m->icap ? m->icap * 2 : 16); uint64_t c1 = m->cap, c2 = m->cap; m->k = fl_grow(m->k, &c1, m->len + 1, sizeof *m->k); m->v = fl_grow(m->v, &c2, m->len + 1, sizeof *m->v); m->cap = c1; {place} }}\n\
+static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key); if (e < 0) return 0; if (out) *out = m->v[e]; m->len--; for (uint64_t j = (uint64_t)e; j < m->len; j++) {{ m->k[j] = m->k[j + 1]; m->v[j] = m->v[j + 1]; }} {p}_rehash(m, m->icap); return 1; }}\n"
+        );
+        self.helper_bodies.push(format!("#ifndef HB_{p}\n#define HB_{p}\n{bodies}#endif\n"));
+        Ok(p)
+    }
+
+    // a key argument (`&k`, `k`, or `&str` for String keys) as a C lvalue of the key type, with its setup
+    fn key_arg(&mut self, e: &Expr, k: &Ty) -> R<(String, String)> {
+        let (c, t) = self.expr(e, None)?;
+        let (c, t) = self.deref_code(&c, &t);
+        let tmp = self.fresh("key");
+        let k = self.resolve(k);
+        if k == Ty::String && self.resolve(&t) == Ty::Str {
+            return Ok((format!("fl_string {} = fl_str_from({1}, strlen({1})); ", tmp, c), tmp));
+        }
+        self.unify(&k, &t, "map key")?;
+        Ok((format!("{} {} = {}; ", fty(&k), tmp, c), tmp))
+    }
+
+    pub fn map_method(&mut self, c: &str, t: &Ty, lv: bool, m: &str, args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        let t = self.resolve(t);
+        let (k, v, is_set) = match &t {
+            Ty::Map(k, v, _) => ((**k).clone(), (**v).clone(), false),
+            Ty::Set(k, _) => ((**k).clone(), Ty::Unit, true),
+            _ => unreachable!(),
+        };
+        let p = self.map_helpers(&t)?;
+        let ct = cty(&t);
+        let bind = if lv { format!("{}* __m = &{};", ct, c) } else { format!("{0} __mv = {1}; {0}* __m = &__mv;", ct, c) };
+        let _ = expect;
+        Ok(match (m, args.len()) {
+            ("len", 0) => (format!("({{ {} __m->len; }})", bind), Ty::Int("usize")),
+            ("is_empty", 0) => (format!("({{ {} __m->len == 0; }})", bind), Ty::Bool),
+            ("clear", 0) => (format!("({{ {} __m->len = 0; if (__m->icap) memset(__m->ix, 0xff, __m->icap * sizeof *__m->ix); }})", bind), Ty::Unit),
+            ("insert", 2) if !is_set => {
+                let (kc, _) = self.expr_coerce(&args[0], &k)?;
+                let (vc, _) = self.expr_coerce(&args[1], &v)?;
+                let ot = Ty::Opt(Box::new(v.clone()));
+                self.use_ty(&ot);
+                (format!("({{ {b} {kt} __k = {kc}; {vt} __v = {vc}; int64_t __e = {p}_find(__m, &__k); {ot} __o = {{ 0 }}; if (__e >= 0) {{ __o.tag = 1; __o.val = __m->v[__e]; __m->v[__e] = __v; }} else {{ int __x; {p}_put(__m, __k, __v, &__x); }} __o; }})", b = bind, kt = fty(&k), vt = fty(&v), ot = cty(&ot)), ot)
+            }
+            ("insert", 1) if is_set => {
+                let (kc, _) = self.expr_coerce(&args[0], &k)?;
+                (format!("({{ {} {} __k = {}; int __x; {}_put(__m, __k, 0, &__x); !__x; }})", bind, fty(&k), kc, p), Ty::Bool)
+            }
+            ("get" | "get_mut", 1) if !is_set => {
+                let (setup, key) = self.key_arg(&args[0], &k)?;
+                let ot = Ty::Opt(Box::new(Ty::Ref(Box::new(v.clone()), m == "get_mut")));
+                self.use_ty(&ot);
+                (format!("({{ {} {}int64_t __e = {}_find(__m, &{}); __e >= 0 ? ({}){{ .tag = 1, .val = &__m->v[__e] }} : ({}){{ .tag = 0 }}; }})", bind, setup, p, key, cty(&ot), cty(&ot)), ot)
+            }
+            ("get", 1) if is_set => {
+                let (setup, key) = self.key_arg(&args[0], &k)?;
+                let ot = Ty::Opt(Box::new(Ty::Ref(Box::new(k.clone()), false)));
+                self.use_ty(&ot);
+                (format!("({{ {} {}int64_t __e = {}_find(__m, &{}); __e >= 0 ? ({}){{ .tag = 1, .val = &__m->k[__e] }} : ({}){{ .tag = 0 }}; }})", bind, setup, p, key, cty(&ot), cty(&ot)), ot)
+            }
+            ("contains_key" | "contains", 1) => {
+                let (setup, key) = self.key_arg(&args[0], &k)?;
+                (format!("({{ {} {}{}_find(__m, &{}) >= 0; }})", bind, setup, p, key), Ty::Bool)
+            }
+            ("remove", 1) => {
+                let (setup, key) = self.key_arg(&args[0], &k)?;
+                if is_set {
+                    (format!("({{ {} {}char __o; {}_del(__m, &{}, &__o); }})", bind, setup, p, key), Ty::Bool)
+                } else {
+                    let ot = Ty::Opt(Box::new(v.clone()));
+                    self.use_ty(&ot);
+                    (format!("({{ {} {}{} __o = {{ 0 }}; __o.tag = {}_del(__m, &{}, &__o.val); __o; }})", bind, setup, cty(&ot), p, key), ot)
+                }
+            }
+            ("clone", 0) => (self.clone_code(c, &t)?, t.clone()),
+            ("extend", 1) => {
+                let (code, _) = self.pipeline_extend_map(&args[0], c, &t)?;
+                (code, Ty::Unit)
+            }
+            ("is_subset" | "is_superset" | "is_disjoint", 1) if is_set => {
+                let (o, ot) = self.expr(&args[0], None)?;
+                let (o, ot) = self.deref_code(&o, &ot);
+                self.unify(&t, &ot, m)?;
+                let (a, b) = if m == "is_superset" { ("__o", "__m") } else { ("__m", "__o") };
+                let test = if m == "is_disjoint" { "<" } else { ">=" };
+                (format!("({{ {} {} __ov = {}; {}* __o = &__ov; bool __r = 1; for (uint64_t __j = 0; __r && __j < {a}->len; __j++) __r = {p}_find({b}, &{a}->k[__j]) {test} 0; __r; }})", bind, ct, o, ct), Ty::Bool)
+            }
+            ("entry", 1) => return Err("use the entry API as map.entry(k).or_insert(v) / .or_default() / .or_insert_with(f)".into()),
+            _ => return Err(format!("no method `{}` with {} argument(s) on {} (not supported yet)", m, args.len(), show(&self.deep(&t)))),
+        })
+    }
+
+    // map.entry(k).or_insert(v) / .or_insert_with(f) / .or_default(), optionally after .and_modify(f): yields &mut V
+    pub fn entry_call(&mut self, map: &Expr, key: &Expr, modify: Option<&Expr>, m: &str, args: &[Expr]) -> R<(String, Ty)> {
+        let (mc, mt) = self.expr(map, None)?;
+        let lv = is_lvalue(map);
+        let (mc, mt) = self.deref_code(&mc, &mt);
+        let mt = self.resolve(&mt);
+        let Ty::Map(k, v, _) = mt.clone() else {
+            return Err(format!(".entry() needs a map, found {}", show(&self.deep(&mt))));
+        };
+        if !lv && !mc.starts_with("(*") {
+            return Err(".entry() needs a map place".into());
+        }
+        let p = self.map_helpers(&mt)?;
+        let (kc, _) = self.expr_coerce(key, &k)?;
+        let init = match (m, args.len()) {
+            ("or_insert", 1) => self.expr_coerce(&args[0], &v)?.0,
+            ("or_insert_with", 1) => {
+                let f = self.callable_pub(&args[0])?;
+                let (c, t) = self.invoke_pub(&f, vec![])?;
+                self.unify(&v, &t, "or_insert_with")?;
+                c
+            }
+            ("or_default", 0) => self.default_code(&v)?,
+            _ => return Err(format!("entry(..).{}() is not supported yet", m)),
+        };
+        let mod_code = match modify {
+            Some(f) => {
+                let f = self.callable_pub(f)?;
+                let (c, _) = self.invoke_pub(&f, vec![("(&__m->v[__e])".into(), Ty::Ref(v.clone(), true))])?;
+                format!("else {{ {}; }}", c)
+            }
+            None => String::new(),
+        };
+        let rt = Ty::Ref(v.clone(), true);
+        Ok((format!("({{ {ct}* __m = &{mc}; {kt} __k = {kc}; int64_t __e = {p}_find(__m, &__k); if (__e < 0) {{ int __x; __e = {p}_put(__m, __k, {init}, &__x); }} {mod_code} &__m->v[__e]; }})", ct = cty(&mt), kt = fty(&k)), rt))
+    }
+
+    fn pipeline_extend_map(&mut self, src: &Expr, target: &str, t: &Ty) -> R<(String, Ty)> {
+        let p = self.map_helpers(t)?;
+        let (code, st) = self.expr(src, None)?;
+        let (code, st) = self.deref_code(&code, &st);
+        let ct = cty(t);
+        match (self.resolve(t), self.resolve(&st)) {
+            (Ty::Map(k, v, _), Ty::Vec(e)) => {
+                self.unify(&Ty::Tuple(vec![(*k).clone(), (*v).clone()]), &e, "extend")?;
+                Ok((format!("({{ {ct}* __m = &{target}; {} __s = {code}; for (uint64_t __j = 0; __j < __s.len; __j++) {{ int __x; {p}_put(__m, __s.p[__j].m_0, __s.p[__j].m_1, &__x); }} }})", cty(&self.resolve(&st))), Ty::Unit))
+            }
+            (Ty::Set(k, _), Ty::Vec(e)) => {
+                self.unify(&k, &e, "extend")?;
+                Ok((format!("({{ {ct}* __m = &{target}; {} __s = {code}; for (uint64_t __j = 0; __j < __s.len; __j++) {{ int __x; {p}_put(__m, __s.p[__j], 0, &__x); }} }})", cty(&self.resolve(&st))), Ty::Unit))
+            }
+            (_, o) => Err(format!("extend with {} is not supported yet", show(&self.deep(&o)))),
+        }
+    }
+
+    pub fn map_index(&mut self, c: &str, t: &Ty, key: &Expr) -> R<(String, Ty)> {
+        let t = self.resolve(t);
+        let Ty::Map(k, v, _) = t.clone() else { unreachable!() };
+        let p = self.map_helpers(&t)?;
+        let (setup, kc) = self.key_arg(key, &k)?;
+        Ok((format!("(*({{ {}* __m = &{}; {}int64_t __e = {}_find(__m, &{}); if (__e < 0) fl_panic(\"key not found in map\"); &__m->v[__e]; }}))", cty(&t), c, setup, p, kc), *v))
+    }
+
+    pub fn map_debug(&mut self, c: &str, t: &Ty, stream: &str) -> R<String> {
+        let lit = |s: &str| format!("fputs(\"{}\", {});", esc_c(s), stream);
+        let t = self.deep(t);
+        match &t {
+            Ty::Map(k, v, _) => {
+                let dk = self.debug_code(&format!("({}).k[__j]", c), k, stream)?;
+                let dv = self.debug_code(&format!("({}).v[__j]", c), v, stream)?;
+                Ok(format!("{} for (uint64_t __j = 0; __j < ({c}).len; __j++) {{ if (__j) {} {} {} {} }} {}", lit("{"), lit(", "), dk, lit(": "), dv, lit("}")))
+            }
+            Ty::Set(k, _) => {
+                let dk = self.debug_code(&format!("({}).k[__j]", c), k, stream)?;
+                Ok(format!("{} for (uint64_t __j = 0; __j < ({c}).len; __j++) {{ if (__j) {} {} }} {}", lit("{"), lit(", "), dk, lit("}")))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    pub fn map_clone(&mut self, c: &str, t: &Ty) -> R<String> {
+        let t = self.deep(t);
+        let p = self.map_helpers(&t)?;
+        let (k, v) = match &t {
+            Ty::Map(k, v, _) => ((**k).clone(), Some((**v).clone())),
+            Ty::Set(k, _) => ((**k).clone(), None),
+            _ => unreachable!(),
+        };
+        let ck = self.clone_code("__s.k[__j]", &k)?;
+        let cv = match &v {
+            Some(v) => self.clone_code("__s.v[__j]", v)?,
+            None => "0".into(),
+        };
+        Ok(format!("({{ {0} __s = {1}; {0} __d = {{ 0 }}; __d.len = __d.cap = __s.len; __d.k = malloc((__s.len ? __s.len : 1) * sizeof *__d.k); __d.v = malloc((__s.len ? __s.len : 1) * sizeof *__d.v); for (uint64_t __j = 0; __j < __s.len; __j++) {{ __d.k[__j] = {2}; __d.v[__j] = {3}; }} {4}_rehash(&__d, __s.icap ? __s.icap : 16); __d; }})", cty(&t), c, ck, cv, p))
+    }
+
+    // ---- dyn Trait
+    pub fn vtable(&mut self, tr: &str, concrete: &Ty) -> R<String> {
+        let concrete = self.deep(concrete);
+        let name = format!("fl_vt_{}_{}", tr, mangle(&concrete));
+        if self.helper_done.insert(name.clone()) {
+            let sigs = self.g.trait_sigs.get(tr).cloned().ok_or_else(|| format!("unknown trait {}", tr))?;
+            let mut entries = Vec::new();
+            for f in &sigs {
+                let m = f.name.rsplit("::").next().unwrap();
+                let lookup = if tr == "Debug" && m == "fmt" { "fmt_dbg" } else { m };
+                let (fname_, gargs) = self.resolve_method(&concrete, lookup)?.ok_or_else(|| format!("{} does not implement {}::{}", show(&concrete), tr, m))?;
+                let cname = self.request(&fname_, &gargs);
+                entries.push(format!("(const void*){}", cname));
+            }
+            if entries.is_empty() {
+                entries.push("0".into());
+            }
+            self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic const void* {0}[] = {{ {1} }};\n#endif\n", name, entries.join(", ")));
+        }
+        Ok(format!("{}", name))
+    }
+
+    pub fn dyn_call(&mut self, c: &str, tr: &str, m: &str, args: &[Expr]) -> R<(String, Ty)> {
+        let sigs = self.g.trait_sigs.get(tr).cloned().ok_or_else(|| format!("unknown trait {}", tr))?;
+        let k = sigs.iter().position(|f| f.name.rsplit("::").next() == Some(m)).ok_or_else(|| format!("trait {} has no method {}", tr, m))?;
+        let f = &sigs[k];
+        if f.self_kind == Some(SelfKind::Value) || f.self_kind.is_none() {
+            return Err(format!("{}::{} cannot be called on a trait object", tr, m));
+        }
+        if f.params.len() != args.len() {
+            return Err(format!("{} takes {} arguments, given {}", m, f.params.len(), args.len()));
+        }
+        let mut ptys = vec!["void*".to_string()];
+        let mut acs = vec!["__d.d".to_string()];
+        for ((_, pt), a) in f.params.iter().zip(args) {
+            let pt = self.src_ty(pt);
+            let (ac, _) = self.expr_coerce(a, &pt)?;
+            ptys.push(cty(&pt));
+            acs.push(ac);
+        }
+        let ret = self.src_ty(&f.ret);
+        Ok((format!("({{ fl_dyn __d = {}; (({} (*)({}))__d.vt[{}])({}); }})", c, cty(&ret), ptys.join(", "), k, acs.join(", ")), ret))
+    }
+
+    // ---- operator overloading: a + b on user types calls Add::add (etc.)
+    pub fn user_op(&mut self, op: &str, lc: &str, lt: &Ty, rc: &str, rt: &Ty) -> R<Option<(String, Ty)>> {
+        let lt = self.resolve(lt);
+        if !matches!(lt, Ty::Named(_) | Ty::App(..)) {
+            return Ok(None);
+        }
+        let m = match op {
+            "+" => "add",
+            "-" => "sub",
+            "*" => "mul",
+            "/" => "div",
+            "%" => "rem",
+            "neg" => "neg",
+            "!" => "not",
+            "&" => "bitand",
+            "|" => "bitor",
+            "^" => "bitxor",
+            _ => return Ok(None),
+        };
+        let Some((name, gargs)) = self.resolve_method(&lt, m)? else { return Ok(None) };
+        let mut vals = Vec::new();
+        if op != "neg" && op != "!" {
+            vals.push((rc.to_string(), rt.clone()));
+        }
+        Ok(Some(self.call_with_codes(&name, gargs, (lc.to_string(), lt.clone(), false), vals)?))
+    }
+
+    // call a user method with arguments already evaluated (bound to temporaries the call can name)
+    pub fn call_with_codes(&mut self, name: &str, gargs: Vec<Ty>, recv: (String, Ty, bool), args: Vec<(String, Ty)>) -> R<(String, Ty)> {
+        self.scopes.push(vec![]);
+        let mut pre = String::new();
+        let mut names = Vec::new();
+        for (code, t) in args {
+            let cn = self.fresh("oa");
+            pre.push_str(&format!("{} {} = {}; ", cty(&t), cn, code));
+            let nm = format!("__op{}", self.n);
+            self.scopes.last_mut().unwrap().push((nm.clone(), t, cn));
+            names.push(Expr::Var(nm));
+        }
+        let rv = self.fresh("or");
+        pre.push_str(&format!("{} {} = {}; ", cty(&recv.1), rv, recv.0));
+        let r = self.call_fn_pub(name, gargs, Some((rv, recv.1, true)), &names);
+        self.scopes.pop();
+        let (c, t) = r?;
+        Ok((format!("({{ {}{}; }})", pre, c), t))
+    }
+}

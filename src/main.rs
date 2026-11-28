@@ -8,6 +8,7 @@
 
 mod emit;
 mod ext;
+mod maps;
 mod syntax;
 
 use std::collections::hash_map::DefaultHasher;
@@ -82,6 +83,34 @@ fn dirs_cache() -> PathBuf {
     PathBuf::from(home).join(".cache/flint")
 }
 
+// `mod name;` -> `mod name { <name.rs or name/mod.rs> }`, recursively
+fn expand_mods(src: &str, dir: &Path, depth: usize) -> Result<String, String> {
+    if depth > 16 {
+        return Err("modules nested too deeply".into());
+    }
+    let mut out = String::with_capacity(src.len());
+    for line in src.lines() {
+        let t = line.trim();
+        let t2 = t.strip_prefix("pub ").unwrap_or(t).strip_prefix("pub(crate) ").unwrap_or(t.strip_prefix("pub ").unwrap_or(t));
+        if let Some(rest) = t2.strip_prefix("mod ") {
+            if let Some(name) = rest.strip_suffix(';') {
+                let name = name.trim();
+                let (path, sub) = if dir.join(format!("{}.rs", name)).exists() {
+                    (dir.join(format!("{}.rs", name)), dir.join(name))
+                } else {
+                    (dir.join(name).join("mod.rs"), dir.join(name))
+                };
+                let text = std::fs::read_to_string(&path).map_err(|e| format!("mod {}: cannot read {}: {}", name, path.display(), e))?;
+                out.push_str(&format!("mod {} {{\n{}\n}}\n", name, expand_mods(&text, &sub, depth + 1)?));
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 fn line_col(src: &str, msg: &str) -> String {
     // turn "at byte N" into "at line L"
     if let Some(p) = msg.find("at byte ") {
@@ -99,6 +128,11 @@ fn main() {
         eprintln!("flint: cannot read {}: {}", o.input.display(), e);
         exit(1)
     });
+    let fail = |m: String| -> ! {
+        eprintln!("error: {}", line_col(&src, &m));
+        exit(1)
+    };
+    let src = expand_mods(&src, o.input.parent().unwrap_or(Path::new(".")), 0).unwrap_or_else(|e| fail(e));
     let fail = |m: String| -> ! {
         eprintln!("error: {}", line_col(&src, &m));
         exit(1)
@@ -156,7 +190,7 @@ fn main() {
                 e += 1;
             }
             let boundary = st == 0 || !(b[st - 1].is_ascii_alphanumeric() || b[st - 1] == b'_');
-            if boundary && e < b.len() && b[e] == b'(' && protos.contains_key(&c[st..e]) {
+            if boundary && protos.contains_key(&c[st..e]) {
                 v.push(c[st..e].to_string());
             }
             i = e;
