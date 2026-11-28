@@ -676,6 +676,9 @@ impl<'a> Fx<'a> {
                 let t = self.resolve(&t);
                 self.use_ty(&t);
                 let k = if n.ends_with("align_of") { "_Alignof" } else { "sizeof" };
+                if let Some((sz, al, _)) = rust_layout(&t, self.g) {
+                    return Ok(Some((format!("((uint64_t){})", if k == "sizeof" { sz } else { al }), Ty::Int("usize"))));
+                }
                 (if matches!(t, Ty::Unit | Ty::Never) { "((uint64_t)0)".to_string() } else { format!("((uint64_t){}({}))", k, cty(&t)) }, Ty::Int("usize"))
             }
             ("mem::size_of_val" | "size_of_val" | "mem::align_of_val", 1) if !self.g.funcs.contains_key(name) => {
@@ -685,6 +688,9 @@ impl<'a> Fx<'a> {
                     t => t,
                 };
                 let t = self.resolve(&t);
+                if let Some((sz, al, _)) = rust_layout(&t, self.g) {
+                    return Ok(Some((format!("((uint64_t){})", if n.ends_with("align_of_val") { al } else { sz }), Ty::Int("usize"))));
+                }
                 (if matches!(t, Ty::Unit) { "((uint64_t)0)".into() } else { format!("((uint64_t)sizeof({}))", cty(&t)) }, Ty::Int("usize"))
             }
             ("mem::transmute" | "transmute", 1) => {

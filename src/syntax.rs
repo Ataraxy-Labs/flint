@@ -21,6 +21,13 @@ const PUNCT: &[&str] = &[
     "}", "[", "]", ",", ";", ":", ".", "#", "?", "@", "'", "$",
 ];
 
+// #[repr(..)] of each struct / enum by name: "C", "packed", "packed(2)", "align(16)", "u8", ..
+pub static REPRS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<String>>>> = std::sync::LazyLock::new(Default::default);
+
+pub fn reprs_of(name: &str) -> Vec<String> {
+    REPRS.lock().unwrap().get(name).cloned().unwrap_or_default()
+}
+
 pub struct Lexed {
     pub toks: Vec<Tok>,
     pub pos: Vec<usize>,
@@ -127,7 +134,17 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
             toks.push(Tok::ByteStr(String::from_utf8_lossy(&s).to_string()));
             continue;
         }
-        if c.is_ascii_alphabetic() || c == b'_' {
+        if c == b'r' && b.get(i + 1) == Some(&b'#') && b.get(i + 2).map_or(false, |x| x.is_ascii_alphabetic() || *x == b'_') {
+            // raw identifier r#name: the name itself; a keyword gets a spelling no keyword has
+            let s = i + 2;
+            i = s;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            let w = &src[s..i];
+            const KW: &[&str] = &["as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await", "dyn", "abstract", "become", "box", "do", "final", "macro", "override", "priv", "typeof", "unsized", "virtual", "yield", "try", "union", "self", "Self"];
+            toks.push(Tok::Ident(if KW.contains(&w) { format!("r_{}", w) } else { w.to_string() }));
+        } else if c.is_ascii_alphabetic() || c == b'_' {
             let s = i;
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                 i += 1;
@@ -753,6 +770,20 @@ impl<'a> Parser<'a> {
                 let toks = self.t[start..k - 1].to_vec();
                 if !cfg_true(&toks) {
                     self.cfg_off = true;
+                }
+            }
+            if self.is_kw("repr") && matches!(self.peek_at(1), Tok::P("(")) {
+                let mut k = self.i + 2;
+                while k < self.t.len() && self.t[k] != Tok::P(")") {
+                    if let Tok::Ident(d) = &self.t[k] {
+                        let mut r = d.trim_start_matches("r#").to_string();
+                        if let (Some(Tok::P("(")), Some(Tok::Int(n))) = (self.t.get(k + 1), self.t.get(k + 2)) {
+                            r = format!("{}({})", r, n);
+                            k += 3;
+                        }
+                        self.derives.push(format!("repr:{}", r));
+                    }
+                    k += 1;
                 }
             }
             if self.is_kw("derive") {
@@ -1422,6 +1453,7 @@ impl<'a> Parser<'a> {
     fn strukt(&mut self) -> R<Struct> {
         self.i += 1;
         let name = self.ident()?;
+        self.note_reprs(&name);
         let mut fields = Vec::new();
         let generics = self.generics()?;
         self.gparams = generics.clone();
@@ -1464,9 +1496,17 @@ impl<'a> Parser<'a> {
         Ok(Struct { union: false, copy: std::mem::take(&mut self.derives).iter().any(|d| d == "Copy"), name, generics, fields, tuple: false })
     }
 
+    fn note_reprs(&mut self, name: &str) {
+        let r: Vec<String> = self.derives.iter().filter_map(|d| d.strip_prefix("repr:")).map(String::from).collect();
+        if !r.is_empty() {
+            REPRS.lock().unwrap().insert(name.to_string(), r);
+        }
+    }
+
     fn enm(&mut self) -> R<Enum> {
         self.i += 1;
         let name = self.ident()?;
+        self.note_reprs(&name);
         let generics = self.generics()?;
         self.gparams = generics.clone();
         self.where_clause()?;
