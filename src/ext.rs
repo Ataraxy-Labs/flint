@@ -52,6 +52,11 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
     }
     let f = if tn.starts_with("f32") { "f32" } else { "f64" };
     let v = match (tn, k) {
+        ("f32", "MAX") => "3.40282347e+38f",
+        ("f32", "MIN") => "-3.40282347e+38f",
+        ("f32", "EPSILON") => "1.1920929e-7f",
+        ("f32", "MIN_POSITIVE") => "1.17549435e-38f",
+        ("f64", "MIN_POSITIVE") => "2.2250738585072014e-308",
         ("f64" | "f32", "MAX") => "1.7976931348623157e308",
         ("f64" | "f32", "MIN") => "-1.7976931348623157e308",
         ("f64" | "f32", "INFINITY") => "(1.0/0.0)",
@@ -225,7 +230,7 @@ impl<'a> Fx<'a> {
             cs.push(self.slot(c, p));
         }
         let cname = self.request(name, &gargs);
-        Ok((format!("{}({})", cname, cs.join(", ")), ret))
+        Ok((format!("{}({})", cname, cs.join(", ")), self.norm_ty(&ret)))
     }
 
     fn adapt_receiver(&mut self, mut c: String, t: Ty, lv: bool, sk: SelfKind, owner: &Ty) -> R<String> {
@@ -1540,7 +1545,7 @@ impl<'a> Fx<'a> {
                 let field = if signed(&t) { "i" } else { "u" };
                 (format!("({{ const char* __ps = {}; fl_parsed __p = {}; ({{RES}}){{ .tag = !__p.ok, .u.ok = ({})__p.{} }}; }})", cs, call, cty(&t), field), "ParseIntError")
             }
-            Ty::Float(_) => (format!("({{ const char* __ps = {}; fl_parsed __p = fl_parse_float(__ps); ({{RES}}){{ .tag = !__p.ok, .u.ok = ({})__p.f }}; }})", cs, cty(&target)), "ParseFloatError"),
+            Ty::Float(fk) => (format!("({{ const char* __ps = {}; fl_parsed __p = fl_parse_float{}(__ps); ({{RES}}){{ .tag = !__p.ok, .u.ok = ({})__p.f }}; }})", cs, if *fk == "f32" { "32" } else { "" }, cty(&target)), "ParseFloatError"),
             Ty::Int(_) => {
                 self.unify(&Ty::Int("i32"), &target, "parse")?;
                 return self.parse_call(s, Some(Ty::Int("i32")));

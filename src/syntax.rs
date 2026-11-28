@@ -53,7 +53,7 @@ fn escape(b: &[u8], i: &mut usize) -> u32 {
         b'u' => {
             // \u{XXXX}
             let close = b[*i..].iter().position(|x| *x == b'}').unwrap_or(0);
-            let v = u32::from_str_radix(std::str::from_utf8(&b[*i + 1..*i + close]).unwrap_or("0"), 16).unwrap_or(0);
+            let v = u32::from_str_radix(&std::str::from_utf8(&b[*i + 1..*i + close]).unwrap_or("0").replace('_', ""), 16).unwrap_or(0);
             *i += close + 1;
             v
         }
@@ -62,6 +62,9 @@ fn escape(b: &[u8], i: &mut usize) -> u32 {
 }
 
 pub fn lex(src: &str) -> Result<Lexed, String> {
+    // like rustc: CRLF line endings read as LF
+    let crlf = if src.contains("\r\n") { Some(src.replace("\r\n", "\n")) } else { None };
+    let src: &str = crlf.as_deref().unwrap_or(src);
     let b = src.as_bytes();
     let (mut i, mut toks, mut pos) = (0usize, Vec::new(), Vec::new());
     while i < b.len() {
@@ -123,6 +126,12 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
             while i < b.len() && b[i] != b'"' {
                 if b[i] == b'\\' {
                     i += 1;
+                    if b.get(i) == Some(&b'\n') {
+                        while i < b.len() && b[i].is_ascii_whitespace() {
+                            i += 1;
+                        }
+                        continue;
+                    }
                     let v = escape(b, &mut i);
                     s.push(v as u8);
                 } else {
