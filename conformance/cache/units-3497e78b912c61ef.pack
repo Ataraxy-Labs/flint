@@ -1,5 +1,5 @@
 16
-49120f70dd600a7d9200
+8b43e2c0845059b29200
 6
 f_main17
 void f_main(void)9165
@@ -25,7 +25,7 @@ void f_main(void) {
 }
 0
 16
-900f5e5423b78518424
+235d6268d54aff8e424
 7
 f_test126
 int32_t f_test1(int8_t a0)380
@@ -35,7 +35,7 @@ int32_t f_test1(int8_t a0) {
 }
 0
 16
-0e75945a325df67e608
+f79908d82c871923608
 7
 f_test226
 int32_t f_test2(int8_t a0)564
@@ -53,7 +53,7 @@ int32_t f_test2(int8_t a0) {
 }
 0
 16
-f66927bcc5484b0e416
+47aace822e4e3e18416
 7
 f_test331
 int32_t f_test3(const char* a0)367
@@ -63,7 +63,7 @@ int32_t f_test3(const char* a0) {
 }
 0
 16
-950cfa7030cde455815
+af6e30a12de21456815
 7
 f_test428
 int32_t f_test4(uint64_t a0)769

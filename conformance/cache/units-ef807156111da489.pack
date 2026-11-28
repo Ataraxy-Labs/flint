@@ -1,5 +1,5 @@
 16
-7c0fd8bc7babe489180
+8fa7116cc7f3a904180
 8
 f_direct28
 int64_t f_direct(int64_t a0)133
@@ -9,7 +9,7 @@ int64_t f_direct(int64_t a0) {
 }
 0
 16
-b3ab3a5f3af75071847
+cfa771d6831f6379847
 6
 f_main17
 void f_main(void)769
@@ -27,7 +27,7 @@ void f_main(void) {
 2
 ho37
 [FnPtr([Int("isize")], Int("isize"))]16
-34fd5667792c15f3422
+e4af6fe3547f58a0422
 29
 f_ho__fp1_int64_t_r_int64_t_e201
 #ifndef D_T_fp1_int64_t_r_int64_t_e

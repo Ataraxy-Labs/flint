@@ -1,5 +1,5 @@
 16
-8bd3b20f3234cadb249
+39f680a2cc140183249
 15
 f_Vec__foo__ov1145
 #ifndef F_T_v_B_int32_t
@@ -12,7 +12,7 @@ int64_t f_Vec__foo__ov1(T_v_B_int32_t* v_self) {
 }
 0
 16
-9aa89aa573600022645
+752a3b71f1f649c6645
 15
 f_call_foo_copy29
 int64_t f_call_foo_copy(void)564
@@ -34,7 +34,7 @@ int64_t f_call_foo_copy(void) {
 8
 Vec::foo12
 [Int("i32")]16
-34e989d4f5876ce0249
+90e06005daa17463249
 19
 f_Vec__foo__int32_t139
 #ifndef F_T_v_int32_t
@@ -47,7 +47,7 @@ int64_t f_Vec__foo__int32_t(T_v_int32_t* v_self) {
 }
 0
 16
-68999e940181a656873
+cf03ccdace93169b873
 16
 f_call_foo_other30
 int64_t f_call_foo_other(void)783
@@ -70,7 +70,7 @@ int64_t f_call_foo_other(void) {
 8
 Vec::foo19
 [Boxed(Int("i32"))]16
-0ef774ddc73bf902267
+20ba6c25a3ad6f91267
 21
 f_Vec__foo__B_int32_t151
 #ifndef F_T_v_B_int32_t
@@ -83,7 +83,7 @@ int64_t f_Vec__foo__B_int32_t(T_v_B_int32_t* v_self) {
 }
 0
 16
-daf8361c643eadf493
+9fe710d38fbd44ee93
 10
 f_i32__foo32
 void f_i32__foo(int32_t* v_self)40
@@ -92,7 +92,7 @@ void f_i32__foo(int32_t* v_self) {
 }
 0
 16
-495b81e718b69ef41117
+cfcc9c979cdb50831117
 6
 f_main17
 void f_main(void)1082

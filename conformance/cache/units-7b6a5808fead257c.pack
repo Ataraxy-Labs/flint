@@ -1,5 +1,5 @@
 16
-119f5daa30245bcd164
+363283542a268712164
 5
 f_bar25
 int64_t f_bar(int64_t a0)123
@@ -9,7 +9,7 @@ int64_t f_bar(int64_t a0) {
 }
 0
 16
-bfd41d446b0f3cf0164
+bef1abeda1b2d3e4164
 5
 f_foo25
 int64_t f_foo(int64_t a0)123
@@ -19,7 +19,7 @@ int64_t f_foo(int64_t a0) {
 }
 0
 16
-d60e47d1c81408d3327
+dcd35fb6077a2f0c327
 6
 f_main17
 void f_main(void)249
@@ -36,7 +36,7 @@ void f_main(void) {
 2
 eq37
 [FnPtr([Int("isize")], Int("isize"))]16
-5066aa7195ca27b0452
+4cdb61de36c6877d452
 29
 f_eq__fp1_int64_t_r_int64_t_e228
 #ifndef D_T_fp1_int64_t_r_int64_t_e

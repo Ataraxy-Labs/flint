@@ -1,5 +1,5 @@
 16
-d67bab52c7689c6b58
+f007d51a288cc4ad58
 6
 f_auto17
 void f_auto(void)25
@@ -8,7 +8,7 @@ void f_auto(void) {
 }
 0
 16
-c8c902288d79805b147
+13253997f5be4702147
 6
 f_main17
 void f_main(void)113

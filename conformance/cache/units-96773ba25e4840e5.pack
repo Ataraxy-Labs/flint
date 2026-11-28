@@ -1,0 +1,48 @@
+16
+e31e26f120b943e774
+6
+f_main17
+void f_main(void)41
+void f_main(void) {
+  f_with_str();
+  
+}
+0
+16
+fbe79a2662365119865
+12
+f_with_bytes23
+void f_with_bytes(void)818
+#ifndef D_T_sl_uint8_t
+#define D_T_sl_uint8_t
+typedef struct T_sl_uint8_t { uint8_t* p; uint64_t len; } T_sl_uint8_t;
+#endif
+void f_with_bytes(void) {
+  T_sl_uint8_t v_s_1 = ({ const char* __s = "abc"; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; });
+  ({ T_sl_uint8_t v_m_2 = v_s_1; bool v_mr_4; if (({ T_sl_uint8_t v_pa_5 = v_m_2; T_sl_uint8_t v_pb_6 = ({ const char* __s = "abc"; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; }); ({ bool __eq = v_pa_5.len == v_pb_6.len; for (uint64_t v_k_7 = 0; __eq && v_k_7 < v_pa_5.len; v_k_7++) __eq = (v_pa_5.p[v_k_7] == v_pb_6.p[v_k_7]); __eq; }); })) { if (1) { v_mr_4 = true; goto v_mend_3; } } if (1) { if (1) { ({ fl_panic("explicit panic"); }); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+  
+}
+0
+16
+24561531a64717a3396
+10
+f_with_str21
+void f_with_str(void)353
+void f_with_str(void) {
+  const char* v_s_1 = "abc";
+  ({ const char* v_m_2 = v_s_1; bool v_mr_4; if ((strcmp(v_m_2, "abc") == 0)) { if (1) { v_mr_4 = true; goto v_mend_3; } } if (1) { if (1) { ({ fl_panic("explicit panic"); }); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+  
+}
+0
+16
+c69a11f0c8a7dfa3532
+9
+f_with_u820
+void f_with_u8(void)492
+void f_with_u8(void) {
+  uint8_t v_s_1 = ((uint8_t)5ULL);
+  bool v_r_5 = ({ uint8_t* v_m_2 = (&v_s_1); bool v_mr_4; if (((*v_m_2) == ((uint8_t)4ULL))) { if (1) { v_mr_4 = false; goto v_mend_3; } } if (((*v_m_2) == ((uint8_t)5ULL))) { if (1) { v_mr_4 = true; goto v_mend_3; } } if (1) { if (1) { v_mr_4 = false; goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; v_mr_4; });
+  ({ if (!(v_r_5)) { fl_panic("assertion failed"); } });
+  
+}
+0

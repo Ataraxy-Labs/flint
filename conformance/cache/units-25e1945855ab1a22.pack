@@ -1,0 +1,20 @@
+16
+b5a54aa006ecfde1398
+5
+f_bar20
+uint64_t f_bar(void)362
+uint64_t f_bar(void) {
+  ({ ({ if ((strcmp("a", "b") == 0)) { ({ S_Element* v_element_1 = ({ S_Element* __b = malloc(sizeof(S_Element) ? sizeof(S_Element) : 1); *__b = ((S_Element){ ._unit = 0 }); __b; }); ({ ({ return ({ union { S_Element* a; uint64_t b; } __u; __u.a = v_element_1; __u.b; }); }); }); }); } else { ({ }); } }); });
+  return ((uint64_t)0ULL);
+}
+0
+16
+f44b270446652ef869
+6
+f_main17
+void f_main(void)36
+void f_main(void) {
+  f_bar();
+  
+}
+0

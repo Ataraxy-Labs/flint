@@ -1,0 +1,10 @@
+16
+82993db76b40737d85
+6
+f_main17
+void f_main(void)52
+void f_main(void) {
+  ((uint64_t)sizeof(S_M));
+  
+}
+0

@@ -1,5 +1,5 @@
 16
-210f22b1cc5f8f27742
+e5737a1378293972742
 6
 f_main17
 void f_main(void)648
@@ -28,7 +28,7 @@ Foo::foo17
 [FnPtr([], Unit)]8
 Foo::foo17
 [FnPtr([], Unit)]16
-e5c1387d301ec0a2872
+9c60798cc2b55f2f872
 22
 f_Foo__foo__fp0__r_u_e375
 #ifndef D_T_fp0__r_u_e

@@ -1,5 +1,5 @@
 16
-65681e5cfb3471ab160
+da2025b417a1a16a160
 6
 f_main17
 void f_main(void)87
@@ -11,7 +11,7 @@ void f_main(void) {
 15
 call_repeatedly19
 [Named("Identity")]16
-6ae0b168382a481a821
+55a9cec7efaddf59821
 28
 f_call_repeatedly__NIdentity48
 void f_call_repeatedly__NIdentity(S_Identity a0)701
@@ -26,7 +26,7 @@ void f_call_repeatedly__NIdentity(S_Identity a0) {
 14
 Identity::call12
 [Int("i32")]16
-7dca0ba18d8c3144219
+9c1ff06119d0bcd6219
 25
 f_Identity__call__int32_t67
 int32_t* f_Identity__call__int32_t(S_Identity* v_self, int32_t* a0)115

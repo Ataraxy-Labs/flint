@@ -1,0 +1,11 @@
+16
+7132e608fc3ab6ae746
+6
+f_main17
+void f_main(void)712
+void f_main(void) {
+  uint64_t v_x_1 = ((uint64_t)4ULL);
+  ({ uint64_t v_lo_5 = ((uint64_t)0ULL); uint64_t v_hi_6 = ((uint64_t)3ULL); for (uint64_t v_k_7 = v_lo_5; v_k_7 < v_hi_6; v_k_7++) { uint64_t v_i_4 = v_k_7; uint64_t v_i_8 = v_i_4; ({ ({ uint64_t v_m_9 = v_i_8; if (1) { uint64_t v_i_12 = v_m_9; if (1) { ({ uint64_t* v_y_13 = (&v_x_1); ({ if (!((v_i_12 < (*v_y_13)))) { fl_panic("assertion failed"); } }); }); goto v_mend_10; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_10: ; }); uint64_t v_y_14 = ((uint64_t)4ULL); ({ uint64_t* __a = (&v_y_14); uint64_t* __b = (&v_x_1); uint64_t __t = *__a; *__a = *__b; *__b = __t; }); }); v_cont_3: ; } v_brk_2: ;  });
+  
+}
+0

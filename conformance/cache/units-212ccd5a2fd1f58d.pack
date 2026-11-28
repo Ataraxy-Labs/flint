@@ -1,0 +1,81 @@
+16
+2189a11ac093aa583571
+6
+f_main17
+void f_main(void)3536
+#ifndef F_S_Nullable__B_int32_t
+#define F_S_Nullable__B_int32_t
+typedef struct S_Nullable__B_int32_t S_Nullable__B_int32_t;
+#endif
+#ifndef D_S_Nullable__B_int32_t
+#define D_S_Nullable__B_int32_t
+struct S_Nullable__B_int32_t { uint32_t tag; union { struct { int32_t* m_0; } v_Alive; struct { char _e; } v_Dropped; } u; };
+#endif
+#ifndef F_S_NullableU8__B_int32_t
+#define F_S_NullableU8__B_int32_t
+typedef struct S_NullableU8__B_int32_t S_NullableU8__B_int32_t;
+#endif
+#ifndef D_S_NullableU8__B_int32_t
+#define D_S_NullableU8__B_int32_t
+struct S_NullableU8__B_int32_t { uint32_t tag; union { struct { int32_t* m_0; } v_Alive; struct { char _e; } v_Dropped; } u; };
+#endif
+#ifndef F_S_NullableC__B_int32_t
+#define F_S_NullableC__B_int32_t
+typedef struct S_NullableC__B_int32_t S_NullableC__B_int32_t;
+#endif
+#ifndef D_S_NullableC__B_int32_t
+#define D_S_NullableC__B_int32_t
+struct S_NullableC__B_int32_t { uint32_t tag; union { struct { int32_t* m_0; } v_Alive; struct { char _e; } v_Dropped; } u; };
+#endif
+#ifndef F_S_StructNewtype__int32_t
+#define F_S_StructNewtype__int32_t
+typedef struct S_StructNewtype__int32_t S_StructNewtype__int32_t;
+#endif
+#ifndef D_S_StructNewtype__int32_t
+#define D_S_StructNewtype__int32_t
+struct S_StructNewtype__int32_t { int32_t m_0; };
+#endif
+#ifndef F_S_StructNewtypeC__int32_t
+#define F_S_StructNewtypeC__int32_t
+typedef struct S_StructNewtypeC__int32_t S_StructNewtypeC__int32_t;
+#endif
+#ifndef D_S_StructNewtypeC__int32_t
+#define D_S_StructNewtypeC__int32_t
+struct S_StructNewtypeC__int32_t { int32_t m_0; };
+#endif
+#ifndef F_S_EnumNewtype__int32_t
+#define F_S_EnumNewtype__int32_t
+typedef struct S_EnumNewtype__int32_t S_EnumNewtype__int32_t;
+#endif
+#ifndef D_S_EnumNewtype__int32_t
+#define D_S_EnumNewtype__int32_t
+struct S_EnumNewtype__int32_t { uint32_t tag; union { struct { int32_t m_0; } v_Variant; } u; };
+#endif
+#ifndef F_S_EnumNewtypeU8__int32_t
+#define F_S_EnumNewtypeU8__int32_t
+typedef struct S_EnumNewtypeU8__int32_t S_EnumNewtypeU8__int32_t;
+#endif
+#ifndef D_S_EnumNewtypeU8__int32_t
+#define D_S_EnumNewtypeU8__int32_t
+struct S_EnumNewtypeU8__int32_t { uint32_t tag; union { struct { int32_t m_0; } v_Variant; } u; };
+#endif
+#ifndef F_S_EnumNewtypeC__int32_t
+#define F_S_EnumNewtypeC__int32_t
+typedef struct S_EnumNewtypeC__int32_t S_EnumNewtypeC__int32_t;
+#endif
+#ifndef D_S_EnumNewtypeC__int32_t
+#define D_S_EnumNewtypeC__int32_t
+struct S_EnumNewtypeC__int32_t { uint32_t tag; union { struct { int32_t m_0; } v_Variant; } u; };
+#endif
+void f_main(void) {
+  ({ if (!((((uint64_t)sizeof(int32_t*)) == ((uint64_t)sizeof(S_Nullable__B_int32_t))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(int32_t*)) < ((uint64_t)sizeof(S_NullableU8__B_int32_t))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(int32_t*)) < ((uint64_t)sizeof(S_NullableC__B_int32_t))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(int32_t)) == ((uint64_t)sizeof(S_StructNewtype__int32_t))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(int32_t)) == ((uint64_t)sizeof(S_StructNewtypeC__int32_t))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(int32_t)) == ((uint64_t)sizeof(S_EnumNewtype__int32_t))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(int32_t)) < ((uint64_t)sizeof(S_EnumNewtypeU8__int32_t))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(int32_t)) < ((uint64_t)sizeof(S_EnumNewtypeC__int32_t))))) { fl_panic("assertion failed"); } });
+  
+}
+0

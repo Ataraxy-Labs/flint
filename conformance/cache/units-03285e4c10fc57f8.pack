@@ -1,0 +1,96 @@
+16
+afefea92cf9a8e993652
+6
+f_main17
+void f_main(void)3617
+#ifndef F_S_U2__ruint8_t_uint8_t
+#define F_S_U2__ruint8_t_uint8_t
+typedef struct S_U2__ruint8_t_uint8_t S_U2__ruint8_t_uint8_t;
+#endif
+#ifndef D_S_U2__ruint8_t_uint8_t
+#define D_S_U2__ruint8_t_uint8_t
+struct S_U2__ruint8_t_uint8_t { uint8_t* m_a; uint8_t m_b; };
+#endif
+#ifndef F_T_o_AU2_ruint8_t_uint8_t_e
+#define F_T_o_AU2_ruint8_t_uint8_t_e
+typedef struct T_o_AU2_ruint8_t_uint8_t_e T_o_AU2_ruint8_t_uint8_t_e;
+#endif
+#ifndef D_T_o_AU2_ruint8_t_uint8_t_e
+#define D_T_o_AU2_ruint8_t_uint8_t_e
+struct T_o_AU2_ruint8_t_uint8_t_e { uint8_t tag; S_U2__ruint8_t_uint8_t val; };
+#endif
+#ifndef F_S_U2__ruint8_t_u
+#define F_S_U2__ruint8_t_u
+typedef struct S_U2__ruint8_t_u S_U2__ruint8_t_u;
+#endif
+#ifndef D_S_U2__ruint8_t_u
+#define D_S_U2__ruint8_t_u
+struct S_U2__ruint8_t_u { uint8_t* m_a; char m_b; };
+#endif
+#ifndef F_T_o_AU2_ruint8_t_u_e
+#define F_T_o_AU2_ruint8_t_u_e
+typedef struct T_o_AU2_ruint8_t_u_e T_o_AU2_ruint8_t_u_e;
+#endif
+#ifndef D_T_o_AU2_ruint8_t_u_e
+#define D_T_o_AU2_ruint8_t_u_e
+struct T_o_AU2_ruint8_t_u_e { uint8_t tag; S_U2__ruint8_t_u val; };
+#endif
+#ifndef F_S_U2__uint8_t_NE
+#define F_S_U2__uint8_t_NE
+typedef struct S_U2__uint8_t_NE S_U2__uint8_t_NE;
+#endif
+#ifndef D_S_U2__uint8_t_NE
+#define D_S_U2__uint8_t_NE
+struct S_U2__uint8_t_NE { uint8_t m_a; S_E m_b; };
+#endif
+#ifndef F_T_o_AU2_uint8_t_NE_e
+#define F_T_o_AU2_uint8_t_NE_e
+typedef struct T_o_AU2_uint8_t_NE_e T_o_AU2_uint8_t_NE_e;
+#endif
+#ifndef D_T_o_AU2_uint8_t_NE_e
+#define D_T_o_AU2_uint8_t_NE_e
+struct T_o_AU2_uint8_t_NE_e { uint8_t tag; S_U2__uint8_t_NE val; };
+#endif
+#ifndef F_S_U1__ruint8_t
+#define F_S_U1__ruint8_t
+typedef struct S_U1__ruint8_t S_U1__ruint8_t;
+#endif
+#ifndef D_S_U1__ruint8_t
+#define D_S_U1__ruint8_t
+struct S_U1__ruint8_t { uint8_t* m_a; };
+#endif
+#ifndef F_T_o_AU1_ruint8_t_e
+#define F_T_o_AU1_ruint8_t_e
+typedef struct T_o_AU1_ruint8_t_e T_o_AU1_ruint8_t_e;
+#endif
+#ifndef D_T_o_AU1_ruint8_t_e
+#define D_T_o_AU1_ruint8_t_e
+struct T_o_AU1_ruint8_t_e { uint8_t tag; S_U1__ruint8_t val; };
+#endif
+#ifndef F_S_U2__ruint8_t_ruint8_t
+#define F_S_U2__ruint8_t_ruint8_t
+typedef struct S_U2__ruint8_t_ruint8_t S_U2__ruint8_t_ruint8_t;
+#endif
+#ifndef D_S_U2__ruint8_t_ruint8_t
+#define D_S_U2__ruint8_t_ruint8_t
+struct S_U2__ruint8_t_ruint8_t { uint8_t* m_a; uint8_t* m_b; };
+#endif
+#ifndef F_T_o_AU2_ruint8_t_ruint8_t_e
+#define F_T_o_AU2_ruint8_t_ruint8_t_e
+typedef struct T_o_AU2_ruint8_t_ruint8_t_e T_o_AU2_ruint8_t_ruint8_t_e;
+#endif
+#ifndef D_T_o_AU2_ruint8_t_ruint8_t_e
+#define D_T_o_AU2_ruint8_t_ruint8_t_e
+struct T_o_AU2_ruint8_t_ruint8_t_e { uint8_t tag; S_U2__ruint8_t_ruint8_t val; };
+#endif
+void f_main(void) {
+  ({ if (!((((uint64_t)sizeof(T_o_AU2_ruint8_t_uint8_t_e)) > ((uint64_t)sizeof(S_U2__ruint8_t_uint8_t))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(T_o_AU2_ruint8_t_u_e)) > ((uint64_t)sizeof(S_U2__ruint8_t_u))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(T_o_AU2_uint8_t_NE_e)) > ((uint64_t)sizeof(S_U2__uint8_t_NE))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(T_o_AU1_ruint8_t_e)) > ((uint64_t)sizeof(S_U1__ruint8_t))))) { fl_panic("assertion failed"); } });
+  ({ if (!((((uint64_t)sizeof(T_o_AU2_ruint8_t_ruint8_t_e)) > ((uint64_t)sizeof(S_U2__ruint8_t_ruint8_t))))) { fl_panic("assertion failed"); } });
+  S_U2__ruint8_t_u v_zeroed_1 = ({ ({ union { void* a; S_U2__ruint8_t_u b; } __u; __u.a = ((void*)0); __u.b; }); });
+  ({ T_o_AU2_ruint8_t_u_e v_iflet_2 = ((T_o_AU2_ruint8_t_u_e){ .tag = 1, .val = v_zeroed_1 }); if ((!v_iflet_2.tag)) { ({ ({ fl_panic("explicit panic"); }); }); } else { ({ }); } });
+  
+}
+0

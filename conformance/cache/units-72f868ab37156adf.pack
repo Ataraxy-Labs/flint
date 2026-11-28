@@ -1,0 +1,43 @@
+16
+a6fa9d8851b45ea5130
+12
+f___other__q32
+void f___other__q(fl_dyn v_self)75
+void f___other__q(fl_dyn v_self) {
+  ({ fputs("dyn Q\n", stdout); });
+  
+}
+0
+16
+65007f910556a32a119
+8
+f_i32__q30
+void f_i32__q(int32_t* v_self)71
+void f_i32__q(int32_t* v_self) {
+  ({ fputs("i32\n", stdout); });
+  
+}
+0
+16
+766bd94546ab0b80142
+6
+f_main17
+void f_main(void)91
+void f_main(void) {
+  f_foo__DQ(((fl_dyn)((&((int32_t[1]){ ((int32_t)1ULL) })[0]))));
+  
+}
+1
+3
+foo10
+[Dyn("Q")]16
+34878452b91388d8165
+9
+f_foo__DQ25
+void f_foo__DQ(fl_dyn a0)120
+void f_foo__DQ(fl_dyn a0) {
+  fl_dyn v_t_1 = a0;
+  ({ fl_dyn __d = v_t_1; ((void (*)(void*))__d.vt[0])(__d.d); });
+  
+}
+0

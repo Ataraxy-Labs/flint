@@ -1,0 +1,35 @@
+16
+31e03a845baf7ccc369
+8
+f_foobar305
+#ifndef F_S_Wrapper__uint16_t
+#define F_S_Wrapper__uint16_t
+typedef struct S_Wrapper__uint16_t S_Wrapper__uint16_t;
+#endif
+#ifndef D_S_Wrapper__uint16_t
+#define D_S_Wrapper__uint16_t
+struct S_Wrapper__uint16_t { UNRESOLVED_ASuint16_t_Container* m_container; };
+#endif
+void f_foobar(S_Wrapper__uint16_t a0)45
+void f_foobar(S_Wrapper__uint16_t a0) {
+  
+}
+0
+16
+ff0f33a1dd17088c393
+6
+f_main17
+void f_main(void)359
+#ifndef F_S_Wrapper__uint16_t
+#define F_S_Wrapper__uint16_t
+typedef struct S_Wrapper__uint16_t S_Wrapper__uint16_t;
+#endif
+#ifndef D_S_Wrapper__uint16_t
+#define D_S_Wrapper__uint16_t
+struct S_Wrapper__uint16_t { UNRESOLVED_ASuint16_t_Container* m_container; };
+#endif
+void f_main(void) {
+  f_foobar(((S_Wrapper__uint16_t){ .m_container = (&g_VALUE) }));
+  
+}
+0

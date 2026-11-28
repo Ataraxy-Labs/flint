@@ -1,5 +1,5 @@
 16
-8d7310e83468de90102
+76c23c176a8b9d09102
 8
 f_borrow26
 void f_borrow(int64_t* a0)58
@@ -9,7 +9,7 @@ void f_borrow(int64_t* a0) {
 }
 0
 16
-9fd27be2a38d826e183
+557c12a040b36ede183
 22
 f_borrow_from_arg_copy40
 void f_borrow_from_arg_copy(int64_t* a0)109
@@ -20,7 +20,7 @@ void f_borrow_from_arg_copy(int64_t* a0) {
 }
 0
 16
-ba13ab680e3b8bac192
+6afe544e7214d13c192
 25
 f_borrow_from_arg_imm_ref43
 void f_borrow_from_arg_imm_ref(int64_t* a0)112
@@ -31,7 +31,7 @@ void f_borrow_from_arg_imm_ref(int64_t* a0) {
 }
 0
 16
-d6bd3014cfce2147185
+db933d75da8a5baf185
 25
 f_borrow_from_arg_mut_ref44
 void f_borrow_from_arg_mut_ref(int64_t** a0)104
@@ -42,7 +42,7 @@ void f_borrow_from_arg_mut_ref(int64_t** a0) {
 }
 0
 16
-e6b28f15903792e258
+19f85f219262f0d358
 6
 f_main17
 void f_main(void)25

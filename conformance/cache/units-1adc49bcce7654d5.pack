@@ -1,5 +1,5 @@
 16
-7df8c36475633320188
+1ac86ee72f3f8f8d188
 25
 f_discriminant_is_a_field36
 void f_discriminant_is_a_field(void)115
@@ -10,7 +10,7 @@ void f_discriminant_is_a_field(void) {
 }
 0
 16
-487b0e45d8e6a5f4230
+4066a4ee9e0f7c1d230
 23
 f_discriminant_is_a_ref34
 void f_discriminant_is_a_ref(void)161
@@ -22,7 +22,7 @@ void f_discriminant_is_a_ref(void) {
 }
 0
 16
-02eff71080bdc018118
+c4ffd4bf07d1d566118
 6
 f_main17
 void f_main(void)85

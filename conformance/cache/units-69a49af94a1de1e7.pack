@@ -1,0 +1,44 @@
+16
+c8d82cc5b94c6289676
+18
+f_ClientMap2__call521
+#ifndef D_T_fb1_int32_t_r_u_e
+#define D_T_fb1_int32_t_r_u_e
+typedef struct T_fb1_int32_t_r_u_e { void* env; void (*f)(void*, int32_t); } T_fb1_int32_t_r_u_e;
+#endif
+#ifndef F_T_t1_fb1_int32_t_r_u_e_e
+#define F_T_t1_fb1_int32_t_r_u_e_e
+typedef struct T_t1_fb1_int32_t_r_u_e_e T_t1_fb1_int32_t_r_u_e_e;
+#endif
+#ifndef D_T_t1_fb1_int32_t_r_u_e_e
+#define D_T_t1_fb1_int32_t_r_u_e_e
+struct T_t1_fb1_int32_t_r_u_e_e { T_fb1_int32_t_r_u_e m_0; };
+#endif
+void f_ClientMap2__call(S_ClientMap2* v_self, T_t1_fb1_int32_t_r_u_e_e a0)124
+void f_ClientMap2__call(S_ClientMap2* v_self, T_t1_fb1_int32_t_r_u_e_e a0) {
+  T_t1_fb1_int32_t_r_u_e_e v__req_1 = a0;
+  
+}
+0
+16
+023c45018126d911651
+17
+f_ClientMap__call503
+#ifndef F_S_S__fb1_int32_t_r_u_e
+#define F_S_S__fb1_int32_t_r_u_e
+typedef struct S_S__fb1_int32_t_r_u_e S_S__fb1_int32_t_r_u_e;
+#endif
+#ifndef D_T_fb1_int32_t_r_u_e
+#define D_T_fb1_int32_t_r_u_e
+typedef struct T_fb1_int32_t_r_u_e { void* env; void (*f)(void*, int32_t); } T_fb1_int32_t_r_u_e;
+#endif
+#ifndef D_S_S__fb1_int32_t_r_u_e
+#define D_S_S__fb1_int32_t_r_u_e
+struct S_S__fb1_int32_t_r_u_e { T_fb1_int32_t_r_u_e m_0; };
+#endif
+void f_ClientMap__call(S_ClientMap* v_self, S_S__fb1_int32_t_r_u_e a0)118
+void f_ClientMap__call(S_ClientMap* v_self, S_S__fb1_int32_t_r_u_e a0) {
+  S_S__fb1_int32_t_r_u_e v__req_1 = a0;
+  
+}
+0

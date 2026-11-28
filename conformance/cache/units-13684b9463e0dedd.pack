@@ -1,0 +1,24 @@
+16
+f4ef5ded473bb074974
+9
+f_add_int38
+void f_add_int(S_Ints* a0, int64_t a1)916
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+void f_add_int(S_Ints* a0, int64_t a1) {
+  S_Ints* v_x_1 = a0;
+  int64_t v_v_2 = a1;
+  ({ int64_t* v_pl_3 = &(*(*v_x_1).m_sum); *v_pl_3 = ((int64_t)((uint64_t)((*v_pl_3)) + (uint64_t)(v_v_2))); });
+  T_v_int64_t v_values_4 = ((T_v_int64_t){ 0 });
+  ({ T_v_int64_t* __a = (&v_values_4); T_v_int64_t* __b = (&(*v_x_1).m_values); T_v_int64_t __t = *__a; *__a = *__b; *__b = __t; });
+  ({ int64_t __x = v_v_2; T_v_int64_t* v_sq_5 = &v_values_4; v_sq_5->p = fl_grow(v_sq_5->p, &v_sq_5->cap, v_sq_5->len + 1, sizeof *v_sq_5->p); v_sq_5->p[v_sq_5->len++] = __x; });
+  ({ T_v_int64_t* __a = (&v_values_4); T_v_int64_t* __b = (&(*v_x_1).m_values); T_v_int64_t __t = *__a; *__a = *__b; *__b = __t; });
+  free((v_values_4).p); 
+}
+0

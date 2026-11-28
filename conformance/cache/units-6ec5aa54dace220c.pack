@@ -1,5 +1,5 @@
 16
-154bf67e2d928af5155
+eeeb5ead4aa4d63e155
 15
 f_Innocent__new32
 S_Innocent f_Innocent__new(void)97
@@ -8,7 +8,7 @@ S_Innocent f_Innocent__new(void) {
 }
 0
 16
-53b19e66045e1561177
+e596ab3bd52053e1177
 13
 f_Liar__clone36
 S_Liar f_Liar__clone(S_Liar* v_self)116
@@ -18,7 +18,7 @@ S_Liar f_Liar__clone(S_Liar* v_self) {
 }
 0
 16
-fd9742fdd4fefd99200
+eab3293c94966496200
 6
 f_main17
 void f_main(void)166

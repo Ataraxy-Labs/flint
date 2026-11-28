@@ -1,5 +1,5 @@
 16
-667a2c6835050a06122
+34249e2777b49670122
 12
 f_isize__foo37
 int64_t f_isize__foo(int64_t* v_self)62
@@ -8,7 +8,7 @@ int64_t f_isize__foo(int64_t* v_self) {
 }
 0
 16
-e5403a183cddda12663
+7fbb723ed9a5d523663
 6
 f_main17
 void f_main(void)602
@@ -21,7 +21,7 @@ void f_main(void) {
 8
 take_foo14
 [Int("isize")]16
-ac86f084d1ec0660168
+d8e9baba60c03823168
 19
 f_take_foo__int64_t40
 int64_t f_take_foo__int64_t(int64_t* a0)98
