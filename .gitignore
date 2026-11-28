@@ -9,3 +9,6 @@ bench/fl[0-9]*
 tests/*_rustc
 tests/*_flint
 tests/*.txt
+tests/m2/r_*
+tests/m2/f_*
+tests/m2/*.txt
