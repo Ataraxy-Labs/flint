@@ -423,18 +423,7 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 (format!("(({}){{ 0 }})", cty(&t)), t)
             }
-            ("thread::spawn" | "spawn", 1) => {
-                // runs the thread to completion now; its JoinHandle carries the result
-                let f = self.callable(&args[0])?;
-                let (c, t) = self.invoke(&f, vec![])?;
-                let rt = Ty::Res(Box::new(t.clone()), Box::new(Ty::Unit));
-                self.use_ty(&rt);
-                if matches!(self.resolve(&t), Ty::Unit | Ty::Never) {
-                    (format!("({{ {}; ({}){{ .tag = 0 }}; }})", c, cty(&rt)), rt)
-                } else {
-                    (format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), c), rt)
-                }
-            }
+            ("thread::spawn" | "spawn", 1) => return self.spawn(&args[0]).map(Some),
             ("thread::sleep", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u64"))?;
                 (format!("({{ uint64_t __us = {}; struct timespec __ts = {{ (time_t)(__us / 1000000), (long)(__us % 1000000) * 1000 }}; nanosleep(&__ts, 0); }})", c), Ty::Unit)
@@ -510,7 +499,32 @@ impl<'a> Fx<'a> {
                 let (b, _) = self.expr(&args[1], None)?;
                 (format!("((void*)*({}) == (void*)*({}))", a, b), Ty::Bool)
             }
-            ("RefCell::new" | "Cell::new" | "Mutex::new" | "RwLock::new" | "sync::Mutex::new" | "cell::RefCell::new", 1) => {
+            ("Mutex::new" | "RwLock::new" | "sync::Mutex::new" | "sync::RwLock::new", 1) => {
+                let hint = match &exp {
+                    Some(Ty::App(n, a)) if n == "Mutex" => Some(a[0].clone()),
+                    _ => None,
+                };
+                let (c, t) = match &hint {
+                    Some(h) => self.expr_coerce(&args[0], h)?,
+                    None => self.expr(&args[0], None)?,
+                };
+                let mt = Ty::App("Mutex".into(), vec![t]);
+                self.use_ty(&mt);
+                (format!("(({}){{ .m_lk = 0, .m_val = {} }})", cty(&mt), c), mt)
+            }
+            ("AtomicUsize::new" | "AtomicIsize::new" | "AtomicU64::new" | "AtomicI64::new" | "AtomicU32::new" | "AtomicI32::new" | "AtomicBool::new" | "sync::atomic::AtomicUsize::new", 1) => {
+                let t = match n.rsplit("::").nth(1).unwrap_or("") {
+                    "AtomicBool" => Ty::Bool,
+                    "AtomicIsize" => Ty::Int("isize"),
+                    "AtomicU64" => Ty::Int("u64"),
+                    "AtomicI64" => Ty::Int("i64"),
+                    "AtomicU32" => Ty::Int("u32"),
+                    "AtomicI32" => Ty::Int("i32"),
+                    _ => Ty::Int("usize"),
+                };
+                return Ok(Some(self.expr_coerce(&args[0], &t)?));
+            }
+            ("RefCell::new" | "Cell::new" | "cell::RefCell::new", 1) => {
                 return Ok(Some(match &exp {
                     Some(e) => self.expr_coerce(&args[0], &e.clone())?,
                     None => self.expr(&args[0], None)?,
@@ -755,6 +769,81 @@ impl<'a> Fx<'a> {
         r
     }
 
+    // thread::spawn: the closure becomes a C function on a real thread; captured values move into its environment
+    fn spawn(&mut self, f: &Expr) -> R<(String, Ty)> {
+        let (ps, body) = match f {
+            Expr::Closure(ps, b) => (ps.clone(), (**b).clone()),
+            Expr::Var(n) => match self.lookup(n) {
+                Some((Ty::Closure(id), _)) if id < GLOBAL_CLOSURE => self.closures[id].clone(),
+                _ => return Err("thread::spawn needs a closure".into()),
+            },
+            _ => return Err("thread::spawn needs a closure".into()),
+        };
+        if !ps.is_empty() {
+            return Err("a thread closure takes no arguments".into());
+        }
+        let mut names = Vec::new();
+        free_vars(&body, &mut names);
+        let mut caps: Vec<(String, Ty, String)> = Vec::new();
+        for n in names {
+            if caps.iter().any(|c| c.0 == n) {
+                continue;
+            }
+            if let Some((t, code)) = self.lookup(&n) {
+                let t = self.deep(&t);
+                if let Ty::Closure(_) = t {
+                    return Err("a thread closure cannot call another closure yet".into());
+                }
+                if t == Ty::Unit {
+                    continue;
+                }
+                caps.push((n, t, code));
+            }
+        }
+        // a dummy closure entry keeps units that spawn threads out of the lowering cache (names are per build)
+        let k = {
+            let mut defs = self.g.closure_defs.borrow_mut();
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![] });
+            defs.len() - 1
+        };
+        let env_t = format!("struct fl_tenv_{}", k);
+        let mut fields = String::new();
+        for (n, t, _) in &caps {
+            self.use_ty(t);
+            fields.push_str(&format!(" {} m_{};", fty(t), n));
+        }
+        // the body, reading captures from the environment block
+        self.scopes.push(caps.iter().map(|(n, t, _)| (n.clone(), t.clone(), format!("(__tb->env.m_{})", n))).collect());
+        let saved_loops = std::mem::take(&mut self.loops);
+        let saved_ret = std::mem::replace(&mut self.ret, Ty::Unit);
+        let r = self.expr(&body, None);
+        self.ret = saved_ret;
+        self.loops = saved_loops;
+        let scope_d = self.scopes.len();
+        let unl = self.take_unlocks(scope_d);
+        self.scopes.pop();
+        let (bc, bt) = r?;
+        let bt = self.deep(&bt);
+        let jh = Ty::App("JoinHandle".into(), vec![bt.clone()]);
+        self.use_ty(&jh);
+        let blk = format!("struct fl_tblk_{}", k);
+        self.helper_protos.push(format!("{} {{{} char _u; }};
+{} {{ {} h; {} env; }};
+", env_t, fields, blk, cty(&jh), env_t));
+        let set = if matches!(bt, Ty::Unit | Ty::Never) { format!("{};", bc) } else { format!("__tb->h.m_res = {};", bc) };
+        self.helper_bodies.push(format!("static void* fl_thread_{k}(void* __p) {{ {blk}* __tb = __p; {set} {unl}return 0; }}
+"));
+        let mut inits: Vec<String> = caps.iter().map(|(n, _, c)| format!(".m_{} = {}", n, c)).collect();
+        if inits.is_empty() {
+            inits.push("._u = 0".into());
+        }
+        for (n, t, _) in &caps {
+            self.consume(&Expr::Var(n.clone()), t);
+        }
+        let rt = Ty::Rc(Box::new(jh.clone()));
+        Ok((format!("({{ {blk}* __b = calloc(1, sizeof *__b); __b->env = ({env_t}){{ {} }}; pthread_t __th; pthread_create(&__th, 0, fl_thread_{k}, __b); __b->h.m_th = (uint64_t)__th; &__b->h; }})", inits.join(", ")), rt))
+    }
+
     pub fn apply_closure(&mut self, id: usize, args: Vec<(String, Ty)>) -> R<(String, Ty)> {
         let (ps, body) = self.closures[id].clone();
         if ps.len() != args.len() {
@@ -953,6 +1042,52 @@ impl<'a> Fx<'a> {
             if let Ty::Dyn(tr) = &**d {
                 return self.dyn_call(&bc, tr, m, args);
             }
+        }
+        if let Ty::App(an, aa) = &bt {
+            if an == "Mutex" && matches!(m, "lock" | "write" | "read" | "into_inner" | "get_mut") {
+                let el = aa[0].clone();
+                if m == "into_inner" {
+                    let rt = Ty::Res(Box::new(el.clone()), Box::new(Ty::Unit));
+                    self.use_ty(&rt);
+                    return Ok((format!("(({}){{ .tag = 0, .u.ok = ({}).m_val }})", cty(&rt), bc), rt));
+                }
+                let rt = Ty::Res(Box::new(Ty::Ref(Box::new(el.clone()), true)), Box::new(Ty::Unit));
+                self.use_ty(&rt);
+                if m == "get_mut" {
+                    return Ok((format!("(({}){{ .tag = 0, .u.ok = &({}).m_val }})", cty(&rt), bc), rt));
+                }
+                // spin until we own the lock; the guard is released at the end of the statement or scope
+                self.pending_unlocks.push(format!("__atomic_store_n(&({}).m_lk, 0, __ATOMIC_RELEASE);", bc));
+                return Ok((format!("({{ {}* __mx = &{}; while (__atomic_exchange_n(&__mx->m_lk, 1, __ATOMIC_ACQUIRE)) sched_yield(); ({}){{ .tag = 0, .u.ok = &__mx->m_val }}; }})", cty(&bt), bc, cty(&rt)), rt));
+            }
+            if an == "JoinHandle" && m == "join" {
+                let el = aa[0].clone();
+                let rt = Ty::Res(Box::new(el.clone()), Box::new(Ty::Unit));
+                self.use_ty(&rt);
+                let v = if matches!(self.resolve(&el), Ty::Unit) { String::new() } else { ", .u.ok = __h->m_res".into() };
+                return Ok((format!("({{ {}* __h = &{}; pthread_join((pthread_t)__h->m_th, 0); ({}){{ .tag = 0{} }}; }})", cty(&bt), bc, cty(&rt), v), rt));
+            }
+        }
+        if (bt.is_int() || bt == Ty::Bool) && matches!(m, "fetch_add" | "fetch_sub" | "fetch_or" | "fetch_and" | "load" | "store" | "swap") && !args.is_empty() || (m == "load" && args.len() == 1) {
+            // atomics: the Ordering argument is accepted and treated as SeqCst
+            if !(lv || bc.starts_with("(*")) {
+                return Err(format!("atomic .{}() needs a place", m));
+            }
+            let code = match m {
+                "load" => format!("__atomic_load_n(&{}, __ATOMIC_SEQ_CST)", bc),
+                _ => {
+                    let (v, _) = self.expr_coerce(&args[0], &bt)?;
+                    match m {
+                        "store" => return Ok((format!("__atomic_store_n(&{}, {}, __ATOMIC_SEQ_CST)", bc, v), Ty::Unit)),
+                        "swap" => format!("__atomic_exchange_n(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
+                        "fetch_add" => format!("__atomic_fetch_add(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
+                        "fetch_sub" => format!("__atomic_fetch_sub(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
+                        "fetch_or" => format!("__atomic_fetch_or(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
+                        _ => format!("__atomic_fetch_and(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
+                    }
+                }
+            };
+            return Ok((code, bt.clone()));
         }
         if let Ty::Map(..) | Ty::Set(..) = bt {
             if !matches!(m, "iter" | "keys" | "values") {
