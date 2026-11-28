@@ -36,6 +36,8 @@ pub struct Globals {
     pub statics: HashMap<String, Ty>,
     pub assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)>,
     pub uses: Vec<(String, String)>,
+    // functions that const and static initializers call (lowered like any other request)
+    pub init_reqs: RefCell<Vec<(String, Vec<Ty>)>>,
 }
 
 // a closure passed to a generic function: its body is expanded inside the callee, reaching captured variables
@@ -148,7 +150,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     let traits = p.traits.iter().map(|t| t.name.clone()).collect();
     let trait_sigs = p.traits.iter().map(|t| (t.name.clone(), t.sigs.clone())).collect();
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc: p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect(), uses: p.uses.clone() })
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc: p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect(), uses: p.uses.clone(), init_reqs: RefCell::new(vec![]) })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -747,9 +749,31 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         let mut x = Fx::new(g, Ty::Unit, HashMap::new());
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in const {}: {}", n, m))?;
         let c = x.settle(c)?;
+        init_support(&mut x, &mut h)?;
         h.push_str(&format!("#define c_{} ({})\n", n.replace("::", "__"), c));
     }
     Ok(h)
+}
+
+// what a const or static initializer needs besides its value: type definitions, helpers, the functions it calls
+fn init_support(x: &mut Fx, out: &mut String) -> R<()> {
+    let mut defs = Vec::new();
+    let mut seen = HashSet::new();
+    for t in std::mem::take(&mut x.used) {
+        let t = x.deep(&t);
+        composite_defs(&t, x.g, &mut defs, &mut seen);
+    }
+    out.push_str(&defs.concat());
+    let helpers = x.settle(format!("{}{}", x.helper_protos.concat(), x.helper_bodies.concat()))?;
+    out.push_str(&helpers);
+    for (n, a) in std::mem::take(&mut x.reqs) {
+        let a: Vec<Ty> = a.iter().map(|t| x.deep(t)).collect();
+        if a.iter().any(has_var) {
+            return Err(format!("type annotations needed: cannot infer the type arguments of {}", n));
+        }
+        x.g.init_reqs.borrow_mut().push((n, a));
+    }
+    Ok(())
 }
 
 // definitions of every `static`, initialized before main runs
@@ -758,10 +782,10 @@ pub fn static_defs(p: &Program, g: &Globals) -> R<String> {
     let mut init = String::new();
     for (n, t, e) in &p.statics {
         let mut x = Fx::new(g, Ty::Unit, HashMap::new());
+        x.promote = true;
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in static {}: {}", n, m))?;
         let c = x.settle(c)?;
-        let helpers = format!("{}{}", x.helper_protos.concat(), x.helper_bodies.concat());
-        out.push_str(&helpers);
+        init_support(&mut x, &mut out)?;
         let cn = format!("g_{}", n.replace("::", "__"));
         out.push_str(&format!("{} {};\n", fty(t), cn));
         let c = if matches!(t, Ty::Unit) { format!("({{ {}; (char)0; }})", c) } else { c };
@@ -1104,6 +1128,7 @@ pub struct Fx<'a> {
     pub scope_unlocks: HashMap<usize, Vec<(String, String)>>, // scope depth -> (guard variable, unlock code)
     pub freeable: HashSet<String>, // C names of locals that are only borrowed after their declaration
     pub pending_free: Option<String>,
+    pub promote: bool, // const/static initializer: borrowed temporaries live forever (rvalue static promotion)
 }
 
 pub fn is_flex(t: &Ty) -> bool {
@@ -1137,6 +1162,7 @@ impl<'a> Fx<'a> {
             pending_unlocks: vec![],
             scope_unlocks: HashMap::new(),
             freeable: HashSet::new(),
+            promote: false,
             pending_free: None,
         }
     }
@@ -2297,7 +2323,13 @@ impl<'a> Fx<'a> {
                 }
                 // a function item is not a place: `&f` points at a temporary fn pointer
                 let fn_item = matches!(&**x, Expr::Var(n) if self.lookup(n).is_none()) && matches!(self.resolve(&t), Ty::FnPtr(..));
-                let code = if is_lvalue(x) && !fn_item { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) };
+                let code = if is_lvalue(x) && !fn_item {
+                    format!("(&{})", c)
+                } else if self.promote {
+                    format!("({{ {0}* __pr = malloc(sizeof({0})); *__pr = {1}; __pr; }})", cty(&t), c)
+                } else {
+                    format!("(&(({}[1]){{ {} }})[0])", cty(&t), c)
+                };
                 (code, Ty::Ref(Box::new(t), *m))
             }
             Expr::Deref(x) => {

@@ -284,6 +284,10 @@ fn main() {
         }
     }
     work.reverse();
+    // static initializers are lowered up front so the functions they (and consts) call join the worklist
+    let sdefs = emit::static_defs(&prog, &g).unwrap_or_else(|e| fail(e));
+    let init_reqs: Vec<(String, Vec<syntax::Ty>)> = g.init_reqs.borrow().clone();
+    work.extend(init_reqs.iter().cloned());
     while let Some((n, args)) = work.pop() {
         let key = emit::inst_name(&n, &args);
         if !seen.insert(key) {
@@ -354,12 +358,12 @@ fn main() {
         units.push((u.cname.clone(), u.text.clone(), fp, need));
     }
     let entry = "int fl_argc; char** fl_argv; int fl_chan_lk; int fl_threads_running;\nint main(int argc, char** argv) { fl_argc = argc; fl_argv = argv; f_main(); return 0; }\n".to_string();
-    let sdefs = emit::static_defs(&prog, &g).unwrap_or_else(|e| fail(e));
     let entry = entry.replace("int main(int argc, char** argv) { ", &format!("{}int main(int argc, char** argv) {{ fl_init_statics(); ", sdefs));
     let entry_needs: Vec<String> = callees(&entry);
     units.push(("<entry>".into(), entry.clone(), h64(&(hh, &entry, &protos["f_main"])), entry_needs));
     let t_lower = t0.elapsed();
 
+    let init_names: Vec<String> = callees(&header);
     // stable chunks: a function always lands in the same chunk, so one edit dirties one chunk
     let k = (units.len() / 24).max(1);
     let mut chunks: Vec<Vec<usize>> = vec![Vec::new(); k];
@@ -401,6 +405,8 @@ fn main() {
             let obj = objdir.join(format!("{:016x}.o", fp));
             let mut text = format!("#include \"{}\"\n", hpath.display());
             let mut need: Vec<&String> = c.iter().flat_map(|&i| units[i].3.iter()).collect();
+            // consts expand in place, so every chunk may call what their initializers call
+            need.extend(init_names.iter());
             need.sort();
             need.dedup();
             for n in need {
