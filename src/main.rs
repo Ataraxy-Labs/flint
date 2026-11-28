@@ -110,20 +110,53 @@ fn main() {
 
     // lower every function (cheap) and fingerprint it
     let hh = h64(&(&header, &o.opt));
-    let mut units: Vec<(String, String, u64)> = Vec::new(); // (name, C text, fingerprint)
+    let protos: std::collections::HashMap<String, String> = prog.funcs.iter().map(|f| (emit::fname(&f.name), emit::proto(f))).collect();
+    // the C functions a piece of C text calls: `f_name(`
+    let callees = |c: &str| -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        let b = c.as_bytes();
+        let mut i = 0;
+        while let Some(p) = c[i..].find("f_") {
+            let st = i + p;
+            let mut e = st + 2;
+            while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_') {
+                e += 1;
+            }
+            let boundary = st == 0 || !(b[st - 1].is_ascii_alphanumeric() || b[st - 1] == b'_');
+            if boundary && e < b.len() && b[e] == b'(' && protos.contains_key(&c[st..e]) {
+                v.push(c[st..e].to_string());
+            }
+            i = e;
+        }
+        v.sort();
+        v.dedup();
+        v
+    };
+    // (name, C text, fingerprint, prototypes it needs). The fingerprint covers the body and the signatures it
+    // uses, so changing one function's signature only dirties its callers.
+    let mut units: Vec<(String, String, u64, Vec<String>)> = Vec::new();
     for f in &prog.funcs {
         let c = emit::emit_fn(f, &g).unwrap_or_else(|e| fail(format!("in fn {}: {}", f.name, e)));
-        let fp = h64(&(hh, &c));
-        units.push((f.name.clone(), c, fp));
+        let need = callees(&c);
+        let sigs: Vec<&String> = need.iter().map(|n| &protos[n]).collect();
+        let fp = h64(&(hh, &c, &sigs));
+        units.push((f.name.clone(), c, fp, need));
     }
-    units.push(("<entry>".into(), "int main(void) { f_main(); return 0; }\n".into(), h64(&(hh, "entry"))));
+    let entry = "int main(void) { f_main(); return 0; }\n".to_string();
+    units.push(("<entry>".into(), entry.clone(), h64(&(hh, "entry", &protos["f_main"])), vec!["f_main".into()]));
     let t_lower = t0.elapsed();
 
     // stable chunks: a function always lands in the same chunk, so one edit dirties one chunk
     let k = (units.len() / 24).max(1);
     let mut chunks: Vec<Vec<usize>> = vec![Vec::new(); k];
     for (i, u) in units.iter().enumerate() {
-        chunks[(h64(&u.0) % k as u64) as usize].push(i);
+        // a very large function gets a chunk of its own: compiled next to small ones, the C compiler inlines
+        // them into it at every call site (a 20,000-line main with 23 neighbours took 103 s at -O1, alone 0.1 s)
+        if u.1.len() > 64 * 1024 {
+            chunks.push(vec![i]);
+        } else {
+            chunks[(h64(&u.0) % k as u64) as usize].push(i);
+        }
     }
     chunks.retain(|c| !c.is_empty());
     std::fs::create_dir_all(&o.cache).ok();
@@ -136,25 +169,39 @@ fn main() {
     }
     if o.emit_c {
         let mut all = header.clone();
+        for f in &prog.funcs {
+            all.push_str(&emit::proto(f));
+            all.push_str(";\n");
+        }
         for u in &units {
             all.push_str(&u.1);
         }
         std::fs::write(o.out.with_extension("c"), all).unwrap();
     }
 
-    let jobs: Vec<(PathBuf, String)> = chunks
+    let jobs: Vec<(PathBuf, String, String)> = chunks
         .iter()
         .map(|c| {
-            let fp = h64(&c.iter().map(|&i| units[i].2).collect::<Vec<_>>());
+            // tiering: a single huge function is compiled at -O0 (optimizers are superlinear in function size;
+            // a 20,000-line main took 86 s at -O1), everything else at the requested level
+            let opt = if c.len() == 1 && units[c[0]].1.len() > 64 * 1024 { "-O0".to_string() } else { o.opt.clone() };
+            let fp = h64(&(c.iter().map(|&i| units[i].2).collect::<Vec<_>>(), &opt));
             let obj = objdir.join(format!("{:016x}.o", fp));
             let mut text = format!("#include \"{}\"\n", hpath.display());
+            let mut need: Vec<&String> = c.iter().flat_map(|&i| units[i].3.iter()).collect();
+            need.sort();
+            need.dedup();
+            for n in need {
+                text.push_str(&protos[n]);
+                text.push_str(";\n");
+            }
             for &i in c {
                 text.push_str(&units[i].1);
             }
-            (obj, text)
+            (obj, text, opt)
         })
         .collect();
-    let todo: Vec<&(PathBuf, String)> = jobs.iter().filter(|(obj, _)| !obj.exists()).collect();
+    let todo: Vec<&(PathBuf, String, String)> = jobs.iter().filter(|(obj, _, _)| !obj.exists()).collect();
     let compiled = AtomicUsize::new(0);
     let next = AtomicUsize::new(0);
     let errors = std::sync::Mutex::new(Vec::new());
@@ -165,16 +212,16 @@ fn main() {
                 if i >= todo.len() {
                     break;
                 }
-                let (obj, text) = todo[i];
+                let (obj, text, opt) = todo[i];
                 let tmp_c = obj.with_extension(format!("{}.c", std::process::id()));
                 let tmp_o = obj.with_extension(format!("{}.tmp.o", std::process::id()));
                 std::fs::write(&tmp_c, text).unwrap();
                 let out = Command::new("cc")
-                    .args(["-c", &o.opt, "-fwrapv", "-fno-strict-aliasing", "-w", "-o"])
+                    .args(["-c", opt.as_str(), "-fwrapv", "-fno-strict-aliasing", "-w", "-o"])
                     .arg(&tmp_o)
                     .arg(&tmp_c)
                     .output();
-                let _ = std::fs::remove_file(&tmp_c);
+                if std::env::var_os("FLINT_KEEP_C").is_none() { let _ = std::fs::remove_file(&tmp_c); }
                 match out {
                     Ok(r) if r.status.success() => {
                         std::fs::rename(&tmp_o, obj).unwrap();
@@ -195,7 +242,7 @@ fn main() {
 
     let mut link = Command::new("cc");
     link.arg("-o").arg(&o.out);
-    for (obj, _) in &jobs {
+    for (obj, _, _) in &jobs {
         link.arg(obj);
     }
     link.arg("-lm");

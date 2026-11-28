@@ -109,10 +109,7 @@ static inline void flint_f64(double v){ if (v == (double)(long long)v && fabs(v)
         visit(&s.name, g, &mut done, &mut Vec::new(), &mut out)?;
     }
     h.push_str(&out);
-    for f in &p.funcs {
-        h.push_str(&proto(f));
-        h.push_str(";\n");
-    }
+    // prototypes are not here: each chunk declares only the functions it calls (see main.rs)
     Ok(h)
 }
 
