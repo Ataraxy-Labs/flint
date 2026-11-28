@@ -658,6 +658,16 @@ impl<'a> Fx<'a> {
                 let w = exp.clone().unwrap();
                 return Ok(Some(self.expr_coerce(&args[0], &w)?));
             }
+            ("Box::new", 1) if matches!(&exp, Some(Ty::Vec(_))) => {
+                // Box<[T]> (represented as Vec<T>) from an array
+                let w = exp.clone().unwrap();
+                let (c, t) = self.expr(&args[0], None)?;
+                if let Some(c2) = self.array_to_vec(&c, &t, &w)? {
+                    return Ok(Some((c2, w)));
+                }
+                self.unify(&w, &t, "value")?;
+                (c, t)
+            }
             ("Box::new", 1) => {
                 let hint = match &exp {
                     Some(Ty::Boxed(i)) if !matches!(**i, Ty::Dyn(_)) => Some((**i).clone()),
@@ -2079,6 +2089,9 @@ impl<'a> Fx<'a> {
         };
         let el = self.resolve(&el);
         let nargs = args.len();
+        if is_vec && args.is_empty() && matches!(m, "into_boxed_slice" | "into_vec") {
+            return Ok((c.to_string(), t)); // Box<[T]> is represented as Vec<T>
+        }
         // pointer and length expressions over a stable base
         let base = self.fresh("sq");
         let (bind, p, len) = match &t {

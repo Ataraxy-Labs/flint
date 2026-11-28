@@ -1514,6 +1514,25 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // [T; N] (or Box<[T; N]>) into a fresh Vec<T> buffer: the representation of Box<[T]>
+    pub fn array_to_vec(&mut self, c: &str, from: &Ty, want: &Ty) -> R<Option<String>> {
+        let Ty::Vec(e) = self.resolve(want) else { return Ok(None) };
+        let (c, from) = match self.resolve(from) {
+            Ty::Boxed(i) => (format!("(*{})", c), self.resolve(&i)),
+            t => (c.to_string(), t),
+        };
+        let Ty::Array(e2, n) = from else { return Ok(None) };
+        if !self.fits(&e, &e2) {
+            return Ok(None);
+        }
+        self.unify(&e, &e2, "value")?;
+        let vt = Ty::Vec(e.clone());
+        let at = Ty::Array(e2.clone(), n);
+        self.use_ty(&vt);
+        self.use_ty(&at);
+        Ok(Some(format!("({{ {0} __a = {1}; {2} __d; __d.len = __d.cap = {3}; __d.p = malloc(sizeof(__a.a) ? sizeof(__a.a) : 1); memcpy(__d.p, __a.a, sizeof(__a.a)); __d; }})", cty(&at), c, cty(&vt), n)))
+    }
+
     pub fn expr_coerce(&mut self, e: &Expr, want: &Ty) -> R<(String, Ty)> {
         let (c, t) = self.expr(e, Some(want))?;
         // &closure where &dyn Fn is expected
@@ -1549,6 +1568,11 @@ impl<'a> Fx<'a> {
         }
         if let Some(c2) = self.coerce(&c, &t, want) {
             return Ok((c2, want.clone()));
+        }
+        if let (Ty::Boxed(_), Ty::Vec(_)) = (self.resolve(&t), self.resolve(want)) {
+            if let Some(c2) = self.array_to_vec(&c, &t, want)? {
+                return Ok((c2, want.clone()));
+            }
         }
         self.unify(want, &t, "value")?;
         Ok((c, t))
