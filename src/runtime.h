@@ -168,3 +168,24 @@ static int fl_write_file(const char* path, const char* data, size_t n) { FILE* f
 extern int fl_chan_lk; extern int fl_threads_running;
 static inline void fl_chan_acquire(void) { while (__atomic_exchange_n(&fl_chan_lk, 1, __ATOMIC_ACQUIRE)) sched_yield(); }
 static inline void fl_chan_release(void) { __atomic_store_n(&fl_chan_lk, 0, __ATOMIC_RELEASE); }
+static int fl_pretty, fl_ind;
+static void fl_nl(FILE* f) { fputc('\n', f); for (int i = 0; i < fl_ind; i++) fputs("    ", f); }
+static void fl_open(FILE* f, const char* norm, const char* pretty, int nonempty) { if (fl_pretty && nonempty) { fputs(pretty, f); fl_ind++; fl_nl(f); } else fputs(norm, f); }
+static void fl_sep(FILE* f) { if (fl_pretty) { fputc(',', f); fl_nl(f); } else fputs(", ", f); }
+static void fl_close(FILE* f, const char* norm, const char* pretty, int nonempty) { if (fl_pretty && nonempty) { fputc(',', f); fl_ind--; fl_nl(f); fputs(pretty, f); } else fputs(norm, f); }
+static void fl_radix(char* b, uint64_t v, char kind) {
+  if (kind == 'b') { char t[72]; int n = 0; do { t[n++] = '0' + (v & 1); v >>= 1; } while (v); for (int i = 0; i < n; i++) b[i] = t[n - 1 - i]; b[n] = 0; return; }
+  snprintf(b, 72, kind == 'x' ? "%llx" : kind == 'X' ? "%llX" : "%llo", (unsigned long long)v);
+}
+static void fl_out_prefixed(FILE* f, const char* prefix, const char* digits, int width, char align, char fill, int zero) {
+  char b[160];
+  if (zero) { int pl = (int)strlen(prefix), dl = (int)strlen(digits), pad = width - pl - dl; if (pad < 0) pad = 0; snprintf(b, sizeof b, "%s%.*s%s", prefix, pad, "0000000000000000000000000000000000000000000000000000000000000000", digits); fl_out(f, b, 0, 0, ' ', 1); return; }
+  snprintf(b, sizeof b, "%s%s", prefix, digits); fl_out(f, b, width, align, fill, 1);
+}
+static void fl_exp(char* b, double v, int prec, int upper) {
+  char t[64];
+  if (prec >= 0) snprintf(t, sizeof t, "%.*e", prec, v);
+  else for (int p = 0; p <= 17; p++) { snprintf(t, sizeof t, "%.*e", p, v); if (strtod(t, 0) == v) break; }
+  char* e = strchr(t, 'e'); int ex = atoi(e + 1); *e = 0;
+  snprintf(b, 64, "%s%c%d", t, upper ? 'E' : 'e', ex);
+}
