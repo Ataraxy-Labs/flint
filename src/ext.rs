@@ -443,7 +443,7 @@ impl<'a> Fx<'a> {
                         name = format!("{}::{}", n, m);
                         owner_args = Some(a);
                     }
-                    other => return Err(format!("cannot call {}::{} on {}", tn, m, show(&other))),
+                    other => name = format!("{}::{}", crate::syntax::type_key(&self.deep(&other)), m),
                 }
             }
             // a trait method called through the trait: Shape::area(&c)
@@ -461,6 +461,11 @@ impl<'a> Fx<'a> {
             };
             let conv = self.convert_into(&c, &t, &to)?.ok_or_else(|| format!("no From<{}> for {}", show(&self.deep(&t)), owner))?;
             return Ok((conv, to));
+        }
+        if !self.g.funcs.contains_key(&name) {
+            if let Some(r) = self.call_fallback(&name, &targs, args, expect)? {
+                return Ok(r);
+            }
         }
         let g = self.g;
         let f = g.funcs.get(&name).ok_or_else(|| format!("unknown function `{}`", name))?;
@@ -506,8 +511,117 @@ impl<'a> Fx<'a> {
         self.call_fn(&name, gargs, None, args, expect)
     }
 
+    // the type a path segment names: a generic parameter of this instance, a user type, or a primitive
+    pub fn path_type(&mut self, seg: &str, targs: &[Ty], expect: Option<&Ty>) -> Option<Ty> {
+        if let Some(t) = self.sub.get(seg).cloned() {
+            return Some(self.resolve(&t));
+        }
+        let gn = self.g.structs.get(seg).map(|d| d.generics.len()).or_else(|| self.g.enums.get(seg).map(|d| d.generics.len()));
+        if let Some(k) = gn {
+            if k == 0 {
+                return Some(Ty::Named(seg.to_string()));
+            }
+            if let Some(Ty::App(n, a)) = expect.map(|t| self.resolve(t)) {
+                if n == seg {
+                    return Some(Ty::App(n, a));
+                }
+            }
+            let a: Vec<Ty> = (0..k).map(|i| targs.get(i).cloned().unwrap_or_else(|| self.new_var())).collect();
+            return Some(Ty::App(seg.to_string(), a));
+        }
+        Some(match seg {
+            "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "i128" | "u128" => Ty::Int(Box::leak(seg.to_string().into_boxed_str())),
+            "f32" => Ty::Float("f32"),
+            "f64" => Ty::Float("f64"),
+            "bool" => Ty::Bool,
+            "char" => Ty::Char,
+            "str" => Ty::Str,
+            "String" => Ty::String,
+            _ => return None,
+        })
+    }
+
+    // `Type::f(..)`, `Trait::f(..)`, `module::Type::f(..)` that no user function is filed under
+    fn call_fallback(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
+        let Some((owner, m)) = name.rsplit_once("::") else { return Ok(None) };
+        let seg = owner.rsplit("::").next().unwrap_or(owner);
+        // a module-qualified path to a user function: a::b::f / a::Type::f
+        if owner.contains("::") {
+            let short = format!("{}::{}", seg, m);
+            if self.g.funcs.contains_key(&short) || self.g.structs.contains_key(seg) || self.g.enums.contains_key(seg) || self.g.traits.contains(seg) {
+                return self.call(&short, targs, args, expect).map(Some);
+            }
+        }
+        if let Some(t) = self.path_type(seg, targs, expect) {
+            let key = crate::syntax::type_key(&self.deep(&t));
+            let full = format!("{}::{}", key, m);
+            if self.g.funcs.contains_key(&full) {
+                if let Some(f) = self.g.funcs.get(&full) {
+                    if f.self_kind.is_some() && !args.is_empty() {
+                        return self.method(&args[0], m, targs, &args[1..], expect).map(Some);
+                    }
+                }
+                if seg != key {
+                    return self.call(&full, targs, args, expect).map(Some);
+                }
+            }
+            if m == "default" && args.is_empty() {
+                let code = self.default_code(&t)?;
+                return Ok(Some((code, t)));
+            }
+            if !args.is_empty() {
+                // a builtin method called by path on a value of that type: i32::abs(x), str::len(s)
+                if let Some(at) = self.peek_ty(&args[0]) {
+                    let (_, at) = self.deref_code("", &at);
+                    let ak = crate::syntax::type_key(&self.deep(&at));
+                    if ak == key || (ak == "str" && key == "String") {
+                        return self.method(&args[0], m, targs, &args[1..], expect).map(Some);
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        // a trait method called through the trait (user or std trait): Add::add(a, b), ToString::to_string(&x)
+        const STD_TRAITS: &[&str] = &["Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not", "BitAnd", "BitOr", "BitXor", "Shl", "Shr", "AddAssign", "SubAssign", "MulAssign", "PartialEq", "PartialOrd", "Ord", "Eq", "Clone", "ToString", "Iterator", "IntoIterator", "DoubleEndedIterator", "Default", "Hash", "Debug", "Display", "Deref", "DerefMut", "AsRef", "AsMut", "Borrow", "BorrowMut", "Fn", "FnMut", "FnOnce", "Drop", "From", "Into", "TryFrom", "TryInto", "Extend", "FromIterator", "ToOwned", "Index", "IndexMut"];
+        if self.g.traits.contains(seg) || STD_TRAITS.contains(&seg) {
+            if !args.is_empty() {
+                if matches!(seg, "From" | "Into") && args.len() == 1 {
+                    if let Some(want) = expect.map(|t| self.resolve(t)) {
+                        if !matches!(want, Ty::Var(_)) {
+                            let (c, t) = self.expr(&args[0], None)?;
+                            if let Some(conv) = self.convert_into(&c, &t, &want)? {
+                                return Ok(Some((conv, want)));
+                            }
+                        }
+                    }
+                    if seg == "Into" {
+                        return self.method(&args[0], "into", targs, &[], expect).map(Some);
+                    }
+                    return Ok(None);
+                }
+                return self.method(&args[0], m, targs, &args[1..], expect).map(Some);
+            }
+            // a static trait function, Self decided by the expected type: Default::default(), Float::two_pi()
+            if let Some(want) = expect.map(|t| self.resolve(t)) {
+                if !matches!(want, Ty::Var(_)) {
+                    let key = crate::syntax::type_key(&self.deep(&want));
+                    let full = format!("{}::{}", key, m);
+                    if self.g.funcs.contains_key(&full) {
+                        return self.call(&full, targs, args, expect).map(Some);
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn std_call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
-        let n = name.trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("collections::").trim_start_matches("rc::").trim_start_matches("cell::");
+        let n = name.trim_start_matches("self::").trim_start_matches("crate::").trim_start_matches("::").trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("alloc::").trim_start_matches("collections::").trim_start_matches("rc::").trim_start_matches("cell::");
+        // module::Type::f -> Type::f (std::vec::Vec::new, std::panic::Location::caller)
+        let n = match n.split_once("::") {
+            Some((md, rest)) if md.chars().all(|c| c.is_ascii_lowercase() || c == '_') && rest.contains("::") && rest.chars().next().map_or(false, |c| c.is_ascii_uppercase()) => rest,
+            _ => n,
+        };
         let exp = expect.map(|t| self.resolve(t));
         Ok(Some(match (n, args.len()) {
             ("process::exit", 1) => {
@@ -599,6 +713,50 @@ impl<'a> Fx<'a> {
                 };
                 (format!("(({})0)", cty(&t)), t)
             }
+            ("ptr::write" | "ptr::write_volatile" | "ptr::write_unaligned" | "write_volatile", 2) => {
+                let (a, at) = self.expr(&args[0], None)?;
+                let inner = match self.resolve(&at) {
+                    Ty::Ref(i, _) => *i,
+                    other => return Err(format!("ptr::write needs a pointer, found {}", show(&other))),
+                };
+                let (v, _) = self.expr_coerce(&args[1], &inner)?;
+                self.consume(&args[1], &inner);
+                if self.deep(&inner) == Ty::Unit || matches!(self.deep(&inner), Ty::Named(ref n) if self.g.structs.get(n).map_or(false, |d| d.fields.is_empty() && !d.tuple)) {
+                    // a zero-sized write touches no memory
+                    (format!("({{ (void)({}); (void)({}); }})", a, v), Ty::Unit)
+                } else {
+                    (format!("({{ *({}) = {}; }})", a, v), Ty::Unit)
+                }
+            }
+            ("ptr::read" | "ptr::read_volatile" | "ptr::read_unaligned" | "read_volatile", 1) => {
+                let (a, at) = self.expr(&args[0], None)?;
+                let inner = match self.resolve(&at) {
+                    Ty::Ref(i, _) => *i,
+                    other => return Err(format!("ptr::read needs a pointer, found {}", show(&other))),
+                };
+                (format!("(*({}))", a), inner)
+            }
+            ("ptr::swap", 2) => {
+                let (a, at) = self.expr(&args[0], None)?;
+                let (b, _) = self.expr_coerce(&args[1], &at)?;
+                let inner = match self.resolve(&at) {
+                    Ty::Ref(i, _) => *i,
+                    other => return Err(format!("ptr::swap needs pointers, found {}", show(&other))),
+                };
+                (format!("({{ {0}* __pa = {1}; {0}* __pb = {2}; {0} __pt = *__pa; *__pa = *__pb; *__pb = __pt; }})", cty(&inner), a, b), Ty::Unit)
+            }
+            ("Cow::Borrowed" | "borrow::Cow::Borrowed", 1) => {
+                // Cow is represented by its owned form
+                let (c, t) = self.expr(&args[0], None)?;
+                let (c, t) = self.deref_code(&c, &t);
+                match self.resolve(&t) {
+                    Ty::Str => (format!("({{ const char* __t = {}; fl_str_from(__t, strlen(__t)); }})", c), Ty::String),
+                    t => (self.clone_code(&c, &t)?, t),
+                }
+            }
+            ("Cow::Owned" | "borrow::Cow::Owned", 1) => self.expr(&args[0], expect)?,
+            ("thread::yield_now", 0) => ("sched_yield()".into(), Ty::Unit),
+            ("hint::unreachable_unchecked", 0) => ("__builtin_unreachable()".into(), Ty::Never),
             ("ptr::eq", 2) => {
                 let (a, _) = self.expr(&args[0], None)?;
                 let (b, _) = self.expr(&args[1], None)?;
@@ -1391,6 +1549,12 @@ impl<'a> Fx<'a> {
                 // fall through for user methods with these names
             }
         }
+        // f.debug_struct("Name").field("a", &a).finish() and friends
+        if m == "finish" && args.is_empty() {
+            if let Some(r) = self.debug_builder(recv)? {
+                return Ok(r);
+            }
+        }
         // map.entry(k).or_insert(v) / .and_modify(f).or_insert(v)
         if matches!(m, "or_insert" | "or_insert_with" | "or_default") {
             if let Expr::MCall(r2, em, _, ea) = recv {
@@ -1413,7 +1577,7 @@ impl<'a> Fx<'a> {
             _ => self.expr(recv, None)?,
         };
         // raw-pointer arithmetic and access (references and raw pointers share a representation)
-        if matches!(m, "add" | "offset" | "sub" | "wrapping_add" | "is_null" | "read" | "write" | "cast" | "offset_from") {
+        if matches!(m, "add" | "offset" | "sub" | "wrapping_add" | "is_null" | "read" | "write" | "cast" | "offset_from") && !matches!(recv, Expr::Ref(..)) {
             if let Ty::Ref(inner, _) = self.resolve(&rt) {
                 if self.resolve_method(&self.resolve(&inner), m)?.is_none() || m == "is_null" || m == "read" {
                     return Ok(match (m, args.len()) {
@@ -1577,6 +1741,84 @@ impl<'a> Fx<'a> {
         self.builtin_method(&bc, &bt, blv, m, &targs, args, expect, recv)
     }
 
+    fn debug_builder(&mut self, recv: &Expr) -> R<Option<(String, Ty)>> {
+        let mut steps: Vec<(&str, &[Expr])> = Vec::new();
+        let mut e = recv;
+        let (fexpr, kind, kargs) = loop {
+            match e {
+                Expr::MCall(r, m, _, a) if matches!(m.as_str(), "field" | "entries" | "entry") => {
+                    steps.push((m.as_str(), a.as_slice()));
+                    e = r;
+                }
+                Expr::MCall(r, m, _, a) if matches!(m.as_str(), "debug_struct" | "debug_tuple" | "debug_list" | "debug_set") => break (r, m.as_str(), a.as_slice()),
+                _ => return Ok(None),
+            }
+        };
+        steps.reverse();
+        let (fc, ft) = self.expr(fexpr, None)?;
+        let ft = self.resolve(&ft);
+        if !matches!(&ft, Ty::Ref(i, _) if matches!(**i, Ty::Formatter)) && ft != Ty::Formatter {
+            return Ok(None);
+        }
+        let lit = |s: &str| format!("fputs(\"{}\", __df);", crate::emit::esc_c(s));
+        let name = match kargs.first() {
+            Some(Expr::Str(s)) => s.clone(),
+            _ => String::new(),
+        };
+        let (open, close, sep) = match kind {
+            "debug_struct" => (format!("{} {{ ", name), " }".to_string(), ", "),
+            "debug_tuple" => (format!("{}(", name), ")".to_string(), ", "),
+            "debug_list" => ("[".to_string(), "]".to_string(), ", "),
+            _ => ("{".to_string(), "}".to_string(), ", "),
+        };
+        let mut parts = Vec::new();
+        let mut n = 0;
+        for (m, a) in &steps {
+            match (*m, a.len()) {
+                ("field", 2) | ("entry", 1) | ("field", 1) => {
+                    parts.push(lit(if n == 0 { &open } else { sep }));
+                    if a.len() == 2 {
+                        if let Expr::Str(k) = &a[0] {
+                            parts.push(lit(&format!("{}: ", k)));
+                        }
+                    }
+                    let v = a.last().unwrap();
+                    let (vc, vt) = self.expr(v, None)?;
+                    let (vc, vt) = self.deref_code(&vc, &vt);
+                    let tmp = self.fresh("dv");
+                    let d = self.debug_code(&tmp, &vt, "__df")?;
+                    parts.push(format!("{{ {} {} = {}; {} }}", cty(&self.deep(&vt)), tmp, vc, d));
+                    n += 1;
+                }
+                ("entries", 1) => {
+                    // print the collected items without their brackets
+                    let coll = Expr::MCall(Box::new(a[0].clone()), "collect".into(), vec![Ty::Vec(Box::new(Ty::Var(u32::MAX)))], vec![]);
+                    let (vc, vt) = self.expr(&coll, None)?;
+                    let vt = self.deep(&vt);
+                    let Ty::Vec(el) = &vt else { return Ok(None) };
+                    let tmp = self.fresh("de");
+                    let d = self.debug_code(&format!("{}.p[__k]", tmp), el, "__df")?;
+                    let first = if n == 0 { open.clone() } else { sep.to_string() };
+                    parts.push(format!("{{ {} {} = {}; for (uint64_t __k = 0; __k < {}.len; __k++) {{ if (__k == 0) {{ fputs(\"{}\", __df); }} else {{ fputs(\"{}\", __df); }} {} }} if ({}.len == 0 && {}) {{ fputs(\"{}\", __df); }} }}", cty(&vt), tmp, vc, tmp, crate::emit::esc_c(&first), sep, d, tmp, if n == 0 { "1" } else { "0" }, crate::emit::esc_c(&open)));
+                    n += 1;
+                }
+                _ => return Ok(None),
+            }
+        }
+        if n == 0 {
+            parts.push(lit(match kind {
+                "debug_struct" | "debug_tuple" => &name,
+                "debug_list" => "[]",
+                _ => "{}",
+            }));
+        } else {
+            parts.push(lit(&close));
+        }
+        let rt = Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Named("FmtError".into())));
+        self.use_ty(&rt);
+        Ok(Some((format!("({{ FILE* __df = {}; {} ({}){{ .tag = 0 }}; }})", fc, parts.join(" "), cty(&rt)), rt)))
+    }
+
     fn parse_call(&mut self, s: &Expr, target: Option<Ty>) -> R<(String, Ty)> {
         let (c, t) = self.expr(s, None)?;
         let cs = self.as_cstr(&c, &t)?;
@@ -1619,6 +1861,36 @@ impl<'a> Fx<'a> {
     #[allow(clippy::too_many_arguments)]
     fn builtin_method(&mut self, c: &str, t: &Ty, lv: bool, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>, recv: &Expr) -> R<(String, Ty)> {
         let nargs = args.len();
+        // operator trait methods on numbers: a.add(b), Add::add(&a, b), x.neg()
+        if t.is_num() || *t == Ty::Bool {
+            let bin = match m {
+                "add" => Some("+"),
+                "sub" => Some("-"),
+                "mul" => Some("*"),
+                "div" => Some("/"),
+                "rem" => Some("%"),
+                "bitand" => Some("&"),
+                "bitor" => Some("|"),
+                "bitxor" => Some("^"),
+                "shl" => Some("<<"),
+                "shr" => Some(">>"),
+                _ => None,
+            };
+            let strip = |f: &mut Self, e: &Expr| -> Expr {
+                match f.peek_ty(e).map(|t| f.resolve(&t)) {
+                    Some(Ty::Ref(..)) => Expr::Deref(Box::new(e.clone())),
+                    _ => e.clone(),
+                }
+            };
+            if let (Some(op), 1) = (bin, nargs) {
+                let (a, b) = (strip(self, recv), strip(self, &args[0]));
+                return self.expr(&Expr::Bin(op, Box::new(a), Box::new(b)), expect);
+            }
+            if nargs == 0 && (m == "neg" || m == "not") {
+                let a = strip(self, recv);
+                return self.expr(&Expr::Un(if m == "neg" { "-" } else { "!" }, Box::new(a)), expect);
+            }
+        }
         let mut t = t.clone();
         if is_flex(&t) && t.is_int() {
             let want = match expect.map(|e| self.resolve(e)) {
@@ -1636,6 +1908,9 @@ impl<'a> Fx<'a> {
         // methods every type has
         match (m, nargs) {
             ("clone" | "to_owned", 0) if t != Ty::Str => return Ok((self.clone_code(c, &t)?, t.clone())),
+            // Cow methods (Cow is its owned form)
+            ("into_owned", 0) if matches!(t, Ty::String | Ty::Vec(_)) => return Ok((c.to_string(), t.clone())),
+            ("to_mut", 0) if lv && matches!(t, Ty::String | Ty::Vec(_)) => return Ok((format!("(&{})", c), Ty::Ref(Box::new(t.clone()), true))),
             ("into" | "try_into", 0) if t.is_num() && expect.map_or(false, |e| self.resolve(e).is_num()) => {
                 let to = self.resolve(expect.unwrap());
                 return Ok((format!("(({})({}))", cty(&to), c), to));
@@ -1644,6 +1919,25 @@ impl<'a> Fx<'a> {
                 let to = self.resolve(expect.unwrap());
                 if let Some(conv) = self.convert_into(c, &t, &to)? {
                     return Ok((conv, to));
+                }
+            }
+            ("into", 0) if matches!(expect.map(|e| self.resolve(e)), Some(Ty::Boxed(i)) if !matches!(*i, Ty::Dyn(_))) => {
+                // T -> Box<T>
+                let Some(Ty::Boxed(inner)) = expect.map(|e| self.resolve(e)) else { unreachable!() };
+                if self.unify(&inner, &t, "into").is_ok() {
+                    let t = self.resolve(&t);
+                    self.use_ty(&t);
+                    return Ok((format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), c), Ty::Boxed(Box::new(t))));
+                }
+            }
+            ("into", 0) if matches!(expect.map(|e| self.resolve(e)), Some(Ty::Opt(_))) => {
+                // T -> Option<T>
+                let Some(ot @ Ty::Opt(_)) = expect.map(|e| self.resolve(e)) else { unreachable!() };
+                let Ty::Opt(inner) = &ot else { unreachable!() };
+                if self.unify(inner, &t, "into").is_ok() {
+                    self.use_ty(&ot);
+                    let v = if self.resolve(&t) == Ty::Unit { "0".to_string() } else { c.to_string() };
+                    return Ok((format!("(({}){{ .tag = 1, .val = {} }})", cty(&ot), v), ot));
                 }
             }
             ("to_owned" | "to_string" | "into", 0) if t == Ty::Str => return Ok((format!("({{ const char* __t = {}; fl_str_from(__t, strlen(__t)); }})", c), Ty::String)),

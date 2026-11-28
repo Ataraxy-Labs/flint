@@ -442,6 +442,7 @@ pub struct Parser<'a> {
     struct_names: std::collections::HashSet<String>,
     bounds: Vec<(String, String)>, // (generic parameter, trait) bounds seen in the current item
     fn_bounds: HashMap<String, Vec<(String, String)>>,
+    extra_funcs: Vec<Func>, // functions synthesised from derives (Default on an enum)
 }
 
 type R<T> = Result<T, String>;
@@ -460,7 +461,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), bounds: vec![], fn_bounds: HashMap::new() };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![] };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![], bounds: HashMap::new() };
     while p.peek() != &Tok::Eof {
         p.bounds.clear();
@@ -683,6 +684,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
     }
     prog.uses.extend(std::mem::take(&mut p.local_uses));
     prog.bounds = std::mem::take(&mut p.fn_bounds);
+    prog.funcs.extend(std::mem::take(&mut p.extra_funcs));
     Ok(prog)
 }
 
@@ -1061,6 +1063,15 @@ impl<'a> Parser<'a> {
                 Ty::Formatter
             }
             "Self" => self.self_ty.clone().ok_or_else(|| self.err("Self outside impl"))?,
+            "Cow" if self.is("<") && !self.struct_names.contains("Cow") => {
+                // Cow is always owned here: Cow<str> = String, Cow<[T]> = Vec<T>, Cow<T> = T
+                match self.type_args()?.pop() {
+                    Some(Ty::Str) => Ty::String,
+                    Some(Ty::Slice(t)) => Ty::Vec(t),
+                    Some(t) => t,
+                    None => return Err(self.err("Cow needs a type argument")),
+                }
+            }
             "Option" => Ty::Opt(Box::new(self.type_args()?.remove(0))),
             "Vec" => Ty::Vec(Box::new(self.type_args()?.remove(0))),
             "Box" => match self.type_args()?.remove(0) {
@@ -1483,9 +1494,14 @@ impl<'a> Parser<'a> {
         let mut variants = Vec::new();
         let mut discrs: Vec<i64> = Vec::new();
         let mut next_discr: i64 = 0;
+        let mut default_variant: Option<String> = None;
         while !self.eat("}") {
+            let is_default = matches!((self.peek(), self.peek_at(1), self.peek_at(2), self.peek_at(3)), (Tok::P("#"), Tok::P("["), Tok::Ident(d), Tok::P("]")) if d == "default");
             self.skip_attrs()?;
             let v = self.ident()?;
+            if is_default {
+                default_variant = Some(v.clone());
+            }
             let mut fields = Vec::new();
             let mut is_struct = false;
             if self.eat("(") {
@@ -1539,6 +1555,27 @@ impl<'a> Parser<'a> {
             }
         }
         self.gparams.clear();
+        if let (Some(dv), true) = (&default_variant, self.derives.iter().any(|d| d == "Default")) {
+            // #[derive(Default)] with a #[default] unit variant: fn default() -> Self { Self::Variant }
+            let st = if generics.is_empty() { Ty::Named(name.clone()) } else { Ty::App(name.clone(), generics.iter().map(|g| Ty::Param(g.clone())).collect()) };
+            self.extra_funcs.push(Func {
+                name: format!("{}::default", name),
+                self_kind: None,
+                owner: Some(name.clone()),
+                params: vec![],
+                ret: st.clone(),
+                body: Block { stmts: vec![], tail: Some(Box::new(Expr::Var(format!("{}::{}", name, dv)))) },
+                generics: generics.clone(),
+                self_ty: Some(st),
+                trait_name: Some("Default".into()),
+                src_hash: {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    format!("derive Default {} {} {:?}", name, dv, generics).hash(&mut h);
+                    h.finish()
+                },
+            });
+        }
         Ok(Enum { discrs, copy: std::mem::take(&mut self.derives).iter().any(|d| d == "Copy"), name, generics, variants })
     }
 

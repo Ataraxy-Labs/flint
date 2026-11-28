@@ -2559,7 +2559,7 @@ impl<'a> Fx<'a> {
             self.unify(&Ty::Bool, &rt, op)?;
             return Ok((format!("({} {} {})", lc, op, rc), Ty::Bool));
         }
-        let lexp = if cmp { None } else { expect.cloned() };
+        let lexp = if cmp || matches!(l, Expr::Ref(..)) { None } else { expect.cloned() };
         let lit = |e: &Expr| matches!(e, Expr::Int(_) | Expr::Float(_)) || matches!(e, Expr::Un("-", x) if matches!(**x, Expr::Int(_) | Expr::Float(_)));
         let (lc, lt, rc, rt) = if lit(l) && !shift {
             let (rc, rt) = self.expr(r, lexp.as_ref())?;
@@ -2569,7 +2569,7 @@ impl<'a> Fx<'a> {
         } else {
             let (lc, lt) = self.expr(l, lexp.as_ref())?;
             let (_, lt0) = self.deref_code(&lc, &lt);
-            let rexp = if shift { None } else { Some(lt0) };
+            let rexp = if shift || matches!(r, Expr::Ref(..)) { None } else { Some(lt0) };
             let (rc, rt) = self.expr(r, rexp.as_ref())?;
             (lc, lt, rc, rt)
         };
