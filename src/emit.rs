@@ -1275,7 +1275,7 @@ impl<'a> Fx<'a> {
                 "eq" => format!("static bool {}({}* a, {}* b)", name, ct, ct),
                 "cmp" => format!("static int {}({}* a, {}* b)", name, ct, ct),
                 "hash" => format!("static uint64_t {}({}* v)", name, ct),
-                "free" => format!("static void {}({}* v)", name, ct),
+                "free" | "dropg" => format!("static void {}({}* v)", name, ct),
                 _ => format!("static {} {}({}* v)", ct, name, ct),
             };
             self.helper_protos.push(format!("#ifndef HP_{0}\n#define HP_{0}\n{1};\n#endif\n", name, proto));
@@ -1291,6 +1291,10 @@ impl<'a> Fx<'a> {
                 "free" => {
                     self.expanding = None;
                     self.free_fields("(*v)", t)
+                }
+                "dropg" => {
+                    self.expanding = None;
+                    self.drop_fields("v", t)
                 }
                 _ => self.clone_code("(*v)", t).map(|e| format!("return {};", e)),
             };
@@ -1894,16 +1898,82 @@ impl<'a> Fx<'a> {
                 continue;
             }
             let free = if self.freeable.contains(c) { self.free_code(c, t)? } else { String::new() };
-            let t = self.resolve(t);
-            if let Ty::Named(n) | Ty::App(n, _) = &t {
-                if self.g.impls.contains(&(n.clone(), "Drop".into())) {
-                    if let Some((name, gargs)) = self.resolve_method(&t, "drop")? {
-                        let cname = self.request(&name, &gargs);
-                        s.push_str(&format!("{}(&{}); ", cname, c));
-                    }
+            s.push_str(&self.drop_glue(c, t)?);
+            s.push_str(&free);
+        }
+        Ok(s)
+    }
+
+    // run the destructors a value owns (its own Drop impl, then its fields', elements', payloads'); `c` is an lvalue
+    pub fn drop_glue(&mut self, c: &str, t: &Ty) -> R<String> {
+        let t = self.deep(t);
+        if has_var(&t) || !needs_drop_glue(self.g, &t, 0) {
+            return Ok(String::new());
+        }
+        Ok(match &t {
+            Ty::Named(_) | Ty::App(..) => {
+                let h = self.helper("dropg", &t)?;
+                format!("{}(&{}); ", h, c)
+            }
+            Ty::Vec(e) => {
+                let k = self.fresh("dk");
+                let inner = self.drop_glue(&format!("({}).p[{}]", c, k), e)?;
+                format!("for (uint64_t {k} = 0; {k} < ({c}).len; {k}++) {{ {inner}}} ")
+            }
+            Ty::Array(e, n) => {
+                let k = self.fresh("dk");
+                let inner = self.drop_glue(&format!("({}).a[{}]", c, k), e)?;
+                format!("for (uint64_t {k} = 0; {k} < {n}; {k}++) {{ {inner}}} ")
+            }
+            Ty::Boxed(i) => self.drop_glue(&format!("(*{})", c), i)?,
+            Ty::Opt(i) => format!("if (({}).tag) {{ {}}} ", c, self.drop_glue(&format!("({}).val", c), i)?),
+            Ty::Res(a, b) => {
+                let x = self.drop_glue(&format!("({}).u.ok", c), a)?;
+                let y = self.drop_glue(&format!("({}).u.err", c), b)?;
+                format!("if (({}).tag) {{ {}}} else {{ {}}} ", c, y, x)
+            }
+            Ty::Tuple(ts) => {
+                let mut s = String::new();
+                for (k, x) in ts.iter().enumerate() {
+                    s.push_str(&self.drop_glue(&format!("({}).m_{}", c, k), x)?);
+                }
+                s
+            }
+            Ty::Map(_, v, _) => {
+                let k = self.fresh("dk");
+                let inner = self.drop_glue(&format!("({}).v[{}]", c, k), v)?;
+                format!("for (uint64_t {k} = 0; {k} < ({c}).len; {k}++) {{ {inner}}} ")
+            }
+            _ => String::new(),
+        })
+    }
+
+    // body of a drop-glue helper: the type's Drop::drop, then its fields in declaration order
+    pub fn drop_fields(&mut self, v: &str, t: &Ty) -> R<String> {
+        let mut s = String::new();
+        if let Ty::Named(n) | Ty::App(n, _) = t {
+            if self.g.impls.contains(&(n.clone(), "Drop".into())) {
+                if let Some((name, gargs)) = self.resolve_method(t, "drop")? {
+                    let cname = self.request(&name, &gargs);
+                    s.push_str(&format!("{}({}); ", cname, v));
                 }
             }
-            s.push_str(&free);
+        }
+        let c = format!("(*{})", v);
+        if let Some((fs, _)) = struct_fields(self.g, t) {
+            for (f, ft) in &fs {
+                s.push_str(&self.drop_glue(&format!("{}.m_{}", c, f), ft)?);
+            }
+        } else if let Some(vs) = enum_variants(self.g, t) {
+            for (k, (vn, fs, _)) in vs.iter().enumerate() {
+                let mut inner = String::new();
+                for (f, ft) in fs {
+                    inner.push_str(&self.drop_glue(&format!("{}.u.v_{}.m_{}", c, vn, f), ft)?);
+                }
+                if !inner.is_empty() {
+                    s.push_str(&format!("if ({}.tag == {}) {{ {}}} ", c, k, inner));
+                }
+            }
         }
         Ok(s)
     }
@@ -2793,7 +2863,7 @@ impl<'a> Fx<'a> {
                 _ => {
                     let (a, b) = (self.fresh("ca"), self.fresh("cb"));
                     let c = self.cmp_code(&a, &b, &t)?;
-                    (format!("({{ {0} {1} = {2}; {0} {3} = {4}; ({5}) {6} 0; }})", cty(&t), a, lc, b, rc, c, op), Ty::Bool)
+                    (format!("({{ {0} {1} = {2}; {0} {3} = {4}; int __pc = ({5}); __pc != 99 && __pc {6} 0; }})", cty(&t), a, lc, b, rc, c, op), Ty::Bool)
                 }
             });
         }
@@ -2923,7 +2993,9 @@ impl<'a> Fx<'a> {
     pub fn cmp_code(&mut self, a: &str, b: &str, t: &Ty) -> R<String> {
         let t = self.deep(t);
         Ok(match &t {
-            Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool => format!("(({0} > {1}) - ({0} < {1}))", a, b),
+            // floats: 99 when unordered (NaN), which partial comparisons treat as "none of < = >"
+            Ty::Float(_) => format!("(({0} > {1}) - ({0} < {1}) + 99 * ({0} != {0} || {1} != {1}))", a, b),
+            Ty::Int(_) | Ty::Char | Ty::Bool => format!("(({0} > {1}) - ({0} < {1}))", a, b),
             Ty::Str => format!("fl_sgn(strcmp({}, {}))", a, b),
             Ty::String => format!("fl_sgn(strcmp({}.p, {}.p))", a, b),
             Ty::Unit => "0".into(),
@@ -2976,6 +3048,12 @@ impl<'a> Fx<'a> {
                         }
                         s.push_str("__c; })");
                         arms = format!("({}.tag == {} ? {} : {})", a, k, s, arms);
+                    }
+                    // variants order by discriminant value
+                    let ds = match &t { Ty::Named(n) | Ty::App(n, _) => self.g.enums.get(n).map(|d| d.discrs.clone()).unwrap_or_default(), _ => vec![] };
+                    if ds.iter().enumerate().any(|(k, d)| *d != k as i64) && ds.len() == vs.len() {
+                        let table = ds.iter().map(|d| format!("{}LL", d)).collect::<Vec<_>>().join(", ");
+                        return Ok(format!("({0}.tag != {1}.tag ? ({{ static const int64_t __dt[] = {{ {3} }}; (__dt[{0}.tag] > __dt[{1}.tag]) - (__dt[{0}.tag] < __dt[{1}.tag]); }}) : {2})", a, b, arms, table));
                     }
                     format!("({0}.tag != {1}.tag ? (({0}.tag > {1}.tag) - ({0}.tag < {1}.tag)) : {2})", a, b, arms)
                 }
@@ -3831,6 +3909,32 @@ impl<'a> Fx<'a> {
             }
             _ => return Err(format!("macro {}! is not supported yet", name)),
         })
+    }
+}
+
+// does dropping a value of this type run any Drop impl?
+pub fn needs_drop_glue(g: &Globals, t: &Ty, depth: usize) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    match t {
+        Ty::Vec(i) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Map(_, i, _) => needs_drop_glue(g, i, depth + 1),
+        Ty::Boxed(i) => !matches!(**i, Ty::Dyn(_)) && needs_drop_glue(g, i, depth + 1),
+        Ty::Tuple(ts) => ts.iter().any(|x| needs_drop_glue(g, x, depth + 1)),
+        Ty::Res(a, b) => needs_drop_glue(g, a, depth + 1) || needs_drop_glue(g, b, depth + 1),
+        Ty::Named(n) | Ty::App(n, _) => {
+            if g.impls.contains(&(n.clone(), "Drop".into())) {
+                return true;
+            }
+            if let Some((fs, _)) = struct_fields(g, t) {
+                !g.structs.get(n).map_or(false, |d| d.union) && fs.iter().any(|(_, x)| needs_drop_glue(g, x, depth + 1))
+            } else if let Some(vs) = enum_variants(g, t) {
+                vs.iter().any(|v| v.1.iter().any(|(_, x)| needs_drop_glue(g, x, depth + 1)))
+            } else {
+                false
+            }
+        }
+        _ => false,
     }
 }
 
