@@ -861,7 +861,8 @@ impl<'a> Parser<'a> {
                     Ty::Slice(t) => Ty::Ref(Box::new(Ty::Slice(t)), m),
                     a => Ty::Ref(Box::new(a), m),
                 }
-            } else if self.is_kw("str") {
+            } else if self.is_kw("str") || ((self.is_kw("Path") || self.is_kw("OsStr")) && !self.struct_names.contains("Path") && !self.struct_names.contains("OsStr")) {
+                // &Path / &OsStr are string slices here
                 self.i += 1;
                 Ty::Str
             } else if self.is_kw("dyn") {
@@ -1072,6 +1073,7 @@ impl<'a> Parser<'a> {
                     None => return Err(self.err("Cow needs a type argument")),
                 }
             }
+            "PathBuf" | "OsString" if !self.struct_names.contains(&short) => Ty::String,
             "Option" => Ty::Opt(Box::new(self.type_args()?.remove(0))),
             "Vec" => Ty::Vec(Box::new(self.type_args()?.remove(0))),
             "Box" => match self.type_args()?.remove(0) {

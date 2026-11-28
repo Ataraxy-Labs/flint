@@ -35,6 +35,7 @@ pub fn loop_breaks(b: &Block) -> bool {
 pub fn std_const(n: &str) -> Option<(String, Ty)> {
     let (tn, k) = n.rsplit_once("::")?;
     let tn = tn.trim_start_matches("std::").trim_start_matches("core::");
+    let tn = if tn == "consts" { "f64::consts" } else { tn };
     const INTS: &[&str] = &["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"];
     if let Some(tn) = INTS.iter().find(|x| **x == tn) {
         let t = Ty::Int(tn);
@@ -51,7 +52,50 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
         return Some((v, t));
     }
     let f = if tn.starts_with("f32") { "f32" } else { "f64" };
+    let w = f == "f32";
+    let iv = match (tn, k) {
+        ("f64" | "f32", "MANTISSA_DIGITS") => Some(if w { 24 } else { 53 }),
+        ("f64" | "f32", "DIGITS") => Some(if w { 6 } else { 15 }),
+        ("f64" | "f32", "RADIX") => Some(2),
+        ("f64" | "f32", "MAX_EXP") => Some(if w { 128 } else { 1024 }),
+        ("f64" | "f32", "MIN_EXP") => Some(if w { -125 } else { -1021 }),
+        ("f64" | "f32", "MAX_10_EXP") => Some(if w { 38 } else { 308 }),
+        ("f64" | "f32", "MIN_10_EXP") => Some(if w { -37 } else { -307 }),
+        _ => None,
+    };
+    if let Some(iv) = iv {
+        let t = if k.contains("EXP") { Ty::Int("i32") } else { Ty::Int("u32") };
+        return Some((format!("(({}){})", cty(&t), iv), t));
+    }
+    if w {
+        let v = match k {
+            "MAX" => Some("3.40282347e+38f"),
+            "MIN" => Some("-3.40282347e+38f"),
+            "EPSILON" => Some("1.1920929e-7f"),
+            "MIN_POSITIVE" => Some("1.17549435e-38f"),
+            _ => None,
+        };
+        if let (Some(v), true) = (v, tn == "f32") {
+            return Some((v.into(), Ty::Float("f32")));
+        }
+    }
     let v = match (tn, k) {
+        ("f64" | "f32", "MIN_POSITIVE") => "2.2250738585072014e-308",
+        ("f64::consts" | "f32::consts", "FRAC_PI_2") => "1.5707963267948966",
+        ("f64::consts" | "f32::consts", "FRAC_PI_3") => "1.0471975511965979",
+        ("f64::consts" | "f32::consts", "FRAC_PI_4") => "0.7853981633974483",
+        ("f64::consts" | "f32::consts", "FRAC_PI_6") => "0.5235987755982989",
+        ("f64::consts" | "f32::consts", "FRAC_PI_8") => "0.39269908169872414",
+        ("f64::consts" | "f32::consts", "FRAC_1_PI") => "0.3183098861837907",
+        ("f64::consts" | "f32::consts", "FRAC_2_PI") => "0.6366197723675814",
+        ("f64::consts" | "f32::consts", "FRAC_2_SQRT_PI") => "1.1283791670955126",
+        ("f64::consts" | "f32::consts", "FRAC_1_SQRT_2") => "0.7071067811865476",
+        ("f64::consts" | "f32::consts", "LN_2") => "0.6931471805599453",
+        ("f64::consts" | "f32::consts", "LN_10") => "2.302585092994046",
+        ("f64::consts" | "f32::consts", "LOG2_E") => "1.4426950408889634",
+        ("f64::consts" | "f32::consts", "LOG10_E") => "0.4342944819032518",
+        ("f64::consts" | "f32::consts", "LOG2_10") => "3.321928094887362",
+        ("f64::consts" | "f32::consts", "LOG10_2") => "0.3010299956639812",
         ("f64" | "f32", "MAX") => "1.7976931348623157e308",
         ("f64" | "f32", "MIN") => "-1.7976931348623157e308",
         ("f64" | "f32", "INFINITY") => "(1.0/0.0)",
@@ -791,6 +835,35 @@ impl<'a> Fx<'a> {
                 }
             }
             ("Cow::Owned" | "borrow::Cow::Owned", 1) => self.expr(&args[0], expect)?,
+            ("Path::new" | "path::Path::new" | "OsStr::new", 1) => {
+                let (c, t) = self.expr(&args[0], Some(&Ty::Str))?;
+                let (c, t) = self.deref_code(&c, &t);
+                (self.as_cstr(&c, &t)?, Ty::Str)
+            }
+            ("PathBuf::from" | "OsString::from", 1) => return self.call("String::from", &[], args, expect).map(Some),
+            ("PathBuf::new" | "OsString::new", 0) => ("fl_str_new()".into(), Ty::String),
+            ("mem::discriminant" | "discriminant", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let (c, t) = self.deref_code(&c, &t);
+                let has_tag = match self.deep(&t) {
+                    Ty::Named(n) | Ty::App(n, _) => self.g.enums.contains_key(&n),
+                    Ty::Opt(_) | Ty::Res(..) => true,
+                    _ => false,
+                };
+                let tmp = self.fresh("dc");
+                let v = if has_tag { format!("(uint64_t){}.tag", tmp) } else { "(uint64_t)0".into() };
+                (format!("({{ {} {} = {}; {}; }})", cty(&self.deep(&t)), tmp, c, v), Ty::Int("u64"))
+            }
+            ("mem::needs_drop" | "needs_drop", 0) if !self.g.funcs.contains_key(name) => {
+                let t = targs.first().cloned().ok_or("needs_drop needs a type: needs_drop::<T>()")?;
+                let b = self.needs_drop_ty(&t, 0);
+                (if b { "true" } else { "false" }.into(), Ty::Bool)
+            }
+            ("env::args", 0) => {
+                let t = Ty::Vec(Box::new(Ty::String));
+                self.use_ty(&t);
+                (format!("({{ {0} __a = {{ 0 }}; for (int __k = 0; __k < fl_argc; __k++) {{ __a.p = fl_grow(__a.p, &__a.cap, __a.len + 1, sizeof *__a.p); __a.p[__a.len++] = fl_str_from(fl_argv[__k], strlen(fl_argv[__k])); }} __a; }})", cty(&t)), t)
+            }
             ("thread::yield_now", 0) => ("sched_yield()".into(), Ty::Unit),
             ("hint::unreachable_unchecked", 0) => ("__builtin_unreachable()".into(), Ty::Never),
             ("ptr::eq", 2) => {
@@ -1068,6 +1141,35 @@ impl<'a> Fx<'a> {
                 return Ok(None);
             }
         }))
+    }
+
+    pub fn needs_drop_ty(&self, t: &Ty, depth: usize) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        match self.deep(t) {
+            Ty::String | Ty::Vec(_) | Ty::Boxed(_) | Ty::Map(..) | Ty::Set(..) | Ty::Rc(_) | Ty::FnBox(..) => true,
+            Ty::Opt(i) | Ty::Array(i, _) => self.needs_drop_ty(&i, depth + 1),
+            Ty::Tuple(ts) => ts.iter().any(|x| self.needs_drop_ty(x, depth + 1)),
+            Ty::Res(a, b) => self.needs_drop_ty(&a, depth + 1) || self.needs_drop_ty(&b, depth + 1),
+            Ty::Named(n) | Ty::App(n, _) => {
+                if self.g.impls.contains(&(n.clone(), "Drop".into())) {
+                    return true;
+                }
+                if let Some(d) = self.g.structs.get(&n) {
+                    if d.union {
+                        return false;
+                    }
+                    let t2 = self.deep(t);
+                    return struct_fields(self.g, &t2).map_or(false, |(fs, _)| fs.iter().any(|(_, ft)| self.needs_drop_ty(ft, depth + 1)));
+                }
+                if let Some(e) = self.g.enums.get(&n) {
+                    return e.variants.iter().any(|v| v.1.iter().any(|(_, ft)| !matches!(ft, Ty::Param(_)) && self.needs_drop_ty(ft, depth + 1)));
+                }
+                false
+            }
+            _ => false,
+        }
     }
 
     // checked integer conversion: Result<to, TryFromIntError>
