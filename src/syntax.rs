@@ -2284,6 +2284,94 @@ impl<'a> Parser<'a> {
         self.assign()
     }
 
+    // is there a `let` in the condition starting here (an `if let` or a let chain), before its block?
+    fn let_chain_ahead(&self) -> bool {
+        let mut k = self.i;
+        let mut depth = 0i32;
+        while k < self.t.len() {
+            match &self.t[k] {
+                Tok::P("(") | Tok::P("[") => depth += 1,
+                Tok::P(")") | Tok::P("]") => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return false;
+                    }
+                }
+                Tok::P("{") | Tok::P("=>") | Tok::P(";") | Tok::P("}") if depth == 0 => return false,
+                Tok::Ident(w) if w == "let" && depth == 0 => {
+                    // only `let` that starts the condition or follows `&&`
+                    return k == self.i || matches!(self.t[k - 1], Tok::P("&&"));
+                }
+                Tok::Eof => return false,
+                _ => {}
+            }
+            k += 1;
+        }
+        false
+    }
+
+    // a chain with a single element: plain `while let P = e {`
+    fn chain_len_one(&self) -> bool {
+        let mut k = self.i;
+        let mut depth = 0i32;
+        while k < self.t.len() {
+            match &self.t[k] {
+                Tok::P("(") | Tok::P("[") => depth += 1,
+                Tok::P(")") | Tok::P("]") => depth -= 1,
+                Tok::P("{") if depth == 0 => return true,
+                Tok::P("&&") if depth == 0 => return false,
+                Tok::Eof => return true,
+                _ => {}
+            }
+            k += 1;
+        }
+        true
+    }
+
+    // `let P = e && cond && let Q = f`: (Some(pattern), scrutinee) or (None, condition) per element
+    fn let_chain(&mut self) -> R<Vec<(Option<Pat>, Expr)>> {
+        let saved = self.no_struct;
+        self.no_struct = true;
+        let mut v = Vec::new();
+        loop {
+            if self.eat_kw("let") {
+                let p = self.pat()?;
+                self.expect("=")?;
+                let e = self.binary(3)?;
+                v.push((Some(p), e));
+            } else {
+                let e = self.binary(3)?;
+                v.push((None, e));
+            }
+            if !self.eat("&&") {
+                break;
+            }
+        }
+        self.no_struct = saved;
+        Ok(v)
+    }
+
+    // a match guard: an expression, or a let chain (`if let P = e && c`), represented as `&&` of
+    // `IfLet(P, e, {__let_cond}, None)` markers that the match emitter binds into the arm
+    fn guard(&mut self) -> R<Expr> {
+        if !self.let_chain_ahead() {
+            return self.expr();
+        }
+        let items = self.let_chain()?;
+        let mut out: Option<Expr> = None;
+        for (p, e) in items {
+            let x = match p {
+                Some(p) => Expr::IfLet(p, Box::new(e), Block { stmts: vec![], tail: Some(Box::new(Expr::Var("__let_cond".into()))) }, None),
+                None => e,
+            };
+            out = Some(match out {
+                None => x,
+                Some(l) => Expr::Bin("&&", Box::new(l), Box::new(x)),
+            });
+        }
+        Ok(out.unwrap())
+    }
+
     fn block_like_start(&self) -> bool {
         self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{") || (matches!(self.peek(), Tok::Lifetime(_)) && matches!(self.peek_at(1), Tok::P(":"))) || ((self.is_kw("unsafe") || self.is_kw("async") || self.is_kw("const")) && matches!(self.peek_at(1), Tok::P("{")))
     }
@@ -2306,6 +2394,10 @@ impl<'a> Parser<'a> {
             if self.is(op) {
                 self.i += 1;
                 let r = self.assign()?;
+                if op == "=" && matches!(&l, Expr::Var(v) if v == "_") {
+                    // `_ = e;` evaluates and drops e
+                    return Ok(Expr::Block(Block { stmts: vec![Stmt::Let(Pat::Wild, None, Some(r))], tail: None }));
+                }
                 let op: &'static str = PUNCT.iter().find(|p| **p == op).unwrap();
                 return Ok(Expr::Assign(op, Box::new(l), Box::new(r)));
             }
@@ -2648,6 +2740,19 @@ impl<'a> Parser<'a> {
                 match s.as_str() {
                     "true" => return Ok(Expr::Bool(true)),
                     "false" => return Ok(Expr::Bool(false)),
+                    "if" if self.let_chain_ahead() => {
+                        let items = self.let_chain()?;
+                        let t = self.block()?;
+                        let el = self.else_part()?;
+                        return Ok(chain_if(items, t, el));
+                    }
+                    "while" if self.let_chain_ahead() && !(self.is_kw("let") && self.chain_len_one()) => {
+                        // while <chain> { body }  =>  loop { if <chain> { body } else { break } }
+                        let items = self.let_chain()?;
+                        let t = self.block()?;
+                        let brk = Expr::Block(Block { stmts: vec![Stmt::Expr(Expr::Break(None, None))], tail: None });
+                        return Ok(Expr::Loop(None, Block { stmts: vec![], tail: Some(Box::new(chain_if(items, t, Some(Box::new(brk))))) }));
+                    }
                     "if" => {
                         if self.eat_kw("let") {
                             let p = self.pat()?;
@@ -2688,7 +2793,7 @@ impl<'a> Parser<'a> {
                         let mut arms = Vec::new();
                         while !self.eat("}") {
                             let p = self.pat()?;
-                            let guard = if self.eat_kw("if") { Some(self.expr()?) } else { None };
+                            let guard = if self.eat_kw("if") { Some(self.guard()?) } else { None };
                             self.expect("=>")?;
                             let body = if self.block_like_start() { self.block_like_expr()? } else { self.expr()? };
                             let blocky = matches!(body, Expr::Block(_) | Expr::If(..) | Expr::Match(..) | Expr::Loop(..) | Expr::While(..) | Expr::For(..) | Expr::IfLet(..));
@@ -2706,7 +2811,7 @@ impl<'a> Parser<'a> {
                         } else {
                             None
                         };
-                        let val = if self.is(";") || self.is("}") || self.is(",") || self.is(")") || self.is("]") || (self.is("{") && self.no_struct) { None } else { Some(Box::new(self.expr()?)) };
+                        let val = if self.is(";") || self.is("}") || self.is(",") || self.is(")") || self.is("]") || self.is("=>") || (self.is("{") && self.no_struct) { None } else { Some(Box::new(self.expr()?)) };
                         return Ok(Expr::Break(label, val));
                     }
                     "continue" => {
@@ -2719,7 +2824,7 @@ impl<'a> Parser<'a> {
                         return Ok(Expr::Continue(label));
                     }
                     "return" => {
-                        if self.is(";") || self.is("}") || self.is(",") || self.is(")") || self.is("]") || (self.is("{") && self.no_struct) {
+                        if self.is(";") || self.is("}") || self.is(",") || self.is(")") || self.is("]") || self.is("=>") || (self.is("{") && self.no_struct) {
                             return Ok(Expr::Return(None));
                         }
                         return Ok(Expr::Return(Some(Box::new(self.expr()?))));
@@ -3008,6 +3113,21 @@ fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
         i += 1;
     }
     m
+}
+
+// `if <let chain> { t } else { e }` as nested if / if let (the else branch is repeated at each level)
+fn chain_if(items: Vec<(Option<Pat>, Expr)>, t: Block, el: Option<Box<Expr>>) -> Expr {
+    let mut body = t;
+    let mut out = None;
+    for (p, e) in items.into_iter().rev() {
+        let x = match p {
+            Some(p) => Expr::IfLet(p, Box::new(e), body, el.clone()),
+            None => Expr::If(Box::new(e), body, el.clone()),
+        };
+        body = Block { stmts: vec![], tail: Some(Box::new(x.clone())) };
+        out = Some(x);
+    }
+    out.unwrap()
 }
 
 // item-level type aliases (not associated types inside impl / trait blocks): name -> tokens `type .. ;`

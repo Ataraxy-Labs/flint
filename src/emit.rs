@@ -49,6 +49,25 @@ pub struct ClosureDef {
 
 pub const GLOBAL_CLOSURE: usize = 1 << 20;
 
+// a match guard holding `if let` elements (see Parser::guard)
+fn guard_has_let(e: &Expr) -> bool {
+    match e {
+        Expr::IfLet(_, _, b, None) => matches!(b.tail.as_deref(), Some(Expr::Var(v)) if v == "__let_cond"),
+        Expr::Bin("&&", a, b) => guard_has_let(a) || guard_has_let(b),
+        _ => false,
+    }
+}
+
+fn flatten_and<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match e {
+        Expr::Bin("&&", a, b) => {
+            flatten_and(a, out);
+            flatten_and(b, out);
+        }
+        e => out.push(e),
+    }
+}
+
 pub fn globals(p: &Program) -> R<Globals> {
     let mut structs = HashMap::new();
     for s in &p.structs {
@@ -3165,6 +3184,11 @@ impl<'a> Fx<'a> {
             Pat::Tuple(ps) => {
                 let ts = match &ty {
                     Ty::Tuple(ts) => ts.clone(),
+                    Ty::Unit if ps.is_empty() => vec![],
+                    Ty::Var(_) if ps.is_empty() => {
+                        self.unify(&ty, &Ty::Unit, "unit pattern")?;
+                        vec![]
+                    }
                     Ty::Var(_) => {
                         let ts: Vec<Ty> = ps.iter().map(|_| self.new_var()).collect();
                         self.unify(&ty, &Ty::Tuple(ts.clone()), "tuple pattern")?;
@@ -3292,7 +3316,36 @@ impl<'a> Fx<'a> {
                 pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, code));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
+            let mut close = String::new();
             let g = match guard {
+                Some(gx) if guard_has_let(gx) => {
+                    // an if-let guard: evaluate each element in order, binding pattern variables for the body
+                    let mut items = Vec::new();
+                    flatten_and(gx, &mut items);
+                    for it in items {
+                        match it {
+                            Expr::IfLet(q, e, _, None) => {
+                                let (ec, et) = self.expr(e, None)?;
+                                let tmp = self.fresh("gl");
+                                let (qc, qb) = self.pat_test(q, &tmp, &et, false, false)?;
+                                pre.push_str(&format!("{{ {} {} = {}; if ({}) {{ ", cty(&et), tmp, ec, if qc.is_empty() { "1".to_string() } else { qc.join(" && ") }));
+                                for (n, bt, code) in qb {
+                                    let cn = self.fresh(&n);
+                                    pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, code));
+                                    self.scopes.last_mut().unwrap().push((n, bt, cn));
+                                }
+                                close.push_str("} } ");
+                            }
+                            c => {
+                                let (gc, gt) = self.expr(c, Some(&Ty::Bool))?;
+                                self.unify(&Ty::Bool, &gt, "match guard")?;
+                                pre.push_str(&format!("if ({}) {{ ", gc));
+                                close.push_str("} ");
+                            }
+                        }
+                    }
+                    "1".into()
+                }
                 Some(gx) => {
                     let (gc, gt) = self.expr(gx, Some(&Ty::Bool))?;
                     self.unify(&Ty::Bool, &gt, "match guard")?;
@@ -3310,18 +3363,18 @@ impl<'a> Fx<'a> {
                 hint = Some(bt.clone());
             }
             let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
-            parts.push((cond, pre, g, bc, bt));
+            parts.push((cond, pre, g, bc, bt, close));
             all_moved.extend(std::mem::take(&mut self.moved));
         }
         self.moved = all_moved;
         let valued = !matches!(self.resolve(&ty), Ty::Unit | Ty::Never);
-        let mut s = format!("({{ {} {} = {}; ", cty(&st), m, sc);
+        let mut s = if matches!(self.resolve(&st), Ty::Unit | Ty::Never) { format!("({{ uint8_t {} = ({}, 0); (void){}; ", m, sc, m) } else { format!("({{ {} {} = {}; ", cty(&st), m, sc) };
         if valued {
             s.push_str(&format!("{} {}; ", cty(&ty), r));
         }
-        for (cond, pre, g, bc, bt) in parts {
+        for (cond, pre, g, bc, bt, close) in parts {
             let set = if valued && self.resolve(&bt) != Ty::Never { format!("{} = {};", r, bc) } else { format!("{};", bc) };
-            s.push_str(&format!("if ({}) {{ {}if ({}) {{ {} goto {}; }} }} ", cond, pre, g, set, end));
+            s.push_str(&format!("if ({}) {{ {}if ({}) {{ {} goto {}; }} {}}} ", cond, pre, g, set, end, close));
         }
         s.push_str(&format!("fl_panic(\"internal error: entered unreachable code: no match arm matched\"); {}: ; ", end));
         if valued {
