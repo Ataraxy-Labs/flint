@@ -208,7 +208,7 @@ fn main() {
         let fp = h64(&(hh, &u.text, &sigs));
         units.push((u.cname.clone(), u.text.clone(), fp, need));
     }
-    let entry = "int main(void) { f_main(); return 0; }\n".to_string();
+    let entry = "int fl_argc; char** fl_argv;\nint main(int argc, char** argv) { fl_argc = argc; fl_argv = argv; f_main(); return 0; }\n".to_string();
     units.push(("<entry>".into(), entry.clone(), h64(&(hh, "entry", &protos["f_main"])), vec!["f_main".into()]));
     let t_lower = t0.elapsed();
 
