@@ -1199,6 +1199,7 @@ pub struct LoopCtx {
     pub result: Option<(String, Ty)>,
     pub broke: bool,
     pub valued: bool,
+    pub depth: usize, // scopes at and above this index belong to the loop body
 }
 
 pub struct Fx<'a> {
@@ -1227,6 +1228,8 @@ pub struct Fx<'a> {
     pub scope_unlocks: HashMap<usize, Vec<(String, String)>>, // scope depth -> (guard variable, unlock code)
     pub freeable: HashSet<String>, // C names of locals that are only borrowed after their declaration
     pub pending_free: Option<String>,
+    pub ret_label: Option<String>, // `return` inside an inlined closure body breaks out of this labeled block
+    pub ret_base: usize,           // scopes below this belong to an enclosing function (closure bodies)
 }
 
 pub fn is_flex(t: &Ty) -> bool {
@@ -1261,6 +1264,8 @@ impl<'a> Fx<'a> {
             scope_unlocks: HashMap::new(),
             freeable: HashSet::new(),
             pending_free: None,
+            ret_label: None,
+            ret_base: 0,
         }
     }
 
@@ -1841,6 +1846,9 @@ impl<'a> Fx<'a> {
                     return Ok(String::new());
                 }
                 self.use_ty(&ty);
+                if let Pat::Wild = p {
+                    return self.drop_temp(e, c, &ty);
+                }
                 if let Pat::Bind(_) = p {
                     self.consume(e, &ty);
                 }
@@ -1864,7 +1872,10 @@ impl<'a> Fx<'a> {
                 }
                 Ok(line)
             }
-            Stmt::Expr(e) => Ok(format!("{};", self.expr(e, None)?.0)),
+            Stmt::Expr(e) => {
+                let (c, t) = self.expr(e, None)?;
+                Ok(self.drop_temp(e, c, &t)?)
+            }
             Stmt::LetElse(p, t, e, els) => {
                 let t = t.as_ref().map(|t| self.src_ty(t));
                 let (c, ty) = match &t {
@@ -1902,6 +1913,36 @@ impl<'a> Fx<'a> {
             s.push_str(&free);
         }
         Ok(s)
+    }
+
+    // destructors of the live variables in scopes from `depth` up, newest first (break / continue / return)
+    pub fn exit_drops(&mut self, depth: usize) -> R<String> {
+        let mut s = String::new();
+        for d in (depth..self.scopes.len()).rev() {
+            let scope = self.scopes[d].clone();
+            for (_, t, c) in scope.iter().rev() {
+                if !self.moved.contains_key(c) && c != "0" {
+                    s.push_str(&self.drop_glue(c, t)?);
+                }
+            }
+        }
+        Ok(s)
+    }
+
+    // a statement's value that nothing keeps: a temporary (not a place) whose type has drop glue is dropped now
+    pub fn drop_temp(&mut self, e: &Expr, c: String, t: &Ty) -> R<String> {
+        let temp = match e {
+            Expr::StructLit(..) | Expr::Call(..) | Expr::MCall(..) | Expr::Tuple(_) | Expr::Array(_) | Expr::VecLit(_) => true,
+            Expr::Var(n) => self.lookup(n).is_none(),
+            _ => false,
+        };
+        let rt = self.resolve(t);
+        if temp && !matches!(rt, Ty::Unit | Ty::Never) && !has_var(&self.deep(&rt)) && needs_drop_glue(self.g, &self.deep(&rt), 0) {
+            let v = self.fresh("tmp");
+            let glue = self.drop_glue(&v, &rt)?;
+            return Ok(format!("{{ {} {} = {}; {}}}", cty(&rt), v, c, glue));
+        }
+        Ok(format!("{};", c))
     }
 
     // run the destructors a value owns (its own Drop impl, then its fields', elements', payloads'); `c` is an lvalue
@@ -2404,7 +2445,12 @@ impl<'a> Fx<'a> {
             Expr::Break(label, val) => self.brk(label.as_deref(), val.as_deref())?,
             Expr::Continue(label) => {
                 let k = self.find_loop(label.as_deref())?;
-                (format!("({{ goto {}; }})", self.loops[k].cont), Ty::Never)
+                let drops = self.exit_drops(self.loops[k].depth)?;
+                (format!("({{ {}goto {}; }})", drops, self.loops[k].cont), Ty::Never)
+            }
+            Expr::Return(x) if self.ret_label.is_some() => {
+                let l = self.ret_label.clone().unwrap();
+                self.brk(Some(&l), x.as_deref())?
             }
             Expr::Return(x) => {
                 let ret = self.ret.clone();
@@ -2412,7 +2458,7 @@ impl<'a> Fx<'a> {
                     Some(x) => {
                         let (c, ct) = self.expr_coerce(x, &ret)?;
                         self.consume(x, &ct);
-                        let un = self.all_unlocks();
+                        let un = self.all_unlocks() + &self.exit_drops(self.ret_base)?;
                         if ret == Ty::Unit {
                             (format!("({{ {}; {}return; }})", c, un), Ty::Never)
                         } else if un.is_empty() {
@@ -2425,7 +2471,7 @@ impl<'a> Fx<'a> {
                         if ret != Ty::Unit {
                             return Err(format!("`return;` in a function returning {}", show(&ret)));
                         }
-                        ("({ return; })".into(), Ty::Never)
+                        (format!("({{ {}{}return; }})", self.all_unlocks(), self.exit_drops(self.ret_base)?), Ty::Never)
                     }
                 }
             }
@@ -2561,7 +2607,8 @@ impl<'a> Fx<'a> {
         let brk = self.fresh("brk");
         let cont = self.fresh("cont");
         let result = if can_value { Some((self.fresh("lr"), self.new_var())) } else { None };
-        self.loops.push(LoopCtx { label, brk, cont, result, broke: false, valued: false });
+        let depth = self.scopes.len();
+        self.loops.push(LoopCtx { label, brk, cont, result, broke: false, valued: false, depth });
         self.loops.len() - 1
     }
 
@@ -2581,8 +2628,9 @@ impl<'a> Fx<'a> {
         let k = self.find_loop(label)?;
         self.loops[k].broke = true;
         let target = self.loops[k].brk.clone();
+        let drops = self.exit_drops(self.loops[k].depth)?;
         match val {
-            None => Ok((format!("({{ goto {}; }})", target), Ty::Never)),
+            None => Ok((format!("({{ {}goto {}; }})", drops, target), Ty::Never)),
             Some(v) => {
                 let Some((rv, rt)) = self.loops[k].result.clone() else {
                     return Err("`break` with a value only works in `loop`".into());
@@ -2590,12 +2638,12 @@ impl<'a> Fx<'a> {
                 self.loops[k].valued = true;
                 let (c, t) = self.expr(v, Some(&rt))?;
                 self.unify(&rt, &t, "break value")?;
-                Ok((format!("({{ {} = {}; goto {}; }})", rv, c, target), Ty::Never))
+                Ok((format!("({{ {} = {}; {}goto {}; }})", rv, c, drops, target), Ty::Never))
             }
         }
     }
 
-    fn labeled_block(&mut self, label: &str, b: &Block, expect: Option<&Ty>) -> R<(String, Ty)> {
+    pub fn labeled_block(&mut self, label: &str, b: &Block, expect: Option<&Ty>) -> R<(String, Ty)> {
         let k = self.push_loop(Some(format!("blk:{}", label)), true);
         let (bc, bt) = self.block(b, expect)?;
         let ctx = self.pop_loop(k);
@@ -4283,7 +4331,7 @@ fn mutates(e: &Expr, x: &str) -> Option<&'static str> {
     found
 }
 
-fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+pub fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     f(e);
     let wb = |b: &Block, f: &mut dyn FnMut(&Expr)| {
         for st in &b.stmts {

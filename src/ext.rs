@@ -1010,7 +1010,11 @@ impl<'a> Fx<'a> {
         }
         let saved_loops = std::mem::take(&mut self.loops);
         let saved_ret = std::mem::replace(&mut self.ret, rt.clone());
+        let saved_rl = self.ret_label.take();
+        let saved_rb = std::mem::replace(&mut self.ret_base, self.scopes.len());
         let r = self.expr_coerce(&body, &rt);
+        self.ret_label = saved_rl;
+        self.ret_base = saved_rb;
         self.ret = saved_ret;
         self.loops = saved_loops;
         self.scopes.pop();
@@ -1193,7 +1197,20 @@ impl<'a> Fx<'a> {
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
         }
-        let r = self.expr(&body, None);
+        let mut has_ret = false;
+        crate::emit::walk(&body, &mut |x| has_ret |= matches!(x, Expr::Return(_)));
+        let r = if has_ret {
+            // `return` leaves only the closure: the body becomes a labeled block
+            self.n += 1;
+            let l = format!("__cret{}", self.n);
+            let saved = self.ret_label.replace(l.clone());
+            let b = match &body { Expr::Block(b) => b.clone(), e => Block { stmts: vec![], tail: Some(Box::new(e.clone())) } };
+            let r = self.labeled_block(&l, &b, None);
+            self.ret_label = saved;
+            r
+        } else {
+            self.expr(&body, None)
+        };
         self.scopes.pop();
         let (c, t) = r?;
         Ok((format!("({{ {}{}; }})", pre, c), t))
