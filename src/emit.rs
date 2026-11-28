@@ -52,6 +52,8 @@ pub fn globals(p: &Program) -> R<Globals> {
     for b in ["FmtError", "ParseIntError", "ParseFloatError", "Stdin", "Stdout", "VarError"] {
         structs.entry(b.to_string()).or_insert(StructDef { copy: true, generics: vec![], fields: vec![], tuple: false });
     }
+    structs.entry("Mutex".to_string()).or_insert(StructDef { copy: false, generics: vec!["T".into()], fields: vec![("lk".into(), Ty::Int("u32")), ("val".into(), Ty::Param("T".into()))], tuple: false });
+    structs.entry("JoinHandle".to_string()).or_insert(StructDef { copy: false, generics: vec!["T".into()], fields: vec![("th".into(), Ty::Int("u64")), ("res".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("IoError".to_string()).or_insert(StructDef { copy: true, generics: vec![], fields: vec![("code".into(), Ty::Int("i32"))], tuple: false });
     let mut enums = HashMap::new();
     for e in &p.enums {
@@ -325,6 +327,9 @@ pub fn enum_variants(g: &Globals, t: &Ty) -> Option<Vec<(String, Vec<(String, Ty
 }
 
 fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
+    if let Ty::Ref(i, _) | Ty::Rc(i) | Ty::Boxed(i) = t {
+        return fwd_def(i, out, seen);
+    }
     if matches!(t, Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) | Ty::App(..) | Ty::Map(..) | Ty::Set(..)) {
         let n = cty(t);
         if seen.insert(format!("fwd {}", n)) {
@@ -822,6 +827,8 @@ pub struct Fx<'a> {
     pub moved: HashMap<String, String>, // C name -> source name of moved-out variables
     pub loop_depth: usize,
     pub decl_depth: HashMap<String, usize>, // C name -> loop depth where declared
+    pub pending_unlocks: Vec<String>,                     // mutex guards created by the current statement
+    pub scope_unlocks: HashMap<usize, Vec<(String, String)>>, // scope depth -> (guard variable, unlock code)
 }
 
 pub fn is_flex(t: &Ty) -> bool {
@@ -852,6 +859,8 @@ impl<'a> Fx<'a> {
             moved: HashMap::new(),
             loop_depth: 0,
             decl_depth: HashMap::new(),
+            pending_unlocks: vec![],
+            scope_unlocks: HashMap::new(),
         }
     }
 
@@ -1233,6 +1242,51 @@ impl<'a> Fx<'a> {
     }
 
     pub fn stmt(&mut self, s: &Stmt) -> R<String> {
+        let before = self.pending_unlocks.len();
+        let code = self.stmt_inner(s)?;
+        if self.pending_unlocks.len() == before {
+            return Ok(code);
+        }
+        let new: Vec<String> = self.pending_unlocks.drain(before..).collect();
+        if let Stmt::Let(Pat::Bind(n), _, _) = s {
+            if let Some((_, c)) = self.lookup(n) {
+                let d = self.scopes.len();
+                self.scope_unlocks.entry(d).or_default().extend(new.into_iter().map(|u| (c.clone(), u)));
+                return Ok(code);
+            }
+        }
+        Ok(format!("{} {}", code, new.join(" ")))
+    }
+
+    // unlock code for guards held in scopes at depth >= d (newest first), removing them
+    pub fn take_unlocks(&mut self, d: usize) -> String {
+        let mut depths: Vec<usize> = self.scope_unlocks.keys().copied().filter(|k| *k >= d).collect();
+        depths.sort();
+        let mut s = String::new();
+        for k in depths.into_iter().rev() {
+            for (_, u) in self.scope_unlocks.remove(&k).unwrap_or_default().into_iter().rev() {
+                s.push_str(&u);
+                s.push(' ');
+            }
+        }
+        s
+    }
+
+    // unlock code for every guard currently held (used before `return`), without removing them
+    pub fn all_unlocks(&self) -> String {
+        let mut depths: Vec<&usize> = self.scope_unlocks.keys().collect();
+        depths.sort();
+        let mut s = String::new();
+        for k in depths.into_iter().rev() {
+            for (_, u) in self.scope_unlocks[k].iter().rev() {
+                s.push_str(u);
+                s.push(' ');
+            }
+        }
+        s
+    }
+
+    fn stmt_inner(&mut self, s: &Stmt) -> R<String> {
         match s {
             Stmt::Let(p, t, init) => {
                 let t = t.as_ref().map(|t| self.src_ty(t));
@@ -1338,10 +1392,14 @@ impl<'a> Fx<'a> {
         }
         let ty = match &b.tail {
             Some(t) => {
+                let before = self.pending_unlocks.len();
                 let (c, ty) = self.expr(t, expect)?;
                 self.consume(t, &ty);
                 let scope = self.scopes.last().cloned().unwrap_or_default();
-                let drops = self.drop_calls(&scope)?;
+                let mut drops = self.drop_calls(&scope)?;
+                let temps: Vec<String> = self.pending_unlocks.drain(before..).collect();
+                drops.push_str(&temps.join(" "));
+                drops.push_str(&self.take_unlocks(self.scopes.len()));
                 if drops.is_empty() || matches!(self.resolve(&ty), Ty::Never) {
                     s.push_str(&c);
                     s.push_str("; ");
@@ -1357,6 +1415,7 @@ impl<'a> Fx<'a> {
             None => {
                 let scope = self.scopes.last().cloned().unwrap_or_default();
                 s.push_str(&self.drop_calls(&scope)?);
+                s.push_str(&self.take_unlocks(self.scopes.len()));
                 Ty::Unit
             }
         };
@@ -1554,8 +1613,16 @@ impl<'a> Fx<'a> {
                             return Ok((format!("({} = {})", lc2, c), Ty::Unit));
                         }
                     }
-                    let code = self.arith(bop, &lc2, &lt2, &rc, &rt)?;
-                    (format!("({} = {})", lc2, code), Ty::Unit)
+                    // evaluate the place once (it may lock a mutex or index through a call)
+                    let simple = lc2.chars().all(|c| c.is_alphanumeric() || c == '_');
+                    if simple {
+                        let code = self.arith(bop, &lc2, &lt2, &rc, &rt)?;
+                        (format!("({} = {})", lc2, code), Ty::Unit)
+                    } else {
+                        let p = self.fresh("pl");
+                        let code = self.arith(bop, &format!("(*{})", p), &lt2, &rc, &rt)?;
+                        (format!("({{ {}* {} = &{}; *{} = {}; }})", cty(&lt2), p, lc2, p, code), Ty::Unit)
+                    }
                 }
             }
             Expr::If(c, t, el) => {
@@ -1650,10 +1717,13 @@ impl<'a> Fx<'a> {
                     Some(x) => {
                         let (c, ct) = self.expr_coerce(x, &ret)?;
                         self.consume(x, &ct);
+                        let un = self.all_unlocks();
                         if ret == Ty::Unit {
-                            (format!("({{ {}; return; }})", c), Ty::Never)
-                        } else {
+                            (format!("({{ {}; {}return; }})", c, un), Ty::Never)
+                        } else if un.is_empty() {
                             (format!("({{ return {}; }})", c), Ty::Never)
+                        } else {
+                            (format!("({{ {} __rv = {}; {}return __rv; }})", cty(&ret), c, un), Ty::Never)
                         }
                     }
                     None => {

@@ -783,9 +783,17 @@ impl<'a> Parser<'a> {
             // shared ownership is modelled as a shared heap pointer; interior mutability as the value itself
             // (no reference counts and no runtime borrow checks: memory is never freed yet)
             "Rc" | "Arc" => Ty::Rc(Box::new(self.type_args()?.remove(0))),
-            "RefCell" | "Cell" | "Mutex" | "RwLock" => self.type_args()?.remove(0),
+            "RefCell" | "Cell" => self.type_args()?.remove(0),
+            "Mutex" | "RwLock" => Ty::App("Mutex".into(), vec![self.type_args()?.remove(0)]),
+            "AtomicUsize" => Ty::Int("usize"),
+            "AtomicIsize" => Ty::Int("isize"),
+            "AtomicU64" => Ty::Int("u64"),
+            "AtomicI64" => Ty::Int("i64"),
+            "AtomicU32" => Ty::Int("u32"),
+            "AtomicI32" => Ty::Int("i32"),
+            "AtomicBool" => Ty::Bool,
             "Sender" | "Receiver" | "SyncSender" => Ty::Rc(Box::new(Ty::Vec(Box::new(self.type_args()?.remove(0))))),
-            "JoinHandle" => Ty::Res(Box::new(self.type_args()?.remove(0)), Box::new(Ty::Unit)),
+            "JoinHandle" => Ty::Rc(Box::new(Ty::App("JoinHandle".into(), vec![self.type_args()?.remove(0)]))),
             "Duration" => Ty::Int("u64"), // microseconds
             "VecDeque" | "Weak" => return Err(self.err(&format!("{} is not supported yet", short))),
             _ if self.gparams.iter().any(|g| *g == short) => Ty::Param(short),
