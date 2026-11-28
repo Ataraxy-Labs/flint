@@ -3081,6 +3081,11 @@ impl<'a> Fx<'a> {
                 self.unify(&ty, &at, "range pattern")?;
                 conds.push(format!("({} >= {})", code, a));
             }
+            Pat::Range(lo, hi, incl) if matches!(&**lo, Expr::Var(v) if v == "..") => {
+                let (b, bt) = self.expr(hi, Some(&ty))?;
+                self.unify(&ty, &bt, "range pattern")?;
+                conds.push(format!("({} {} {})", code, if *incl { "<=" } else { "<" }, b));
+            }
             Pat::Range(lo, hi, incl) => {
                 let (a, at) = self.expr(lo, Some(&ty))?;
                 let (b, bt) = self.expr(hi, Some(&ty))?;

@@ -1888,6 +1888,22 @@ impl<'a> Parser<'a> {
             self.eat_kw("mut");
             return Ok(Pat::Ref(Box::new(Pat::Ref(Box::new(self.pat1()?)))));
         }
+        if (self.is("..=") || self.is("..")) && !matches!(self.peek_at(1), Tok::P(",") | Tok::P(")") | Tok::P("]") | Tok::P("|") | Tok::P("=>") | Tok::P("}")) {
+            // a half-open range pattern: ..=hi / ..hi
+            let incl = self.is("..=");
+            self.i += 1;
+            let hi = match self.lit_pat_expr()? {
+                Some(h) => h,
+                None => {
+                    let mut h = self.ident()?;
+                    while self.eat("::") {
+                        h = format!("{}::{}", h, self.ident()?);
+                    }
+                    Expr::Var(h)
+                }
+            };
+            return Ok(Pat::Range(Box::new(Expr::Var("..".into())), Box::new(hi), incl));
+        }
         if let Some(lo) = self.lit_pat_expr()? {
             if self.is("..=") || self.is("...") || self.is("..") {
                 let incl = !self.is("..");
@@ -1931,7 +1947,17 @@ impl<'a> Parser<'a> {
             while !self.eat("]") {
                 if self.eat("..") {
                     v.push(Pat::Rest(None));
-                } else if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::P("@")) && matches!(self.peek_at(2), Tok::P("..")) {
+                } else if {
+                    // [ref mut] name @ ..
+                    let mut k = 0;
+                    while matches!(self.peek_at(k), Tok::Ident(s) if s == "ref" || s == "mut") {
+                        k += 1;
+                    }
+                    matches!(self.peek_at(k), Tok::Ident(_)) && matches!(self.peek_at(k + 1), Tok::P("@")) && matches!(self.peek_at(k + 2), Tok::P("..")) && matches!(self.peek_at(k + 3), Tok::P(",") | Tok::P("]"))
+                } {
+                    while self.is_kw("ref") || self.is_kw("mut") {
+                        self.i += 1;
+                    }
                     let n = self.ident()?;
                     self.i += 2;
                     v.push(Pat::Rest(Some(n)));
@@ -2093,8 +2119,12 @@ impl<'a> Parser<'a> {
                 self.hoist_item();
                 continue;
             }
-            let block_like = self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{") || matches!(self.peek(), Tok::Lifetime(_)) || ((self.is_kw("unsafe") || self.is_kw("async")) && matches!(self.peek_at(1), Tok::P("{")));
-            let e = self.expr()?;
+            let block_like = self.block_like_start();
+            let brace_macro = matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::P("!")) && matches!(self.peek_at(2), Tok::P("{"));
+            // a block-like expression statement ends at its closing brace (`match x {} (a, b)` is two
+            // statements) unless a method call or `?` follows
+            let e = if block_like { self.block_like_expr()? } else { self.expr()? };
+            let block_like = block_like || brace_macro;
             if self.eat(";") {
                 stmts.push(Stmt::Expr(e));
             } else if self.is("}") {
@@ -2111,6 +2141,22 @@ impl<'a> Parser<'a> {
 
     pub fn expr(&mut self) -> R<Expr> {
         self.assign()
+    }
+
+    fn block_like_start(&self) -> bool {
+        self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{") || (matches!(self.peek(), Tok::Lifetime(_)) && matches!(self.peek_at(1), Tok::P(":"))) || ((self.is_kw("unsafe") || self.is_kw("async") || self.is_kw("const")) && matches!(self.peek_at(1), Tok::P("{")))
+    }
+
+    // a block-like expression (if / match / loop / { .. }) in statement or match-arm position: it ends at
+    // its closing brace unless `.method()` or `?` follows, in which case the whole expression continues
+    fn block_like_expr(&mut self) -> R<Expr> {
+        let start = self.i;
+        let e = self.primary()?;
+        if self.is(".") || self.is("?") {
+            self.i = start;
+            return self.expr();
+        }
+        Ok(e)
     }
 
     fn assign(&mut self) -> R<Expr> {
@@ -2503,7 +2549,7 @@ impl<'a> Parser<'a> {
                             let p = self.pat()?;
                             let guard = if self.eat_kw("if") { Some(self.expr()?) } else { None };
                             self.expect("=>")?;
-                            let body = self.expr()?;
+                            let body = if self.block_like_start() { self.block_like_expr()? } else { self.expr()? };
                             let blocky = matches!(body, Expr::Block(_) | Expr::If(..) | Expr::Match(..) | Expr::Loop(..) | Expr::While(..) | Expr::For(..) | Expr::IfLet(..));
                             arms.push((p, guard, body));
                             if !self.eat(",") && !blocky && !self.is("}") {
@@ -2537,7 +2583,7 @@ impl<'a> Parser<'a> {
                         }
                         return Ok(Expr::Return(Some(Box::new(self.expr()?))));
                     }
-                    "unsafe" | "async" if self.is("{") || self.is_kw("move") => {
+                    "unsafe" | "async" | "const" if self.is("{") || ((s == "async") && self.is_kw("move")) => {
                         self.eat_kw("move");
                         return Ok(Expr::Block(self.block()?));
                     }
