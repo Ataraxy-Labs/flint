@@ -153,3 +153,6 @@ static void fl_range_check(uint64_t a, uint64_t b, uint64_t n) {
 #define FL_PVAL_uint64_t(p) (p).u
 #define FL_PVAL_f64(p) (p).f
 #define FL_PVAL_f32(p) (p).f
+typedef struct fl_dyn { void* d; const void** vt; } fl_dyn;
+static inline uint64_t fl_mix(uint64_t h) { h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33; h *= 0xc4ceb9fe1a85ec53ULL; h ^= h >> 33; return h; }
+static inline uint64_t fl_hash_bytes(const void* p, uint64_t n) { const unsigned char* s = p; uint64_t h = 1469598103934665603ULL; for (uint64_t i = 0; i < n; i++) { h ^= s[i]; h *= 1099511628211ULL; } return fl_mix(h); }

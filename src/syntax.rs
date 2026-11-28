@@ -201,6 +201,9 @@ pub enum Ty {
     Var(u32),              // an inference variable
     Closure(usize),        // a closure value (expanded inline at each call)
     Formatter,             // fmt::Formatter, a C stream
+    Map(Box<Ty>, Box<Ty>, bool), // HashMap / BTreeMap (sorted)
+    Set(Box<Ty>, bool),          // HashSet / BTreeSet
+    Dyn(String),                 // dyn Trait (only behind & or Box)
 }
 
 impl Ty {
@@ -337,6 +340,7 @@ pub struct Trait {
     pub name: String,
     pub required: Vec<String>,
     pub defaults: Vec<Func>, // methods with a body; `Self` is Ty::Param("Self")
+    pub sigs: Vec<Func>,     // every method, in declaration order (the vtable layout)
 }
 
 pub struct Parser<'a> {
@@ -349,6 +353,10 @@ pub struct Parser<'a> {
     no_struct: bool,
     consts: HashMap<String, usize>,
     gt: bool, // a `>` left over from splitting `>>`
+    mod_depth: usize,
+    aliases: HashMap<String, Ty>,
+    impl_n: usize,
+    impl_params: Vec<String>,
 }
 
 type R<T> = Result<T, String>;
@@ -367,7 +375,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: &lx.toks, pos: &lx.pos, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false };
+    let mut p = Parser { t: &lx.toks, pos: &lx.pos, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), impl_n: 0, impl_params: vec![] };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
@@ -414,8 +422,15 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             while !p.eat("}") {
                 p.skip_attrs()?;
                 p.vis();
-                if p.is_kw("const") || p.is_kw("type") {
-                    return Err(p.err("associated consts and types are not supported yet"));
+                if p.is_kw("type") {
+                    // `type Output = T;` : the method signatures spell the type out, so skip it
+                    while !p.eat(";") {
+                        p.i += 1;
+                    }
+                    continue;
+                }
+                if p.is_kw("const") {
+                    return Err(p.err("associated consts are not supported yet"));
                 }
                 let mut f = p.func(Some(owner.clone()), ig.clone(), Some(target.clone()))?;
                 f.trait_name = trait_name.clone();
@@ -443,13 +458,20 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.self_ty = Some(Ty::Param("Self".into()));
             p.self_name = Some("Self".into());
             p.gparams = vec!["Self".into()];
-            let mut tr = Trait { name: name.clone(), required: vec![], defaults: vec![] };
+            let mut tr = Trait { name: name.clone(), required: vec![], defaults: vec![], sigs: vec![] };
             while !p.eat("}") {
                 p.skip_attrs()?;
-                if p.is_kw("const") || p.is_kw("type") {
-                    return Err(p.err("associated consts and types are not supported yet"));
+                if p.is_kw("type") {
+                    while !p.eat(";") {
+                        p.i += 1;
+                    }
+                    continue;
+                }
+                if p.is_kw("const") {
+                    return Err(p.err("associated consts are not supported yet"));
                 }
                 let (f, has_body) = p.func_sig_or_def(Some("Self".into()), vec!["Self".into()], Some(Ty::Param("Self".into())))?;
+                tr.sigs.push(f.clone());
                 if has_body {
                     tr.defaults.push(f);
                 } else {
@@ -464,7 +486,21 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             while !p.eat(";") {
                 p.i += 1;
             }
-        } else if p.is_kw("mod") || p.is_kw("type") || p.is_kw("macro_rules") {
+        } else if p.is_kw("mod") && matches!(p.peek_at(2), Tok::P("{")) {
+            p.i += 3; // mod NAME {  ... the closing brace is skipped below
+            p.mod_depth += 1;
+        } else if p.mod_depth > 0 && p.is("}") {
+            p.i += 1;
+            p.mod_depth -= 1;
+        } else if p.is_kw("type") {
+            // type alias: `type Grid = Vec<Vec<u8>>;`
+            p.i += 1;
+            let n = p.ident()?;
+            p.expect("=")?;
+            let t = p.ty()?;
+            p.expect(";")?;
+            p.aliases.insert(n, t);
+        } else if p.is_kw("mod") || p.is_kw("macro_rules") {
             return Err(p.err(&format!("`{:?}` items are not supported yet", p.peek())));
         } else {
             return Err(p.err("expected an item (fn, struct, enum, impl, const)"));
@@ -596,7 +632,8 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 Ty::Str
             } else if self.is_kw("dyn") {
-                return Err(self.err("dyn Trait is not supported yet"));
+                self.i += 1;
+                Ty::Ref(Box::new(self.dyn_trait()?), m)
             } else {
                 Ty::Ref(Box::new(self.ty()?), m)
             };
@@ -633,8 +670,27 @@ impl<'a> Parser<'a> {
         if self.eat("!") {
             return Ok(Ty::Never);
         }
-        if self.is_kw("impl") || self.is_kw("dyn") {
-            return Err(self.err("impl Trait / dyn Trait types are not supported yet"));
+        if self.is_kw("dyn") {
+            self.i += 1;
+            return self.dyn_trait();
+        }
+        if self.is_kw("impl") {
+            // `impl Trait` in an argument: an anonymous generic parameter of the function
+            self.i += 1;
+            let mut depth = 0i32;
+            while !(depth == 0 && matches!(self.peek(), Tok::P(",") | Tok::P(")") | Tok::P("]") | Tok::P(">") | Tok::P("{") | Tok::P(";") | Tok::P("=") | Tok::Eof)) {
+                match self.peek() {
+                    Tok::P("<") | Tok::P("(") => depth += 1,
+                    Tok::P(">") | Tok::P(")") => depth -= 1,
+                    _ => {}
+                }
+                self.i += 1;
+            }
+            self.impl_n += 1;
+            let g = format!("__impl{}", self.impl_n);
+            self.gparams.push(g.clone());
+            self.impl_params.push(g.clone());
+            return Ok(Ty::Param(g));
         }
         if self.is_kw("fn") || self.is_kw("Fn") || self.is_kw("FnMut") || self.is_kw("FnOnce") {
             return Err(self.err("function and closure types are not supported yet"));
@@ -646,11 +702,11 @@ impl<'a> Parser<'a> {
         }
         // std paths: keep the last segment for the types we model
         let last = n.rsplit("::").next().unwrap().to_string();
-        let short = match last.as_str() {
-            "Vec" | "String" | "Box" | "Option" | "Result" | "Formatter" | "Ordering" => last.clone(),
-            _ if n.starts_with("std::") || n.starts_with("fmt::") || n.starts_with("core::") => last.clone(),
-            _ => n.clone(),
-        };
+        // module paths are flattened: geometry::Point is Point
+        let short = last.clone();
+        if let Some(t) = self.aliases.get(&short) {
+            return Ok(t.clone());
+        }
         if n == "fmt::Result" || n == "std::fmt::Result" {
             return Ok(Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Named("FmtError".into()))));
         }
@@ -688,7 +744,16 @@ impl<'a> Parser<'a> {
                 let b = g.pop().unwrap();
                 Ty::Res(Box::new(g.pop().unwrap()), Box::new(b))
             }
-            "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque" | "Rc" | "RefCell" | "Arc" | "Mutex" => {
+            "HashMap" | "BTreeMap" => {
+                let mut g = self.type_args()?;
+                if g.len() != 2 {
+                    return Err(self.err("maps need two type arguments"));
+                }
+                let v = g.pop().unwrap();
+                Ty::Map(Box::new(g.pop().unwrap()), Box::new(v), short == "BTreeMap")
+            }
+            "HashSet" | "BTreeSet" => Ty::Set(Box::new(self.type_args()?.remove(0)), short == "BTreeSet"),
+            "VecDeque" | "Rc" | "RefCell" | "Arc" | "Mutex" => {
                 return Err(self.err(&format!("{} is not supported yet", short)))
             }
             _ if self.gparams.iter().any(|g| *g == short) => Ty::Param(short),
@@ -701,6 +766,25 @@ impl<'a> Parser<'a> {
                 }
             }
         })
+    }
+
+    fn dyn_trait(&mut self) -> R<Ty> {
+        let mut n = self.ident()?;
+        while self.eat("::") {
+            n = self.ident()?;
+        }
+        if self.is("<") {
+            self.type_args()?;
+        }
+        while self.eat("+") {
+            // `dyn Trait + Send`: marker traits change nothing here
+            if let Tok::Lifetime(_) = self.peek() {
+                self.i += 1;
+            } else {
+                self.ident()?;
+            }
+        }
+        Ok(Ty::Dyn(n))
     }
 
     fn strukt(&mut self) -> R<Struct> {
@@ -921,7 +1005,9 @@ impl<'a> Parser<'a> {
             } else {
                 let p = self.pat()?;
                 self.expect(":")?;
-                params.push((p, self.ty()?));
+                {
+                    params.push((p, self.ty()?));
+                }
             }
             if !self.eat(",") {
                 self.expect(")")?;
@@ -929,6 +1015,7 @@ impl<'a> Parser<'a> {
             }
         }
         let ret = if self.eat("->") { self.ty()? } else { Ty::Unit };
+        generics.extend(self.impl_params.drain(..));
         self.where_clause()?;
         let name = match &owner {
             Some(o) => format!("{}::{}", o, base),
@@ -1113,6 +1200,12 @@ impl<'a> Parser<'a> {
                 }
                 self.expect(";")?;
                 stmts.push(Stmt::Let(pat, t, init));
+                continue;
+            }
+            if self.is_kw("use") {
+                while !self.eat(";") {
+                    self.i += 1;
+                }
                 continue;
             }
             if self.is_kw("fn") || self.is_kw("struct") || self.is_kw("enum") {

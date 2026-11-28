@@ -67,7 +67,7 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
     Some((v.into(), Ty::Float(f)))
 }
 
-const SOURCES: &[&str] = &["iter", "iter_mut", "into_iter", "chars", "bytes", "char_indices", "lines", "split", "split_whitespace", "windows", "chunks"];
+const SOURCES: &[&str] = &["keys", "values", "values_mut", "intersection", "union", "difference", "symmetric_difference", "drain", "iter", "iter_mut", "into_iter", "chars", "bytes", "char_indices", "lines", "split", "split_whitespace", "windows", "chunks"];
 const ADAPTERS: &[&str] = &["map", "filter", "filter_map", "enumerate", "rev", "skip", "take", "step_by", "zip", "cloned", "copied", "take_while", "skip_while", "inspect"];
 const TERMINALS: &[&str] = &["next", "collect", "sum", "product", "count", "min", "max", "min_by_key", "max_by_key", "min_by", "max_by", "any", "all", "fold", "for_each", "last", "nth", "position", "find", "find_map"];
 
@@ -89,7 +89,7 @@ struct Source {
     elem_ty: Ty,
 }
 
-enum Callable {
+pub enum Callable {
     Closure(usize),
     Path(String),
 }
@@ -188,6 +188,8 @@ impl<'a> Fx<'a> {
 
     pub fn call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
         let targs: Vec<Ty> = targs.iter().map(|t| self.src_ty(t)).collect();
+        let normed = if self.lookup(name).is_some() { name.to_string() } else { self.norm(name) };
+        let name = normed.as_str();
         // a closure in a local variable
         if let Some((Ty::Closure(id), _)) = self.lookup(name) {
             let mut vals = Vec::new();
@@ -379,9 +381,22 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 (format!("(({}){{ 0 }})", cty(&t)), t)
             }
+            ("HashMap::new" | "HashMap::with_capacity" | "BTreeMap::new" | "HashSet::new" | "HashSet::with_capacity" | "BTreeSet::new" | "collections::HashMap::new" | "collections::HashSet::new", _) => {
+                for a in args {
+                    let _ = self.expr(a, Some(&Ty::Int("usize")))?;
+                }
+                let sorted = n.contains("BTree");
+                let t = match (&exp, n.contains("Set")) {
+                    (Some(t @ Ty::Map(..)), false) | (Some(t @ Ty::Set(..)), true) => t.clone(),
+                    (_, false) => Ty::Map(Box::new(self.new_var()), Box::new(self.new_var()), sorted),
+                    (_, true) => Ty::Set(Box::new(self.new_var()), sorted),
+                };
+                self.use_ty(&t);
+                (format!("(({}){{ 0 }})", cty(&t)), t)
+            }
             ("Box::new", 1) => {
                 let hint = match &exp {
-                    Some(Ty::Boxed(i)) => Some((**i).clone()),
+                    Some(Ty::Boxed(i)) if !matches!(**i, Ty::Dyn(_)) => Some((**i).clone()),
                     _ => None,
                 };
                 let (c, t) = match &hint {
@@ -475,6 +490,7 @@ impl<'a> Fx<'a> {
             Ty::Bool => "false".into(),
             Ty::String => "fl_str_new()".into(),
             Ty::Str => "\"\"".into(),
+            Ty::Map(..) | Ty::Set(..) => format!("(({}){{ 0 }})", cty(&t)),
             Ty::Vec(_) | Ty::Opt(_) | Ty::Array(..) | Ty::Tuple(_) => {
                 if let Ty::Tuple(ts) = &t {
                     let mut parts = Vec::new();
@@ -506,6 +522,16 @@ impl<'a> Fx<'a> {
             }
             _ => return Err(format!("{} has no Default", show(&self.deep(&t)))),
         })
+    }
+
+    pub fn callable_pub(&mut self, e: &Expr) -> R<Callable> {
+        self.callable(e)
+    }
+    pub fn invoke_pub(&mut self, c: &Callable, args: Vec<(String, Ty)>) -> R<(String, Ty)> {
+        self.invoke(c, args)
+    }
+    pub fn call_fn_pub(&mut self, name: &str, gargs: Vec<Ty>, recv: Option<(String, Ty, bool)>, args: &[Expr]) -> R<(String, Ty)> {
+        self.call_fn(name, gargs, recv, args, None)
     }
 
     // ---- closures, expanded inline at the call site
@@ -540,7 +566,8 @@ impl<'a> Fx<'a> {
                     self.scopes.last_mut().unwrap().push((nm.clone(), t.clone(), cn));
                     names.push(Expr::Var(nm));
                 }
-                let r = if self.g.funcs.contains_key(p.as_str()) || matches!(p.as_str(), "Some" | "Ok" | "Err" | "String::from" | "Box::new") || self.g.structs.get(p.as_str()).map_or(false, |d| d.tuple) || self.variant(p, None).is_some() {
+                let as_call = self.g.funcs.contains_key(p.as_str()) || names.is_empty() || matches!(p.as_str(), "Some" | "Ok" | "Err" | "String::from" | "Box::new") || self.g.structs.get(p.as_str()).map_or(false, |d| d.tuple) || self.variant(p, None).is_some();
+                let r = if as_call {
                     self.call(p, &[], &names, None)
                 } else if let Some((_, m)) = p.rsplit_once("::") {
                     // char::is_alphabetic, i32::abs, str::trim ...
@@ -592,6 +619,26 @@ impl<'a> Fx<'a> {
         let (c, t) = self.expr(a, None)?;
         let (c, t) = self.deref_code(&c, &t);
         let lv = is_lvalue(a) || c.starts_with("(*");
+        if let Ty::Map(..) = self.resolve(&t) {
+            if !lv {
+                return Err("indexing a temporary map is not supported yet".into());
+            }
+            return self.map_index(&c, &t, i);
+        }
+        if let Ty::Named(_) | Ty::App(..) = self.resolve(&t) {
+            // impl Index / IndexMut
+            let rt = self.resolve(&t);
+            let m = if self.resolve_method(&rt, "index_mut")?.is_some() { "index_mut" } else { "index" };
+            if let Some((name, gargs)) = self.resolve_method(&rt, m)? {
+                let (ic, it) = self.expr(i, None)?;
+                let (rc, rty) = self.call_with_codes(&name, gargs, (c.clone(), rt.clone(), lv), vec![(ic, it)])?;
+                let inner = match self.resolve(&rty) {
+                    Ty::Ref(x, _) => *x,
+                    _ => return Err("index() must return a reference".into()),
+                };
+                return Ok((format!("(*{})", rc), inner));
+            }
+        }
         let (ic, _) = self.expr_coerce(i, &Ty::Int("usize"))?;
         let (c, pre) = if lv {
             (c, String::new())
@@ -601,6 +648,7 @@ impl<'a> Fx<'a> {
             (tmp, pre)
         };
         let (code, el) = match self.resolve(&t) {
+            Ty::Map(..) => return Err("internal: map index".into()),
             Ty::Array(el, n) => (format!("{}.a[fl_idx({}, {})]", c, ic, n), *el),
             Ty::Vec(el) => (format!("{0}.p[fl_idx({1}, {0}.len)]", c, ic), *el),
             Ty::Ref(s, _) if matches!(*s, Ty::Slice(_)) => {
@@ -701,6 +749,21 @@ impl<'a> Fx<'a> {
                 // fall through for user methods with these names
             }
         }
+        // map.entry(k).or_insert(v) / .and_modify(f).or_insert(v)
+        if matches!(m, "or_insert" | "or_insert_with" | "or_default") {
+            if let Expr::MCall(r2, em, _, ea) = recv {
+                if em == "entry" && ea.len() == 1 {
+                    return self.entry_call(r2, &ea[0], None, m, args);
+                }
+                if em == "and_modify" && ea.len() == 1 {
+                    if let Expr::MCall(r3, em2, _, ea2) = &**r2 {
+                        if em2 == "entry" && ea2.len() == 1 {
+                            return self.entry_call(r3, &ea2[0], Some(&ea[0]), m, args);
+                        }
+                    }
+                }
+            }
+        }
         // `s.parse()` with the target type coming from `.unwrap()`'s context
         let parse_hint = if matches!(m, "unwrap" | "expect" | "unwrap_or") { expect.cloned() } else { None };
         let (rc, rt) = match (recv, &parse_hint) {
@@ -710,6 +773,16 @@ impl<'a> Fx<'a> {
         let lv = is_lvalue(recv);
         let (bc, bt) = self.deref_code(&rc, &rt);
         let bt = self.resolve(&bt);
+        if let Ty::Boxed(d) | Ty::Ref(d, _) = &bt {
+            if let Ty::Dyn(tr) = &**d {
+                return self.dyn_call(&bc, tr, m, args);
+            }
+        }
+        if let Ty::Map(..) | Ty::Set(..) = bt {
+            if !matches!(m, "iter" | "keys" | "values") {
+                return self.map_method(&bc, &bt, lv || bc.starts_with("(*"), m, args, expect);
+            }
+        }
         if let Ty::Named(_) | Ty::App(..) = &bt {
             if let Some((name, gargs)) = self.resolve_method(&bt, m)? {
                 if !targs.is_empty() {
@@ -1756,6 +1829,60 @@ impl<'a> Fx<'a> {
                         let ecode = if mode == 0 { format!("{}.val", base) } else { format!("(&{}.val)", base) };
                         Ok(Source { setup: format!("{} {} = {}; ", cty(&bt), base, bc), head: format!("for (int {k} = {base}.tag; {k}; {k} = 0)"), init: format!("{} {} = {}; ", cty(&ety), v, ecode), elem: v, elem_ty: ety })
                     }
+                    ("iter" | "iter_mut" | "into_iter" | "keys" | "values" | "values_mut" | "drain", Ty::Map(kt, vt, _)) => {
+                        let mt = bt.clone();
+                        let setup = if lv { format!("{}* {} = &{}; ", cty(&mt), base, bc) } else { format!("{0} {1}__v = {2}; {0}* {1} = &{1}__v; ", cty(&mt), base, bc) };
+                        let (ety, ecode) = match (m.as_str(), mode) {
+                            ("keys", _) => (Ty::Ref(kt.clone(), false), format!("(&{}->k[{}])", base, k)),
+                            ("values", _) => (Ty::Ref(vt.clone(), false), format!("(&{}->v[{}])", base, k)),
+                            ("values_mut", _) => (Ty::Ref(vt.clone(), true), format!("(&{}->v[{}])", base, k)),
+                            (_, 0) => (Ty::Tuple(vec![(**kt).clone(), (**vt).clone()]), String::new()),
+                            (_, mm) => (Ty::Tuple(vec![Ty::Ref(kt.clone(), false), Ty::Ref(vt.clone(), mm == 2)]), String::new()),
+                        };
+                        let ecode = if ecode.is_empty() {
+                            self.use_ty(&ety);
+                            if mode == 0 {
+                                format!("(({}){{ .m_0 = {b}->k[{k}], .m_1 = {b}->v[{k}] }})", cty(&ety), b = base)
+                            } else {
+                                format!("(({}){{ .m_0 = &{b}->k[{k}], .m_1 = &{b}->v[{k}] }})", cty(&ety), b = base)
+                            }
+                        } else {
+                            ecode
+                        };
+                        self.use_ty(&ety);
+                        let head = if rev { format!("for (uint64_t {k} = {base}->len; {k}-- > 0; )") } else { format!("for (uint64_t {k} = 0; {k} < {base}->len; {k}++)") };
+                        let v = self.fresh("me");
+                        let tail = if m == "drain" { format!("{}->len = 0; ", base) } else { String::new() };
+                        let _ = tail;
+                        Ok(Source { setup, head, init: format!("{} {} = {}; ", cty(&ety), v, ecode), elem: v, elem_ty: ety })
+                    }
+                    ("iter" | "into_iter", Ty::Set(kt, _)) => {
+                        let st = bt.clone();
+                        let setup = if lv { format!("{}* {} = &{}; ", cty(&st), base, bc) } else { format!("{0} {1}__v = {2}; {0}* {1} = &{1}__v; ", cty(&st), base, bc) };
+                        let (ety, ecode) = if mode == 0 { ((**kt).clone(), format!("{}->k[{}]", base, k)) } else { (Ty::Ref(kt.clone(), false), format!("(&{}->k[{}])", base, k)) };
+                        self.use_ty(&ety);
+                        let head = if rev { format!("for (uint64_t {k} = {base}->len; {k}-- > 0; )") } else { format!("for (uint64_t {k} = 0; {k} < {base}->len; {k}++)") };
+                        let v = self.fresh("se");
+                        Ok(Source { setup, head, init: format!("{} {} = {}; ", cty(&ety), v, ecode), elem: v, elem_ty: ety })
+                    }
+                    ("intersection" | "difference" | "union" | "symmetric_difference", Ty::Set(kt, _)) => {
+                        let st = bt.clone();
+                        let p = self.map_helpers(&st)?;
+                        let (oc, ot) = self.expr(a.first().ok_or("needs another set")?, None)?;
+                        let (oc, ot) = self.deref_code(&oc, &ot);
+                        self.unify(&st, &ot, m)?;
+                        let setup = format!("{0} {1}__a = {2}; {0}* {1} = &{1}__a; {0} {1}__bv = {3}; {0}* {1}_b = &{1}__bv; ", cty(&st), base, bc, oc);
+                        let ety = Ty::Ref(kt.clone(), false);
+                        let v = self.fresh("so");
+                        let cont = self.loops.last().map(|l| l.cont.clone()).unwrap_or_default();
+                        let (head, init) = match m.as_str() {
+                            "intersection" => (format!("for (uint64_t {k} = 0; {k} < {base}->len; {k}++)"), format!("{} {} = &{}->k[{}]; if ({}_find({}_b, {}) < 0) goto {}; ", cty(&ety), v, base, k, p, base, v, cont)),
+                            "difference" => (format!("for (uint64_t {k} = 0; {k} < {base}->len; {k}++)"), format!("{} {} = &{}->k[{}]; if ({}_find({}_b, {}) >= 0) goto {}; ", cty(&ety), v, base, k, p, base, v, cont)),
+                            "union" => (format!("for (uint64_t {k} = 0; {k} < {base}->len + {base}_b->len; {k}++)"), format!("{t} {v} = {k} < {b}->len ? &{b}->k[{k}] : &{b}_b->k[{k} - {b}->len]; if ({k} >= {b}->len && {p}_find({b}, {v}) >= 0) goto {cont}; ", t = cty(&ety), v = v, k = k, b = base, p = p, cont = cont)),
+                            _ => (format!("for (uint64_t {k} = 0; {k} < {base}->len + {base}_b->len; {k}++)"), format!("{t} {v} = {k} < {b}->len ? &{b}->k[{k}] : &{b}_b->k[{k} - {b}->len]; if ({k} < {b}->len ? {p}_find({b}_b, {v}) >= 0 : {p}_find({b}, {v}) >= 0) goto {cont}; ", t = cty(&ety), v = v, k = k, b = base, p = p, cont = cont)),
+                        };
+                        Ok(Source { setup, head, init, elem: v, elem_ty: ety })
+                    }
                     (_, Ty::Var(_)) => Err("type annotations needed before iterating".into()),
                     (_, t) => Err(format!("cannot iterate over {} with .{}() yet", show(&self.deep(t)), m)),
                 }
@@ -1863,6 +1990,22 @@ impl<'a> Fx<'a> {
                                 let vt = Ty::Vec(el.clone());
                                 self.use_ty(&vt);
                                 Ok((format!("{} {} = {{ 0 }}; ", cty(&vt), acc), format!("{0}.p = fl_grow({0}.p, &{0}.cap, {0}.len + 1, sizeof *{0}.p); {0}.p[{0}.len++] = {1};", acc, elem), format!("{};", acc), vt))
+                            }
+                            Some(mt @ Ty::Map(..)) | Some(mt @ Ty::Set(..)) => {
+                                let p = self.map_helpers(&mt)?;
+                                let put = match &mt {
+                                    Ty::Map(k, v, _) => {
+                                        self.unify(&Ty::Tuple(vec![(**k).clone(), (**v).clone()]), ety, "collect")?;
+                                        format!("{{ int __x; {}_put(&{}, ({}).m_0, ({}).m_1, &__x); }}", p, acc, elem, elem)
+                                    }
+                                    Ty::Set(k, _) => {
+                                        self.unify(k, ety, "collect")?;
+                                        format!("{{ int __x; {}_put(&{}, {}, 0, &__x); }}", p, acc, elem)
+                                    }
+                                    _ => unreachable!(),
+                                };
+                                self.use_ty(&mt);
+                                Ok((format!("{} {} = {{ 0 }}; ", cty(&mt), acc), put, format!("{};", acc), mt))
                             }
                             Some(Ty::Var(_)) | None => {
                                 let vt = Ty::Vec(Box::new(ety.clone()));
