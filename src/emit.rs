@@ -650,7 +650,7 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
             composite_defs(t, g, &mut defs, &mut seen);
         }
     }
-    for (_, t, _) in &p.consts {
+    for (_, t, _) in p.consts.iter().chain(p.statics.iter()) {
         composite_defs(t, g, &mut defs, &mut seen);
     }
     h.push_str(&out);
@@ -665,9 +665,6 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
             ps.push("void".into());
         }
         h.push_str(&format!("{} {}({});\n", cty(&f.ret), f.name, ps.join(", ")));
-    }
-    for (_, t, _) in &p.statics {
-        composite_defs(t, g, &mut defs, &mut seen);
     }
     // statics: `extern` declarations here, definitions in the entry unit (see static_defs)
     for (n, t, _) in &p.statics {
