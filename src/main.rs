@@ -1,0 +1,223 @@
+// flint: a Rust-subset compiler whose unit of work is the function.
+//
+// Every function is type-checked and lowered to C on its own, fingerprinted (its C text + the program header),
+// grouped into stable chunks, and each chunk is compiled to an object file once and kept in a content-addressed
+// cache. Editing one function recompiles one chunk and relinks; nothing else is redone.
+//
+//   flint build file.rs [-o out] [-O0|-O1|-O2] [-j N] [--cache DIR] [--stats]
+
+mod emit;
+mod syntax;
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::process::{exit, Command};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+fn h64<T: Hash + ?Sized>(x: &T) -> u64 {
+    let mut h = DefaultHasher::new();
+    x.hash(&mut h);
+    h.finish()
+}
+
+struct Opts {
+    input: PathBuf,
+    out: PathBuf,
+    opt: String,
+    jobs: usize,
+    cache: PathBuf,
+    stats: bool,
+    emit_c: bool,
+}
+
+fn parse_args() -> Opts {
+    let a: Vec<String> = std::env::args().collect();
+    if a.len() < 3 || a[1] != "build" {
+        eprintln!("usage: flint build FILE.rs [-o OUT] [-O0|-O1|-O2] [-j N] [--cache DIR] [--stats] [--emit-c]");
+        exit(2);
+    }
+    let input = PathBuf::from(&a[2]);
+    let mut o = Opts {
+        out: input.with_extension(""),
+        input,
+        opt: "-O1".into(),
+        jobs: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
+        cache: dirs_cache(),
+        stats: false,
+        emit_c: false,
+    };
+    let mut i = 3;
+    while i < a.len() {
+        match a[i].as_str() {
+            "-o" => {
+                i += 1;
+                o.out = PathBuf::from(&a[i]);
+            }
+            "-j" => {
+                i += 1;
+                o.jobs = a[i].parse().unwrap_or(o.jobs);
+            }
+            "--cache" => {
+                i += 1;
+                o.cache = PathBuf::from(&a[i]);
+            }
+            "--stats" => o.stats = true,
+            "--emit-c" => o.emit_c = true,
+            s if s.starts_with("-O") => o.opt = s.to_string(),
+            s => {
+                eprintln!("unknown option {}", s);
+                exit(2);
+            }
+        }
+        i += 1;
+    }
+    o
+}
+
+fn dirs_cache() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    PathBuf::from(home).join(".cache/flint")
+}
+
+fn line_col(src: &str, msg: &str) -> String {
+    // turn "at byte N" into "at line L"
+    if let Some(p) = msg.find("at byte ") {
+        let n: usize = msg[p + 8..].split(|c: char| !c.is_ascii_digit()).next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let line = src[..n.min(src.len())].matches('\n').count() + 1;
+        return format!("{} (line {})", msg, line);
+    }
+    msg.to_string()
+}
+
+fn main() {
+    let o = parse_args();
+    let t0 = Instant::now();
+    let src = std::fs::read_to_string(&o.input).unwrap_or_else(|e| {
+        eprintln!("flint: cannot read {}: {}", o.input.display(), e);
+        exit(1)
+    });
+    let fail = |m: String| -> ! {
+        eprintln!("error: {}", line_col(&src, &m));
+        exit(1)
+    };
+    let lx = syntax::lex(&src).unwrap_or_else(|e| fail(e));
+    let prog = syntax::parse(&lx).unwrap_or_else(|e| fail(e));
+    let g = emit::globals(&prog).unwrap_or_else(|e| fail(e));
+    let header = emit::header(&prog, &g).unwrap_or_else(|e| fail(e));
+    let t_front = t0.elapsed();
+
+    // lower every function (cheap) and fingerprint it
+    let hh = h64(&(&header, &o.opt));
+    let mut units: Vec<(String, String, u64)> = Vec::new(); // (name, C text, fingerprint)
+    for f in &prog.funcs {
+        let c = emit::emit_fn(f, &g).unwrap_or_else(|e| fail(format!("in fn {}: {}", f.name, e)));
+        let fp = h64(&(hh, &c));
+        units.push((f.name.clone(), c, fp));
+    }
+    units.push(("<entry>".into(), "int main(void) { f_main(); return 0; }\n".into(), h64(&(hh, "entry"))));
+    let t_lower = t0.elapsed();
+
+    // stable chunks: a function always lands in the same chunk, so one edit dirties one chunk
+    let k = (units.len() / 24).max(1);
+    let mut chunks: Vec<Vec<usize>> = vec![Vec::new(); k];
+    for (i, u) in units.iter().enumerate() {
+        chunks[(h64(&u.0) % k as u64) as usize].push(i);
+    }
+    chunks.retain(|c| !c.is_empty());
+    std::fs::create_dir_all(&o.cache).ok();
+    let cache = std::fs::canonicalize(&o.cache).unwrap_or(o.cache.clone());
+    let objdir = cache.join("obj");
+    std::fs::create_dir_all(&objdir).unwrap_or_else(|e| fail(format!("cache dir: {}", e)));
+    let hpath = cache.join(format!("h-{:016x}.h", hh));
+    if !hpath.exists() {
+        std::fs::write(&hpath, &header).unwrap();
+    }
+    if o.emit_c {
+        let mut all = header.clone();
+        for u in &units {
+            all.push_str(&u.1);
+        }
+        std::fs::write(o.out.with_extension("c"), all).unwrap();
+    }
+
+    let jobs: Vec<(PathBuf, String)> = chunks
+        .iter()
+        .map(|c| {
+            let fp = h64(&c.iter().map(|&i| units[i].2).collect::<Vec<_>>());
+            let obj = objdir.join(format!("{:016x}.o", fp));
+            let mut text = format!("#include \"{}\"\n", hpath.display());
+            for &i in c {
+                text.push_str(&units[i].1);
+            }
+            (obj, text)
+        })
+        .collect();
+    let todo: Vec<&(PathBuf, String)> = jobs.iter().filter(|(obj, _)| !obj.exists()).collect();
+    let compiled = AtomicUsize::new(0);
+    let next = AtomicUsize::new(0);
+    let errors = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..o.jobs.min(todo.len()).max(1) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= todo.len() {
+                    break;
+                }
+                let (obj, text) = todo[i];
+                let tmp_c = obj.with_extension(format!("{}.c", std::process::id()));
+                let tmp_o = obj.with_extension(format!("{}.tmp.o", std::process::id()));
+                std::fs::write(&tmp_c, text).unwrap();
+                let out = Command::new("cc")
+                    .args(["-c", &o.opt, "-fwrapv", "-fno-strict-aliasing", "-w", "-o"])
+                    .arg(&tmp_o)
+                    .arg(&tmp_c)
+                    .output();
+                let _ = std::fs::remove_file(&tmp_c);
+                match out {
+                    Ok(r) if r.status.success() => {
+                        std::fs::rename(&tmp_o, obj).unwrap();
+                        compiled.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Ok(r) => errors.lock().unwrap().push(String::from_utf8_lossy(&r.stderr).to_string()),
+                    Err(e) => errors.lock().unwrap().push(format!("cannot run cc: {}", e)),
+                }
+            });
+        }
+    });
+    let errs = errors.into_inner().unwrap();
+    if !errs.is_empty() {
+        eprintln!("flint: internal error, the C backend rejected generated code:\n{}", errs[0]);
+        exit(1);
+    }
+    let t_cc = t0.elapsed();
+
+    let mut link = Command::new("cc");
+    link.arg("-o").arg(&o.out);
+    for (obj, _) in &jobs {
+        link.arg(obj);
+    }
+    link.arg("-lm");
+    let r = link.output().unwrap_or_else(|e| fail(format!("cannot run linker: {}", e)));
+    if !r.status.success() {
+        fail(format!("link failed: {}", String::from_utf8_lossy(&r.stderr)));
+    }
+    let t_all = t0.elapsed();
+    if o.stats {
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+        eprintln!(
+            "flint: {} fns, {} chunks, {} compiled, {} cached | front {:.0}ms, lower {:.0}ms, cc {:.0}ms, link {:.0}ms, total {:.0}ms",
+            prog.funcs.len(),
+            jobs.len(),
+            compiled.load(Ordering::SeqCst),
+            jobs.len() - compiled.load(Ordering::SeqCst),
+            ms(t_front),
+            ms(t_lower - t_front),
+            ms(t_cc - t_lower),
+            ms(t_all - t_cc),
+            ms(t_all)
+        );
+    }
+    let _ = Path::new(&o.out);
+}
