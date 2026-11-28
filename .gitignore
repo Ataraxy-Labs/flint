@@ -12,3 +12,6 @@ tests/*.txt
 tests/m2/r_*
 tests/m2/f_*
 tests/m2/*.txt
+tests/*/r_*
+tests/*/f_*
+tests/*/*.txt

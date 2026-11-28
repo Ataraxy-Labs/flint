@@ -7,6 +7,7 @@
 //   flint build file.rs [-o out] [-O0|-O1|-O2] [-j N] [--cache DIR] [--stats]
 
 mod emit;
+mod ext;
 mod syntax;
 
 use std::collections::hash_map::DefaultHasher;
@@ -108,9 +109,41 @@ fn main() {
     let header = emit::header(&prog, &g).unwrap_or_else(|e| fail(e));
     let t_front = t0.elapsed();
 
-    // lower every function (cheap) and fingerprint it
+    // lower every concrete function, then every generic instance they ask for, until no new ones appear
     let hh = h64(&(&header, &o.opt));
-    let protos: std::collections::HashMap<String, String> = prog.funcs.iter().map(|f| (emit::fname(&f.name), emit::proto(f))).collect();
+    let mut emitted: Vec<emit::Unit> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut work: Vec<(String, Vec<syntax::Ty>)> = Vec::new();
+    let mut fnames: Vec<&String> = g.funcs.keys().collect();
+    fnames.sort();
+    for n in fnames {
+        if g.funcs[n].generics.is_empty() {
+            work.push((n.clone(), vec![]));
+        }
+    }
+    work.reverse();
+    while let Some((n, args)) = work.pop() {
+        let key = emit::inst_name(&n, &args);
+        if !seen.insert(key) {
+            continue;
+        }
+        let f = &g.funcs[&n];
+        let u = emit::emit_unit(f, &g, &args).unwrap_or_else(|e| {
+            let shown: Vec<String> = args.iter().map(emit::show).collect();
+            if shown.is_empty() {
+                fail(format!("in fn {}: {}", n, e))
+            } else {
+                fail(format!("in fn {}::<{}>: {}", n, shown.join(", "), e))
+            }
+        });
+        for r in &u.reqs {
+            work.push(r.clone());
+        }
+        names.push(n.clone());
+        emitted.push(u);
+    }
+    let protos: std::collections::HashMap<String, String> = emitted.iter().map(|u| (u.cname.clone(), u.proto.clone())).collect();
     // the C functions a piece of C text calls: `f_name(`
     let callees = |c: &str| -> Vec<String> {
         let mut v: Vec<String> = Vec::new();
@@ -135,12 +168,11 @@ fn main() {
     // (name, C text, fingerprint, prototypes it needs). The fingerprint covers the body and the signatures it
     // uses, so changing one function's signature only dirties its callers.
     let mut units: Vec<(String, String, u64, Vec<String>)> = Vec::new();
-    for f in &prog.funcs {
-        let c = emit::emit_fn(f, &g).unwrap_or_else(|e| fail(format!("in fn {}: {}", f.name, e)));
-        let need = callees(&c);
+    for u in &emitted {
+        let need: Vec<String> = callees(&u.text).into_iter().filter(|n| *n != u.cname).collect();
         let sigs: Vec<&String> = need.iter().map(|n| &protos[n]).collect();
-        let fp = h64(&(hh, &c, &sigs));
-        units.push((f.name.clone(), c, fp, need));
+        let fp = h64(&(hh, &u.text, &sigs));
+        units.push((u.cname.clone(), u.text.clone(), fp, need));
     }
     let entry = "int main(void) { f_main(); return 0; }\n".to_string();
     units.push(("<entry>".into(), entry.clone(), h64(&(hh, "entry", &protos["f_main"])), vec!["f_main".into()]));
@@ -169,8 +201,8 @@ fn main() {
     }
     if o.emit_c {
         let mut all = header.clone();
-        for f in &prog.funcs {
-            all.push_str(&emit::proto(f));
+        for u in &emitted {
+            all.push_str(&u.proto);
             all.push_str(";\n");
         }
         for u in &units {
@@ -255,7 +287,7 @@ fn main() {
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
         eprintln!(
             "flint: {} fns, {} chunks, {} compiled, {} cached | front {:.0}ms, lower {:.0}ms, cc {:.0}ms, link {:.0}ms, total {:.0}ms",
-            prog.funcs.len(),
+            emitted.len(),
             jobs.len(),
             compiled.load(Ordering::SeqCst),
             jobs.len() - compiled.load(Ordering::SeqCst),

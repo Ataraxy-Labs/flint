@@ -9,6 +9,7 @@ pub enum Tok {
     Float(String),
     Str(String),
     Char(u32),
+    Lifetime(String),
     P(&'static str),
     Eof,
 }
@@ -158,11 +159,12 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
                 i += 1; // closing quote
                 toks.push(Tok::Char(v));
             } else {
+                let st = i + 1;
                 i += 1;
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                     i += 1;
                 }
-                pos.pop(); // lifetimes vanish
+                toks.push(Tok::Lifetime(src[st..i].to_string()));
             }
         } else {
             let p = PUNCT.iter().find(|p| src[i..].starts_with(**p)).ok_or_else(|| format!("unexpected character '{}' at byte {}", c as char, i))?;
@@ -190,6 +192,15 @@ pub enum Ty {
     Opt(Box<Ty>),
     Res(Box<Ty>, Box<Ty>),
     Never,
+    Param(String),         // a generic parameter, before monomorphization
+    App(String, Vec<Ty>),  // a generic struct/enum applied to types
+    Vec(Box<Ty>),
+    String,
+    Boxed(Box<Ty>),
+    Slice(Box<Ty>),        // only behind a reference: &[T]
+    Var(u32),              // an inference variable
+    Closure(usize),        // a closure value (expanded inline at each call)
+    Formatter,             // fmt::Formatter, a C stream
 }
 
 impl Ty {
@@ -230,8 +241,9 @@ pub enum Expr {
     Var(String),
     Bin(&'static str, Box<Expr>, Box<Expr>),
     Un(&'static str, Box<Expr>),
-    Call(String, Vec<Expr>),
-    MCall(Box<Expr>, String, Vec<Expr>),
+    Call(String, Vec<Ty>, Vec<Expr>),
+    MCall(Box<Expr>, String, Vec<Ty>, Vec<Expr>),
+    Closure(Vec<(Pat, Option<Ty>)>, Box<Expr>),
     Field(Box<Expr>, String),
     Index(Box<Expr>, Box<Expr>),
     StructLit(String, Vec<(String, Expr)>),
@@ -242,14 +254,14 @@ pub enum Expr {
     Assign(&'static str, Box<Expr>, Box<Expr>),
     If(Box<Expr>, Block, Option<Box<Expr>>),
     IfLet(Pat, Box<Expr>, Block, Option<Box<Expr>>),
-    While(Box<Expr>, Block),
-    WhileLet(Pat, Box<Expr>, Block),
-    For(Pat, Box<Expr>, Block),
-    Loop(Block),
+    While(Option<String>, Box<Expr>, Block),
+    WhileLet(Option<String>, Pat, Box<Expr>, Block),
+    For(Option<String>, Pat, Box<Expr>, Block),
+    Loop(Option<String>, Block),
     Match(Box<Expr>, Vec<(Pat, Option<Expr>, Expr)>),
     Block(Block),
-    Break,
-    Continue,
+    Break(Option<String>, Option<Box<Expr>>),
+    Continue(Option<String>),
     Return(Option<Box<Expr>>),
     Try(Box<Expr>),
     Ref(bool, Box<Expr>),
@@ -257,6 +269,10 @@ pub enum Expr {
     Cast(Box<Expr>, Ty),
     Print(u8, String, Vec<Expr>), // 0 print, 1 println, 2 eprint, 3 eprintln
     Macro(String, Vec<Expr>),     // panic!, assert!, assert_eq!, assert_ne!, unreachable!, todo!
+    VecLit(Vec<Expr>),
+    VecRep(Box<Expr>, Box<Expr>),
+    Format(String, Vec<Expr>),
+    Write(Box<Expr>, bool, String, Vec<Expr>), // write!/writeln!(f, ...)
 }
 
 #[derive(Debug, Clone)]
@@ -286,11 +302,15 @@ pub struct Func {
     pub params: Vec<(Pat, Ty)>,
     pub ret: Ty,
     pub body: Block,
+    pub generics: Vec<String>,    // impl generics followed by the fn's own
+    pub self_ty: Option<Ty>,      // the impl's target type (may mention generics)
+    pub trait_name: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Struct {
     pub name: String,
+    pub generics: Vec<String>,
     pub fields: Vec<(String, Ty)>,
     pub tuple: bool,
 }
@@ -298,6 +318,7 @@ pub struct Struct {
 #[derive(Debug, Clone)]
 pub struct Enum {
     pub name: String,
+    pub generics: Vec<String>,
     // variant name, payload fields (names are "0", "1".. for tuple variants), is_struct_variant
     pub variants: Vec<(String, Vec<(String, Ty)>, bool)>,
 }
@@ -307,13 +328,24 @@ pub struct Program {
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
     pub consts: Vec<(String, Ty, Expr)>,
+    pub traits: Vec<Trait>,
+    pub impls: Vec<(Option<String>, Ty, Vec<String>)>, // (trait, target, impl generics)
+}
+
+#[derive(Debug, Clone)]
+pub struct Trait {
+    pub name: String,
+    pub required: Vec<String>,
+    pub defaults: Vec<Func>, // methods with a body; `Self` is Ty::Param("Self")
 }
 
 pub struct Parser<'a> {
     t: &'a [Tok],
     pos: &'a [usize],
     i: usize,
-    self_ty: Option<String>,
+    self_ty: Option<Ty>,
+    self_name: Option<String>,
+    gparams: Vec<String>,
     no_struct: bool,
     consts: HashMap<String, usize>,
     gt: bool, // a `>` left over from splitting `>>`
@@ -335,13 +367,13 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: &lx.toks, pos: &lx.pos, i: 0, self_ty: None, no_struct: false, consts, gt: false };
-    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![] };
+    let mut p = Parser { t: &lx.toks, pos: &lx.pos, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false };
+    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
         p.vis();
         if p.is_kw("fn") {
-            prog.funcs.push(p.func(None)?);
+            prog.funcs.push(p.func(None, vec![], None)?);
         } else if p.is_kw("struct") {
             prog.structs.push(p.strukt()?);
         } else if p.is_kw("enum") {
@@ -358,26 +390,81 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             prog.consts.push((n, t, e));
         } else if p.is_kw("impl") {
             p.i += 1;
-            let ty = p.ident()?;
-            if p.is_kw("for") {
-                return Err(p.err("trait impls are not supported yet"));
-            }
+            let ig = p.generics()?;
+            p.gparams = ig.clone();
+            let first = p.ty()?;
+            let (trait_name, target) = if p.eat_kw("for") {
+                let tn = match &first {
+                    Ty::Named(n) | Ty::App(n, _) => n.rsplit("::").next().unwrap().to_string(),
+                    _ => return Err(p.err("expected a trait name")),
+                };
+                (Some(tn), p.ty()?)
+            } else {
+                (None, first)
+            };
+            p.where_clause()?;
+            let owner = match &target {
+                Ty::Named(n) | Ty::App(n, _) => n.clone(),
+                _ => return Err(p.err("impl blocks for this type are not supported yet")),
+            };
             p.expect("{")?;
-            p.self_ty = Some(ty.clone());
+            prog.impls.push((trait_name.clone(), target.clone(), ig.clone()));
+            p.self_ty = Some(target.clone());
+            p.self_name = Some(owner.clone());
             while !p.eat("}") {
                 p.skip_attrs()?;
                 p.vis();
-                if p.is_kw("const") {
-                    return Err(p.err("associated consts are not supported yet"));
+                if p.is_kw("const") || p.is_kw("type") {
+                    return Err(p.err("associated consts and types are not supported yet"));
                 }
-                prog.funcs.push(p.func(Some(ty.clone()))?);
+                let mut f = p.func(Some(owner.clone()), ig.clone(), Some(target.clone()))?;
+                f.trait_name = trait_name.clone();
+                if trait_name.as_deref() == Some("Debug") && f.name.ends_with("::fmt") {
+                    f.name.push_str("_dbg"); // Display and Debug both define fmt
+                }
+                prog.funcs.push(f);
             }
             p.self_ty = None;
+            p.self_name = None;
+            p.gparams.clear();
+        } else if p.is_kw("trait") {
+            p.i += 1;
+            let name = p.ident()?;
+            if p.is("<") {
+                return Err(p.err("generic traits are not supported yet"));
+            }
+            if p.eat(":") {
+                while !p.is("{") && !p.is_kw("where") {
+                    p.i += 1;
+                }
+            }
+            p.where_clause()?;
+            p.expect("{")?;
+            p.self_ty = Some(Ty::Param("Self".into()));
+            p.self_name = Some("Self".into());
+            p.gparams = vec!["Self".into()];
+            let mut tr = Trait { name: name.clone(), required: vec![], defaults: vec![] };
+            while !p.eat("}") {
+                p.skip_attrs()?;
+                if p.is_kw("const") || p.is_kw("type") {
+                    return Err(p.err("associated consts and types are not supported yet"));
+                }
+                let (f, has_body) = p.func_sig_or_def(Some("Self".into()), vec!["Self".into()], Some(Ty::Param("Self".into())))?;
+                if has_body {
+                    tr.defaults.push(f);
+                } else {
+                    tr.required.push(f.name.rsplit("::").next().unwrap().to_string());
+                }
+            }
+            p.self_ty = None;
+            p.self_name = None;
+            p.gparams.clear();
+            prog.traits.push(tr);
         } else if p.is_kw("use") {
             while !p.eat(";") {
                 p.i += 1;
             }
-        } else if p.is_kw("trait") || p.is_kw("mod") || p.is_kw("type") || p.is_kw("macro_rules") {
+        } else if p.is_kw("mod") || p.is_kw("type") || p.is_kw("macro_rules") {
             return Err(p.err(&format!("`{:?}` items are not supported yet", p.peek())));
         } else {
             return Err(p.err("expected an item (fn, struct, enum, impl, const)"));
@@ -461,18 +548,59 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    pub fn ty(&mut self) -> R<Ty> {
-        if self.eat("&") {
-            let m = self.eat_kw("mut");
-            if self.is_kw("str") {
+    fn type_args(&mut self) -> R<Vec<Ty>> {
+        self.expect("<")?;
+        let mut v = Vec::new();
+        loop {
+            if let Tok::Lifetime(_) = self.peek() {
                 self.i += 1;
-                return Ok(Ty::Str);
+            } else if self.eat_kw("_") {
+                v.push(Ty::Var(u32::MAX)); // "infer this"
+            } else {
+                v.push(self.ty()?);
             }
-            return Ok(Ty::Ref(Box::new(self.ty()?), m));
+            if self.gt {
+                self.gt = false;
+                break;
+            }
+            if self.eat(",") {
+                if self.eat(">") {
+                    break;
+                }
+                continue;
+            }
+            if self.is(">>") {
+                // `>>` closes this list and the enclosing one
+                self.i += 1;
+                self.gt = true;
+                break;
+            }
+            self.expect(">")?;
+            break;
         }
-        if self.eat("&&") {
+        Ok(v)
+    }
+
+    pub fn ty(&mut self) -> R<Ty> {
+        if self.eat("&") || { if self.is("&&") { self.i += 1; true } else { false } } {
+            let double = matches!(self.t[self.i - 1], Tok::P("&&"));
+            if let Tok::Lifetime(_) = self.peek() {
+                self.i += 1;
+            }
             let m = self.eat_kw("mut");
-            return Ok(Ty::Ref(Box::new(Ty::Ref(Box::new(self.ty()?), m)), false));
+            let inner = if self.eat("[") {
+                let t = self.ty()?;
+                self.expect("]")?;
+                Ty::Ref(Box::new(Ty::Slice(Box::new(t))), m)
+            } else if self.is_kw("str") {
+                self.i += 1;
+                Ty::Str
+            } else if self.is_kw("dyn") {
+                return Err(self.err("dyn Trait is not supported yet"));
+            } else {
+                Ty::Ref(Box::new(self.ty()?), m)
+            };
+            return Ok(if double { Ty::Ref(Box::new(inner), false) } else { inner });
         }
         if self.eat("(") {
             let mut ts = Vec::new();
@@ -505,25 +633,28 @@ impl<'a> Parser<'a> {
         if self.eat("!") {
             return Ok(Ty::Never);
         }
-        let n = self.ident()?;
-        let generic = |p: &mut Self| -> R<Vec<Ty>> {
-            p.expect("<")?;
-            let mut v = vec![p.ty()?];
-            while p.eat(",") {
-                v.push(p.ty()?);
-            }
-            if p.gt {
-                p.gt = false;
-            } else if p.is(">>") {
-                // `>>` closes this list and the enclosing one
-                p.i += 1;
-                p.gt = true;
-            } else {
-                p.expect(">")?;
-            }
-            Ok(v)
+        if self.is_kw("impl") || self.is_kw("dyn") {
+            return Err(self.err("impl Trait / dyn Trait types are not supported yet"));
+        }
+        if self.is_kw("fn") || self.is_kw("Fn") || self.is_kw("FnMut") || self.is_kw("FnOnce") {
+            return Err(self.err("function and closure types are not supported yet"));
+        }
+        let mut n = self.ident()?;
+        while self.is("::") && matches!(self.peek_at(1), Tok::Ident(_)) {
+            self.i += 1;
+            n = format!("{}::{}", n, self.ident()?);
+        }
+        // std paths: keep the last segment for the types we model
+        let last = n.rsplit("::").next().unwrap().to_string();
+        let short = match last.as_str() {
+            "Vec" | "String" | "Box" | "Option" | "Result" | "Formatter" | "Ordering" => last.clone(),
+            _ if n.starts_with("std::") || n.starts_with("fmt::") || n.starts_with("core::") => last.clone(),
+            _ => n.clone(),
         };
-        Ok(match n.as_str() {
+        if n == "fmt::Result" || n == "std::fmt::Result" {
+            return Ok(Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Named("FmtError".into()))));
+        }
+        Ok(match short.as_str() {
             "i8" => Ty::Int("i8"),
             "i16" => Ty::Int("i16"),
             "i32" => Ty::Int("i32"),
@@ -538,23 +669,36 @@ impl<'a> Parser<'a> {
             "f64" => Ty::Float("f64"),
             "bool" => Ty::Bool,
             "char" => Ty::Char,
-            "Self" => Ty::Named(self.self_ty.clone().ok_or_else(|| self.err("Self outside impl"))?),
-            "Option" => {
-                let g = generic(self)?;
-                Ty::Opt(Box::new(g[0].clone()))
+            "String" => Ty::String,
+            "Formatter" => {
+                if self.is("<") {
+                    self.type_args()?;
+                }
+                Ty::Formatter
             }
+            "Self" => self.self_ty.clone().ok_or_else(|| self.err("Self outside impl"))?,
+            "Option" => Ty::Opt(Box::new(self.type_args()?.remove(0))),
+            "Vec" => Ty::Vec(Box::new(self.type_args()?.remove(0))),
+            "Box" => Ty::Boxed(Box::new(self.type_args()?.remove(0))),
             "Result" => {
-                let g = generic(self)?;
+                let mut g = self.type_args()?;
                 if g.len() != 2 {
                     return Err(self.err("Result needs two type arguments"));
                 }
-                Ty::Res(Box::new(g[0].clone()), Box::new(g[1].clone()))
+                let b = g.pop().unwrap();
+                Ty::Res(Box::new(g.pop().unwrap()), Box::new(b))
             }
+            "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque" | "Rc" | "RefCell" | "Arc" | "Mutex" => {
+                return Err(self.err(&format!("{} is not supported yet", short)))
+            }
+            _ if self.gparams.iter().any(|g| *g == short) => Ty::Param(short),
             _ => {
                 if self.is("<") {
-                    return Err(self.err("generic types are not supported yet"));
+                    let a = self.type_args()?;
+                    Ty::App(short, a)
+                } else {
+                    Ty::Named(short)
                 }
-                Ty::Named(n)
             }
         })
     }
@@ -563,11 +707,12 @@ impl<'a> Parser<'a> {
         self.i += 1;
         let name = self.ident()?;
         let mut fields = Vec::new();
-        if self.is("<") {
-            return Err(self.err("generic structs are not supported yet"));
-        }
+        let generics = self.generics()?;
+        self.gparams = generics.clone();
+        self.where_clause()?;
         if self.eat(";") {
-            return Ok(Struct { name, fields, tuple: false });
+            self.gparams.clear();
+            return Ok(Struct { name, generics, fields, tuple: false });
         }
         if self.eat("(") {
             let mut k = 0;
@@ -580,8 +725,10 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
+            self.where_clause()?;
             self.expect(";")?;
-            return Ok(Struct { name, fields, tuple: true });
+            self.gparams.clear();
+            return Ok(Struct { name, generics, fields, tuple: true });
         }
         self.expect("{")?;
         while !self.eat("}") {
@@ -595,15 +742,16 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        Ok(Struct { name, fields, tuple: false })
+        self.gparams.clear();
+        Ok(Struct { name, generics, fields, tuple: false })
     }
 
     fn enm(&mut self) -> R<Enum> {
         self.i += 1;
         let name = self.ident()?;
-        if self.is("<") {
-            return Err(self.err("generic enums are not supported yet"));
-        }
+        let generics = self.generics()?;
+        self.gparams = generics.clone();
+        self.where_clause()?;
         self.expect("{")?;
         let mut variants = Vec::new();
         while !self.eat("}") {
@@ -641,21 +789,122 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        Ok(Enum { name, variants })
+        self.gparams.clear();
+        Ok(Enum { name, generics, variants })
     }
 
-    fn func(&mut self, owner: Option<String>) -> R<Func> {
+    // `<'a, T: Bound + Other, U>` -> ["T", "U"]
+    fn generics(&mut self) -> R<Vec<String>> {
+        let mut v = Vec::new();
+        if !self.eat("<") {
+            return Ok(v);
+        }
+        loop {
+            if self.eat(">") {
+                break;
+            }
+            match self.peek().clone() {
+                Tok::Lifetime(_) => self.i += 1,
+                Tok::Ident(n) if n == "const" => return Err(self.err("const generics are not supported yet")),
+                Tok::Ident(n) => {
+                    self.i += 1;
+                    v.push(n);
+                }
+                _ => return Err(self.err("expected a generic parameter")),
+            }
+            if self.eat(":") || self.eat("=") {
+                // skip bounds / defaults up to the next top-level `,` or `>`
+                let mut depth = 0i32;
+                loop {
+                    match self.peek() {
+                        Tok::P("<") => depth += 1,
+                        Tok::P(">") if depth == 0 => break,
+                        Tok::P(">") => depth -= 1,
+                        Tok::P(">>") if depth == 1 => {
+                            depth = 0;
+                            self.i += 1;
+                            self.gt = true;
+                            continue;
+                        }
+                        Tok::P(">>") => depth -= 2,
+                        Tok::P(",") if depth == 0 => break,
+                        Tok::P("(") => depth += 1,
+                        Tok::P(")") => depth -= 1,
+                        Tok::Eof => return Err(self.err("unclosed generics")),
+                        _ => {}
+                    }
+                    if self.gt && depth == 0 {
+                        break;
+                    }
+                    self.i += 1;
+                }
+            }
+            if self.gt {
+                self.gt = false;
+                break;
+            }
+            if !self.eat(",") {
+                self.expect(">")?;
+                break;
+            }
+        }
+        Ok(v)
+    }
+
+    fn where_clause(&mut self) -> R<()> {
+        if self.eat_kw("where") {
+            while !self.is("{") && !self.is(";") && self.peek() != &Tok::Eof {
+                self.i += 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn func(&mut self, owner: Option<String>, outer: Vec<String>, self_ty: Option<Ty>) -> R<Func> {
+        let (f, has_body) = self.func_sig_or_def(owner, outer, self_ty)?;
+        if !has_body {
+            return Err(self.err("function without a body"));
+        }
+        Ok(f)
+    }
+
+    fn func_sig_or_def(&mut self, owner: Option<String>, outer: Vec<String>, self_ty: Option<Ty>) -> R<(Func, bool)> {
+        while self.is_kw("const") || self.is_kw("unsafe") || self.is_kw("extern") || self.is_kw("async") {
+            if self.is_kw("async") {
+                return Err(self.err("async fn is not supported yet"));
+            }
+            self.i += 1;
+        }
         if !self.eat_kw("fn") {
             return Err(self.err("expected fn"));
         }
         let base = self.ident()?;
-        if self.is("<") {
-            return Err(self.err("generic functions are not supported yet"));
-        }
+        let own = self.generics()?;
+        let mut generics = outer.clone();
+        generics.extend(own);
+        let saved = std::mem::replace(&mut self.gparams, generics.clone());
         self.expect("(")?;
         let mut params = Vec::new();
         let mut self_kind = None;
         while !self.eat(")") {
+            if self.is("&") && matches!(self.peek_at(1), Tok::Lifetime(_)) {
+                self.i += 1;
+                self.i += 1;
+                self.i -= 1;
+                // `&'a self` / `&'a mut self`
+                let save = self.i;
+                self.i += 1;
+                let m = self.eat_kw("mut");
+                if self.eat_kw("self") {
+                    self_kind = Some(if m { SelfKind::RefMut } else { SelfKind::Ref });
+                    if !self.eat(",") {
+                        self.expect(")")?;
+                        break;
+                    }
+                    continue;
+                }
+                self.i = save - 1;
+            }
             if self.is("&") && matches!(self.peek_at(1), Tok::Ident(s) if s == "self") {
                 self.i += 2;
                 self_kind = Some(SelfKind::Ref);
@@ -666,6 +915,9 @@ impl<'a> Parser<'a> {
                 self.eat_kw("mut");
                 self.i += 1;
                 self_kind = Some(SelfKind::Value);
+                if self.eat(":") {
+                    let _ = self.ty()?;
+                }
             } else {
                 let p = self.pat()?;
                 self.expect(":")?;
@@ -677,15 +929,15 @@ impl<'a> Parser<'a> {
             }
         }
         let ret = if self.eat("->") { self.ty()? } else { Ty::Unit };
-        if self.is_kw("where") {
-            return Err(self.err("where clauses are not supported yet"));
-        }
-        let body = self.block()?;
+        self.where_clause()?;
         let name = match &owner {
             Some(o) => format!("{}::{}", o, base),
             None => base,
         };
-        Ok(Func { name, self_kind, owner, params, ret, body })
+        let has_body = !self.eat(";");
+        let body = if has_body { self.block()? } else { Block { stmts: vec![], tail: None } };
+        self.gparams = saved;
+        Ok((Func { name, self_kind, owner, params, ret, body, generics, self_ty, trait_name: None }, has_body))
     }
 
     // ---- patterns
@@ -724,6 +976,10 @@ impl<'a> Parser<'a> {
         if self.eat("&") {
             self.eat_kw("mut");
             return Ok(Pat::Ref(Box::new(self.pat1()?)));
+        }
+        if self.eat("&&") {
+            self.eat_kw("mut");
+            return Ok(Pat::Ref(Box::new(Pat::Ref(Box::new(self.pat1()?)))));
         }
         if let Some(lo) = self.lit_pat_expr()? {
             if self.is("..=") || self.is("...") || self.is("..") {
@@ -770,7 +1026,7 @@ impl<'a> Parser<'a> {
             return Ok(Pat::Bind(name));
         }
         if name == "Self" {
-            name = self.self_ty.clone().ok_or_else(|| self.err("Self outside impl"))?;
+            name = self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))?;
         }
         while self.eat("::") {
             name = format!("{}::{}", name, self.ident()?);
@@ -862,7 +1118,7 @@ impl<'a> Parser<'a> {
             if self.is_kw("fn") || self.is_kw("struct") || self.is_kw("enum") {
                 return Err(self.err("items inside functions are not supported yet"));
             }
-            let block_like = self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{");
+            let block_like = self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{") || matches!(self.peek(), Tok::Lifetime(_));
             let e = self.expr()?;
             if self.eat(";") {
                 stmts.push(Stmt::Expr(e));
@@ -895,12 +1151,23 @@ impl<'a> Parser<'a> {
         Ok(l)
     }
 
+    fn range_end(&self) -> bool {
+        matches!(self.peek(), Tok::P("]") | Tok::P(")") | Tok::P(",") | Tok::P(";") | Tok::P("}")) || (self.is("{") && self.no_struct)
+    }
+
     fn range(&mut self) -> R<Expr> {
+        if self.is("..") || self.is("..=") {
+            // `..b`, `..=b`, `..`
+            let incl = self.is("..=");
+            self.i += 1;
+            let r = if self.range_end() { Expr::Var("..".into()) } else { self.binary(0)? };
+            return Ok(Expr::Range(Box::new(Expr::Var("..".into())), Box::new(r), incl));
+        }
         let l = self.binary(0)?;
         if self.is("..") || self.is("..=") {
             let incl = self.is("..=");
             self.i += 1;
-            let r = self.binary(0)?;
+            let r = if self.range_end() { Expr::Var("..".into()) } else { self.binary(0)? };
             return Ok(Expr::Range(Box::new(l), Box::new(r), incl));
         }
         Ok(l)
@@ -980,12 +1247,14 @@ impl<'a> Parser<'a> {
                     }
                     _ => self.ident()?,
                 };
-                if self.is("::") {
-                    return Err(self.err("turbofish is not supported yet"));
+                let mut targs = Vec::new();
+                if self.is("::") && matches!(self.peek_at(1), Tok::P("<")) {
+                    self.i += 1;
+                    targs = self.type_args()?;
                 }
                 if self.is("(") {
                     let a = self.args()?;
-                    e = Expr::MCall(Box::new(e), n, a);
+                    e = Expr::MCall(Box::new(e), n, targs, a);
                 } else {
                     e = Expr::Field(Box::new(e), n);
                 }
@@ -1134,7 +1403,19 @@ impl<'a> Parser<'a> {
                 Ok(Expr::Array(v))
             }
             Tok::P("{") => Ok(Expr::Block(self.block()?)),
-            Tok::P("|") | Tok::P("||") => Err(self.err("closures are not supported yet")),
+            Tok::P("|") | Tok::P("||") => self.closure(),
+            Tok::Lifetime(l) => {
+                self.i += 1;
+                self.expect(":")?;
+                match self.primary()? {
+                    Expr::Loop(_, b) => Ok(Expr::Loop(Some(l), b)),
+                    Expr::While(_, c, b) => Ok(Expr::While(Some(l), c, b)),
+                    Expr::WhileLet(_, p, c, b) => Ok(Expr::WhileLet(Some(l), p, c, b)),
+                    Expr::For(_, p, it, b) => Ok(Expr::For(Some(l), p, it, b)),
+                    Expr::Block(b) => Ok(Expr::Loop(Some(format!("blk:{}", l)), b)),
+                    _ => Err(self.err("a label must be followed by a loop")),
+                }
+            }
             Tok::Ident(s) => {
                 self.i += 1;
                 match s.as_str() {
@@ -1159,10 +1440,10 @@ impl<'a> Parser<'a> {
                             let p = self.pat()?;
                             self.expect("=")?;
                             let e = self.cond()?;
-                            return Ok(Expr::WhileLet(p, Box::new(e), self.block()?));
+                            return Ok(Expr::WhileLet(None, p, Box::new(e), self.block()?));
                         }
                         let c = self.cond()?;
-                        return Ok(Expr::While(Box::new(c), self.block()?));
+                        return Ok(Expr::While(None, Box::new(c), self.block()?));
                     }
                     "for" => {
                         let p = self.pat()?;
@@ -1170,9 +1451,10 @@ impl<'a> Parser<'a> {
                             return Err(self.err("expected `in`"));
                         }
                         let it = self.cond()?;
-                        return Ok(Expr::For(p, Box::new(it), self.block()?));
+                        return Ok(Expr::For(None, p, Box::new(it), self.block()?));
                     }
-                    "loop" => return Ok(Expr::Loop(self.block()?)),
+                    "loop" => return Ok(Expr::Loop(None, self.block()?)),
+                    "move" if self.is("|") || self.is("||") => return self.closure(),
                     "match" => {
                         let scrut = self.cond()?;
                         self.expect("{")?;
@@ -1182,7 +1464,7 @@ impl<'a> Parser<'a> {
                             let guard = if self.eat_kw("if") { Some(self.expr()?) } else { None };
                             self.expect("=>")?;
                             let body = self.expr()?;
-                            let blocky = matches!(body, Expr::Block(_) | Expr::If(..) | Expr::Match(..) | Expr::Loop(_) | Expr::While(..) | Expr::For(..) | Expr::IfLet(..));
+                            let blocky = matches!(body, Expr::Block(_) | Expr::If(..) | Expr::Match(..) | Expr::Loop(..) | Expr::While(..) | Expr::For(..) | Expr::IfLet(..));
                             arms.push((p, guard, body));
                             if !self.eat(",") && !blocky && !self.is("}") {
                                 return Err(self.err("expected ',' after match arm"));
@@ -1191,25 +1473,82 @@ impl<'a> Parser<'a> {
                         return Ok(Expr::Match(Box::new(scrut), arms));
                     }
                     "break" => {
-                        if !(self.is(";") || self.is("}") || self.is(",")) {
-                            return Err(self.err("break with a value or label is not supported yet"));
-                        }
-                        return Ok(Expr::Break);
+                        let label = if let Tok::Lifetime(l) = self.peek().clone() {
+                            self.i += 1;
+                            Some(l)
+                        } else {
+                            None
+                        };
+                        let val = if self.is(";") || self.is("}") || self.is(",") || self.is(")") { None } else { Some(Box::new(self.expr()?)) };
+                        return Ok(Expr::Break(label, val));
                     }
-                    "continue" => return Ok(Expr::Continue),
+                    "continue" => {
+                        let label = if let Tok::Lifetime(l) = self.peek().clone() {
+                            self.i += 1;
+                            Some(l)
+                        } else {
+                            None
+                        };
+                        return Ok(Expr::Continue(label));
+                    }
                     "return" => {
                         if self.is(";") || self.is("}") || self.is(",") {
                             return Ok(Expr::Return(None));
                         }
                         return Ok(Expr::Return(Some(Box::new(self.expr()?))));
                     }
-                    "move" | "async" | "unsafe" => return Err(self.err(&format!("`{}` is not supported yet", s))),
+                    "async" | "unsafe" => return Err(self.err(&format!("`{}` is not supported yet", s))),
                     _ => {}
+                }
+                if self.is("!") && s == "vec" {
+                    self.i += 1;
+                    let close = if self.eat("[") { "]" } else if self.eat("(") { ")" } else { self.expect("{")?; "}" };
+                    let saved = self.no_struct;
+                    self.no_struct = false;
+                    let mut v = Vec::new();
+                    while !self.eat(close) {
+                        let e = self.expr()?;
+                        if v.is_empty() && self.eat(";") {
+                            let n = self.expr()?;
+                            self.expect(close)?;
+                            self.no_struct = saved;
+                            return Ok(Expr::VecRep(Box::new(e), Box::new(n)));
+                        }
+                        v.push(e);
+                        if !self.eat(",") {
+                            self.expect(close)?;
+                            break;
+                        }
+                    }
+                    self.no_struct = saved;
+                    return Ok(Expr::VecLit(v));
+                }
+                if self.is("!") && (s == "write" || s == "writeln") {
+                    self.i += 1;
+                    self.expect("(")?;
+                    let target = self.expr()?;
+                    let mut fmt = String::new();
+                    let mut a = Vec::new();
+                    if self.eat(",") {
+                        if let Tok::Str(f) = self.peek().clone() {
+                            self.i += 1;
+                            fmt = f;
+                        }
+                        while self.eat(",") {
+                            if self.is(")") {
+                                break;
+                            }
+                            a.push(self.expr()?);
+                        }
+                    }
+                    self.expect(")")?;
+                    return Ok(Expr::Write(Box::new(target), s == "writeln", fmt, a));
                 }
                 if self.is("!") {
                     self.i += 1;
                     let (fmt, a) = self.macro_args()?;
                     return Ok(match s.as_str() {
+                        "format" => Expr::Format(fmt.unwrap_or_default(), a),
                         "println" => Expr::Print(1, fmt.unwrap_or_default(), a),
                         "print" => Expr::Print(0, fmt.unwrap_or_default(), a),
                         "eprint" => Expr::Print(2, fmt.unwrap_or_default(), a),
@@ -1225,17 +1564,23 @@ impl<'a> Parser<'a> {
                         _ => return Err(self.err(&format!("macro {}! is not supported yet", s))),
                     });
                 }
-                let mut name = if s == "Self" { self.self_ty.clone().ok_or_else(|| self.err("Self outside impl"))? } else { s };
+                let mut name = if s == "Self" { self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))? } else { s };
+                let mut targs = Vec::new();
+                if self.is("<") && name.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && matches!(self.peek_at(2), Tok::P(">") | Tok::P(",")) && matches!(self.peek_at(3), Tok::P("::")) {
+                    // Type<T>::f (no turbofish needed in expression position for some forms)
+                    targs = self.type_args()?;
+                }
                 while self.eat("::") {
                     if self.is("<") {
-                        return Err(self.err("turbofish is not supported yet"));
+                        targs = self.type_args()?;
+                        continue;
                     }
                     let m = self.ident()?;
                     name = format!("{}::{}", name, m);
                 }
                 if self.is("(") {
                     let a = self.args()?;
-                    return Ok(Expr::Call(name, a));
+                    return Ok(Expr::Call(name, targs, a));
                 }
                 if self.is("{") && !self.no_struct && name.rsplit("::").next().unwrap().chars().next().map_or(false, |c| c.is_ascii_uppercase()) {
                     self.i += 1;
@@ -1264,6 +1609,34 @@ impl<'a> Parser<'a> {
             }
             _ => Err(self.err("expected an expression")),
         }
+    }
+
+    fn closure(&mut self) -> R<Expr> {
+        self.eat_kw("move");
+        let mut params = Vec::new();
+        if !self.eat("||") {
+            self.expect("|")?;
+            while !self.eat("|") {
+                let p = self.pat1()?;
+                let t = if self.eat(":") { Some(self.ty()?) } else { None };
+                params.push((p, t));
+                if !self.eat(",") {
+                    self.expect("|")?;
+                    break;
+                }
+            }
+        }
+        let body = if self.eat("->") {
+            let _ = self.ty()?;
+            Expr::Block(self.block()?)
+        } else {
+            let saved = self.no_struct;
+            self.no_struct = false;
+            let e = self.expr()?;
+            self.no_struct = saved;
+            e
+        };
+        Ok(Expr::Closure(params, Box::new(body)))
     }
 
     fn else_part(&mut self) -> R<Option<Box<Expr>>> {
