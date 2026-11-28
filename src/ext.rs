@@ -251,6 +251,9 @@ impl<'a> Fx<'a> {
             }
             _ => {
                 self.unify(owner, &t, "method receiver")?;
+                if matches!(self.resolve(&t), Ty::Unit | Ty::Never) {
+                    return Ok(format!("({{ {}; (void*)&fl_unit; }})", c));
+                }
                 Ok(if lv { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) })
             }
         }

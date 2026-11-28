@@ -390,7 +390,44 @@ pub fn struct_fields(g: &Globals, t: &Ty) -> Option<(Vec<(String, Ty)>, bool)> {
     };
     let d = g.structs.get(n)?;
     let m: HashMap<String, Ty> = d.generics.iter().cloned().zip(args.iter().cloned()).collect();
-    Some((d.fields.iter().map(|(f, ft)| (f.clone(), subst(ft, &m))).collect(), d.tuple))
+    Some((d.fields.iter().map(|(f, ft)| (f.clone(), norm_assoc(g, &subst(ft, &m)))).collect(), d.tuple))
+}
+
+// `<B as Trait>::N` inside a type whose B is concrete: the impl's `type N = ..`
+pub fn norm_assoc(g: &Globals, t: &Ty) -> Ty {
+    let r = |x: &Ty| norm_assoc(g, x);
+    match t {
+        Ty::Assoc(b, n) => {
+            let b = r(b);
+            if !has_var(&b) {
+                let key = crate::syntax::type_key(&b);
+                if let Some((at, _, target)) = g.assoc.get(&(key, n.clone())).or_else(|| g.assoc.get(&("__any".to_string(), n.clone()))) {
+                    let mut map: HashMap<String, Ty> = HashMap::new();
+                    crate::ext::match_ty(target, &b, &mut map);
+                    let out = subst(at, &map);
+                    if &out != t {
+                        return r(&out);
+                    }
+                }
+            }
+            Ty::Assoc(Box::new(b), n.clone())
+        }
+        Ty::Ref(i, m) => Ty::Ref(Box::new(r(i)), *m),
+        Ty::Array(i, n) => Ty::Array(Box::new(r(i)), *n),
+        Ty::Opt(i) => Ty::Opt(Box::new(r(i))),
+        Ty::Vec(i) => Ty::Vec(Box::new(r(i))),
+        Ty::Boxed(i) => Ty::Boxed(Box::new(r(i))),
+        Ty::Slice(i) => Ty::Slice(Box::new(r(i))),
+        Ty::Rc(i) => Ty::Rc(Box::new(r(i))),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(r).collect()),
+        Ty::App(n, ts) => Ty::App(n.clone(), ts.iter().map(r).collect()),
+        Ty::Res(a, b) => Ty::Res(Box::new(r(a)), Box::new(r(b))),
+        Ty::Map(a, b, so) => Ty::Map(Box::new(r(a)), Box::new(r(b)), *so),
+        Ty::Set(a, so) => Ty::Set(Box::new(r(a)), *so),
+        Ty::FnPtr(ps, q) => Ty::FnPtr(ps.iter().map(r).collect(), Box::new(r(q))),
+        Ty::FnBox(ps, q) => Ty::FnBox(ps.iter().map(r).collect(), Box::new(r(q))),
+        _ => t.clone(),
+    }
 }
 
 pub fn enum_variants(g: &Globals, t: &Ty) -> Option<Vec<(String, Vec<(String, Ty)>, bool)>> {
@@ -401,7 +438,7 @@ pub fn enum_variants(g: &Globals, t: &Ty) -> Option<Vec<(String, Vec<(String, Ty
     };
     let d = g.enums.get(n)?;
     let m: HashMap<String, Ty> = d.generics.iter().cloned().zip(args.iter().cloned()).collect();
-    Some(d.variants.iter().map(|(v, fs, s)| (v.clone(), fs.iter().map(|(f, ft)| (f.clone(), subst(ft, &m))).collect(), *s)).collect())
+    Some(d.variants.iter().map(|(v, fs, s)| (v.clone(), fs.iter().map(|(f, ft)| (f.clone(), norm_assoc(g, &subst(ft, &m)))).collect(), *s)).collect())
 }
 
 fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
