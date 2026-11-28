@@ -63,6 +63,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     structs.entry("PhantomData".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec!["T".into()], fields: vec![], tuple: false });
     structs.entry("Reverse".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec!["T".into()], fields: vec![("0".into(), Ty::Param("T".into()))], tuple: true });
     structs.entry("BoxError".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec![], fields: vec![("msg".into(), Ty::String), ("dbg".into(), Ty::String)], tuple: false });
+    structs.entry("BinaryHeap".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Vec(Box::new(Ty::Param("T".into()))))], tuple: false });
     structs.entry("Mutex".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("lk".into(), Ty::Int("u32")), ("val".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("JoinHandle".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("th".into(), Ty::Int("u64")), ("res".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("IoError".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec![], fields: vec![("code".into(), Ty::Int("i32"))], tuple: false });

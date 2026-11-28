@@ -1111,7 +1111,9 @@ impl<'a> Parser<'a> {
             "Sender" | "Receiver" | "SyncSender" => Ty::Rc(Box::new(Ty::Vec(Box::new(self.type_args()?.remove(0))))),
             "JoinHandle" => Ty::Rc(Box::new(Ty::App("JoinHandle".into(), vec![self.type_args()?.remove(0)]))),
             "Duration" => Ty::Int("u64"), // microseconds
-            "VecDeque" | "Weak" => return Err(self.err(&format!("{} is not supported yet", short))),
+            // VecDeque and LinkedList are Vecs (front operations shift)
+            "VecDeque" | "LinkedList" if self.is("<") && !self.struct_names.contains(&short) => Ty::Vec(Box::new(self.type_args()?.remove(0))),
+            "Weak" => return Err(self.err(&format!("{} is not supported yet", short))),
             _ if self.gparams.iter().any(|g| *g == short) => Ty::Param(short),
             _ => {
                 if self.is("<") {

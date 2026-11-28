@@ -649,9 +649,42 @@ impl<'a> Fx<'a> {
                     }
                 }
             }
-            ("Vec::new" | "Vec::with_capacity", _) => {
+            ("BinaryHeap::new" | "BinaryHeap::with_capacity" | "BinaryHeap::from", _) => {
+                let el = match (&exp, targs.first()) {
+                    (_, Some(t)) => t.clone(),
+                    (Some(Ty::App(h, a)), _) if h == "BinaryHeap" => a[0].clone(),
+                    _ => self.new_var(),
+                };
+                let vt = Ty::Vec(Box::new(el.clone()));
+                let ht = Ty::App("BinaryHeap".into(), vec![el.clone()]);
+                self.use_ty(&vt);
+                self.use_ty(&ht);
+                if n.ends_with("from") && args.len() == 1 {
+                    let (c, _) = self.call("VecDeque::from", &[], args, Some(&vt))?;
+                    let el = self.resolve(&el);
+                    let (sc, _) = self.seq_method("__hv", &vt, true, "sort", &[], None)?;
+                    let _ = el;
+                    (format!("({{ {0} __hv = {1}; {2}; ({3}){{ .m_v = __hv }}; }})", cty(&vt), c, sc, cty(&ht)), ht)
+                } else {
+                    let (vc, _) = self.call("Vec::with_capacity", &[], args, Some(&vt))?;
+                    (format!("(({}){{ .m_v = {} }})", cty(&ht), vc), ht)
+                }
+            }
+            ("VecDeque::from" | "LinkedList::from" | "Vec::from" | "VecDeque::from_iter" | "LinkedList::from_iter", 1) => {
+                let (c, t) = self.expr(&args[0], exp.as_ref().filter(|t| matches!(t, Ty::Vec(_))))?;
+                match self.resolve(&t) {
+                    Ty::Vec(_) => (c, t),
+                    Ty::Str | Ty::String if n == "Vec::from" => return Err("Vec::from a string is not supported yet".into()),
+                    _ => {
+                        let r = if n.ends_with("from_iter") { self.method(&args[0], "collect", &[], &[], Some(&Ty::Vec(Box::new(self.new_var()))))? } else { self.method(&args[0], "to_vec", &[], &[], expect)? };
+                        r
+                    }
+                }
+            }
+            ("Vec::new" | "Vec::with_capacity" | "VecDeque::new" | "VecDeque::with_capacity" | "LinkedList::new", _) => {
+                let mut cap = None;
                 for a in args {
-                    let _ = self.expr(a, Some(&Ty::Int("usize")))?;
+                    cap = Some(self.expr_coerce(a, &Ty::Int("usize"))?.0);
                 }
                 let el = match (&exp, targs.first()) {
                     (_, Some(t)) => t.clone(),
@@ -660,7 +693,10 @@ impl<'a> Fx<'a> {
                 };
                 let t = Ty::Vec(Box::new(el));
                 self.use_ty(&t);
-                (format!("(({}){{ 0 }})", cty(&t)), t)
+                match cap {
+                    Some(n) => (format!("({{ {0} __v = {{ 0 }}; uint64_t __n = {1}; if (__n) __v.p = fl_grow(__v.p, &__v.cap, __n, sizeof *__v.p); __v; }})", cty(&t), n), t),
+                    None => (format!("(({}){{ 0 }})", cty(&t)), t),
+                }
             }
             ("HashMap::new" | "HashMap::with_capacity" | "BTreeMap::new" | "HashSet::new" | "HashSet::with_capacity" | "BTreeSet::new" | "collections::HashMap::new" | "collections::HashSet::new", _) => {
                 for a in args {
@@ -1549,6 +1585,11 @@ impl<'a> Fx<'a> {
                 // fall through for user methods with these names
             }
         }
+        if matches!(m, "push" | "pop" | "peek" | "len" | "is_empty" | "clear" | "capacity" | "into_vec" | "into_sorted_vec" | "drain" | "reserve") {
+            if let Some(r) = self.heap_method(recv, m, args, expect)? {
+                return Ok(r);
+            }
+        }
         // f.debug_struct("Name").field("a", &a).finish() and friends
         if m == "finish" && args.is_empty() {
             if let Some(r) = self.debug_builder(recv)? {
@@ -1739,6 +1780,39 @@ impl<'a> Fx<'a> {
         }
         let blv = lv || bc.starts_with("(*");
         self.builtin_method(&bc, &bt, blv, m, &targs, args, expect, recv)
+    }
+
+    // a BinaryHeap receiver: its sorted Vec (max last)
+    fn heap_vec(&mut self, e: &Expr) -> Option<Expr> {
+        let t = self.peek_ty(e)?;
+        let (_, t) = self.deref_code("", &t);
+        match self.resolve(&t) {
+            Ty::App(n, _) if n == "BinaryHeap" => Some(Expr::Field(Box::new(e.clone()), "v".into())),
+            _ => None,
+        }
+    }
+
+    fn heap_method(&mut self, recv: &Expr, m: &str, args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
+        let Some(v) = self.heap_vec(recv) else { return Ok(None) };
+        Ok(Some(match (m, args.len()) {
+            ("push", 1) => {
+                let (pc, _) = self.method(&v, "push", &[], args, None)?;
+                let (vc, vt) = self.expr(&Expr::Ref(true, Box::new(v.clone())), None)?;
+                let el = match self.resolve(&vt) {
+                    Ty::Ref(i, _) => match self.resolve(&i) {
+                        Ty::Vec(e) => self.resolve(&e),
+                        _ => return Err("BinaryHeap without a Vec".into()),
+                    },
+                    _ => return Err("BinaryHeap push needs a place".into()),
+                };
+                let cmp = self.cmp_code("__h->p[__k - 1]", "__h->p[__k]", &el)?;
+                (format!("({{ {}; {}* __h = {}; for (uint64_t __k = __h->len - 1; __k > 0 && ({}) > 0; __k--) {{ {} __t = __h->p[__k]; __h->p[__k] = __h->p[__k - 1]; __h->p[__k - 1] = __t; }} }})", pc, cty(&Ty::Vec(Box::new(el.clone()))), vc, cmp, fty(&el)), Ty::Unit)
+            }
+            ("peek", 0) => self.method(&v, "last", &[], &[], expect)?,
+            ("into_vec" | "into_sorted_vec", 0) => self.expr(&v, expect)?,
+            ("pop" | "len" | "is_empty" | "clear" | "capacity" | "iter" | "drain" | "into_iter" | "reserve", _) => self.method(&v, m, &[], args, expect)?,
+            _ => return Ok(None),
+        }))
     }
 
     fn debug_builder(&mut self, recv: &Expr) -> R<Option<(String, Ty)>> {
@@ -2449,6 +2523,26 @@ impl<'a> Fx<'a> {
         };
         let el = self.resolve(&el);
         let nargs = args.len();
+        // VecDeque / LinkedList names for Vec operations
+        if is_vec {
+            let alias = match m {
+                "push_back" => Some(("push", args.to_vec())),
+                "push_front" => Some(("insert", std::iter::once(Expr::Int("0".into())).chain(args.iter().cloned()).collect())),
+                "pop_back" => Some(("pop", vec![])),
+                "front" => Some(("first", vec![])),
+                "back" => Some(("last", vec![])),
+                "front_mut" => Some(("first_mut", vec![])),
+                "back_mut" => Some(("last_mut", vec![])),
+                "make_contiguous" | "as_mut_slices" => None,
+                _ => None,
+            };
+            if let Some((m2, a2)) = alias {
+                if (m == "push_back" || m == "push_front") && nargs != 1 {
+                    return Err(format!(".{}() takes one argument", m));
+                }
+                return self.seq_method(c, &t, lv, m2, &a2, expect);
+            }
+        }
         // pointer and length expressions over a stable base
         let base = self.fresh("sq");
         let (bind, p, len) = match &t {
@@ -2490,6 +2584,8 @@ impl<'a> Fx<'a> {
                     return Err("push needs a mutable Vec place".into());
                 }
                 let (x, _) = self.expr_coerce(&args[0], &el)?;
+                let el = self.resolve(&el);
+                let x = if matches!(el, Ty::Unit) { format!("({{ {}; 0; }})", x) } else { x };
                 (format!("({{ {0} __x = {1}; {2} {3}->p = fl_grow({3}->p, &{3}->cap, {3}->len + 1, sizeof *{3}->p); {3}->p[{3}->len++] = __x; }})", fty(&el), x, bind, base), Ty::Unit)
             }
             ("send", 1) if is_vec => {
@@ -2505,13 +2601,17 @@ impl<'a> Fx<'a> {
                 let wait = m == "recv";
                 (wrap(format!("{0} __r = {{ 0 }}; for (;;) {{ int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if ({1}->len) {{ __r.u.ok = {1}->p[0]; memmove({1}->p, {1}->p + 1, ({1}->len - 1) * sizeof *{1}->p); {1}->len--; fl_chan_release(); break; }} fl_chan_release(); if (!{2} || __idle) {{ __r.tag = 1; break; }} sched_yield(); }} __r;", cty(&rt), base, wait as u8)), rt)
             }
+            ("pop_front", 0) if is_vec => {
+                let ot = opt(self, el.clone());
+                (wrap(format!("{0}->len ? ({{ {2} __x = {0}->p[0]; memmove({0}->p, {0}->p + 1, ({0}->len - 1) * sizeof *{0}->p); {0}->len--; ({1}){{ .tag = 1, .val = __x }}; }}) : ({1}){{ .tag = 0 }};", base, cty(&ot), fty(&el))), ot)
+            }
             ("pop", 0) if is_vec => {
                 let ot = opt(self, el.clone());
                 (wrap(format!("{0}->len ? ({1}){{ .tag = 1, .val = {0}->p[--{0}->len] }} : ({1}){{ .tag = 0 }};", base, cty(&ot))), ot)
             }
-            ("first" | "last", 0) => {
-                let ot = opt(self, Ty::Ref(Box::new(el.clone()), false));
-                let idx = if m == "first" { "0".to_string() } else { format!("{} - 1", len) };
+            ("first" | "last" | "first_mut" | "last_mut", 0) => {
+                let ot = opt(self, Ty::Ref(Box::new(el.clone()), m.ends_with("_mut")));
+                let idx = if m.starts_with("first") { "0".to_string() } else { format!("{} - 1", len) };
                 (wrap(format!("{0} ? ({1}){{ .tag = 1, .val = &{2}[{3}] }} : ({1}){{ .tag = 0 }};", len, cty(&ot), p, idx)), ot)
             }
             ("get" | "get_mut", 1) => {
@@ -2885,6 +2985,13 @@ impl<'a> Fx<'a> {
             let o = self.fresh("nx");
             self.use_ty(&ot);
             return Ok(Source { setup: format!("{} {} = {}; ", cty(&t), it, c), head: "for (;;)".into(), init: format!("{} {} = {}; if (!{}.tag) goto {}; {} {} = {}.val; ", cty(&ot), o, call, o, brk, cty(&el), i, o), elem: i, elem_ty: el });
+        }
+        if let Expr::MCall(r, m, ta, a) = e {
+            if matches!(m.as_str(), "iter" | "into_iter" | "drain" | "iter_mut") {
+                if let Some(v) = self.heap_vec(r) {
+                    return self.source(&Expr::MCall(Box::new(v), m.clone(), ta.clone(), a.clone()), rev, _rest);
+                }
+            }
         }
         match e {
             Expr::Call(n, targs, a) if matches!(n.trim_start_matches("std::"), "iter::once" | "iter::empty" | "iter::repeat" | "once" | "repeat" | "empty") => {
