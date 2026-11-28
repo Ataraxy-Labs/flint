@@ -520,6 +520,8 @@ pub struct Parser<'a> {
     pub local_uses: Vec<(String, String)>,
     const_generics: std::collections::HashSet<String>,
     struct_names: std::collections::HashSet<String>,
+    const_toks: std::rc::Rc<HashMap<String, Option<Vec<Tok>>>>, // `const NAME: T = <tokens>;` (None: the name is ambiguous)
+    enum_discr: HashMap<String, i64>,                           // "Enum::Variant" -> discriminant, for constant evaluation
 }
 
 type R<T> = Result<T, String>;
@@ -538,7 +540,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect() };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new() };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
@@ -769,9 +771,21 @@ impl<'a> Parser<'a> {
         format!("{} at byte {} (found {:?})", m, self.pos[self.i], self.peek())
     }
     fn is(&self, p: &str) -> bool {
-        matches!(self.peek(), Tok::P(x) if *x == p)
+        matches!(self.peek(), Tok::P(x) if *x == p || (p == "<" && *x == "<<"))
+    }
+    // replace the current token by two (`<<` -> `<` `<`, `>>=` -> `>` `>=`)
+    fn split_tok(&mut self, a: &'static str, b: &'static str) {
+        self.t[self.i] = Tok::P(a);
+        self.t.insert(self.i + 1, Tok::P(b));
+        let p = self.pos[self.i];
+        self.pos.insert(self.i + 1, p);
     }
     fn eat(&mut self, p: &str) -> bool {
+        if p == "<" && matches!(self.peek(), Tok::P("<<")) {
+            // a qualified path right after a generic list: Vec<<T as Tr>::A>
+            self.t[self.i] = Tok::P("<");
+            return true;
+        }
         if self.is(p) {
             self.i += 1;
             true
@@ -913,6 +927,11 @@ impl<'a> Parser<'a> {
                 self.gt = true;
                 break;
             }
+            if self.is(">>=") {
+                self.split_tok(">", ">=");
+            } else if self.is(">=") {
+                self.split_tok(">", "=");
+            }
             self.expect(">")?;
             break;
         }
@@ -945,8 +964,7 @@ impl<'a> Parser<'a> {
             };
             return Ok(if double { Ty::Ref(Box::new(inner), false) } else { inner });
         }
-        if self.is("<") {
-            self.i += 1;
+        if self.eat("<") {
             let base = self.ty()?;
             if self.eat_kw("as") {
                 let _ = self.ty()?;
@@ -957,9 +975,15 @@ impl<'a> Parser<'a> {
                 self.expect(">")?;
             }
             self.expect("::")?;
-            let an = self.ident()?;
+            let mut an = self.ident()?;
             if self.is("<") {
                 self.type_args()?;
+            }
+            let mut base = base;
+            while self.is("::") && matches!(self.peek_at(1), Tok::Ident(_)) {
+                self.i += 1;
+                base = Ty::Assoc(Box::new(base), an);
+                an = self.ident()?;
             }
             return Ok(Ty::Assoc(Box::new(base), an));
         }
@@ -995,16 +1019,18 @@ impl<'a> Parser<'a> {
                 self.expect("]")?;
                 return Ok(Ty::ArrayN(Box::new(t), Box::new(inner_t)));
             }
-            let n = match self.peek().clone() {
-                Tok::Int(s) => {
-                    self.i += 1;
-                    s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().map_err(|_| self.err("bad array length"))?
+            let at = self.i;
+            let saved = self.no_struct;
+            self.no_struct = false;
+            let len = self.expr();
+            self.no_struct = saved;
+            let len = len?;
+            let n = match self.const_eval(&len) {
+                Some(n) if n >= 0 => n as usize,
+                _ => {
+                    self.i = at;
+                    return Err(self.err("array length must be a constant expression"));
                 }
-                Tok::Ident(s) => {
-                    self.i += 1;
-                    *self.consts.get(&s).ok_or_else(|| self.err("array length must be a literal or a const"))?
-                }
-                _ => return Err(self.err("expected array length")),
             };
             self.expect("]")?;
             return Ok(Ty::Array(Box::new(t), n));
@@ -1503,8 +1529,19 @@ impl<'a> Parser<'a> {
     fn strukt(&mut self) -> R<Struct> {
         self.i += 1;
         let name = self.ident()?;
-        let mut fields = Vec::new();
         let generics = self.generics()?;
+        // `Self` in a field type is the type being declared
+        let self_was = self.self_ty.clone();
+        if self_was.is_none() {
+            self.self_ty = Some(if generics.is_empty() { Ty::Named(name.clone()) } else { Ty::App(name.clone(), generics.iter().map(|g| Ty::Param(g.clone())).collect()) });
+        }
+        let r = self.strukt_body(name, generics);
+        self.self_ty = self_was;
+        r
+    }
+
+    fn strukt_body(&mut self, name: String, generics: Vec<String>) -> R<Struct> {
+        let mut fields = Vec::new();
         self.gparams = generics.clone();
         self.where_clause()?;
         if self.eat(";") {
@@ -1549,6 +1586,17 @@ impl<'a> Parser<'a> {
         self.i += 1;
         let name = self.ident()?;
         let generics = self.generics()?;
+        // `Self` in a field type is the type being declared
+        let self_was = self.self_ty.clone();
+        if self_was.is_none() {
+            self.self_ty = Some(if generics.is_empty() { Ty::Named(name.clone()) } else { Ty::App(name.clone(), generics.iter().map(|g| Ty::Param(g.clone())).collect()) });
+        }
+        let r = self.enm_body(name, generics);
+        self.self_ty = self_was;
+        r
+    }
+
+    fn enm_body(&mut self, name: String, generics: Vec<String>) -> R<Enum> {
         self.gparams = generics.clone();
         self.where_clause()?;
         self.expect("{")?;
@@ -1583,25 +1631,32 @@ impl<'a> Parser<'a> {
                         break;
                     }
                 }
-            } else if self.eat("=") {
-                let neg = self.eat("-");
-                let v = match self.peek().clone() {
-                    Tok::Int(t) => {
-                        self.i += 1;
-                        let d: String = t.chars().take_while(|c| c.is_ascii_hexdigit() || *c == 'x' || *c == 'b' || *c == 'o').collect();
-                        let d = d.trim_end_matches(|c: char| !c.is_ascii_digit() && !c.is_ascii_hexdigit());
-                        if let Some(h) = d.strip_prefix("0x") { i64::from_str_radix(h, 16).unwrap_or(0) } else if let Some(b) = d.strip_prefix("0b") { i64::from_str_radix(b, 2).unwrap_or(0) } else { d.parse().unwrap_or(0) }
-                    }
-                    _ => {
+            }
+            if self.eat("=") {
+                let at = self.i;
+                let saved = self.no_struct;
+                self.no_struct = false;
+                let e = self.expr();
+                self.no_struct = saved;
+                match e.ok().and_then(|e| self.const_eval(&e)) {
+                    Some(v) => next_discr = v as i64,
+                    None => {
                         // a constant expression we cannot evaluate here: skip it, keep counting
-                        while !self.is(",") && !self.is("}") {
+                        self.i = at;
+                        let mut depth = 0i32;
+                        while !((self.is(",") || self.is("}")) && depth == 0) && self.peek() != &Tok::Eof {
+                            match self.peek() {
+                                Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
+                                Tok::P(")") | Tok::P("]") | Tok::P("}") => depth -= 1,
+                                _ => {}
+                            }
                             self.i += 1;
                         }
-                        next_discr
                     }
-                };
-                next_discr = if neg { -v } else { v };
+                }
             }
+            self.enum_discr.insert(format!("{}::{}", name, v), next_discr);
+            self.enum_discr.insert(format!("Self::{}", v), next_discr);
             discrs.push(next_discr);
             next_discr += 1;
             variants.push((v, fields, is_struct));
@@ -2313,21 +2368,17 @@ impl<'a> Parser<'a> {
                 let first = if self.is("]") { None } else { Some(self.expr()?) };
                 if let Some(f) = &first {
                     if self.eat(";") {
-                        if let Tok::Ident(cn) = self.peek().clone() {
-                            if self.const_generics.contains(&cn) || !self.consts.contains_key(&cn) {
+                        let len = self.expr()?;
+                        let generic = matches!(&len, Expr::Var(cn) if self.const_generics.contains(cn) || self.gparams.contains(cn));
+                        let n = match self.const_eval(&len) {
+                            Some(n) if n >= 0 && !generic => n as usize,
+                            _ => {
                                 // a length known only at instantiation (const generic) or computed: a runtime repeat
-                                let len = self.expr()?;
                                 self.expect("]")?;
                                 self.no_struct = saved;
                                 return Ok(Expr::Call("__repeat_array".into(), vec![], vec![f.clone(), len]));
                             }
-                        }
-                        let n = match self.peek().clone() {
-                            Tok::Int(s) => s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().map_err(|_| self.err("bad length"))?,
-                            Tok::Ident(s) => *self.consts.get(&s).ok_or_else(|| self.err("repeat length must be a literal or a const"))?,
-                            _ => return Err(self.err("expected repeat length")),
                         };
-                        self.i += 1;
                         self.expect("]")?;
                         self.no_struct = saved;
                         return Ok(Expr::Repeat(Box::new(f.clone()), n));
@@ -2352,21 +2403,43 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 self.primary()
             }
+            Tok::P("<<") => {
+                self.split_tok("<", "<");
+                self.primary()
+            }
             Tok::P("<") => {
                 // <Type as Trait>::name  /  <Type>::name
                 self.i += 1;
-                let t = self.ty()?;
+                let mut t = self.ty()?;
                 if self.eat_kw("as") {
+                    if self.gt {
+                        return Err(self.err("expected a trait after `as`"));
+                    }
                     let _ = self.ty()?;
                 }
-                self.expect(">")?;
+                if self.gt {
+                    self.gt = false;
+                } else {
+                    self.expect(">")?;
+                }
                 self.expect("::")?;
-                let m = self.ident()?;
+                let mut m = self.ident()?;
+                let mut targs = Vec::new();
+                // <T as Tr>::Assoc::method : resolve through the associated type
+                while self.is("::") {
+                    self.i += 1;
+                    if self.is("<") {
+                        targs = self.type_args()?;
+                        continue;
+                    }
+                    t = Ty::Assoc(Box::new(t), m);
+                    m = self.ident()?;
+                }
                 let owner = type_key(&t);
                 let name = format!("{}::{}", owner, m);
                 if self.is("(") {
                     let a = self.args()?;
-                    return Ok(Expr::Call(name, vec![], a));
+                    return Ok(Expr::Call(name, targs, a));
                 }
                 Ok(Expr::Var(name))
             }
@@ -2639,6 +2712,286 @@ impl<'a> Parser<'a> {
             }
         } else {
             None
+        })
+    }
+}
+
+// every `const NAME: T = value;` in the program: NAME -> the value's tokens (also under the bare name for
+// associated consts `S::NAME`); names declared twice map to None
+fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
+    let mut m: HashMap<String, Option<Vec<Tok>>> = HashMap::new();
+    let mut i = 0;
+    while i + 3 < t.len() {
+        if let (Tok::Ident(k), Tok::Ident(n), Tok::P(":")) = (&t[i], &t[i + 1], &t[i + 2]) {
+            if k == "const" && n != "fn" {
+                // the type, up to `=` at depth 0
+                let mut j = i + 3;
+                let mut depth = 0i32;
+                while j < t.len() {
+                    match &t[j] {
+                        Tok::P("(") | Tok::P("[") | Tok::P("{") | Tok::P("<") => depth += 1,
+                        Tok::P(")") | Tok::P("]") | Tok::P("}") | Tok::P(">") => depth -= 1,
+                        Tok::P(">>") => depth -= 2,
+                        Tok::P("=") | Tok::P(";") if depth <= 0 => break,
+                        Tok::P("->") | Tok::Eof => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if t.get(j) == Some(&Tok::P("=")) {
+                    let st = j + 1;
+                    let mut k = st;
+                    let mut depth = 0i32;
+                    while k < t.len() {
+                        match &t[k] {
+                            Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
+                            Tok::P(")") | Tok::P("]") | Tok::P("}") => depth -= 1,
+                            Tok::P(";") if depth == 0 => break,
+                            Tok::Eof => break,
+                            _ => {}
+                        }
+                        if depth < 0 {
+                            break;
+                        }
+                        k += 1;
+                    }
+                    let v = t[st..k].to_vec();
+                    match m.get(n) {
+                        Some(Some(old)) if *old != v => {
+                            m.insert(n.clone(), None);
+                        }
+                        Some(_) => {}
+                        None => {
+                            m.insert(n.clone(), Some(v));
+                        }
+                    }
+                    i = k;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    m
+}
+
+// an integer literal's value (hex / octal / binary, `_` separators and a type suffix allowed)
+pub fn int_lit(s: &str) -> Option<i128> {
+    let s = s.replace('_', "");
+    let (radix, body) = if let Some(h) = s.strip_prefix("0x") { (16, h.to_string()) } else if let Some(o) = s.strip_prefix("0o") { (8, o.to_string()) } else if let Some(b) = s.strip_prefix("0b") { (2, b.to_string()) } else { (10, s.clone()) };
+    let digits: String = body.chars().take_while(|c| c.is_digit(radix)).collect();
+    u128::from_str_radix(&digits, radix).ok().map(|v| v as i128)
+}
+
+fn int_bits(k: &str) -> Option<(u32, bool)> {
+    Some(match k {
+        "i8" => (8, true),
+        "i16" => (16, true),
+        "i32" => (32, true),
+        "i64" | "isize" => (64, true),
+        "i128" => (128, true),
+        "u8" => (8, false),
+        "u16" => (16, false),
+        "u32" => (32, false),
+        "u64" | "usize" => (64, false),
+        "u128" => (128, false),
+        _ => return None,
+    })
+}
+
+fn wrap_int(v: i128, k: &str) -> i128 {
+    match int_bits(k) {
+        Some((128, _)) | None => v,
+        Some((b, signed)) => {
+            let m = (v as u128) & ((1u128 << b) - 1);
+            if signed && m >> (b - 1) & 1 == 1 { (m as i128) - (1i128 << b) } else { m as i128 }
+        }
+    }
+}
+
+impl<'a> Parser<'a> {
+    // a parser over a token slice that shares this one's macros, constants and aliases
+    fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
+        let mut t = toks.to_vec();
+        t.push(Tok::Eof);
+        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone() }
+    }
+
+    // resolve named constants, tuple fields and array indexing down to a literal-ish expression
+    fn const_value(&self, e: &Expr, d: usize) -> Option<Expr> {
+        if d > 64 {
+            return None;
+        }
+        match e {
+            Expr::Var(n) => {
+                let last = n.rsplit("::").next().unwrap_or(n);
+                match self.const_toks.get(n.as_str()).or_else(|| self.const_toks.get(last)) {
+                    Some(Some(toks)) => {
+                        let mut sp = self.sub_parser(toks);
+                        let v = sp.expr().ok()?;
+                        if sp.peek() != &Tok::Eof {
+                            return None;
+                        }
+                        self.const_value(&v, d + 1)
+                    }
+                    Some(None) => None,
+                    None => Some(e.clone()),
+                }
+            }
+            Expr::Field(b, f) => match self.const_value(b, d + 1)? {
+                Expr::Tuple(v) => self.const_value(v.get(f.parse::<usize>().ok()?)?, d + 1),
+                Expr::Call(_, _, v) => self.const_value(v.get(f.parse::<usize>().ok()?)?, d + 1),
+                Expr::StructLit(_, fs) => self.const_value(&fs.iter().find(|(n, _)| n == f)?.1, d + 1),
+                _ => None,
+            },
+            Expr::Index(b, ix) => match self.const_value(b, d + 1)? {
+                Expr::Array(v) => self.const_value(v.get(self.const_eval_d(ix, d + 1)? as usize)?, d + 1),
+                Expr::Repeat(x, n) => {
+                    if (self.const_eval_d(ix, d + 1)? as usize) < n {
+                        self.const_value(&x, d + 1)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            },
+            Expr::Block(b) if b.stmts.is_empty() => self.const_value(b.tail.as_ref()?, d + 1),
+            _ => Some(e.clone()),
+        }
+    }
+
+    // the size of a type whose layout we know without the type checker
+    fn const_size(&self, t: &Ty) -> Option<(i128, i128)> {
+        Some(match t {
+            Ty::Int(k) => {
+                let b = int_bits(k)?.0 as i128 / 8;
+                (b, b.min(16))
+            }
+            Ty::Float(k) => if *k == "f32" { (4, 4) } else { (8, 8) },
+            Ty::Bool => (1, 1),
+            Ty::Char => (4, 4),
+            Ty::Unit => (0, 1),
+            Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) => match &**i {
+                Ty::Slice(_) | Ty::Str | Ty::Dyn(_) => (16, 8),
+                _ => (8, 8),
+            },
+            Ty::Str => (16, 8),
+            Ty::FnPtr(..) => (8, 8),
+            Ty::Array(i, n) => {
+                let (s, a) = self.const_size(i)?;
+                (s * *n as i128, a)
+            }
+            Ty::Tuple(ts) => {
+                // rustc reorders fields: largest alignment first, so there is padding only at the end
+                let mut size = 0;
+                let mut al = 1;
+                for t in ts {
+                    let (s, a) = self.const_size(t)?;
+                    size += s;
+                    al = al.max(a);
+                }
+                ((size + al - 1) / al * al, al)
+            }
+            _ => return None,
+        })
+    }
+
+    pub fn const_eval(&self, e: &Expr) -> Option<i128> {
+        self.const_eval_d(e, 0)
+    }
+
+    fn const_eval_d(&self, e: &Expr, d: usize) -> Option<i128> {
+        if d > 64 {
+            return None;
+        }
+        let ev = |x: &Expr| self.const_eval_d(x, d + 1);
+        let e = self.const_value(e, d)?;
+        Some(match &e {
+            Expr::Int(s) => {
+                let v = int_lit(s)?;
+                match s.trim_start_matches(|c: char| c.is_ascii_hexdigit() || c == 'x' || c == 'o' || c == '_') {
+                    k if int_bits(k).is_some() => wrap_int(v, k),
+                    _ => v,
+                }
+            }
+            Expr::Bool(b) => *b as i128,
+            Expr::Char(c) => *c as i128,
+            Expr::Un("-", x) => -ev(x)?,
+            Expr::Un("!", x) => match self.const_value(x, d + 1)? {
+                Expr::Bool(b) => !b as i128,
+                _ => !ev(x)?,
+            },
+            Expr::Bin(op, a, b) => {
+                let (x, y) = (ev(a)?, ev(b)?);
+                match *op {
+                    "+" => x.checked_add(y)?,
+                    "-" => x.checked_sub(y)?,
+                    "*" => x.checked_mul(y)?,
+                    "/" => x.checked_div(y)?,
+                    "%" => x.checked_rem(y)?,
+                    "<<" => x.checked_shl(y as u32)?,
+                    ">>" => x >> (y.min(127) as u32),
+                    "&" => x & y,
+                    "|" => x | y,
+                    "^" => x ^ y,
+                    "==" => (x == y) as i128,
+                    "!=" => (x != y) as i128,
+                    "<" => (x < y) as i128,
+                    ">" => (x > y) as i128,
+                    "<=" => (x <= y) as i128,
+                    ">=" => (x >= y) as i128,
+                    "&&" => (x != 0 && y != 0) as i128,
+                    "||" => (x != 0 || y != 0) as i128,
+                    _ => return None,
+                }
+            }
+            Expr::Cast(x, t) => {
+                let v = ev(x)?;
+                match t {
+                    Ty::Int(k) => wrap_int(v, k),
+                    Ty::Bool | Ty::Char => v,
+                    _ => return None,
+                }
+            }
+            Expr::If(c, t, f) => {
+                if ev(c)? != 0 {
+                    ev(t.tail.as_ref()?)?
+                } else {
+                    match f.as_deref()? {
+                        Expr::Block(b) => ev(b.tail.as_ref()?)?,
+                        x => ev(x)?,
+                    }
+                }
+            }
+            Expr::Var(n) => {
+                if let Some(v) = self.enum_discr.get(n.as_str()) {
+                    return Some(*v as i128);
+                }
+                let (ty, c) = n.rsplit_once("::")?;
+                let ty = ty.rsplit("::").next().unwrap();
+                let (bits, signed) = int_bits(ty)?;
+                match c {
+                    "MAX" => if signed { (1i128 << (bits - 1)) - 1 } else if bits == 128 { u128::MAX as i128 } else { (1i128 << bits) - 1 },
+                    "MIN" => if signed { -(1i128 << (bits - 1)) } else { 0 },
+                    "BITS" => bits as i128,
+                    _ => return None,
+                }
+            }
+            Expr::Call(n, targs, args) if args.is_empty() && targs.len() == 1 && (n.ends_with("size_of") || n.ends_with("align_of")) => {
+                let (s, a) = self.const_size(&targs[0])?;
+                if n.ends_with("size_of") { s } else { a }
+            }
+            Expr::MCall(r, m, _, a) if a.is_empty() && m == "len" => match self.const_value(r, d + 1)? {
+                Expr::Str(s) => s.len() as i128,
+                Expr::MCall(s, m, _, _) if m == "as_bytes" => match *s {
+                    Expr::Str(s) => s.len() as i128,
+                    _ => return None,
+                },
+                Expr::Array(v) => v.len() as i128,
+                Expr::Repeat(_, n) => n as i128,
+                _ => return None,
+            },
+            _ => return None,
         })
     }
 }
