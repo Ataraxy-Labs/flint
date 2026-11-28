@@ -308,7 +308,7 @@ impl<'a> Fx<'a> {
                     };
                     let ot = Ty::Opt(Box::new(t.clone()));
                     self.use_ty(&ot);
-                    let v = if self.resolve(&t) == Ty::Unit { "0".to_string() } else { c };
+                    let v = self.slot(c, &t);
                     (format!("(({}){{ .tag = 1, .val = {} }})", cty(&ot), v), ot)
                 }
                 _ => {
@@ -320,7 +320,7 @@ impl<'a> Fx<'a> {
                     let (c, t) = self.expr_coerce(&args[0], &want)?;
                     let rt = Ty::Res(Box::new(ok), Box::new(err));
                     self.use_ty(&rt);
-                    let v = if self.resolve(&t) == Ty::Unit { "0".to_string() } else { c };
+                    let v = self.slot(c, &t);
                     (format!("(({}){{ .tag = {}, .u.{} = {} }})", cty(&rt), tag, field, v), rt)
                 }
             });
@@ -356,6 +356,7 @@ impl<'a> Fx<'a> {
                 let mut parts = Vec::new();
                 for ((f, ft), a) in fs.iter().zip(args) {
                     let (c, _) = self.expr_coerce(a, ft)?;
+                    let c = self.slot(c, ft);
                     parts.push(format!(".m_{} = {}", f, c));
                 }
                 self.use_ty(&ty);
@@ -609,7 +610,7 @@ impl<'a> Fx<'a> {
                     None => self.expr(&args[0], None)?,
                 };
                 self.use_ty(&t);
-                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), c), Ty::Rc(Box::new(t)))
+                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), Ty::Rc(Box::new(t)))
             }
             ("Rc::clone" | "Arc::clone", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
@@ -669,7 +670,7 @@ impl<'a> Fx<'a> {
                 };
                 let bt = Ty::Boxed(Box::new(t.clone()));
                 self.use_ty(&t);
-                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), c), bt)
+                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), bt)
             }
             ("mem::size_of" | "size_of" | "mem::align_of" | "align_of", 0) if !self.g.funcs.contains_key(name) => {
                 let t = targs.first().cloned().ok_or("size_of needs a type: size_of::<T>()")?;
@@ -692,7 +693,7 @@ impl<'a> Fx<'a> {
                 let to = targs.get(1).cloned().or_else(|| exp.clone()).ok_or("transmute needs a target type")?;
                 let to = self.resolve(&to);
                 self.use_ty(&to);
-                (format!("({{ union {{ {} a; {} b; }} __u; __u.a = {}; __u.b; }})", fty(&self.resolve(&from)), fty(&to), c), to)
+                (format!("({{ union {{ {} a; {} b; }} __u; __u.a = {}; __u.b; }})", fty(&self.resolve(&from)), fty(&to), self.slot(c, &from)), to)
             }
             ("mem::zeroed" | "zeroed" | "mem::uninitialized", 0) => {
                 let t = targs.first().cloned().or_else(|| exp.clone()).ok_or("mem::zeroed needs a type")?;
@@ -1775,6 +1776,7 @@ impl<'a> Fx<'a> {
                 let f = self.callable(&args[0])?;
                 let (d, dt) = self.invoke(&f, vec![])?;
                 self.unify(i, &dt, "unwrap_or_else")?;
+                let d = self.never_as(&d, &dt, i);
                 let tmp = self.fresh("o");
                 (format!("({{ {} {} = {}; {}.tag ? {}.val : ({}); }})", ct, tmp, c, tmp, tmp, d), (**i).clone())
             }
@@ -1864,6 +1866,7 @@ impl<'a> Fx<'a> {
                 let f = self.callable(&args[0])?;
                 let (d, dt) = self.invoke(&f, vec![(format!("{}.u.err", tmp), (**e).clone())])?;
                 self.unify(o, &dt, "unwrap_or_else")?;
+                let d = self.never_as(&d, &dt, o);
                 (format!("({{ {} {} = {}; !{}.tag ? {}.u.ok : ({}); }})", ct, tmp, c, tmp, tmp, d), (**o).clone())
             }
             (Ty::Res(o, e), "ok" | "err", 0) => {

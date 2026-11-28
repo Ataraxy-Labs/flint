@@ -1535,6 +1535,16 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // code of type `got` used where a `want` value is needed: a diverging (`!`) expression gets a dummy value after it
+    pub fn never_as(&self, c: &str, got: &Ty, want: &Ty) -> String {
+        let w = self.deep(want);
+        if self.resolve(got) == Ty::Never && !matches!(w, Ty::Never | Ty::Unit) && !has_var(&w) {
+            format!("({{ {}; __builtin_unreachable(); *({}*)0; }})", c, cty(&w))
+        } else {
+            c.to_string()
+        }
+    }
+
     pub fn expr_coerce(&mut self, e: &Expr, want: &Ty) -> R<(String, Ty)> {
         let (c, t) = self.expr(e, Some(want))?;
         // &closure where &dyn Fn is expected
@@ -1562,6 +1572,13 @@ impl<'a> Fx<'a> {
                 let (code, gt) = self.export_closure(id)?;
                 self.unify(want, &gt, "closure argument")?;
                 return Ok((code, gt));
+            }
+        }
+        // a diverging expression where a value is expected: give C a value of that type after it
+        if self.resolve(&t) == Ty::Never {
+            let w = self.deep(want);
+            if !matches!(w, Ty::Never | Ty::Unit) && !has_var(&w) {
+                return Ok((self.never_as(&c, &t, &w), w));
             }
         }
         if self.fits(want, &t) {
@@ -1999,7 +2016,8 @@ impl<'a> Fx<'a> {
                         Some(h) => self.expr_coerce(x, h)?,
                         None => self.expr(x, None)?,
                     };
-                    parts.push(format!(".m_{} = {}", k, if matches!(t, Ty::Unit) { "0".to_string() } else { c }));
+                    let c = self.slot(c, &t);
+                    parts.push(format!(".m_{} = {}", k, c));
                     tys.push(t);
                 }
                 let t = Ty::Tuple(tys);
@@ -2604,6 +2622,7 @@ impl<'a> Fx<'a> {
             let (rc, rt) = self.expr(r, Some(&Ty::Bool))?;
             self.unify(&Ty::Bool, &lt, op)?;
             self.unify(&Ty::Bool, &rt, op)?;
+            let (lc, rc) = (self.never_as(&lc, &lt, &Ty::Bool), self.never_as(&rc, &rt, &Ty::Bool));
             return Ok((format!("({} {} {})", lc, op, rc), Ty::Bool));
         }
         let lexp = if cmp { None } else { expect.cloned() };
