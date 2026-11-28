@@ -522,6 +522,7 @@ pub struct Parser<'a> {
     struct_names: std::collections::HashSet<String>,
     const_toks: std::rc::Rc<HashMap<String, Option<Vec<Tok>>>>, // `const NAME: T = <tokens>;` (None: the name is ambiguous)
     enum_discr: HashMap<String, i64>,                           // "Enum::Variant" -> discriminant, for constant evaluation
+    const_env: std::cell::RefCell<Vec<HashMap<String, i128>>>,  // locals of the const fn being evaluated
 }
 
 type R<T> = Result<T, String>;
@@ -540,7 +541,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new() };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default() };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
@@ -565,10 +566,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             prog.structs.push(st);
             continue;
         }
-        if p.is_kw("fn") || ((p.is_kw("async") || p.is_kw("unsafe") || p.is_kw("const")) && matches!(p.peek_at(1), Tok::Ident(k) if k == "fn")) || (p.is_kw("extern") && matches!(p.peek_at(1), Tok::Str(_)) && matches!(p.peek_at(2), Tok::Ident(k) if k == "fn")) {
-            if p.is_kw("extern") {
-                p.i += 2;
-            }
+        if p.is_kw("unsafe") && matches!(p.peek_at(1), Tok::Ident(k) if k == "extern") && (matches!(p.peek_at(2), Tok::P("{")) || matches!(p.peek_at(3), Tok::P("{"))) {
+            p.i += 1; // unsafe extern "C" { .. }
+        }
+        if p.fn_qualifiers_then_fn() {
             prog.funcs.push(p.func(None, vec![], None)?);
         } else if p.is_kw("struct") {
             prog.structs.push(p.strukt()?);
@@ -740,6 +741,13 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             while !p.eat("}") {
                 p.skip_attrs()?;
                 p.vis();
+                if p.is_kw("static") || p.is_kw("type") || (p.is_kw("safe") && matches!(p.peek_at(1), Tok::Ident(k) if k == "static")) || (p.is_kw("unsafe") && matches!(p.peek_at(1), Tok::Ident(k) if k == "static")) {
+                    // foreign statics / types are not modelled
+                    while !p.eat(";") && p.peek() != &Tok::Eof {
+                        p.i += 1;
+                    }
+                    continue;
+                }
                 let (mut f, _) = p.func_sig_or_def(None, vec![], None)?;
                 f.trait_name = Some("extern".into());
                 prog.externs.push(f);
@@ -811,7 +819,28 @@ impl<'a> Parser<'a> {
             false
         }
     }
+    // `const unsafe extern "C" fn` ...: qualifiers followed by `fn`
+    fn fn_qualifiers_then_fn(&self) -> bool {
+        let mut k = 0;
+        loop {
+            match self.peek_at(k) {
+                Tok::Ident(q) if q == "fn" => return true,
+                Tok::Ident(q) if q == "const" || q == "async" || q == "unsafe" || q == "safe" => k += 1,
+                Tok::Ident(q) if q == "extern" => {
+                    k += 1;
+                    if let Tok::Str(_) = self.peek_at(k) {
+                        k += 1;
+                    }
+                }
+                _ => return false,
+            }
+        }
+    }
     fn vis(&mut self) {
+        if self.is_kw("pub") && self.peek_at(1) == &Tok::P("(") && !matches!(self.peek_at(2), Tok::Ident(k) if k == "crate" || k == "self" || k == "super" || k == "in") {
+            self.i += 1; // `pub ()` in a tuple struct is a public unit field
+            return;
+        }
         if self.eat_kw("pub") && self.is("(") {
             // pub(crate)
             while !self.eat(")") {
@@ -1220,8 +1249,8 @@ impl<'a> Parser<'a> {
         match k(0).as_str() {
             "fn" | "struct" | "enum" | "impl" | "trait" | "mod" | "union" | "static" => matches!(self.peek_at(1), Tok::Ident(_)) || k(0) == "impl",
             "type" => matches!(self.peek_at(1), Tok::Ident(_)) && matches!(self.peek_at(2), Tok::P("=") | Tok::P("<")),
-            "const" => matches!(self.peek_at(1), Tok::Ident(_)) && (matches!(self.peek_at(2), Tok::P(":")) || k(1) == "fn"),
-            "unsafe" | "async" => k(1) == "fn" || k(1) == "impl" || k(1) == "trait",
+            "const" => matches!(self.peek_at(1), Tok::Ident(_)) && (matches!(self.peek_at(2), Tok::P(":")) || self.fn_qualifiers_then_fn()),
+            "unsafe" | "async" => self.fn_qualifiers_then_fn() || k(1) == "impl" || k(1) == "trait" || (k(1) == "extern" && !matches!(self.peek_at(2), Tok::P("|"))),
             "extern" => matches!(self.peek_at(1), Tok::Str(_)) && (k(2) == "fn" || matches!(self.peek_at(2), Tok::P("{"))),
             "pub" => true,
             _ => false,
@@ -1466,6 +1495,14 @@ impl<'a> Parser<'a> {
     }
 
     fn dyn_trait(&mut self) -> R<Ty> {
+        if self.is("(") {
+            self.i += 1;
+            let t = self.dyn_trait()?;
+            self.expect(")")?;
+            return Ok(t);
+        }
+        self.eat("::");
+        self.eat("?");
         while let Tok::Lifetime(_) = self.peek() {
             self.i += 1;
             self.eat("+");
@@ -1746,7 +1783,13 @@ impl<'a> Parser<'a> {
 
     fn where_clause(&mut self) -> R<()> {
         if self.eat_kw("where") {
-            while !self.is("{") && !self.is(";") && self.peek() != &Tok::Eof {
+            let mut depth = 0i32;
+            while !((self.is("{") || self.is(";")) && depth == 0) && self.peek() != &Tok::Eof {
+                match self.peek() {
+                    Tok::P("(") | Tok::P("[") => depth += 1,
+                    Tok::P(")") | Tok::P("]") => depth -= 1,
+                    _ => {}
+                }
                 self.i += 1;
             }
         }
@@ -1762,9 +1805,12 @@ impl<'a> Parser<'a> {
     }
 
     fn func_sig_or_def(&mut self, owner: Option<String>, outer: Vec<String>, self_ty: Option<Ty>) -> R<(Func, bool)> {
-        while self.is_kw("const") || self.is_kw("unsafe") || self.is_kw("extern") || self.is_kw("async") {
+        while self.is_kw("const") || self.is_kw("unsafe") || self.is_kw("extern") || self.is_kw("async") || self.is_kw("safe") || self.is_kw("default") {
             // async fn runs synchronously; .await is a no-op
             self.i += 1;
+            if let Tok::Str(_) = self.peek() {
+                self.i += 1;
+            }
         }
         let tok_start = self.i;
         if !self.eat_kw("fn") {
@@ -2565,7 +2611,7 @@ impl<'a> Parser<'a> {
                         } else {
                             None
                         };
-                        let val = if self.is(";") || self.is("}") || self.is(",") || self.is(")") { None } else { Some(Box::new(self.expr()?)) };
+                        let val = if self.is(";") || self.is("}") || self.is(",") || self.is(")") || self.is("]") || (self.is("{") && self.no_struct) { None } else { Some(Box::new(self.expr()?)) };
                         return Ok(Expr::Break(label, val));
                     }
                     "continue" => {
@@ -2578,7 +2624,7 @@ impl<'a> Parser<'a> {
                         return Ok(Expr::Continue(label));
                     }
                     "return" => {
-                        if self.is(";") || self.is("}") || self.is(",") {
+                        if self.is(";") || self.is("}") || self.is(",") || self.is(")") || self.is("]") || (self.is("{") && self.no_struct) {
                             return Ok(Expr::Return(None));
                         }
                         return Ok(Expr::Return(Some(Box::new(self.expr()?))));
@@ -2730,6 +2776,15 @@ impl<'a> Parser<'a> {
                 let p = self.pat1()?;
                 let t = if self.eat(":") { Some(self.ty()?) } else { None };
                 params.push((p, t));
+                if self.is("||") {
+                    // `|_||x| ..`: this closure's `|` then the next closure's
+                    self.t[self.i] = Tok::P("|");
+                    self.i += 1;
+                    self.t.insert(self.i, Tok::P("|"));
+                    let p = self.pos[self.i - 1];
+                    self.pos.insert(self.i, p);
+                    break;
+                }
                 if !self.eat(",") {
                     self.expect("|")?;
                     break;
@@ -2768,6 +2823,45 @@ fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
     let mut m: HashMap<String, Option<Vec<Tok>>> = HashMap::new();
     let mut i = 0;
     while i + 3 < t.len() {
+        let mut q = i + 1;
+        if t[i] == Tok::Ident("const".into()) {
+            while matches!(&t[q], Tok::Ident(x) if x == "unsafe" || x == "extern") || matches!(t[q], Tok::Str(_)) {
+                q += 1;
+            }
+        }
+        if let (Tok::Ident(k), Tok::Ident(f), Some(Tok::Ident(n))) = (&t[i], &t[q], t.get(q + 1)) {
+            if k == "const" && f == "fn" {
+                let ii = q - 1;
+                // const fn NAME(..) -> T { .. }: keep the tokens from the name to the closing brace
+                let mut j = ii + 3;
+                while j < t.len() && !matches!(t[j], Tok::P("{") | Tok::P(";") | Tok::Eof) {
+                    j += 1;
+                }
+                let mut depth = 0;
+                while j < t.len() {
+                    match &t[j] {
+                        Tok::P("{") => depth += 1,
+                        Tok::P("}") => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        Tok::Eof => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                let key = format!("fn {}", n);
+                if m.contains_key(&key) {
+                    m.insert(key, None);
+                } else {
+                    m.insert(key, Some(t[ii + 1..(j + 1).min(t.len())].to_vec()));
+                }
+                i = j;
+                continue;
+            }
+        }
         if let (Tok::Ident(k), Tok::Ident(n), Tok::P(":")) = (&t[i], &t[i + 1], &t[i + 2]) {
             if k == "const" && n != "fn" {
                 // the type, up to `=` at depth 0
@@ -2860,7 +2954,7 @@ impl<'a> Parser<'a> {
     fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
         let mut t = toks.to_vec();
         t.push(Tok::Eof);
-        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone() }
+        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default() }
     }
 
     // resolve named constants, tuple fields and array indexing down to a literal-ish expression
@@ -2869,6 +2963,10 @@ impl<'a> Parser<'a> {
             return None;
         }
         match e {
+            Expr::Var(n) if self.const_env.borrow().last().map_or(false, |m| m.contains_key(n)) => {
+                let v = self.const_env.borrow().last().unwrap()[n];
+                Some(if v < 0 { Expr::Un("-", Box::new(Expr::Int((-v).to_string()))) } else { Expr::Int(v.to_string()) })
+            }
             Expr::Var(n) => {
                 let last = n.rsplit("::").next().unwrap_or(n);
                 match self.const_toks.get(n.as_str()).or_else(|| self.const_toks.get(last)) {
@@ -2940,6 +3038,23 @@ impl<'a> Parser<'a> {
             }
             _ => return None,
         })
+    }
+
+    // a const fn body / block: `let` bindings, then the tail (early `return` is not handled)
+    fn const_block(&self, b: &Block, d: usize) -> Option<i128> {
+        for st in &b.stmts {
+            match st {
+                Stmt::Let(Pat::Bind(n), _, Some(e)) => {
+                    let v = self.const_eval_d(e, d + 1)?;
+                    self.const_env.borrow_mut().last_mut()?.insert(n.clone(), v);
+                }
+                _ => return None,
+            }
+        }
+        match b.tail.as_deref()? {
+            Expr::Return(Some(e)) => self.const_eval_d(e, d + 1),
+            e => self.const_eval_d(e, d + 1),
+        }
     }
 
     pub fn const_eval(&self, e: &Expr) -> Option<i128> {
@@ -3026,6 +3141,36 @@ impl<'a> Parser<'a> {
             Expr::Call(n, targs, args) if args.is_empty() && targs.len() == 1 && (n.ends_with("size_of") || n.ends_with("align_of")) => {
                 let (s, a) = self.const_size(&targs[0])?;
                 if n.ends_with("size_of") { s } else { a }
+            }
+            Expr::Call(n, _, args) if self.const_env.borrow().len() < 32 => {
+                // a call of a `const fn`: evaluate its body with the arguments bound
+                let last = n.rsplit("::").next().unwrap_or(n);
+                let toks = self.const_toks.get(&format!("fn {}", last))?.clone()?;
+                let mut sp = self.sub_parser(&toks);
+                let f = sp.func(None, vec![], None).ok()?;
+                if f.params.len() != args.len() {
+                    return None;
+                }
+                let mut env = HashMap::new();
+                for ((p, _), a) in f.params.iter().zip(args) {
+                    match p {
+                        Pat::Bind(pn) => {
+                            env.insert(pn.clone(), ev(a)?);
+                        }
+                        _ => return None,
+                    }
+                }
+                self.const_env.borrow_mut().push(env);
+                let r = self.const_block(&f.body, d + 1);
+                self.const_env.borrow_mut().pop();
+                r?
+            }
+            Expr::Block(b) => {
+                let env = self.const_env.borrow().last().cloned().unwrap_or_default();
+                self.const_env.borrow_mut().push(env);
+                let r = self.const_block(b, d + 1);
+                self.const_env.borrow_mut().pop();
+                r?
             }
             Expr::MCall(r, m, _, a) if a.is_empty() && m == "len" => match self.const_value(r, d + 1)? {
                 Expr::Str(s) => s.len() as i128,
