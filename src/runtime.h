@@ -46,7 +46,8 @@ typedef struct fl_string { char* p; uint64_t len, cap; } fl_string;
 static void fl_str_reserve(fl_string* s, uint64_t extra) {
   if (s->len + extra + 1 <= s->cap) return;
   uint64_t c = s->cap ? s->cap * 2 : 16; while (c < s->len + extra + 1) c *= 2;
-  char* n = malloc(c); if (s->len) memcpy(n, s->p, s->len); n[s->len] = 0; s->p = n; s->cap = c; /* old buffer leaks: no Drop yet */
+  if (s->cap) { s->p = realloc(s->p, c); s->cap = c; return; } /* an owned buffer grows in place */
+  char* n = malloc(c); if (s->len) memcpy(n, s->p, s->len); n[s->len] = 0; s->p = n; s->cap = c; /* cap 0: static or borrowed text */
 }
 static fl_string fl_str_from(const char* t, uint64_t n) { fl_string r; r.cap = n + 1; r.p = malloc(r.cap); memcpy(r.p, t, n); r.p[n] = 0; r.len = n; return r; }
 static fl_string fl_str_new(void) { fl_string r = { (char*)"", 0, 0 }; return r; }
@@ -164,3 +165,6 @@ static fl_string fl_read_all(FILE* f) { fl_string r = fl_str_from("", 0); char b
 static int64_t fl_read_line(fl_string* s) { int64_t n = 0; int c; while ((c = fgetc(stdin)) != EOF) { char ch = (char)c; fl_str_push_str(s, &ch, 1); n++; if (c == '\n') break; } return n; }
 static int fl_read_file(const char* path, fl_string* out) { FILE* f = fopen(path, "rb"); if (!f) return errno ? errno : 2; *out = fl_read_all(f); fclose(f); return 0; }
 static int fl_write_file(const char* path, const char* data, size_t n) { FILE* f = fopen(path, "wb"); if (!f) return errno ? errno : 2; fwrite(data, 1, n, f); fclose(f); return 0; }
+extern int fl_chan_lk; extern int fl_threads_running;
+static inline void fl_chan_acquire(void) { while (__atomic_exchange_n(&fl_chan_lk, 1, __ATOMIC_ACQUIRE)) sched_yield(); }
+static inline void fl_chan_release(void) { __atomic_store_n(&fl_chan_lk, 0, __ATOMIC_RELEASE); }

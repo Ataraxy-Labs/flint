@@ -97,6 +97,14 @@ pub enum Callable {
 }
 
 impl<'a> Fx<'a> {
+    // the declared type of a plain variable expression (keeps Rc), else unknown
+    pub fn expr_type_raw(&self, e: &Expr) -> Ty {
+        match e {
+            Expr::Var(n) => self.lookup(n).map(|(t, _)| t).unwrap_or(Ty::Unit),
+            _ => Ty::Unit,
+        }
+    }
+
     // the type before Rc is resolved away (follows inference variables only)
     pub fn raw(&self, t: &Ty) -> Ty {
         let mut t = t.clone();
@@ -831,7 +839,7 @@ impl<'a> Fx<'a> {
 {} {{ {} h; {} env; }};
 ", env_t, fields, blk, cty(&jh), env_t));
         let set = if matches!(bt, Ty::Unit | Ty::Never) { format!("{};", bc) } else { format!("__tb->h.m_res = {};", bc) };
-        self.helper_bodies.push(format!("static void* fl_thread_{k}(void* __p) {{ {blk}* __tb = __p; {set} {unl}return 0; }}
+        self.helper_bodies.push(format!("static void* fl_thread_{k}(void* __p) {{ {blk}* __tb = __p; {set} {unl}__atomic_fetch_sub(&fl_threads_running, 1, __ATOMIC_SEQ_CST); return 0; }}
 "));
         let mut inits: Vec<String> = caps.iter().map(|(n, _, c)| format!(".m_{} = {}", n, c)).collect();
         if inits.is_empty() {
@@ -841,7 +849,7 @@ impl<'a> Fx<'a> {
             self.consume(&Expr::Var(n.clone()), t);
         }
         let rt = Ty::Rc(Box::new(jh.clone()));
-        Ok((format!("({{ {blk}* __b = calloc(1, sizeof *__b); __b->env = ({env_t}){{ {} }}; pthread_t __th; pthread_create(&__th, 0, fl_thread_{k}, __b); __b->h.m_th = (uint64_t)__th; &__b->h; }})", inits.join(", ")), rt))
+        Ok((format!("({{ {blk}* __b = calloc(1, sizeof *__b); __b->env = ({env_t}){{ {} }}; pthread_t __th; __atomic_fetch_add(&fl_threads_running, 1, __ATOMIC_SEQ_CST); pthread_create(&__th, 0, fl_thread_{k}, __b); __b->h.m_th = (uint64_t)__th; &__b->h; }})", inits.join(", ")), rt))
     }
 
     pub fn apply_closure(&mut self, id: usize, args: Vec<(String, Ty)>) -> R<(String, Ty)> {
@@ -1724,12 +1732,14 @@ impl<'a> Fx<'a> {
                 let (x, _) = self.expr_coerce(&args[0], &el)?;
                 let rt = Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Unit));
                 self.use_ty(&rt);
-                (format!("({{ {0} __x = {1}; {2} {3}->p = fl_grow({3}->p, &{3}->cap, {3}->len + 1, sizeof *{3}->p); {3}->p[{3}->len++] = __x; ({4}){{ .tag = 0 }}; }})", fty(&el), x, bind, base, cty(&rt)), rt)
+                (format!("({{ {0} __x = {1}; {2} fl_chan_acquire(); {3}->p = fl_grow({3}->p, &{3}->cap, {3}->len + 1, sizeof *{3}->p); {3}->p[{3}->len++] = __x; fl_chan_release(); ({4}){{ .tag = 0 }}; }})", fty(&el), x, bind, base, cty(&rt)), rt)
             }
             ("recv" | "try_recv", 0) if is_vec => {
                 let rt = Ty::Res(Box::new(el.clone()), Box::new(Ty::Unit));
                 self.use_ty(&rt);
-                (wrap(format!("{0} __r = {{ 0 }}; if ({1}->len) {{ __r.u.ok = {1}->p[0]; memmove({1}->p, {1}->p + 1, ({1}->len - 1) * sizeof *{1}->p); {1}->len--; }} else __r.tag = 1; __r;", cty(&rt), base)), rt)
+                // recv waits for a message, or fails once no spawned thread is left to send one
+                let wait = m == "recv";
+                (wrap(format!("{0} __r = {{ 0 }}; for (;;) {{ int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if ({1}->len) {{ __r.u.ok = {1}->p[0]; memmove({1}->p, {1}->p + 1, ({1}->len - 1) * sizeof *{1}->p); {1}->len--; fl_chan_release(); break; }} fl_chan_release(); if (!{2} || __idle) {{ __r.tag = 1; break; }} sched_yield(); }} __r;", cty(&rt), base, wait as u8)), rt)
             }
             ("pop", 0) if is_vec => {
                 let ot = opt(self, el.clone());
@@ -2197,6 +2207,17 @@ impl<'a> Fx<'a> {
                             return Err(".rev() on windows/chunks is not supported yet".into());
                         }
                         Ok(Source { setup: format!("{}uint64_t {}_w = {}; if (!{}_w) fl_panic(\"size must be non-zero\"); ", ptr_setup, base, w, base), head, init, elem: v, elem_ty: st })
+                    }
+                    ("into_iter" | "iter", Ty::Vec(el)) if matches!(self.raw(&self.expr_type_raw(r)), Ty::Rc(_)) => {
+                        // a channel receiver (Rc<Vec<T>>): each step is a recv(); stop when it fails
+                        let el = (**el).clone();
+                        let rt = Ty::Res(Box::new(el.clone()), Box::new(Ty::Unit));
+                        self.use_ty(&rt);
+                        let brk = self.loops.last().map(|l| l.brk.clone()).ok_or("internal: channel loop")?;
+                        let v = self.fresh("msg");
+                        let vt = Ty::Vec(Box::new(el.clone()));
+                        let init = format!("{el_t} {v}; {{ {vt}* __q = &{bc}; {rt} __r = {{ 0 }}; for (;;) {{ int __idle = __atomic_load_n(&fl_threads_running, __ATOMIC_SEQ_CST) == 0; fl_chan_acquire(); if (__q->len) {{ __r.u.ok = __q->p[0]; memmove(__q->p, __q->p + 1, (__q->len - 1) * sizeof *__q->p); __q->len--; fl_chan_release(); break; }} fl_chan_release(); if (__idle) {{ __r.tag = 1; break; }} sched_yield(); }} if (__r.tag) goto {brk}; {v} = __r.u.ok; }} ", el_t = cty(&el), vt = cty(&vt), rt = cty(&rt));
+                        return Ok(Source { setup: String::new(), head: "for (;;)".into(), init, elem: v, elem_ty: el });
                     }
                     ("iter" | "iter_mut" | "into_iter", Ty::Vec(_) | Ty::Array(..)) | ("iter" | "iter_mut" | "into_iter", Ty::Ref(..)) => {
                         let (el, ptr_setup, ptr, len) = self.seq_view(&bc, &bt, lv, &base)?;

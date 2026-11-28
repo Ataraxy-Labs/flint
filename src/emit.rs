@@ -635,7 +635,22 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
             x.scopes[0].push((n, bt, c));
         }
     }
-    for s in &f.body.stmts {
+    // parameters taken by value are owned here: free them at the end if the body only borrows them
+    for (p, _) in &f.params {
+        if let Pat::Bind(n) = p {
+            let esc = f.body.stmts.iter().any(|st| stmt_escapes(st, n)) || f.body.tail.as_deref().map_or(false, |t| escapes(t, n, true));
+            if !esc {
+                if let Some((_, c)) = x.lookup(n) {
+                    x.freeable.insert(c);
+                }
+            }
+        }
+    }
+    for (si, s) in f.body.stmts.iter().enumerate() {
+        if let Stmt::Let(Pat::Bind(n), _, Some(_)) = s {
+            let later_ok = !f.body.stmts[si + 1..].iter().any(|st| stmt_escapes(st, n)) && !f.body.tail.as_deref().map_or(false, |t| escapes(t, n, true));
+            x.pending_free = if later_ok { Some(n.clone()) } else { None };
+        }
         body.push_str(&format!("  {}\n", x.stmt(s)?));
     }
     if let Some(t) = &f.body.tail {
@@ -829,6 +844,8 @@ pub struct Fx<'a> {
     pub decl_depth: HashMap<String, usize>, // C name -> loop depth where declared
     pub pending_unlocks: Vec<String>,                     // mutex guards created by the current statement
     pub scope_unlocks: HashMap<usize, Vec<(String, String)>>, // scope depth -> (guard variable, unlock code)
+    pub freeable: HashSet<String>, // C names of locals that are only borrowed after their declaration
+    pub pending_free: Option<String>,
 }
 
 pub fn is_flex(t: &Ty) -> bool {
@@ -861,6 +878,8 @@ impl<'a> Fx<'a> {
             decl_depth: HashMap::new(),
             pending_unlocks: vec![],
             scope_unlocks: HashMap::new(),
+            freeable: HashSet::new(),
+            pending_free: None,
         }
     }
 
@@ -875,6 +894,7 @@ impl<'a> Fx<'a> {
                 "eq" => format!("static bool {}({}* a, {}* b)", name, ct, ct),
                 "cmp" => format!("static int {}({}* a, {}* b)", name, ct, ct),
                 "hash" => format!("static uint64_t {}({}* v)", name, ct),
+                "free" => format!("static void {}({}* v)", name, ct),
                 _ => format!("static {} {}({}* v)", ct, name, ct),
             };
             self.helper_protos.push(format!("#ifndef HP_{0}\n#define HP_{0}\n{1};\n#endif\n", name, proto));
@@ -886,6 +906,10 @@ impl<'a> Fx<'a> {
                 "hash" => {
                     self.expanding = None;
                     self.hash_fields("(*v)", t)
+                }
+                "free" => {
+                    self.expanding = None;
+                    self.free_fields("(*v)", t)
                 }
                 _ => self.clone_code("(*v)", t).map(|e| format!("return {};", e)),
             };
@@ -1331,6 +1355,9 @@ impl<'a> Fx<'a> {
                 if let Pat::Bind(n) = p {
                     let cn = self.fresh(n);
                     let line = format!("{} {} = {};", cty(&ty), cn, c);
+                    if self.pending_free.take().as_deref() == Some(n.as_str()) {
+                        self.freeable.insert(cn.clone());
+                    }
                     self.decl_depth.insert(cn.clone(), self.loop_depth);
                     self.scopes.last_mut().unwrap().push((n.clone(), ty, cn));
                     return Ok(line);
@@ -1356,6 +1383,7 @@ impl<'a> Fx<'a> {
             if self.moved.contains_key(c) {
                 continue;
             }
+            let free = if self.freeable.contains(c) { self.free_code(c, t)? } else { String::new() };
             let t = self.resolve(t);
             if let Ty::Named(n) | Ty::App(n, _) = &t {
                 if self.g.impls.contains(&(n.clone(), "Drop".into())) {
@@ -1363,6 +1391,71 @@ impl<'a> Fx<'a> {
                         let cname = self.request(&name, &gargs);
                         s.push_str(&format!("{}(&{}); ", cname, c));
                     }
+                }
+            }
+            s.push_str(&free);
+        }
+        Ok(s)
+    }
+
+    // release what a value owns (String / Vec / Box / maps, recursively); Rc and references own nothing
+    pub fn free_code(&mut self, c: &str, t: &Ty) -> R<String> {
+        let t = self.deep(t);
+        if !needs_deep_clone(self.g, &t, 0) || has_var(&t) {
+            return Ok(String::new());
+        }
+        Ok(match &t {
+            Ty::String => format!("if (({0}).cap) free(({0}).p); ", c),
+            Ty::Vec(e) => {
+                let k = self.fresh("fk");
+                let inner = self.free_code(&format!("({}).p[{}]", c, k), e)?;
+                let lp = if inner.is_empty() { String::new() } else { format!("for (uint64_t {k} = 0; {k} < ({c}).len; {k}++) {{ {inner}}} ") };
+                format!("{}free(({}).p); ", lp, c)
+            }
+            Ty::Boxed(i) if !matches!(**i, Ty::Dyn(_)) => {
+                let inner = self.free_code(&format!("(*{})", c), i)?;
+                format!("{}free({}); ", inner, c)
+            }
+            Ty::Map(k, _, _) | Ty::Set(k, _) => {
+                let kk = self.free_code(&format!("({}).k[__fj]", c), k)?;
+                let vv = if let Ty::Map(_, v, _) = &t { self.free_code(&format!("({}).v[__fj]", c), v)? } else { String::new() };
+
+                let lp = if kk.is_empty() && vv.is_empty() { String::new() } else { format!("for (uint64_t __fj = 0; __fj < ({c}).len; __fj++) {{ {kk}{vv}}} ") };
+                format!("{}free(({c}).k); free(({c}).v); free(({c}).ix); ", lp)
+            }
+            Ty::Tuple(ts) => {
+                let mut s = String::new();
+                for (k, x) in ts.iter().enumerate() {
+                    s.push_str(&self.free_code(&format!("({}).m_{}", c, k), x)?);
+                }
+                s
+            }
+            Ty::Opt(i) => {
+                let inner = self.free_code(&format!("({}).val", c), i)?;
+                format!("if (({}).tag) {{ {}}} ", c, inner)
+            }
+            Ty::Named(_) | Ty::App(..) => {
+                let h = self.helper("free", &t)?;
+                format!("{}(&{}); ", h, c)
+            }
+            _ => String::new(),
+        })
+    }
+
+    pub fn free_fields(&mut self, c: &str, t: &Ty) -> R<String> {
+        let mut s = String::new();
+        if let Some((fs, _)) = struct_fields(self.g, t) {
+            for (f, ft) in &fs {
+                s.push_str(&self.free_code(&format!("{}.m_{}", c, f), ft)?);
+            }
+        } else if let Some(vs) = enum_variants(self.g, t) {
+            for (k, (vn, fs, _)) in vs.iter().enumerate() {
+                let mut inner = String::new();
+                for (f, ft) in fs {
+                    inner.push_str(&self.free_code(&format!("{}.u.v_{}.m_{}", c, vn, f), ft)?);
+                }
+                if !inner.is_empty() {
+                    s.push_str(&format!("if ({}.tag == {}) {{ {}}} ", c, k, inner));
                 }
             }
         }
@@ -1373,7 +1466,11 @@ impl<'a> Fx<'a> {
         self.scopes.push(vec![]);
         let mut s = String::from("({ ");
         let mut diverges = false;
-        for st in &b.stmts {
+        for (si, st) in b.stmts.iter().enumerate() {
+            if let Stmt::Let(Pat::Bind(n), _, Some(_)) = st {
+                let later_ok = !b.stmts[si + 1..].iter().any(|x| stmt_escapes(x, n)) && !b.tail.as_deref().map_or(false, |t| escapes(t, n, true));
+                self.pending_free = if later_ok { Some(n.clone()) } else { None };
+            }
             if let Stmt::Expr(Expr::Return(_) | Expr::Break(..) | Expr::Continue(_)) = st {
                 diverges = true;
             }
@@ -3154,5 +3251,89 @@ pub fn parse_ty_list(s: &str) -> Option<Vec<Ty>> {
             return Some(v);
         }
         v.push(pty(&b, &mut i)?);
+    }
+}
+
+fn v_of(_t: &Ty) {}
+
+// ---- escape analysis for freeing: does `x` (possibly) leave its owner in this code?
+// Borrowing positions (method receivers except into_*, &x, field reads used as borrows, formatting, comparisons)
+// keep x local; anything else (by-value arguments, stores, returns, closure bodies) counts as escaping.
+pub fn stmt_escapes(s: &Stmt, x: &str) -> bool {
+    match s {
+        Stmt::Let(Pat::Bind(n), _, Some(e)) if n == x => escapes(e, x, true), // shadowing: later uses are the new x
+        Stmt::Let(_, _, Some(e)) => escapes(e, x, true),
+        Stmt::Expr(e) => escapes(e, x, false),
+        _ => false,
+    }
+}
+
+fn blk_escapes(b: &Block, x: &str, value: bool) -> bool {
+    for st in &b.stmts {
+        if let Stmt::Let(Pat::Bind(n), _, Some(e)) = st {
+            if n == x {
+                return escapes(e, x, true);
+            }
+        }
+        if stmt_escapes(st, x) {
+            return true;
+        }
+    }
+    b.tail.as_deref().map_or(false, |t| escapes(t, x, value))
+}
+
+fn mentions(e: &Expr, x: &str) -> bool {
+    let mut v = Vec::new();
+    crate::ext::free_vars(e, &mut v);
+    v.iter().any(|n| n == x)
+}
+
+pub fn escapes(e: &Expr, x: &str, value: bool) -> bool {
+    let ev = |e: &Expr| escapes(e, x, true);
+    let eb = |e: &Expr| escapes(e, x, false);
+    match e {
+        Expr::Var(n) => n == x && value,
+        Expr::Ref(_, inner) => eb(inner),
+        Expr::Field(b, _) => escapes(b, x, value),
+        Expr::Index(b, i) => escapes(b, x, value) || ev(i),
+        Expr::MCall(r, m, _, args) => {
+            let consumes = m.starts_with("into") || m == "leak" || m == "unwrap" || m == "expect" || m == "unwrap_or" || m == "unwrap_or_default";
+            escapes(r, x, consumes) || args.iter().any(|a| ev(a))
+        }
+        Expr::Call(_, _, args) => args.iter().any(|a| ev(a)),
+        Expr::Bin(op, l, r) => {
+            if *op == "+" {
+                escapes(l, x, value) || eb(r)
+            } else {
+                eb(l) || eb(r)
+            }
+        }
+        Expr::Un(_, a) | Expr::Cast(a, _) => eb(a),
+        Expr::Deref(a) => escapes(a, x, value),
+        Expr::Assign(_, l, r) => {
+            let lhs = match &**l {
+                Expr::Var(n) if n == x => false,
+                other => eb(other),
+            };
+            lhs || ev(r)
+        }
+        Expr::Print(_, _, a) | Expr::Format(_, a) => a.iter().any(|y| eb(y)),
+        Expr::Write(t, _, _, a) => eb(t) || a.iter().any(|y| eb(y)),
+        Expr::Macro(_, a) => a.iter().any(|y| eb(y)),
+        Expr::Closure(..) => mentions(e, x),
+        Expr::If(c, t, el) => eb(c) || blk_escapes(t, x, value) || el.as_deref().map_or(false, |y| escapes(y, x, value)),
+        Expr::IfLet(_, c, t, el) => ev(c) || blk_escapes(t, x, value) || el.as_deref().map_or(false, |y| escapes(y, x, value)),
+        Expr::While(_, c, b) => eb(c) || blk_escapes(b, x, false),
+        Expr::WhileLet(_, _, c, b) => ev(c) || blk_escapes(b, x, false),
+        Expr::For(_, _, it, b) => ev(it) || blk_escapes(b, x, false),
+        Expr::Loop(_, b) => blk_escapes(b, x, false),
+        Expr::Block(b) => blk_escapes(b, x, value),
+        Expr::Match(sc, arms) => ev(sc) || arms.iter().any(|(_, g, b)| g.as_ref().map_or(false, |g| eb(g)) || escapes(b, x, value)),
+        Expr::Return(Some(a)) | Expr::Break(_, Some(a)) | Expr::Try(a) => ev(a),
+        Expr::Tuple(v) | Expr::Array(v) | Expr::VecLit(v) => v.iter().any(|y| ev(y)),
+        Expr::StructLit(_, fs) => fs.iter().any(|(_, y)| ev(y)),
+        Expr::Range(a, b, _) | Expr::VecRep(a, b) => ev(a) || ev(b),
+        Expr::Repeat(a, _) => ev(a),
+        _ => mentions(e, x),
     }
 }
