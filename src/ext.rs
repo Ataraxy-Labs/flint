@@ -529,15 +529,7 @@ impl<'a> Fx<'a> {
             ("drop" | "mem::drop", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
                 self.consume(&args[0], &t);
-                let mut call = String::new();
-                if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
-                    if self.g.impls.contains(&(n.clone(), "Drop".into())) {
-                        if let Some((name, gargs)) = self.resolve_method(&self.resolve(&t), "drop")? {
-                            let cname = self.request(&name, &gargs);
-                            call = format!("{}(&__dv); ", cname);
-                        }
-                    }
-                }
+                let call = self.drop_glue("__dv", &t)?;
                 (format!("({{ {} __dv = {}; {}}})", cty(&t), c, call), Ty::Unit)
             }
             ("block_on" | "executor::block_on" | "futures::executor::block_on", 1) => return Ok(Some(self.expr(&args[0], expect)?)),
@@ -1592,7 +1584,7 @@ impl<'a> Fx<'a> {
                 if m == "partial_cmp" {
                     let ot = Ty::Opt(Box::new(Ty::Named("Ordering".into())));
                     self.use_ty(&ot);
-                    return Ok((format!("(({}){{ .tag = 1, .val = {} }})", cty(&ot), ord), ot));
+                    return Ok((format!("({{ {0} {1} = {2}; {0} {3} = {4}; int __pc = ({5}); (({6}){{ .tag = __pc != 99, .val = (S_Ordering){{ .tag = (uint32_t)(__pc + 1) }} }}); }})", cty(&t), a, c, b, o, cmp, cty(&ot)), ot));
                 }
                 return Ok((ord, Ty::Named("Ordering".into())));
             }
