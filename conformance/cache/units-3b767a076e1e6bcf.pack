@@ -1,0 +1,38 @@
+16
+d93b90b221164f2c671
+16
+f_NoAnn__ast_map340
+#ifndef F_T_o_ruint64_t
+#define F_T_o_ruint64_t
+typedef struct T_o_ruint64_t T_o_ruint64_t;
+#endif
+#ifndef D_T_o_ruint64_t
+#define D_T_o_ruint64_t
+struct T_o_ruint64_t { uint8_t tag; uint64_t* val; };
+#endif
+#ifndef F_S_NoAnn__
+#define F_S_NoAnn__
+typedef struct S_NoAnn__ S_NoAnn__;
+#endif
+T_o_ruint64_t f_NoAnn__ast_map(S_NoAnn__* v_self)302
+#ifndef F_T_o_ruint64_t
+#define F_T_o_ruint64_t
+typedef struct T_o_ruint64_t T_o_ruint64_t;
+#endif
+#ifndef D_T_o_ruint64_t
+#define D_T_o_ruint64_t
+struct T_o_ruint64_t { uint8_t tag; uint64_t* val; };
+#endif
+T_o_ruint64_t f_NoAnn__ast_map(S_NoAnn__* v_self) {
+  return ((T_o_ruint64_t){ .tag = 0 });
+}
+0
+16
+6b4d13c869baad9658
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

@@ -1,5 +1,5 @@
 16
-971cbd8ab881bedf398
+f045b3d2fdd9a038398
 6
 f_main17
 void f_main(void)305
@@ -16,7 +16,7 @@ void f_main(void) {
 3
 bar51
 [FnPtr([Int("isize"), Int("isize")], Int("isize"))]16
-08fd02417b1b3dfe544
+2b1bb2f32de0880f544
 38
 f_bar__fp2_int64_t_int64_t_r_int64_t_e82
 void f_bar__fp2_int64_t_int64_t_r_int64_t_e(T_fp2_int64_t_int64_t_r_int64_t_e* a0)354
@@ -33,7 +33,7 @@ void f_bar__fp2_int64_t_int64_t_r_int64_t_e(T_fp2_int64_t_int64_t_r_int64_t_e* a
 10
 fnptr::foo42
 [Int("isize"), Int("isize"), Int("isize")]16
-a9263f46bce57480226
+9c7c2b57596130b0226
 37
 f_fnptr__foo__int64_t_int64_t_int64_t85
 void f_fnptr__foo__int64_t_int64_t_int64_t(T_fp2_int64_t_int64_t_r_int64_t_e* v_self)93
@@ -42,7 +42,7 @@ void f_fnptr__foo__int64_t_int64_t_int64_t(T_fp2_int64_t_int64_t_r_int64_t_e* v_
 }
 0
 16
-a93db4087b8546f4206
+5cbb253166e44be6206
 7
 f_thing39
 int64_t f_thing(int64_t a0, int64_t a1)149

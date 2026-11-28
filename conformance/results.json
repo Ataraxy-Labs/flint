@@ -7,16 +7,16 @@
  },
  "tests/ui/where-clauses/where-clause-method-substituion-rpass.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 51 (found P(\"<\")) (line 4)",
+  "msg": "error: in fn main: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/where-clauses/where-clause-region-outlives.rs": {
   "status": "pass"
  },
  "tests/ui/where-clauses/obligation-error-propagation.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 261 (found P(\"<\")) (line 8)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/dcaa3defa598e8c8.37459.c:4:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    4 |   fl_dyn v_let_1 = ((fl_dyn)(({ ({ }); (void*)&fl_unit; })));\n      |                     ^       ~~~~~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/where-clauses/where-clauses-method.rs": {
   "status": "pass"
@@ -25,9 +25,7 @@
   "status": "pass"
  },
  "tests/ui/where-clauses/where-clause-early-bound-lifetimes.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/3f965e56a988f8db.23049.c:9:19: error: cannot take the address of an rvalue of type 'int64_t' (aka 'long long')\n    9 |   f_foo__int64_t((&c_x));\n      |                   ^~~~"
+  "status": "pass"
  },
  "tests/ui/where-clauses/where-clauses-lifetimes.rs": {
   "status": "compile",
@@ -35,9 +33,7 @@
   "detail": ""
  },
  "tests/ui/where-clauses/issue-50825.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/b844f3e13032f965.23052.c:30:57: error: initializing 'char' with an expression of incompatible type 'void'\n   30 |   f_foo(((T_sl_u){ ((*(&((T_a1_u[1]){ ((T_a1_u){ .a = { ({ }) } }) })[0]))).a, 1 }));\n      |                                              "
+  "status": "pass"
  },
  "tests/ui/where-clauses/where-clauses.rs": {
   "status": "pass"
@@ -69,7 +65,7 @@
  },
  "tests/ui/sized/coinductive-2.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 111 (found P(\"<\")) (line 6)",
+  "msg": "error: in fn main: type mismatch in value: expected Collection, found Vec<_>",
   "detail": ""
  },
  "tests/ui/sized/sized-box-unsized-content.rs": {
@@ -111,9 +107,7 @@
   "status": "pass"
  },
  "tests/ui/generics/default-type-params-well-formedness.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 190 (found P(\"<\")) (line 9)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/generics/generic-default-type-params.rs": {
   "status": "compile",
@@ -125,7 +119,7 @@
  },
  "tests/ui/generics/generic-static-methods.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 62 (found P(\"<\")) (line 5)",
+  "msg": "error: in fn main: Vec::map_ is an associated function, call it as Vec::map_(..)",
   "detail": ""
  },
  "tests/ui/generics/generic-tag.rs": {
@@ -133,7 +127,7 @@
  },
  "tests/ui/generics/generic-object.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 23 (found P(\"<\")) (line 3)",
+  "msg": "error: in fn main: cannot cast S as Box<dyn Foo>",
   "detail": ""
  },
  "tests/ui/generics/generic-tag-local.rs": {
@@ -141,7 +135,7 @@
  },
  "tests/ui/generics/issue-2936.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 55 (found P(\"<\")) (line 4)",
+  "msg": "error: expected '(' at byte 117 (found P(\")\")) (line 8)",
   "detail": ""
  },
  "tests/ui/generics/generic-fn-unique.rs": {
@@ -157,7 +151,7 @@
  },
  "tests/ui/generics/mid-path-type-params.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 188 (found P(\"<\")) (line 17)",
+  "msg": "error: in fn main: no method `new` with 1 argument(s) on i32 (not supported yet)",
   "detail": ""
  },
  "tests/ui/generics/generic-associated-type-deref-target-56237.rs": {
@@ -190,7 +184,7 @@
  },
  "tests/ui/generics/empty-generic-brackets-equiv.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 274 (found P(\"<\")) (line 9)",
+  "msg": "error: expected identifier at byte 341 (found P(\">\")) (line 13)",
   "detail": ""
  },
  "tests/ui/generics/generic-ivec-leak.rs": {
@@ -324,14 +318,10 @@
   "status": "pass"
  },
  "tests/ui/dropck/issue-29844.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 138 (found P(\"<\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/dropck/dropck_traits.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 136 (found P(\"<\")) (line 6)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/dropck/dropck-empty-array.rs": {
   "status": "pass"
@@ -340,9 +330,9 @@
   "status": "pass"
  },
  "tests/ui/dropck/issue-34053.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5e4039e840987c13.23627.c:4:22: error: cannot take the address of an rvalue of type 'uint64_t' (aka 'unsigned long long')\n    4 |   __atomic_fetch_add(&c_DROP_COUNTER, ((uint64_t)1ULL), __ATOMIC_SEQ_CST);\n      |                      ^~~~~~~~~~~~~~~"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/dropck/dropck-type-in-dyn-fn-param.rs": {
   "status": "pass"
@@ -401,13 +391,11 @@
   "detail": ""
  },
  "tests/ui/unsized/unsized2.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 1003 (found P(\"<\")) (line 62)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/unsized/unsized.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 179 (found P(\"<\")) (line 11)",
+  "msg": "error: expected '=' at byte 505 (found P(\"<\")) (line 22)",
   "detail": ""
  },
  "tests/ui/unsized/enum-struct-optimization.rs": {
@@ -433,7 +421,7 @@
  },
  "tests/ui/regions/regions-refcell.rs": {
   "status": "compile",
-  "msg": "error: function foo defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function foo defined twice",
   "detail": ""
  },
  "tests/ui/regions/regions-trait-object-1.rs": {
@@ -457,13 +445,11 @@
  },
  "tests/ui/regions/regions-early-bound-used-in-type-param.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 131 (found P(\"<\")) (line 6)",
+  "msg": "error: expected '(' at byte 346 (found P(\")\")) (line 21)",
   "detail": ""
  },
  "tests/ui/regions/regions-issue-22246.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 320 (found P(\"<\")) (line 16)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/regions/owned-implies-static.rs": {
   "status": "pass"
@@ -481,13 +467,11 @@
  },
  "tests/ui/regions/regions-early-bound-lifetime-in-assoc-fn.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 406 (found P(\"<\")) (line 17)",
+  "msg": "error: expected identifier at byte 662 (found P(\"..\")) (line 28)",
   "detail": ""
  },
  "tests/ui/regions/regions-debruijn-of-object.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 149 (found P(\"<\")) (line 11)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/regions/regions-issue-21422.rs": {
   "status": "compile",
@@ -521,7 +505,7 @@
  },
  "tests/ui/regions/regions-lifetime-nonfree-late-bound.rs": {
   "status": "compile",
-  "msg": "error: function test defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function test defined twice",
   "detail": ""
  },
  "tests/ui/regions/regions-bound-lists-feature-gate-2.rs": {
@@ -532,7 +516,7 @@
  },
  "tests/ui/regions/regions-early-bound-used-in-bound.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 134 (found P(\"<\")) (line 6)",
+  "msg": "error: expected '(' at byte 379 (found P(\")\")) (line 21)",
   "detail": ""
  },
  "tests/ui/regions/wf-bound-region-in-object-type.rs": {
@@ -548,7 +532,7 @@
  },
  "tests/ui/regions/regions-assoc-type-region-bound.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 134 (found P(\"<\")) (line 7)",
+  "msg": "error: expected '(' at byte 239 (found P(\")\")) (line 13)",
   "detail": ""
  },
  "tests/ui/regions/regions-infer-borrow-scope.rs": {
@@ -556,13 +540,11 @@
  },
  "tests/ui/regions/regions-early-bound-used-in-bound-method.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 134 (found P(\"<\")) (line 6)",
-  "detail": ""
+  "msg": "thread 'main' (10596548) panicked at src/syntax.rs:918:46:",
+  "detail": "removal index (is 0) should be < len (is 0)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
  },
  "tests/ui/regions/regions-infer-static-from-proc.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/8ea84d7d4e0e7a69.23877.c:13:22: error: cannot take the address of an rvalue of type 'uint64_t' (aka 'unsigned long long')\n   13 |   uint64_t* v_x_1 = (&c_i);\n      |                      ^~~~"
+  "status": "pass"
  },
  "tests/ui/regions/regions-return-interior-of-option.rs": {
   "status": "compile",
@@ -576,7 +558,7 @@
  },
  "tests/ui/regions/regions-self-impls.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 107 (found P(\"<\")) (line 8)",
+  "msg": "error: in fn main: type mismatch in method receiver: expected Clam<>, found Clam",
   "detail": ""
  },
  "tests/ui/regions/regions-static-closure.rs": {
@@ -591,9 +573,7 @@
   "status": "pass"
  },
  "tests/ui/regions/regions-static-bound-rpass.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/3f7efb98cc12a099.23908.c:12:20: error: cannot take the address of an rvalue of type 'void'\n   12 |   void* v_val_1 = (&c_UNIT);\n      |                    ^~~~~~~"
+  "status": "pass"
  },
  "tests/ui/regions/regions-infer-call.rs": {
   "status": "pass"
@@ -639,7 +619,7 @@
  },
  "tests/ui/regions/regions-early-bound-trait-param.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 132 (found P(\"<\")) (line 5)",
+  "msg": "error: expected '(' at byte 252 (found P(\")\")) (line 10)",
   "detail": ""
  },
  "tests/ui/regions/regions-reassign-let-bound-pointer.rs": {
@@ -654,7 +634,7 @@
  "tests/ui/regions/issue-6157.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/d3287bd64384363f.24051.c:6:20: error: cannot take the address of an rvalue of type 'int'\n    6 |   ({ int* v_g_1 = (&0); fl_dyn v_h_2 = ((fl_dyn)(v_g_1)); f_squarei(((int64_t)3ULL), v_h_2); });\n      |                    ^~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/369072db8935267c.38961.c:6:20: error: cannot take the address of an rvalue of type 'int'\n    6 |   ({ int* v_g_1 = (&0); fl_dyn v_h_2 = ((fl_dyn)(v_g_1)); f_squarei(((int64_t)3ULL), v_h_2); });\n      |                    ^~"
  },
  "tests/ui/regions/regions-nullary-variant.rs": {
   "status": "compile",
@@ -753,7 +733,7 @@
  },
  "tests/ui/lint/issue-20343.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 149 (found P(\"<\")) (line 12)",
+  "msg": "error: expected an expression at byte 366 (found P(\"::\")) (line 20)",
   "detail": ""
  },
  "tests/ui/const-ptr/pointer-address-stability.rs": {
@@ -787,7 +767,7 @@
  },
  "tests/ui/methods/method-normalize-bounds-issue-20604.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 443 (found P(\"<\")) (line 17)",
+  "msg": "error: expected '(' at byte 1116 (found P(\")\")) (line 53)",
   "detail": ""
  },
  "tests/ui/methods/method-early-bound-lifetimes-on-self.rs": {
@@ -796,8 +776,8 @@
   "detail": ""
  },
  "tests/ui/methods/method-two-trait-defer-resolution-2.rs": {
-  "status": "compile",
-  "msg": "error: function Vec::foo defined twice (overlapping impls are not supported yet)",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/methods/trait-method-resolution-7575.rs": {
@@ -806,9 +786,7 @@
   "detail": ""
  },
  "tests/ui/methods/inherent-method-resolution-on-deref-type-53843.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/2a9db0505493d8dc.24272.c:22:45: error: cannot take the address of an rvalue of type 'int'\n   22 |   S_Pin__ru v_pin_1 = ((S_Pin__ru){ .m_0 = (&0) });\n      |                                             ^~"
+  "status": "pass"
  },
  "tests/ui/methods/destructure-and-call-self-method.rs": {
   "status": "compile",
@@ -816,14 +794,10 @@
   "detail": ""
  },
  "tests/ui/methods/method-self-arg-trait.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/a0ca04c421de9ce2.24281.c:11:15: error: expression is not assignable\n   11 |   ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)7ULL)))); });\n      |       ~~~~~~~ ^"
+  "status": "pass"
  },
  "tests/ui/methods/method-self-arg.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5993360a066f609f.24289.c:8:15: error: expression is not assignable\n    8 |   ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)3ULL)))); });\n      |       ~~~~~~~ ^"
+  "status": "pass"
  },
  "tests/ui/methods/by-value-self-method-on-int.rs": {
   "status": "compile",
@@ -837,7 +811,7 @@
  },
  "tests/ui/methods/inherent-methods-same-name.rs": {
   "status": "compile",
-  "msg": "error: function Foo::bar defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function Foo::bar defined twice",
   "detail": ""
  },
  "tests/ui/methods/method-two-traits-distinguished-via-where-clause.rs": {
@@ -847,7 +821,7 @@
  },
  "tests/ui/methods/method-where-clause.rs": {
   "status": "compile",
-  "msg": "error: function Option::foo defined twice (overlapping impls are not supported yet)",
+  "msg": "error: in fn check::<u32>: type mismatch in method receiver: expected i32, found u32",
   "detail": ""
  },
  "tests/ui/methods/method-projection.rs": {
@@ -855,7 +829,7 @@
  },
  "tests/ui/methods/method-two-trait-defer-resolution-1.rs": {
   "status": "compile",
-  "msg": "error: function Vec::foo defined twice (overlapping impls are not supported yet)",
+  "msg": "error: in fn call_foo_int: type mismatch in value: expected u32, found i32",
   "detail": ""
  },
  "tests/ui/methods/method-argument-inference-associated-type.rs": {
@@ -865,7 +839,7 @@
  },
  "tests/ui/methods/method-recursive-blanket-impl.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 388 (found P(\"<\")) (line 13)",
+  "msg": "error: expected ';' at byte 477 (found P(\"]\")) (line 17)",
   "detail": ""
  },
  "tests/ui/methods/method-mut-self-modifies-mut-slice-lvalue.rs": {
@@ -893,7 +867,7 @@
  },
  "tests/ui/box/unit/basic-operations.rs": {
   "status": "compile",
-  "msg": "error: function f defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function f defined twice",
   "detail": ""
  },
  "tests/ui/box/unit/unique-in-vec-copy.rs": {
@@ -911,7 +885,7 @@
  },
  "tests/ui/box/unit/unique-kinds.rs": {
   "status": "compile",
-  "msg": "error: function f defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function f defined twice",
   "detail": ""
  },
  "tests/ui/box/unit/unique-generic-assign.rs": {
@@ -930,7 +904,7 @@
  },
  "tests/ui/box/unit/unique-ffi-symbols.rs": {
   "status": "compile",
-  "msg": "error: function good defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function good defined twice",
   "detail": ""
  },
  "tests/ui/box/box-array-match-temporary-drop.rs": {
@@ -952,7 +926,7 @@
  "tests/ui/box/empty-alloc-deref-rvalue.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/b093b693bd83187a.24411.c:4:66: error: assigning to 'char' from incompatible type 'void'\n    4 |   (*({ char* __b = malloc(sizeof(char) ? sizeof(char) : 1); *__b = ({ }); __b; }));\n      |                                                                  "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/72dcb053cdfb6832.39482.c:4:66: error: assigning to 'char' from incompatible type 'void'\n    4 |   (*({ char* __b = malloc(sizeof(char) ? sizeof(char) : 1); *__b = ({ }); __b; }));\n      |                                                                  "
  },
  "tests/ui/box/match-box-deref-codegen.rs": {
   "status": "compile",
@@ -982,7 +956,7 @@
  },
  "tests/ui/statics/issue-17718-static-unsafe-interior.rs": {
   "status": "compile",
-  "msg": "error: in const STATIC2: unknown function `UnsafeCell::new`",
+  "msg": "error: in const CONST: unknown function `UnsafeCell::new`",
   "detail": ""
  },
  "tests/ui/statics/static-methods-in-traits.rs": {
@@ -1007,13 +981,11 @@
  },
  "tests/ui/statics/static-lazy-init-with-arena-set.rs": {
   "status": "compile",
-  "msg": "error: in const ONCE: unknown function `Once::new`",
+  "msg": "error: in fn __stability: no method `call_once` with 1 argument(s) on Once (not supported yet)",
   "detail": ""
  },
  "tests/ui/statics/static-impl.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 649 (found P(\"<\")) (line 36)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/statics/conditional-static-declaration-16010.rs": {
   "status": "compile",
@@ -1022,7 +994,7 @@
  },
  "tests/ui/statics/static-method-in-trait-with-tps-intracrate.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 112 (found P(\"<\")) (line 8)",
+  "msg": "error: in fn main: no method `deserialize` with 0 argument(s) on FromThinAir (not supported yet)",
   "detail": ""
  },
  "tests/ui/zero-sized/write-volatile-zst.rs": {
@@ -1033,7 +1005,7 @@
  "tests/ui/zero-sized/zero-sized-btreemap-insert.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/330166bb69bcb4fd.24451.c:74:1074: error: variable has incomplete type 'void'\n   74 |   ({ uint64_t v_lo_4 = ((uint64_t)0ULL); uint64_t v_hi_5 = c_N; for (uint64_t v_k_6 = v_lo_4; v_k_6 < v_hi_5; v_k_6++) { uint64_t v_i_3 = v_k_6; uint64_t v_len_7 = v_i_"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/56333c0ca4263809.39546.c:74:1074: error: variable has incomplete type 'void'\n   74 |   ({ uint64_t v_lo_4 = ((uint64_t)0ULL); uint64_t v_hi_5 = c_N; for (uint64_t v_k_6 = v_lo_4; v_k_6 < v_hi_5; v_k_6++) { uint64_t v_i_3 = v_k_6; uint64_t v_len_7 = v_i_"
  },
  "tests/ui/zero-sized/zero-sized-binary-heap-push.rs": {
   "status": "compile",
@@ -1049,9 +1021,9 @@
   "detail": ""
  },
  "tests/ui/zero-sized/zero-size-type-destructors.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/527179ccbff01618.24470.c:5:22: error: expression is not assignable\n    5 |   ({ (c_destructions = ((int64_t)((uint64_t)(c_destructions) - (uint64_t)(((int64_t)1ULL))))); });\n      |       ~~~~~~~~~~~~~~ ^"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/privacy/privacy-ns.rs": {
   "status": "compile",
@@ -1161,7 +1133,7 @@
  },
  "tests/ui/type-inference/float-type-inference-unification-14382.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 154 (found P(\"<\")) (line 6)",
+  "msg": "error: expected '(' at byte 191 (found P(\")\")) (line 8)",
   "detail": ""
  },
  "tests/ui/type-inference/dropper_has_sigdrop.rs": {
@@ -1183,9 +1155,7 @@
   "status": "pass"
  },
  "tests/ui/resolve/blind-item-mixed-use-item.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/2f7e27d419ab308a.24738.c:2:33: error: 'void' must be the first and only parameter if specified\n    2 | void f_f__NData(S_Data a0, void a1);\n      |                                 ^"
+  "status": "pass"
  },
  "tests/ui/resolve/struct-function-same-name.rs": {
   "status": "pass"
@@ -1250,7 +1220,7 @@
  },
  "tests/ui/overloaded/overloaded-autoderef-vtable.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 131 (found P(\"<\")) (line 11)",
+  "msg": "error: in fn main: no method `foo` with 0 argument(s) on DerefWithHelper<Option<Foo>, Foo> (not supported yet)",
   "detail": ""
  },
  "tests/ui/overloaded/overloaded-index-in-field.rs": {
@@ -1292,11 +1262,11 @@
  "tests/ui/overloaded/overloaded-index-assoc-list.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/45b0bf2855ee2330.24926.c:43:94: error: incomplete definition of type 'struct S_AssociationPair__S_int32_t'\n   43 | static void fl_free_AAssociationPair_S_int32_t_e(S_AssociationPair__S_int32_t* v) { if (((*v).m_key).cap) free(((*v).m_key).p);  }\n      |"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f6071fe547cf9d66.40210.c:43:94: error: incomplete definition of type 'struct S_AssociationPair__S_int32_t'\n   43 | static void fl_free_AAssociationPair_S_int32_t_e(S_AssociationPair__S_int32_t* v) { if (((*v).m_key).cap) free(((*v).m_key).p);  }\n      |"
  },
  "tests/ui/uniform-paths/same-crate.rs": {
   "status": "compile",
-  "msg": "error: function test defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function test defined twice",
   "detail": ""
  },
  "tests/ui/uniform-paths/macros.rs": {
@@ -1346,7 +1316,7 @@
  },
  "tests/ui/associated-types/issue-54467.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 87 (found P(\"<\")) (line 8)",
+  "msg": "error: expected identifier at byte 397 (found P(\"<\")) (line 26)",
   "detail": ""
  },
  "tests/ui/associated-types/ret-associated-type.rs": {
@@ -1366,7 +1336,7 @@
  },
  "tests/ui/associated-types/associated-types-projection-in-object-type.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 438 (found P(\"<\")) (line 19)",
+  "msg": "error: expected '>' at byte 517 (found P(\"=\")) (line 21)",
   "detail": ""
  },
  "tests/ui/associated-types/object-method-numbering.rs": {
@@ -1376,7 +1346,7 @@
  },
  "tests/ui/associated-types/self-type-projection-dyn-coerce.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 405 (found P(\"<\")) (line 21)",
+  "msg": "error: in fn main: unknown variable `PhantomData`",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-ref-in-struct-literal.rs": {
@@ -1396,7 +1366,7 @@
  },
  "tests/ui/associated-types/issue-55846.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 257 (found P(\"<\")) (line 21)",
+  "msg": "error: expected '{' at byte 385 (found P(\"<<\")) (line 31)",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-region-erasure-issue-20582.rs": {
@@ -1410,9 +1380,7 @@
   "detail": ""
  },
  "tests/ui/associated-types/issue-47139-1.rs": {
-  "status": "compile",
-  "msg": "error: function Option::values defined twice (overlapping impls are not supported yet)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/method-on-impl-with-assoc-type-projection.rs": {
   "status": "compile",
@@ -1470,9 +1438,7 @@
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-projection-in-supertrait.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 212 (found P(\"<\")) (line 14)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/associated-types-in-fn.rs": {
   "status": "compile",
@@ -1481,12 +1447,12 @@
  },
  "tests/ui/associated-types/issue-23208.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 109 (found P(\"<\")) (line 6)",
+  "msg": "error: expected '(' at byte 315 (found P(\")\")) (line 20)",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-conditional-dispatch.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 375 (found P(\"<\")) (line 12)",
+  "msg": "error: expected ';' at byte 448 (found P(\"]\")) (line 16)",
   "detail": ""
  },
  "tests/ui/associated-types/issue-22828.rs": {
@@ -1499,7 +1465,7 @@
  },
  "tests/ui/associated-types/assoc-type-ref-in-tuple-return.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 96 (found P(\"<\")) (line 4)",
+  "msg": "error: expected identifier at byte 219 (found P(\"<\")) (line 12)",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-projection-in-where-clause.rs": {
@@ -1531,17 +1497,13 @@
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-normalize-in-bounds-binding.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 336 (found P(\"<\")) (line 21)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/associated-types-duplicate-binding-in-env.rs": {
   "status": "pass"
  },
  "tests/ui/associated-types/issue-47139-2.rs": {
-  "status": "compile",
-  "msg": "error: function Option::values defined twice (overlapping impls are not supported yet)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/assoc-type-returns-outer-wrapping-self.rs": {
   "status": "compile",
@@ -1569,9 +1531,7 @@
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-stream.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/9834d60b9d33788d.25023.c:200:23: error: argument may not have 'void' type\n  200 | void f_unit__cdr(void v_self) {\n      |                       ^"
+  "status": "pass"
  },
  "tests/ui/associated-types/associated-types-eq-obj.rs": {
   "status": "compile",
@@ -1603,7 +1563,7 @@
  },
  "tests/ui/associated-types/associated-types-project-from-type-param-via-bound-in-where.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 1399 (found P(\"<\")) (line 55)",
+  "msg": "error: in fn main: type mismatch in value: expected Item, found i32",
   "detail": ""
  },
  "tests/ui/associated-types/assoc-type-projection-in-default-method.rs": {
@@ -1669,7 +1629,7 @@
  },
  "tests/ui/traits/monad.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 64 (found P(\"<\")) (line 7)",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected Vec<_>, found [String; 4]",
   "detail": ""
  },
  "tests/ui/traits/objects-owned-object-borrowed-method-headerless.rs": {
@@ -1696,19 +1656,15 @@
   "detail": ""
  },
  "tests/ui/traits/multidispatch2.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 49 (found P(\"<\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/coercion-generic.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 45 (found P(\"<\")) (line 3)",
+  "msg": "error: in fn main: type mismatch in value: expected T, found &str",
   "detail": ""
  },
  "tests/ui/traits/static-outlives-a-where-clause.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 23 (found P(\"<\")) (line 3)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/impl-trait-chain-14229.rs": {
   "status": "compile",
@@ -1726,9 +1682,7 @@
   "detail": ""
  },
  "tests/ui/traits/issue-40085.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/7608ed724a40a914.25146.c:10:11: error: cannot take the address of an rvalue of type 'void'\n   10 |   return (&c_UNIT);\n      |           ^~~~~~~"
+  "status": "pass"
  },
  "tests/ui/traits/issue-22019.rs": {
   "status": "compile",
@@ -1750,7 +1704,7 @@
  },
  "tests/ui/traits/generic.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 351 (found P(\"<\")) (line 19)",
+  "msg": "error: expected '(' at byte 658 (found P(\")\")) (line 32)",
   "detail": ""
  },
  "tests/ui/traits/issue-23003.rs": {
@@ -1762,7 +1716,7 @@
  "tests/ui/traits/issue-5008-borrowed-traitobject-method-call.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/c562e6ef12bf0e49.25192.c:21:17: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   21 |   f_print_name(((fl_dyn)((&v_thing_1))));\n      |                 ^       ~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e453ce104f2676f6.40609.c:21:17: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   21 |   f_print_name(((fl_dyn)((&v_thing_1))));\n      |                 ^       ~~~~~~~~~~~~~~"
  },
  "tests/ui/traits/issue-38033.rs": {
   "status": "compile",
@@ -1776,7 +1730,7 @@
  },
  "tests/ui/traits/with-bounds-default.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 242 (found P(\"<\")) (line 10)",
+  "msg": "error: in fn main: no method `do_get2` with 0 argument(s) on i32 (not supported yet)",
   "detail": ""
  },
  "tests/ui/traits/core-marker-name-shadowing-issue-2284.rs": {
@@ -1784,7 +1738,7 @@
  },
  "tests/ui/traits/associated_type_bound/check-trait-object-bounds-2-ok.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 113 (found P(\"<\")) (line 5)",
+  "msg": "error: expected '>' at byte 272 (found P(\"=\")) (line 14)",
   "detail": ""
  },
  "tests/ui/traits/default_method_simple.rs": {
@@ -1796,7 +1750,7 @@
  "tests/ui/traits/trait-object-mut-to-shared-coercion.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/63bec9c9d644f17c.25240.c:22:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   22 |   fl_dyn v_obj_2 = ((fl_dyn)((&v_x_1)));\n      |                     ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/cc3ff0683f1b1769.40662.c:22:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   22 |   fl_dyn v_obj_2 = ((fl_dyn)((&v_x_1)));\n      |                     ^       ~~~~~~~~~~"
  },
  "tests/ui/traits/copy-trait-implicit-copy.rs": {
   "status": "pass"
@@ -1804,16 +1758,14 @@
  "tests/ui/traits/region-pointer-simple.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/78685d7715dfa8f9.25258.c:9:19: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    9 |   fl_dyn v_b_2 = ((fl_dyn)((&v_a_1)));\n      |                   ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1e6e1023d7596764.40679.c:9:19: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    9 |   fl_dyn v_b_2 = ((fl_dyn)((&v_a_1)));\n      |                   ^       ~~~~~~~~~~"
  },
  "tests/ui/traits/issue-3979-generics.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 97 (found P(\"<\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/kindck-owned-contains-1.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 84 (found P(\"<\")) (line 5)",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected i32, found A",
   "detail": ""
  },
  "tests/ui/traits/item-inside-macro.rs": {
@@ -1822,23 +1774,17 @@
   "detail": ""
  },
  "tests/ui/traits/parameterized-with-bounds.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 44 (found P(\"<\")) (line 6)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/cycle-type-trait.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 213 (found P(\"<\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/infer-from-object-issue-26952.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 447 (found P(\"<\")) (line 13)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/early-vtbl-resolution.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 79 (found P(\"<\")) (line 6)",
+  "msg": "error: expected '(' at byte 222 (found P(\")\")) (line 12)",
   "detail": ""
  },
  "tests/ui/traits/default-method/skip-default-method-if-normalization-fails.rs": {
@@ -1848,7 +1794,7 @@
  },
  "tests/ui/traits/default-method/bound-subst2.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 22 (found P(\"<\")) (line 4)",
+  "msg": "error: expected '(' at byte 120 (found P(\")\")) (line 10)",
   "detail": ""
  },
  "tests/ui/traits/default-method/bound-subst3.rs": {
@@ -1878,18 +1824,16 @@
   "detail": ""
  },
  "tests/ui/traits/default-method/trait-object-lifetime-bound.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 97 (found P(\"<\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/default-method/bound-subst4.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 50 (found P(\"<\")) (line 5)",
+  "msg": "error: expected '(' at byte 219 (found P(\")\")) (line 12)",
   "detail": ""
  },
  "tests/ui/traits/default-method/bound-subst.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 22 (found P(\"<\")) (line 4)",
+  "msg": "error: expected '(' at byte 169 (found P(\")\")) (line 11)",
   "detail": ""
  },
  "tests/ui/traits/default-method/self.rs": {
@@ -1905,21 +1849,19 @@
  "tests/ui/traits/upcast_reorder.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/d6cff27acec6f511.25317.c:11:19: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   11 |   fl_dyn v_b_2 = ((fl_dyn)((&v_a_1)));\n      |                   ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/81d0efc6f8572254.40814.c:11:19: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   11 |   fl_dyn v_b_2 = ((fl_dyn)((&v_a_1)));\n      |                   ^       ~~~~~~~~~~"
  },
  "tests/ui/traits/superdefault-generics.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 166 (found P(\"<\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/trait-object-lifetime-bounds-7563.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/215e1dd2838eb865.25326.c:16:11: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   16 |   return ((fl_dyn)((*v_self).m_pa));\n      |           ^       ~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5daadc9276c214a0.40837.c:16:11: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   16 |   return ((fl_dyn)((*v_self).m_pa));\n      |           ^       ~~~~~~~~~~~~~~~~"
  },
  "tests/ui/traits/encoder-trait-bounds-regression.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 729 (found P(\"<\")) (line 26)",
+  "msg": "error: expected '(' at byte 1878 (found P(\")\")) (line 86)",
   "detail": ""
  },
  "tests/ui/traits/monomorphized-callees-with-ty-params-3314.rs": {
@@ -1935,7 +1877,7 @@
  "tests/ui/traits/fn-type-trait-impl-15444.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1aa3e19f80f3d884.25337.c:2:45: error: unknown type name 'T_fp2_int64_t_int64_t_r_int64_t_e'\n    2 | void f_bar__fp2_int64_t_int64_t_r_int64_t_e(T_fp2_int64_t_int64_t_r_int64_t_e* a0);\n      |                                             ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/79f760c4023dc445.40849.c:2:45: error: unknown type name 'T_fp2_int64_t_int64_t_r_int64_t_e'\n    2 | void f_bar__fp2_int64_t_int64_t_r_int64_t_e(T_fp2_int64_t_int64_t_r_int64_t_e* a0);\n      |                                             ^"
  },
  "tests/ui/traits/safety-ok.rs": {
   "status": "pass"
@@ -1958,7 +1900,7 @@
  },
  "tests/ui/traits/multidispatch-infer-convert-target.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 113 (found P(\"<\")) (line 7)",
+  "msg": "error: in fn main: _ has no Default",
   "detail": ""
  },
  "tests/ui/traits/default-method-lifetime-params-13204.rs": {
@@ -1967,34 +1909,30 @@
   "detail": ""
  },
  "tests/ui/traits/normalize/normalize-associated-type-in-where-clause.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 198 (found P(\"<\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/where-clause-vs-impl.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 241 (found P(\"<\")) (line 12)",
+  "msg": "error: expected '(' at byte 625 (found P(\")\")) (line 35)",
   "detail": ""
  },
  "tests/ui/traits/issue-6128.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 57 (found P(\"<\")) (line 5)",
+  "msg": "error: in fn main: cannot cast HashMap<isize, isize> as Box<dyn Graph>",
   "detail": ""
  },
  "tests/ui/traits/impl-inherent-prefer-over-trait.rs": {
   "status": "compile",
-  "msg": "error: function Foo::bar defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function Foo::bar defined twice",
   "detail": ""
  },
  "tests/ui/traits/principal-less-objects.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 515 (found P(\"<\")) (line 17)",
+  "msg": "error: in fn main: type mismatch in value: expected dyn Sync, found SetOnDrop",
   "detail": ""
  },
  "tests/ui/traits/inheritance/multiple-params.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/941ea1028707593b.25388.c:17:48: error: initializing 'char' with an expression of incompatible type 'void'\n   17 |   S_S* v_s_1 = (&((S_S[1]){ ((S_S){ .m_bogus = ({ }) }) })[0]);\n      |                                                ^~~~~"
+  "status": "pass"
  },
  "tests/ui/traits/inheritance/num.rs": {
   "status": "pass"
@@ -2003,9 +1941,7 @@
   "status": "pass"
  },
  "tests/ui/traits/inheritance/diamond.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/0e2ee824cebbdf9e.25414.c:21:52: error: initializing 'char' with an expression of incompatible type 'void'\n   21 |   S_S* v_value_1 = (&((S_S[1]){ ((S_S){ .m_bogus = ({ }) }) })[0]);\n      |                                                    ^~~~~"
+  "status": "pass"
  },
  "tests/ui/traits/inheritance/num1.rs": {
   "status": "pass"
@@ -2025,17 +1961,15 @@
  },
  "tests/ui/traits/inheritance/repeated-supertrait.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 274 (found P(\"<\")) (line 8)",
+  "msg": "error: in fn main: type mismatch in value: expected i64, found u64",
   "detail": ""
  },
  "tests/ui/traits/inheritance/multiple-inheritors.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/6f6b1070ff69c9ee.25444.c:17:43: error: initializing 'char' with an expression of incompatible type 'void'\n   17 |   f_f__NS((&((S_S[1]){ ((S_S){ .m_bogus = ({ }) }) })[0]));\n      |                                           ^~~~~"
+  "status": "pass"
  },
  "tests/ui/traits/inheritance/subst2.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 25 (found P(\"<\")) (line 3)",
+  "msg": "error: expected '<' at byte 146 (found P(\";\")) (line 8)",
   "detail": ""
  },
  "tests/ui/traits/inheritance/cast.rs": {
@@ -2062,13 +1996,13 @@
  },
  "tests/ui/traits/inheritance/subst.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 27 (found P(\"<\")) (line 3)",
+  "msg": "error: expected '<' at byte 80 (found P(\";\")) (line 4)",
   "detail": ""
  },
  "tests/ui/traits/inheritance/cast-without-call-to-supertrait.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/7bc710200288dd8d.25499.c:11:22: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   11 |   fl_dyn v_afoo_2 = ((fl_dyn)(v_a_1));\n      |                      ^       ~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/39e837bafaa08908.41096.c:11:22: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   11 |   fl_dyn v_afoo_2 = ((fl_dyn)(v_a_1));\n      |                      ^       ~~~~~~~"
  },
  "tests/ui/traits/inheritance/visibility.rs": {
   "status": "compile",
@@ -2084,9 +2018,7 @@
   "status": "pass"
  },
  "tests/ui/traits/inheritance/self.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 22 (found P(\"<\")) (line 2)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/inheritance/basic.rs": {
   "status": "pass"
@@ -2099,7 +2031,7 @@
  },
  "tests/ui/traits/inheritance/self-in-supertype.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 122 (found P(\"<\")) (line 6)",
+  "msg": "error: in fn compare::<f64>: unknown function `Float::two_pi`",
   "detail": ""
  },
  "tests/ui/traits/assoc-type-in-supertrait.rs": {
@@ -2134,7 +2066,7 @@
  },
  "tests/ui/traits/object/generics.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 66 (found P(\"<\")) (line 6)",
+  "msg": "error: in fn main: cannot cast () as Box<dyn Trait>",
   "detail": ""
  },
  "tests/ui/traits/object/nested-trait-method-call.rs": {
@@ -2160,7 +2092,7 @@
  "tests/ui/traits/object/trait-object-lifetime-conversion.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4e822aa55fd2b7f3.25559.c:2:1: error: unknown type name 'T_fb1_rint32_t_r_u_e'\n    2 | T_fb1_rint32_t_r_u_e* f_id(T_fb1_rint32_t_r_u_e* a0);\n      | ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/31d7b78e6199eea9.41192.c:2:1: error: unknown type name 'T_fb1_rint32_t_r_u_e'\n    2 | T_fb1_rint32_t_r_u_e* f_id(T_fb1_rint32_t_r_u_e* a0);\n      | ^"
  },
  "tests/ui/traits/object/auto-dedup.rs": {
   "status": "compile",
@@ -2186,16 +2118,14 @@
  "tests/ui/traits/trait-implementation-restriction-5988.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/93ce08ef35267c9c.25602.c:5:20: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    5 |   fl_dyn v_br_2 = ((fl_dyn)((&v_a_1)));\n      |                    ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5577ef424730d0a9.41236.c:5:20: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    5 |   fl_dyn v_br_2 = ((fl_dyn)((&v_a_1)));\n      |                    ^       ~~~~~~~~~~"
  },
  "tests/ui/traits/bug-7295.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 27 (found P(\"<\")) (line 3)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/alignment-gep-tup-like-1.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 120 (found P(\"<\")) (line 10)",
+  "msg": "error: in fn main: A cannot be formatted with {} (no impl Display; use {:?})",
   "detail": ""
  },
  "tests/ui/traits/mut-trait-in-struct-8249.rs": {
@@ -2205,7 +2135,7 @@
  },
  "tests/ui/traits/inherent-method-order.rs": {
   "status": "compile",
-  "msg": "error: function Foo::foo defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function Foo::foo defined twice",
   "detail": ""
  },
  "tests/ui/traits/issue-9394-inherited-calls.rs": {
@@ -2214,9 +2144,7 @@
   "detail": ""
  },
  "tests/ui/traits/astconv-cycle-between-and-type.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 334 (found P(\"<\")) (line 14)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/issue-18412.rs": {
   "status": "compile",
@@ -2230,21 +2158,19 @@
  },
  "tests/ui/traits/issue-22110.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 218 (found P(\"<\")) (line 9)",
+  "msg": "error: expected '(' at byte 352 (found P(\")\")) (line 17)",
   "detail": ""
  },
  "tests/ui/traits/bound/multiple.rs": {
   "status": "pass"
  },
  "tests/ui/traits/bound/on-structs-and-enums-rpass.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 81 (found P(\"<\")) (line 6)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/bound/generic_trait.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 168 (found P(\"<\")) (line 10)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/23e07ed0b9644412.41302.c:7:19: error: cannot take the address of an rvalue of type 'int'\n    7 |   f_unit__create((&0));\n      |                   ^~"
  },
  "tests/ui/traits/bound/basic.rs": {
   "status": "pass"
@@ -2259,7 +2185,7 @@
  },
  "tests/ui/traits/assignability-trait.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 207 (found P(\"<\")) (line 8)",
+  "msg": "error: expected '(' at byte 596 (found P(\")\")) (line 24)",
   "detail": ""
  },
  "tests/ui/traits/issue-22655.rs": {
@@ -2275,7 +2201,7 @@
  },
  "tests/ui/traits/elaborate-type-region.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 138 (found P(\"<\")) (line 6)",
+  "msg": "error: expected ';' at byte 230 (found P(\"]\")) (line 11)",
   "detail": ""
  },
  "tests/ui/traits/coercion.rs": {
@@ -2293,7 +2219,7 @@
  },
  "tests/ui/traits/trait-upcasting/correct-supertrait-substitution.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 23 (found P(\"<\")) (line 3)",
+  "msg": "error: in fn S1::bar: unknown function `T::default`",
   "detail": ""
  },
  "tests/ui/traits/trait-upcasting/diamond.rs": {
@@ -2303,7 +2229,7 @@
  },
  "tests/ui/traits/trait-upcasting/supertraits-modulo-inner-binder.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 25 (found P(\"<\")) (line 3)",
+  "msg": "error: in fn main: type mismatch in value: expected dyn Super, found dyn Sub",
   "detail": ""
  },
  "tests/ui/traits/trait-upcasting/lifetime.rs": {
@@ -2331,17 +2257,17 @@
  },
  "tests/ui/traits/issue-26339.rs": {
   "status": "compile",
-  "msg": "error: function Aimpl::eq defined twice (overlapping impls are not supported yet)",
+  "msg": "error: in fn main: type mismatch in ==: expected dyn A, found Foo",
   "detail": ""
  },
  "tests/ui/traits/multidispatch1.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 49 (found P(\"<\")) (line 5)",
+  "msg": "error: in fn test_eq::<u8, MyType>: type mismatch in assert_eq: expected usize, found u8",
   "detail": ""
  },
  "tests/ui/traits/issue-4107.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 119 (found P(\"<\")) (line 8)",
+  "msg": "error: expected '<' at byte 170 (found P(\"{\")) (line 8)",
   "detail": ""
  },
  "tests/ui/traits/method-on-deeply-nested-struct-perf.rs": {
@@ -2481,7 +2407,9 @@
   "status": "pass"
  },
  "tests/ui/match/issue-36401.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/2a3729f2c063ae0e.41809.c:1:\n/Users/rohansharma/flint/conformance/cache/h-313b9df632b2df01.h:213:8: error: unknown type name 'T_a1_t2_uint8_t_NEvent_e'\n  213 | extern T_a1_t2_uint8_t_NEvent_e g_XTERM_SINGLE_BYTES;"
  },
  "tests/ui/match/issue-33498.rs": {
   "status": "compile",
@@ -2579,7 +2507,7 @@
  },
  "tests/ui/cast/generic-trait-object-call.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 127 (found P(\"<\")) (line 6)",
+  "msg": "error: in fn main: cannot cast foo<i32> as Box<dyn clam>",
   "detail": ""
  },
  "tests/ui/cast/u8-to-char-cast-9918.rs": {
@@ -2631,7 +2559,7 @@
  "tests/ui/cast/negative-integer-cast-to-pointer.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/32db4cafe76bf246.26217.c:10:11: error: variable has incomplete type 'void'\n   10 |   ({ void v_l_1 = (*((void*)(((uint64_t)(~((uint64_t)0ULL)))))); void v_r_2 = (*f_foo(((int8_t)0ULL), ((int8_t)1ULL))); if (!(1)) { char* __mb = 0; size_t __ml = 0; FILE*"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5f1c823fa1a9a7ad.42156.c:10:11: error: variable has incomplete type 'void'\n   10 |   ({ void v_l_1 = (*((void*)(((uint64_t)(~((uint64_t)0ULL)))))); void v_r_2 = (*f_foo(((int8_t)0ULL), ((int8_t)1ULL))); if (!(1)) { char* __mb = 0; size_t __ml = 0; FILE*"
  },
  "tests/ui/cast/cast-to-infer-ty.rs": {
   "status": "compile",
@@ -2818,12 +2746,12 @@
  },
  "tests/ui/const-generics/type-dependent/issue-70507.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 41 (found P(\"<\")) (line 3)",
+  "msg": "error: const generics are not supported yet at byte 73 (found Ident(\"const\")) (line 4)",
   "detail": ""
  },
  "tests/ui/const-generics/type-dependent/issue-71805.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 59 (found P(\"<\")) (line 4)",
+  "msg": "error: const generics are not supported yet at byte 95 (found Ident(\"const\")) (line 5)",
   "detail": ""
  },
  "tests/ui/const-generics/type-dependent/simple.rs": {
@@ -2833,7 +2761,7 @@
  },
  "tests/ui/const-generics/type-dependent/issue-61936.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 28 (found P(\"<\")) (line 3)",
+  "msg": "error: const generics are not supported yet at byte 74 (found Ident(\"const\")) (line 4)",
   "detail": ""
  },
  "tests/ui/const-generics/infer_arg_from_pat.rs": {
@@ -2848,12 +2776,12 @@
  },
  "tests/ui/const-generics/dyn-supertraits.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 23 (found P(\"<\")) (line 3)",
+  "msg": "error: const generics are not supported yet at byte 24 (found Ident(\"const\")) (line 3)",
   "detail": ""
  },
  "tests/ui/const-generics/defaults/trait_objects.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 24 (found P(\"<\")) (line 2)",
+  "msg": "error: const generics are not supported yet at byte 25 (found Ident(\"const\")) (line 2)",
   "detail": ""
  },
  "tests/ui/const-generics/defaults/simple-defaults.rs": {
@@ -2923,7 +2851,7 @@
  },
  "tests/ui/const-generics/type_of_anon_const.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 20 (found P(\"<\")) (line 2)",
+  "msg": "error: const generics are not supported yet at byte 21 (found Ident(\"const\")) (line 2)",
   "detail": ""
  },
  "tests/ui/const-generics/min_const_generics/macro.rs": {
@@ -2953,7 +2881,7 @@
  },
  "tests/ui/const-generics/issues/issue-70125-1.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 50 (found P(\"<\")) (line 5)",
+  "msg": "error: const generics are not supported yet at byte 51 (found Ident(\"const\")) (line 5)",
   "detail": ""
  },
  "tests/ui/const-generics/issues/issue-62187-encountered-polymorphic-const.rs": {
@@ -2963,12 +2891,12 @@
  },
  "tests/ui/const-generics/issues/issue-70125-2.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 54 (found P(\"<\")) (line 6)",
+  "msg": "error: const generics are not supported yet at byte 55 (found Ident(\"const\")) (line 6)",
   "detail": ""
  },
  "tests/ui/const-generics/issues/issue-69654-run-pass.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 22 (found P(\"<\")) (line 2)",
+  "msg": "error: const generics are not supported yet at byte 106 (found Ident(\"const\")) (line 5)",
   "detail": ""
  },
  "tests/ui/const-generics/issues/issue-61432.rs": {
@@ -3064,7 +2992,9 @@
   "detail": ""
  },
  "tests/ui/repeat-expr/repeat-expr-in-static.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/11285c71942c48ed.42565.c:1:\n/Users/rohansharma/flint/conformance/cache/h-5fc4e55ce18296cb.h:211:8: error: unknown type name 'T_a4_int64_t'; did you mean '__int64_t'?\n  211 | extern T_a4_int64_t g_FOO;"
  },
  "tests/ui/include-macros/normalization.rs": {
   "status": "compile",
@@ -3270,17 +3200,17 @@
  "tests/ui/rfcs/rfc-1445-restrict-constants-in-patterns/rfc1445/eq-allows-match-on-ty-in-macro.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/d2a3cb7e079febd1.26691.c:5:38: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    5 |   ({ S_Foo v_m_2 = v_y_1; if ((v_m_2 == c_FOO)) { if (1) { ({ }); goto v_mend_3; } } if (1) { if (1) { ({ }); goto v_mend_3; }"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e1d6242f0c810627.42793.c:5:38: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    5 |   ({ S_Foo v_m_2 = v_y_1; if ((v_m_2 == c_FOO)) { if (1) { ({ }); goto v_mend_3; } } if (1) { if (1) { ({ }); goto v_mend_3; }"
  },
  "tests/ui/rfcs/rfc-1445-restrict-constants-in-patterns/rfc1445/eq-allows-match.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/d2a3cb7e079febd1.26699.c:5:38: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    5 |   ({ S_Foo v_m_2 = v_y_1; if ((v_m_2 == c_FOO)) { if (1) { ({ }); goto v_mend_3; } } if (1) { if (1) { ({ }); goto v_mend_3; }"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e1d6242f0c810627.42801.c:5:38: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    5 |   ({ S_Foo v_m_2 = v_y_1; if ((v_m_2 == c_FOO)) { if (1) { ({ }); goto v_mend_3; } } if (1) { if (1) { ({ }); goto v_mend_3; }"
  },
  "tests/ui/rfcs/rfc-1445-restrict-constants-in-patterns/match-empty-array-allowed-without-eq-issue-62336.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/3690f61b8e5340bb.26707.c:12:51: error: invalid operands to binary expression ('T_a0_NB' (aka 'struct T_a0_NB') and 'T_a0_NB')\n   12 |   ({ T_a0_NB v_m_1 = ((T_a0_NB){ 0 }); if ((v_m_1 == c_FOO)) { if (1) { ({ }); goto v_mend_2; } } fl_panic(\"internal er"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/c79b58416b67310c.42809.c:12:51: error: invalid operands to binary expression ('T_a0_NB' (aka 'struct T_a0_NB') and 'T_a0_NB')\n   12 |   ({ T_a0_NB v_m_1 = ((T_a0_NB){ 0 }); if ((v_m_1 == c_FOO)) { if (1) { ({ }); goto v_mend_2; } } fl_panic(\"internal er"
  },
  "tests/ui/rfcs/rfc-1445-restrict-constants-in-patterns/phantom-data-is-structurally-matchable.rs": {
   "status": "compile",
@@ -3306,9 +3236,7 @@
   "status": "pass"
  },
  "tests/ui/block-result/blocks-without-results-11709.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/94fa5ec3eaf9562f.26735.c:28:31: error: initializing 'char' with an expression of incompatible type 'void'\n   28 |   S_S v__s_2 = ((S_S){ .m_x = ({ f_test((&v_slot_1)); }) });\n      |                               ^~~~~~~~~~~~~~~~~~~~~~~~~~"
+  "status": "pass"
  },
  "tests/ui/async-await/multiple-lifetimes/variance.rs": {
   "status": "pass"
@@ -3324,7 +3252,7 @@
  },
  "tests/ui/async-await/multiple-lifetimes/ret-impl-trait-fg.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 181 (found P(\"<\")) (line 8)",
+  "msg": "error: in fn main: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/async-await/multiple-lifetimes/elided.rs": {
@@ -3341,7 +3269,7 @@
  "tests/ui/async-await/issues/issue-55809.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/19acdf4a814e3e9d.26818.c:4:23: error: argument may not have 'void' type\n    4 | uint8_t f_bad__u(void a0);\n      |                       ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/0bdfac28c3aa6cbf.42952.c:16:8: error: variable has incomplete type 'void'\n   16 |   void v_v_1 = a0;\n      |        ^"
  },
  "tests/ui/async-await/issues/issue-54752-async-block.rs": {
   "status": "pass"
@@ -3373,9 +3301,7 @@
   "status": "pass"
  },
  "tests/ui/impl-header-lifetime-elision/explicit-and-elided-same-header.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 181 (found P(\"<\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/impl-header-lifetime-elision/ref-underscore.rs": {
   "status": "pass"
@@ -3387,7 +3313,7 @@
  },
  "tests/ui/impl-header-lifetime-elision/trait-underscore.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 152 (found P(\"<\")) (line 8)",
+  "msg": "error: expected '(' at byte 504 (found P(\")\")) (line 18)",
   "detail": ""
  },
  "tests/ui/expr/copy.rs": {
@@ -3429,7 +3355,7 @@
  "tests/ui/expr/compound-assignment/eval-order.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/3329b07760492f74.26942.c:2:50: error: 'void' must be the first and only parameter if specified\n    2 | void f_Custom__add_assign(S_Custom* v_self, void a0);\n      |                                                  ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1e2dd6a24e7c4e5c.43167.c:33:11: error: variable has incomplete type 'void'\n   33 |   ({ void v_oa_6 = ({ ({ S_Side __x = ((S_Side){ .tag = 1 }); T_v_NSide* v_sq_5 = &v_side_order_2; v_sq_5->p = fl_grow(v_sq_5->p, &v_sq_5->cap, v_sq_5->len + 1, sizeof *v"
  },
  "tests/ui/expr/if-generic.rs": {
   "status": "pass"
@@ -3440,7 +3366,7 @@
  "tests/ui/expr/return-in-block-tuple.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/cb19b30dbc05eaf8.26982.c:12:23: error: initializing 'char' with an expression of incompatible type 'void'\n   12 |   ((T_t1_u_e){ .m_0 = ({ ({ return; }); }) });\n      |                       ^~~~~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/45eaa6cb3500aff5.43213.c:12:23: error: initializing 'char' with an expression of incompatible type 'void'\n   12 |   ((T_t1_u_e){ .m_0 = ({ ({ return; }); }) });\n      |                       ^~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/expr/block-generic.rs": {
   "status": "pass"
@@ -3535,7 +3461,9 @@
   "status": "pass"
  },
  "tests/ui/array-slice-vec/new-style-fixed-length-vec.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/71d2b4180e6b29a9.43489.c:1:\n/Users/rohansharma/flint/conformance/cache/h-7e0ae85d2004f9c1.h:211:8: error: unknown type name 'T_a3_int64_t'; did you mean '__int64_t'?\n  211 | extern T_a3_int64_t g_FOO;"
  },
  "tests/ui/array-slice-vec/driftsort-off-by-one-issue-136103.rs": {
   "status": "pass"
@@ -3557,9 +3485,7 @@
   "status": "pass"
  },
  "tests/ui/array-slice-vec/fixed-size-arrays-zero-size-types-8898.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/7354757e94e436f4.27181.c:57:36: error: initializing 'char' with an expression of incompatible type 'void'\n   57 |   T_a2_u v_x_3 = ((T_a2_u){ .a = { ({ }), ({ }) } });\n      |                                    ^~~~~"
+  "status": "pass"
  },
  "tests/ui/array-slice-vec/vec-matching-fixed.rs": {
   "status": "pass"
@@ -3738,7 +3664,7 @@
  },
  "tests/ui/hygiene/hygiene.rs": {
   "status": "compile",
-  "msg": "error: function f defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function f defined twice",
   "detail": ""
  },
  "tests/ui/hygiene/hygienic-labels.rs": {
@@ -3765,7 +3691,7 @@
  },
  "tests/ui/imports/imports.rs": {
   "status": "compile",
-  "msg": "error: function f defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function f defined twice",
   "detail": ""
  },
  "tests/ui/imports/issue-4865-3.rs": {
@@ -3776,7 +3702,7 @@
  },
  "tests/ui/imports/issue-4865-2.rs": {
   "status": "compile",
-  "msg": "error: function hello defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function hello defined twice",
   "detail": ""
  },
  "tests/ui/imports/macro-use-as.rs": {
@@ -3986,7 +3912,7 @@
  },
  "tests/ui/packed/packed-with-inference-vars-issue-61402.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 385 (found P(\"<\")) (line 13)",
+  "msg": "error: expected '<' at byte 507 (found P(\"<<\")) (line 19)",
   "detail": ""
  },
  "tests/ui/packed/packed-struct-generic-layout.rs": {
@@ -4183,7 +4109,7 @@
  "tests/ui/binding/match-bot-2.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/2b672d7293e8159a.28015.c:5:18: error: variable has incomplete type 'void'\n    5 |   return ({ void v_m_1 = ({ return ((int64_t)1ULL); }); int64_t v_mr_3; if ((v_m_1 == ((int32_t)2ULL))) { if (1) { v_mr_3 = ((int64_t)3ULL); goto v_mend_2; } } if (1) { if"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/223f0c0c0afdc480.44882.c:5:18: error: variable has incomplete type 'void'\n    5 |   return ({ void v_m_1 = ({ return ((int64_t)1ULL); }); int64_t v_mr_3; if ((v_m_1 == ((int32_t)2ULL))) { if (1) { v_mr_3 = ((int64_t)3ULL); goto v_mend_2; } } if (1) { if"
  },
  "tests/ui/binding/match-ref-unsized.rs": {
   "status": "compile",
@@ -4326,9 +4252,7 @@
   "status": "pass"
  },
  "tests/ui/binding/ref-pattern-drop-behavior-8860.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/a0014b6ec9b07ec4.28300.c:9:16: error: expression is not assignable\n    9 |   ({ (c_DROP_S = ((int64_t)((uint64_t)(c_DROP_S) + (uint64_t)(((int64_t)1ULL))))); (c_DROP = ((int64_t)((uint64_t)(c_DROP) + (uint64_t)(((int64_t)1ULL))))); });\n      |       ~~~"
+  "status": "pass"
  },
  "tests/ui/binding/match-tag.rs": {
   "status": "pass"
@@ -4404,10 +4328,12 @@
  "tests/ui/codegen/box-deref-segfault-misopt.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/fa077346cad5512c.28440.c:29:320: error: variable has incomplete type 'void'\n   29 |   ({ T_o_t2_uint8_t_B_NInstruction_e v_src_6 = v_instrs_1; T_o_u v_acc_18 = { 0 }; for (int v_k_5 = v_src_6.tag; v_k_5; v_k_5 = 0) { T_t2_uint8_t_B_NInstruction_e v_ov_7"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f255e1b8063a1eb9.45527.c:29:320: error: variable has incomplete type 'void'\n   29 |   ({ T_o_t2_uint8_t_B_NInstruction_e v_src_6 = v_instrs_1; T_o_u v_acc_18 = { 0 }; for (int v_k_5 = v_src_6.tag; v_k_5; v_k_5 = 0) { T_t2_uint8_t_B_NInstruction_e v_ov_7"
  },
  "tests/ui/codegen/mono-respects-abi-alignment.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/aad32c3bec4b467a.45535.c:1:\n/Users/rohansharma/flint/conformance/cache/h-3168f07cac0e3677.h:223:8: error: unknown type name 'S_S__NA'\n  223 | extern S_S__NA g_CA;"
  },
  "tests/ui/codegen/dont-miscompile-enums.rs": {
   "status": "compile",
@@ -4422,17 +4348,17 @@
  "tests/ui/codegen/adt-nested-match-misopt.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f952caa148a3968e.28466.c:47:311: error: variable has incomplete type 'void'\n   47 |   ({ for (;;) { ({ ({ T_o_NE v_m_5 = v_status_1; if ((v_m_5.tag)) { S_E v_infix_or_postfix_8 = v_m_5.val; if (1) { ({ S_E v_m_9 = v_infix_or_postfix_8; if ((v_m_9.tag =="
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e4e9243e3482c22c.45545.c:47:311: error: variable has incomplete type 'void'\n   47 |   ({ for (;;) { ({ ({ T_o_NE v_m_5 = v_status_1; if ((v_m_5.tag)) { S_E v_infix_or_postfix_8 = v_m_5.val; if (1) { ({ S_E v_m_9 = v_infix_or_postfix_8; if ((v_m_9.tag =="
  },
  "tests/ui/codegen/assign-expr-unit-type.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/15beb266a38cff4d.28474.c:14:11: error: variable has incomplete type 'void'\n   14 |   ({ void v_l_4 = 0; void v_r_5 = ({ }); if (!(1)) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"assertion `left == right` failed\","
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4ffb152cb224502b.45553.c:14:11: error: variable has incomplete type 'void'\n   14 |   ({ void v_l_4 = 0; void v_r_5 = ({ }); if (!(1)) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"assertion `left == right` failed\","
  },
  "tests/ui/codegen/issue-55976.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/b2168bb0dc199837.28482.c:18:33: error: unknown type name 'T_fb1_ruint8_t_r_u_e'; did you mean 'T_v_fb1_ruint8_t_r_u_e'?\n   18 | struct T_v_fb1_ruint8_t_r_u_e { T_fb1_ruint8_t_r_u_e* p; uint64_t len, cap; };\n      |                                 ^~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ef0ab2ebfe64dc8a.45561.c:18:33: error: unknown type name 'T_fb1_ruint8_t_r_u_e'; did you mean 'T_v_fb1_ruint8_t_r_u_e'?\n   18 | struct T_v_fb1_ruint8_t_r_u_e { T_fb1_ruint8_t_r_u_e* p; uint64_t len, cap; };\n      |                                 ^~~~~~"
  },
  "tests/ui/codegen/shift-right-operand-mutation.rs": {
   "status": "compile",
@@ -4453,9 +4379,7 @@
   "detail": ""
  },
  "tests/ui/codegen/issue-16602-3.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/8f3e09277b375e50.28502.c:14:53: error: cannot take the address of an rvalue of type 'uint32_t' (aka 'unsigned int')\n   14 |   S_Foo v_b_1 = ((S_Foo){ .tag = 1, .u.v_Baz.m_0 = (&c_NUM), .u.v_Baz.m_1 = (&c_NUM) });\n      |                                 "
+  "status": "pass"
  },
  "tests/ui/codegen/issue-101585-128bit-repeat.rs": {
   "status": "compile",
@@ -4464,7 +4388,7 @@
  },
  "tests/ui/codegen/static-array-comparison-7012.rs": {
   "status": "compile",
-  "msg": "error: in const test1: type mismatch in value: expected signature<>, found signature",
+  "msg": "error: in static test1: type mismatch in value: expected signature<>, found signature",
   "detail": ""
  },
  "tests/ui/codegen/issue-16602-2.rs": {
@@ -4508,12 +4432,12 @@
  },
  "tests/ui/cfg/conditional-compile-arch.rs": {
   "status": "compile",
-  "msg": "error: function main defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function main defined twice",
   "detail": ""
  },
  "tests/ui/cfg/cfg-target-vendor.rs": {
   "status": "compile",
-  "msg": "error: function main defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function main defined twice",
   "detail": ""
  },
  "tests/ui/cfg/cfg_stmt_expr.rs": {
@@ -4546,7 +4470,7 @@
  },
  "tests/ui/cfg/cfg-target-abi.rs": {
   "status": "compile",
-  "msg": "error: function main defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function main defined twice",
   "detail": ""
  },
  "tests/ui/cfg/cfg-false-use-item.rs": {
@@ -4568,17 +4492,17 @@
  },
  "tests/ui/lifetimes/matcher-trait-equality-13323.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 499 (found P(\"<\")) (line 33)",
+  "msg": "error: expected '(' at byte 605 (found P(\")\")) (line 37)",
   "detail": ""
  },
  "tests/ui/lifetimes/rvalue-lifetime-drop-timing.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/c468d7a547ff48bc.28643.c:19:15: error: expression is not assignable\n   19 |   ({ (c_FLAGS = ((uint64_t)(c_FLAGS + (*v_self).m_bits))); });\n      |       ~~~~~~~ ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/67f7c63bd78bb2f3.45796.c:82:36: error: cannot take the address of an rvalue of type 'S_AddFlags' (aka 'struct S_AddFlags')\n   82 |   ({ ({ ({ S_AddFlags* v_let_16 = (&({ T_a1_NAddFlags v_ix_15 = ((T_a1_NAddFlags){ .a = { f_add_flags(((uint64_t)1ULL)) } "
  },
  "tests/ui/lifetimes/any-lifetime-escape-higher-rank.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 404 (found P(\"<\")) (line 19)",
+  "msg": "error: in fn bad1: cannot cast fn(&String) -> Foo<> as fn(&String) -> Foo",
   "detail": ""
  },
  "tests/ui/lifetimes/trait-object-constructor-14821.rs": {
@@ -4795,7 +4719,7 @@
  },
  "tests/ui/borrowck/struct-with-reference-to-trait-5708.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 786 (found P(\"<\")) (line 42)",
+  "msg": "error: in fn Outer::new: type mismatch in value: expected (dyn Inner), found dyn Inner",
   "detail": ""
  },
  "tests/ui/borrowck/ref-mut-rebind-does-not-affect-outer.rs": {
@@ -4812,9 +4736,7 @@
   "status": "pass"
  },
  "tests/ui/borrowck/borrowck-assignment-to-static-mut.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/655faa03063f1795.28870.c:7:8: error: expression is not assignable\n    7 |   (c_Y = ((uint32_t)1ULL));\n      |    ~~~ ^"
+  "status": "pass"
  },
  "tests/ui/borrowck/borrowck-univariant-enum.rs": {
   "status": "compile",
@@ -4941,7 +4863,7 @@
  },
  "tests/ui/attributes/inner-attrs-impl-cfg.rs": {
   "status": "compile",
-  "msg": "error: function Foo::method defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function Foo::method defined twice",
   "detail": ""
  },
  "tests/ui/attributes/log-backtrace.rs": {
@@ -4957,9 +4879,7 @@
   "status": "pass"
  },
  "tests/ui/binop/operator-multidispatch.rs": {
-  "status": "compile",
-  "msg": "error: function Point::add defined twice (overlapping impls are not supported yet)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/binop/binary-op-on-fn-ptr-eq.rs": {
   "status": "compile",
@@ -4979,7 +4899,7 @@
  },
  "tests/ui/binop/infer-rhs-type.rs": {
   "status": "compile",
-  "msg": "error: function main defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function main defined twice",
   "detail": ""
  },
  "tests/ui/binop/compound-assign-by-ref.rs": {
@@ -5073,7 +4993,7 @@
  "tests/ui/macros/conditional-debug-macro-on.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/a283a9dfbc75f271.29224.c:4:13: error: variable has incomplete type 'void'\n    4 |   ({ { void v_fa_1 = ({ ({ if (true) { ({ ({ return; }); }); } else { ({ }); } }); }); fputs(\"()\", stdout); } fputs(\"\\n\", stdout); });\n      |             ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1c6f1070efbc7c8c.46693.c:4:13: error: variable has incomplete type 'void'\n    4 |   ({ { void v_fa_1 = ({ ({ if (true) { ({ ({ return; }); }); } else { ({ }); } }); }); fputs(\"()\", stdout); } fputs(\"\\n\", stdout); });\n      |             ^"
  },
  "tests/ui/macros/issue-37175.rs": {
   "status": "compile",
@@ -5101,7 +5021,7 @@
  "tests/ui/macros/macro-self-mutability-7911.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f29aade4a0f28561.29245.c:9:11: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    9 |   return ((fl_dyn)((&(*v_self).m_bar)));\n      |           ^       ~~~~~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1ba79250b8d4122b.46721.c:9:11: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n    9 |   return ((fl_dyn)((&(*v_self).m_bar)));\n      |           ^       ~~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/macros/macro-nested_stmt_macros.rs": {
   "status": "pass"
@@ -5177,7 +5097,7 @@
  },
  "tests/ui/macros/cfg-expr.rs": {
   "status": "compile",
-  "msg": "error: function BAR defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function BAR defined twice",
   "detail": ""
  },
  "tests/ui/macros/macro-block-nonterminal.rs": {
@@ -5224,7 +5144,7 @@
  "tests/ui/macros/macro-literal.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/0117d1dd86dc9014.29456.c:32:174: error: variable has incomplete type 'void'\n   32 |   ({ const char* v_l_72 = ((*({ (&((fl_string[1]){ ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"macro caught expr: \", __ms); { v"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/fcc7ee11feee6c07.46995.c:32:174: error: variable has incomplete type 'void'\n   32 |   ({ const char* v_l_72 = ((*({ (&((fl_string[1]){ ({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"macro caught expr: \", __ms); { v"
  },
  "tests/ui/macros/macro-2.rs": {
   "status": "pass"
@@ -5283,7 +5203,7 @@
  },
  "tests/ui/ufcs/ufcs-polymorphic-paths.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 365 (found P(\"<\")) (line 17)",
+  "msg": "error: no rule of macro tests! matches this invocation at byte 1543 (line 70)",
   "detail": ""
  },
  "tests/ui/ufcs/ufcs-trait-object-format.rs": {
@@ -5299,7 +5219,7 @@
  },
  "tests/ui/impl-trait/example-st.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 56 (found P(\"<\")) (line 6)",
+  "msg": "error: in fn main: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/impl-trait/universal_hrtb_anon.rs": {
@@ -5309,9 +5229,7 @@
   "status": "pass"
  },
  "tests/ui/impl-trait/region-escape-via-bound-contravariant.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 377 (found P(\"<\")) (line 12)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/impl-trait/nesting.rs": {
   "status": "compile",
@@ -5326,7 +5244,7 @@
  },
  "tests/ui/impl-trait/not_general_enough_regression_106630.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 76 (found P(\"<\")) (line 6)",
+  "msg": "error: in fn main: generic function `callback` used as a value is not supported yet",
   "detail": ""
  },
  "tests/ui/impl-trait/closure-in-impl-trait-arg.rs": {
@@ -5381,7 +5299,7 @@
  },
  "tests/ui/deref/dereferenceable-type-behavior-22992.rs": {
   "status": "compile",
-  "msg": "error: function X::m defined twice (overlapping impls are not supported yet)",
+  "msg": "error: in fn main: cannot dereference X",
   "detail": ""
  },
  "tests/ui/deref/deref-newtype-slice-coercion.rs": {
@@ -5398,14 +5316,12 @@
   "detail": ""
  },
  "tests/ui/drop/conditional-drop-10734.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/3ff534e0db0d4af9.29671.c:7:20: error: expression is not assignable\n    7 |   ({ (c_drop_count = ((uint64_t)(c_drop_count + ((uint64_t)1ULL)))); });\n      |       ~~~~~~~~~~~~ ^"
+  "status": "pass"
  },
  "tests/ui/drop/drop-count-assertion-16151.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/7c66c7bd36080645.29679.c:4:20: error: expression is not assignable\n    4 |   ({ (c_DROP_COUNT = ((uint64_t)(c_DROP_COUNT + ((uint64_t)1ULL)))); });\n      |       ~~~~~~~~~~~~ ^"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/drop/drop-with-trait-bound-calls-method-on-self.rs": {
   "status": "pass"
@@ -5416,9 +5332,9 @@
   "detail": ""
  },
  "tests/ui/drop/for-expr-temporary-drop-scope.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/0ed00f005af9a4c7.29704.c:5:15: error: expression is not assignable\n    5 |   ({ (c_FLAGS = ((uint64_t)(c_FLAGS + (*v_self).m_bits))); });\n      |       ~~~~~~~ ^"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/drop/drop-on-empty-block-exit.rs": {
   "status": "pass"
@@ -5429,9 +5345,9 @@
   "detail": ""
  },
  "tests/ui/drop/destructor-run-for-expression-4734.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ef1f5fd8f77535ff.29722.c:6:19: error: expression is not assignable\n    6 |   ({ (c_NUM_DROPS = ((uint64_t)(c_NUM_DROPS + ((uint64_t)1ULL)))); });\n      |       ~~~~~~~~~~~ ^"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/drop/box-drop-unused-value-statement-regression.rs": {
   "status": "pass"
@@ -5477,7 +5393,7 @@
  "tests/ui/drop/issue-48962.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f6c5bc90423382cf.29755.c:13:64: error: expression is not assignable\n   13 |   ({ (c_ORDER.a[fl_idx(c_INDEX, 3)] = (*v_self).m_0); (c_INDEX = ((uint64_t)(c_INDEX + ((uint64_t)1ULL)))); });\n      |                                                        ~~"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/9e56ed30827cfd65.47453.c:1:\n/Users/rohansharma/flint/conformance/cache/h-00b56949a401e7cc.h:213:8: error: unknown type name 'T_a3_uint64_t'; did you mean '__uint64_t'?\n  213 | extern T_a3_uint64_t g_ORDER;"
  },
  "tests/ui/drop/issue-21486.rs": {
   "status": "compile",
@@ -5490,9 +5406,9 @@
   "detail": ""
  },
  "tests/ui/drop/same-alloca-reassigned-match-binding-16151.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/7c66c7bd36080645.29765.c:4:20: error: expression is not assignable\n    4 |   ({ (c_DROP_COUNT = ((uint64_t)(c_DROP_COUNT + ((uint64_t)1ULL)))); });\n      |       ~~~~~~~~~~~~ ^"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/drop/drop-value-by-method.rs": {
   "status": "pass"
@@ -5518,9 +5434,9 @@
   "detail": ""
  },
  "tests/ui/drop/static-issue-17302.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/0e66654486ff0783.47492.c:1:\n/Users/rohansharma/flint/conformance/cache/h-ef75c963a5820f21.h:215:8: error: unknown type name 'T_a2_b'\n  215 | extern T_a2_b g_DROPPED;"
  },
  "tests/ui/drop/issue-90752-raw-ptr-shenanigans.rs": {
   "status": "compile",
@@ -5550,9 +5466,9 @@
   "status": "skip"
  },
  "tests/ui/drop/destructor-run-for-let-ignore-6892.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f53b8d1cf8a18006.29833.c:8:19: error: expression is not assignable\n    8 |   ({ (c_NUM_DROPS = ((uint64_t)(c_NUM_DROPS + ((uint64_t)1ULL)))); });\n      |       ~~~~~~~~~~~ ^"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/drop/drop-struct-as-object.rs": {
   "status": "compile",
@@ -5572,7 +5488,7 @@
  "tests/ui/drop/drop-on-untaken-arm-raw-ptr.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/a38087224c78e6be.29852.c:1:\n/Users/rohansharma/flint/conformance/cache/h-e6607883d767134d.h:204:82: error: unknown type name 'T_fb0__r_u_e'\n  204 | struct S_Handler { uint32_t tag; union { struct { char _e; } v_Default; struct { T_"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/b8b94d4fbb444787.47586.c:1:\n/Users/rohansharma/flint/conformance/cache/h-47d9a699faff592f.h:205:82: error: unknown type name 'T_fb0__r_u_e'\n  205 | struct S_Handler { uint32_t tag; union { struct { char _e; } v_Default; struct { T_"
  },
  "tests/ui/drop/drop-uninhabited-enum.rs": {
   "status": "pass"
@@ -5618,9 +5534,7 @@
   "detail": ""
  },
  "tests/ui/drop/generic-drop-trait-bound-15858.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/8ebb1e3bb4e7f12c.29887.c:25:18: error: expression is not assignable\n   25 |   ({ (c_DROP_RAN = true); });\n      |       ~~~~~~~~~~ ^"
+  "status": "pass"
  },
  "tests/ui/drop/drop-immediate-non-box-ty-9446.rs": {
   "status": "compile",
@@ -5656,7 +5570,9 @@
   "detail": ""
  },
  "tests/ui/structs-enums/enum-nullable-const-null-with-fields.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/719b3158118127f0.47672.c:1:\n/Users/rohansharma/flint/conformance/cache/h-de76566a9982abf3.h:211:8: error: unknown type name 'T_R_u_B_int64_t_e'\n  211 | extern T_R_u_B_int64_t_e g_C;"
  },
  "tests/ui/structs-enums/enum-alignment.rs": {
   "status": "compile",
@@ -5848,7 +5764,7 @@
  },
  "tests/ui/type/type-name-basic.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 303 (found P(\"<\")) (line 17)",
+  "msg": "error: expected ';' at byte 1118 (found P(\"]\")) (line 63)",
   "detail": ""
  },
  "tests/ui/type/mutually-recursive-types.rs": {
@@ -5857,7 +5773,7 @@
  "tests/ui/type/unit-type-basic-usages.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e7669771471c80ac.30220.c:2:15: error: argument may not have 'void' type\n    2 | void f_f(void a0);\n      |               ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/33f57344b7a73463.48081.c:5:8: error: variable has incomplete type 'void'\n    5 |   void v_u_1 = a0;\n      |        ^"
  },
  "tests/ui/generic-associated-types/issue-76826.rs": {
   "status": "compile",
@@ -5962,14 +5878,14 @@
  "tests/ui/functions-closures/call-closure-from-overloaded-op.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f0ab207dc79e76bf.30387.c:13:31: error: unknown type name 'T_fp0__r_int64_t_e'; did you mean 'T_v_fp0__r_int64_t_e'?\n   13 | struct T_v_fp0__r_int64_t_e { T_fp0__r_int64_t_e* p; uint64_t len, cap; };\n      |                               ^~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4574fba495ba03d9.48280.c:13:31: error: unknown type name 'T_fp0__r_int64_t_e'; did you mean 'T_v_fp0__r_int64_t_e'?\n   13 | struct T_v_fp0__r_int64_t_e { T_fp0__r_int64_t_e* p; uint64_t len, cap; };\n      |                               ^~~~~~~~~~~~~~~~"
  },
  "tests/ui/functions-closures/copy-closure.rs": {
   "status": "pass"
  },
  "tests/ui/functions-closures/fn-item-type-cast.rs": {
   "status": "compile",
-  "msg": "error: in const TEST: cannot cast fn(isize) -> isize as fn(isize) -> isize",
+  "msg": "error: in fn main: cannot cast fn(isize) -> isize as fn(isize) -> isize",
   "detail": ""
  },
  "tests/ui/functions-closures/fn-type-infer.rs": {
@@ -6008,9 +5924,9 @@
   "status": "pass"
  },
  "tests/ui/functions-closures/return-from-closure.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/0d2c5e529d914061.30470.c:11:80: error: expression is not assignable\n   11 |   ({ int64_t v_cp_1 = ((int64_t)10ULL); int64_t v_n_2 = v_cp_1; ({ ({ (c_calls = ((uint64_t)(c_calls + ((uint64_t)1ULL)))); }); ({ if ((v_n_2 >= ((int64_t)0ULL))) { ({ ({ return"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/functions-closures/implied-bounds-closure-arg-outlives.rs": {
   "status": "compile",
@@ -6051,7 +5967,7 @@
  },
  "tests/ui/structs/mutable-unit-struct-borrow-11267.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 161 (found P(\"<\")) (line 8)",
+  "msg": "error: in fn do_something_with: U cannot be printed with {:?} yet",
   "detail": ""
  },
  "tests/ui/structs/newtype-struct-drop-run.rs": {
@@ -6063,13 +5979,13 @@
   "detail": ""
  },
  "tests/ui/structs/struct-order-of-eval-4.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/3c8bb268f671c388.30531.c:7:42: error: cannot take the address of an rvalue of type 'uint64_t' (aka 'unsigned long long')\n    7 |   uint64_t v_old_log_2 = __atomic_load_n(&c_LOG, __ATOMIC_SEQ_CST);\n      |                                          ^~~~~~"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/structs/struct-size-with-drop-2895.rs": {
   "status": "compile",
-  "msg": "error: function main defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function main defined twice",
   "detail": ""
  },
  "tests/ui/structs/trie-node-structure-usage-3389.rs": {
@@ -6087,9 +6003,7 @@
   "status": "pass"
  },
  "tests/ui/structs/field-destruction-order.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/3b1c5387fd61d514.30576.c:4:71: error: expression is not assignable\n    4 |   ({ ({ if (!((!c_hit))) { fl_panic(\"assertion failed\"); } }); (c_hit = true); });\n      |                                                                 ~~~~~ ^"
+  "status": "pass"
  },
  "tests/ui/structs/struct-order-of-eval-2.rs": {
   "status": "pass"
@@ -6181,7 +6095,7 @@
  },
  "tests/ui/self/self-impl-2.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 621 (found P(\"<\")) (line 36)",
+  "msg": "error: expected identifier at byte 1003 (found P(\"<\")) (line 52)",
   "detail": ""
  },
  "tests/ui/self/arbitrary_self_types_trait.rs": {
@@ -6208,7 +6122,7 @@
  },
  "tests/ui/self/where-for-self.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 259 (found P(\"<\")) (line 10)",
+  "msg": "error: in fn foo2::<i32>: no method `baz` with 0 argument(s) on i32 (not supported yet)",
   "detail": ""
  },
  "tests/ui/self/explicit-self-generic.rs": {
@@ -6222,9 +6136,7 @@
   "detail": ""
  },
  "tests/ui/self/ufcs-explicit-self.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected isize, found i32",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/self/explicit-self.rs": {
   "status": "pass"
@@ -6358,12 +6270,12 @@
  "tests/ui/static/static-struct-initialization-5688.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/de15e4579353043f.30918.c:12:24: error: use of undeclared identifier 'T_a1_NX'\n   12 |   ({ T_sl_NX v_src_5 = c_V; for (uint64_t v_k_4 = 0; v_k_4 < v_src_5.len; v_k_4++) { S_X* v_el_6 = (&v_src_5.p[v_k_4]); S_X v_v_7 = (*v_el_6); ({ ({ { T_sl_int64_t v_f"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/e28b0db937cc14a9.49073.c:1:\n/Users/rohansharma/flint/conformance/cache/h-701b5117ff6aa527.h:217:8: error: unknown type name 'T_sl_NX'\n  217 | extern T_sl_NX g_V;"
  },
  "tests/ui/static/static-list-initialization-5917.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/438dbb06ecf0c311.30926.c:8:17: error: use of undeclared identifier 'T_a3_int64_t'\n    8 |   S_T v_let_1 = c_t; T_sl_int64_t v_v_2 = v_let_1.m_0;\n      |                 ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/450b1cefa487d3c8.49081.c:14:75: error: use of undeclared identifier 'T_a3_int64_t'\n   14 | void fl_init_statics(void) { g_t = ((S_T){ .m_0 = ((T_sl_int64_t){ ((*(&((T_a3_int64_t[1]){ ((T_a3_int64_t){ .a = { ((int64_t)5ULL), ((int64_t)4ULL), ((int64_t)3U"
  },
  "tests/ui/static/issue-1660.rs": {
   "status": "pass"
@@ -6407,7 +6319,7 @@
  "tests/ui/numbers-arithmetic/integer-literal-suffix-inference-2.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/5c4e58054aba94fa.31023.c:9:24: error: expected expression\n    9 |   f_foo(((void*)(((S__*)((&v_a_1))))));\n      |                        ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/bb13e1089625229e.49221.c:9:24: error: expected expression\n    9 |   f_foo(((void*)(((S__*)((&v_a_1))))));\n      |                        ^"
  },
  "tests/ui/numbers-arithmetic/arith-unsigned.rs": {
   "status": "pass"
@@ -6443,7 +6355,7 @@
  },
  "tests/ui/numbers-arithmetic/bitwise-ops-platform.rs": {
   "status": "compile",
-  "msg": "error: function target defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function target defined twice",
   "detail": ""
  },
  "tests/ui/numbers-arithmetic/float-int-invalid-const-cast.rs": {
@@ -6499,12 +6411,12 @@
  "tests/ui/never_type/regress/never-type-fallback-option.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1ca6d80257d9d195.31180.c:12:44: error: initializing 'char' with an expression of incompatible type 'void'\n   12 |   T_o_u v_c_1 = ((T_o_u){ .tag = 1, .val = ({ ({ return; }); }) });\n      |                                            ^~~~~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/939813b541d55a43.49464.c:12:44: error: initializing 'char' with an expression of incompatible type 'void'\n   12 |   T_o_u v_c_1 = ((T_o_u){ .tag = 1, .val = ({ ({ return; }); }) });\n      |                                            ^~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/never_type/regress/never-as-function-argument.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1125c1922b2e2204.31188.c:12:9: error: passing 'void' to parameter of incompatible type 'T_fb0__r_u_e' (aka 'struct T_fb0__r_u_e')\n   12 |   f_foo(({ for (;;) { ({ ({ fflush(stdout); exit(((int32_t)0ULL)); }); }); v_cont_2: ; } v_brk_1: ; }));\n      |   "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/7a41e56fb3e7c0bc.49472.c:12:9: error: passing 'void' to parameter of incompatible type 'T_fb0__r_u_e' (aka 'struct T_fb0__r_u_e')\n   12 |   f_foo(({ for (;;) { ({ ({ fflush(stdout); exit(((int32_t)0ULL)); }); }); v_cont_2: ; } v_brk_1: ; }));\n      |   "
  },
  "tests/ui/never_type/basic/never-result.rs": {
   "status": "skip"
@@ -6559,12 +6471,12 @@
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-fn-like-trait-object.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 81 (found P(\"<\")) (line 5)",
+  "msg": "error: expected '=' at byte 138 (found P(\"<\")) (line 9)",
   "detail": ""
  },
  "tests/ui/higher-ranked/trait-bounds/issue-39292.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 129 (found P(\"<\")) (line 5)",
+  "msg": "error: in fn main: trait Bar has no method print",
   "detail": ""
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-opt-in-copy.rs": {
@@ -6580,7 +6492,7 @@
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-trait-object-paren-notation.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 80 (found P(\"<\")) (line 4)",
+  "msg": "error: expected '=' at byte 137 (found P(\"<\")) (line 8)",
   "detail": ""
  },
  "tests/ui/higher-ranked/trait-bounds/assoc-type-projection-method.rs": {
@@ -6589,49 +6501,35 @@
   "detail": ""
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-trait-object-passed-to-closure.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 256 (found P(\"<\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-binder-levels-in-object-types.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 302 (found P(\"<\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-fn-like-trait.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 81 (found P(\"<\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-type-outlives.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 244 (found P(\"<\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-parse.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 197 (found P(\"<\")) (line 9)",
+  "msg": "error: expected '(' at byte 408 (found P(\")\")) (line 20)",
   "detail": ""
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-debruijn-object-types-in-closures.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 46 (found P(\"<\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/higher-ranked/trait-bounds/issue-36139-normalize-closure-sig.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 153 (found P(\"<\")) (line 6)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-resolve-lifetime.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 102 (found P(\"<\")) (line 6)",
+  "msg": "error: expected '=' at byte 159 (found P(\"<\")) (line 10)",
   "detail": ""
  },
  "tests/ui/higher-ranked/higher-ranked-encoding.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 167 (found P(\"<\")) (line 11)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/autoref-autoderef/autoderef-vec-to-slice-by-value.rs": {
   "status": "compile",
@@ -6691,7 +6589,7 @@
  },
  "tests/ui/autoref-autoderef/auto-ref-sliceable.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 29 (found P(\"<\")) (line 4)",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected Vec<i32>, found [i32; 3]",
   "detail": ""
  },
  "tests/ui/autoref-autoderef/autoderef-method-priority.rs": {
@@ -6719,9 +6617,7 @@
   "detail": ""
  },
  "tests/ui/derives/clone-copy/misbehaving-clone-impl.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/77d732879aef2f1b.31335.c:8:20: error: cannot take the address of an rvalue of type 'int'\n    8 |   __atomic_store_n(&c_CLONED, true, __ATOMIC_SEQ_CST);\n      |                    ^~~~~~~~~"
+  "status": "pass"
  },
  "tests/ui/derives/no-spurious-unused-variable-warning-on-derive-hash.rs": {
   "status": "pass"
@@ -6810,7 +6706,7 @@
  "tests/ui/derives/debug/derive-Debug-use-ufcs-tuple.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ae57752a08a3fd74.31459.c:24:42: error: initializing 'char' with an expression of incompatible type 'void'\n   24 |   S_Foo__u v_foo_1 = ((S_Foo__u){ .m_0 = ({ }) });\n      |                                          ^~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1220925b51fdeefb.49933.c:24:42: error: initializing 'char' with an expression of incompatible type 'void'\n   24 |   S_Foo__u v_foo_1 = ((S_Foo__u){ .m_0 = ({ }) });\n      |                                          ^~~~~"
  },
  "tests/ui/derives/debug/derive-Debug-enum-variants.rs": {
   "status": "pass"
@@ -6819,9 +6715,7 @@
   "status": "pass"
  },
  "tests/ui/derives/debug/derive-Debug-use-ufcs-struct.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ad0b96d0cbf32114.31485.c:12:36: error: initializing 'char' with an expression of incompatible type 'void'\n   12 |   S_Bar v_bar_1 = ((S_Bar){ .m_t = ({ }) });\n      |                                    ^~~~~"
+  "status": "pass"
  },
  "tests/ui/derives/debug/derive-debug-2.rs": {
   "status": "compile",
@@ -6852,7 +6746,7 @@
  "tests/ui/nll/issue-45696-no-variant-box-recur.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/fe0e0532431e4b36.31515.c:21:63: error: incomplete definition of type 'struct T_t2_ND_ND_e'\n   21 | static void fl_free_ND(S_D* v) { fl_free_ND(&((*(*v).m_field)).m_0); fl_free_ND(&((*(*v).m_field)).m_1); free((*v).m_field);  }\n      |                   "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/0e2219fc7ce4123a.50027.c:21:63: error: incomplete definition of type 'struct T_t2_ND_ND_e'\n   21 | static void fl_free_ND(S_D* v) { fl_free_ND(&((*(*v).m_field)).m_0); fl_free_ND(&((*(*v).m_field)).m_1); free((*v).m_field);  }\n      |                   "
  },
  "tests/ui/nll/issue-24535-allow-mutable-borrow-in-match-guard.rs": {
   "status": "compile",
@@ -6866,14 +6760,14 @@
   "status": "pass"
  },
  "tests/ui/nll/issue-47589.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 118 (found P(\"<\")) (line 7)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/6b074bb40fca3045.50072.c:25:85: error: incomplete definition of type 'struct S_AttachInfo__NResources'\n   25 | static void fl_free_AAttachInfo_NResources_e(S_AttachInfo__NResources* v) { if ((*v).tag == 0) { fl_free_NDescriptorSet(&(*(*v).u.v_NextDescri"
  },
  "tests/ui/nll/issue-50343.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/d42b94253ff50c0d.31551.c:28:299: error: variable has incomplete type 'void'\n   28 |   ({ T_v_int32_t v_src_6 = ({ T_v_int32_t v_vl_4; v_vl_4.len = v_vl_4.cap = 1; v_vl_4.p = malloc((1 ? 1 : 1) * sizeof *v_vl_4.p); v_vl_4.p[0] = ((int32_t)42ULL); v_vl_4;"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/93f46e1ef313ac8c.50080.c:28:299: error: variable has incomplete type 'void'\n   28 |   ({ T_v_int32_t v_src_6 = ({ T_v_int32_t v_vl_4; v_vl_4.len = v_vl_4.cap = 1; v_vl_4.p = malloc((1 ? 1 : 1) * sizeof *v_vl_4.p); v_vl_4.p[0] = ((int32_t)42ULL); v_vl_4;"
  },
  "tests/ui/nll/issue-52057.rs": {
   "status": "pass"
@@ -6896,7 +6790,7 @@
  },
  "tests/ui/nll/user-annotations/issue-55241.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 372 (found P(\"<\")) (line 14)",
+  "msg": "error: associated consts are not supported yet at byte 390 (found Ident(\"const\")) (line 15)",
   "detail": ""
  },
  "tests/ui/inference/iterator-sum-array-15673.rs": {
@@ -6938,7 +6832,7 @@
  },
  "tests/ui/inference/matcher-lifetime-inference-14919.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 455 (found P(\"<\")) (line 22)",
+  "msg": "error: expected '(' at byte 1061 (found P(\")\")) (line 47)",
   "detail": ""
  },
  "tests/ui/inference/simple-infer.rs": {
@@ -6966,7 +6860,7 @@
  },
  "tests/ui/union/union-nodrop.rs": {
   "status": "compile",
-  "msg": "error: in const X: unknown function `ManuallyDrop::new`",
+  "msg": "error: in const Y: unknown function `ManuallyDrop::new`",
   "detail": ""
  },
  "tests/ui/union/union-transmute.rs": {
@@ -7022,7 +6916,7 @@
  },
  "tests/ui/union/union-overwrite.rs": {
   "status": "compile",
-  "msg": "error: function check defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function check defined twice",
   "detail": ""
  },
  "tests/ui/union/union-generic-rpass.rs": {
@@ -7127,19 +7021,21 @@
   "status": "pass"
  },
  "tests/ui/fn/dyn-fn-alignment.rs": {
-  "status": "pass"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/fn/mutable-function-parameters.rs": {
   "status": "pass"
  },
  "tests/ui/fn/nested-function-names-issue-8587.rs": {
   "status": "compile",
-  "msg": "error: function inner defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function inner defined twice",
   "detail": ""
  },
  "tests/ui/fn/expr-fn.rs": {
   "status": "compile",
-  "msg": "error: function f defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function f defined twice",
   "detail": ""
  },
  "tests/ui/fn/issue-1451.rs": {
@@ -7151,12 +7047,12 @@
  "tests/ui/suggestions/try-removing-the-field.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/47588848af3a9081.31924.c:8:64: error: variable has incomplete type 'void'\n    8 |   S_Foo v_let_2 = v_x_1; int32_t v_foo_3 = v_let_2.m_foo; void v_bar_4 = v_let_2.m_bar;\n      |                                                                ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/68f26d8b03f205a2.50558.c:8:64: error: variable has incomplete type 'void'\n    8 |   S_Foo v_let_2 = v_x_1; int32_t v_foo_3 = v_let_2.m_foo; void v_bar_4 = v_let_2.m_bar;\n      |                                                                ^"
  },
  "tests/ui/suggestions/dont-try-removing-the-field.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/3acd9faa7cc4a176.31932.c:16:97: error: variable has incomplete type 'void'\n   16 |   S_Foo v_let_2 = v_x_1; int32_t v_foo_3 = v_let_2.m_foo; int32_t v_bar_4 = v_let_2.m_bar; void v_baz_5 = v_let_2.m_baz;\n      |                                          "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4cc047c9c6e3c8dc.50566.c:16:97: error: variable has incomplete type 'void'\n   16 |   S_Foo v_let_2 = v_x_1; int32_t v_foo_3 = v_let_2.m_foo; int32_t v_bar_4 = v_let_2.m_bar; void v_baz_5 = v_let_2.m_baz;\n      |                                          "
  },
  "tests/ui/intrinsics/volatile-composite-types.rs": {
   "status": "compile",
@@ -7452,9 +7348,7 @@
   "status": "pass"
  },
  "tests/ui/indexing/ref-array-indexing.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ee4a6185cb8e10cd.32433.c:20:74: error: initializing 'char' with an expression of incompatible type 'void'\n   20 |   void** v_let_2 = (&((void*[1]){ (&({ T_a1_u v_ix_1 = ((T_a1_u){ .a = { ({ }) } }); v_ix_1.a[fl_idx(((uint64_t)0ULL), 1)]; })) })[0]);\n   "
+  "status": "pass"
  },
  "tests/ui/indexing/indexing-spans-caller-location.rs": {
   "status": "compile",
@@ -7654,7 +7548,7 @@
  "tests/ui/threads-sendsync/task-comm-chan-nil.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/687d8125161cef40.32680.c:37:32: error: variable has incomplete type 'void'\n   37 |   ({ T_R_u_u_e v_r_5 = ({ void __x = ({ }); T_v_u* v_sq_4 = &(*v_tx_2); fl_chan_acquire(); v_sq_4->p = fl_grow(v_sq_4->p, &v_sq_4->cap, v_sq_4->len + 1, sizeof *v_sq_4->p"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/88ecf7ab3ccb205d.51669.c:37:32: error: variable has incomplete type 'void'\n   37 |   ({ T_R_u_u_e v_r_5 = ({ void __x = ({ }); T_v_u* v_sq_4 = &(*v_tx_2); fl_chan_acquire(); v_sq_4->p = fl_grow(v_sq_4->p, &v_sq_4->cap, v_sq_4->len + 1, sizeof *v_sq_4->p"
  },
  "tests/ui/threads-sendsync/std-sync-right-kind-impls.rs": {
   "status": "compile",
@@ -7689,7 +7583,7 @@
  },
  "tests/ui/unboxed-closures/type-id-higher-rank.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 228 (found P(\"<\")) (line 8)",
+  "msg": "error: in fn main: unknown function `TypeId::of`",
   "detail": ""
  },
  "tests/ui/unboxed-closures/unboxed-closures-move-mutable.rs": {
@@ -7782,9 +7676,9 @@
   "status": "pass"
  },
  "tests/ui/unboxed-closures/unboxed-closures-drop.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/8ef0148d86ae2179.32877.c:55:20: error: expression is not assignable\n   55 |   ({ (c_DROP_COUNT = ((uint64_t)(c_DROP_COUNT + ((uint64_t)1ULL)))); });\n      |       ~~~~~~~~~~~~ ^"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/unboxed-closures/unboxed-closures-infer-kind.rs": {
   "status": "pass"
@@ -7800,7 +7694,7 @@
  },
  "tests/ui/unboxed-closures/unboxed-closures-sugar-object.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 136 (found P(\"<\")) (line 10)",
+  "msg": "error: in fn main: type mismatch in value: expected A, found (i32)",
   "detail": ""
  },
  "tests/ui/unboxed-closures/unboxed-closures-move-from-projection-issue-30046.rs": {
@@ -7822,12 +7716,12 @@
  "tests/ui/unboxed-closures/self-param-space-conflict-in-unboxed-closure-18685.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/a4c63c0ac414e8db.32943.c:6:23: error: array has incomplete element type 'void'\n    6 |   f_unit__bar((&((void[1]){ ({ }) })[0]));\n      |                       ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/eae2236317e79387.52052.c:6:23: error: array has incomplete element type 'void'\n    6 |   f_unit__bar((&((void[1]){ ({ }) })[0]));\n      |                       ^"
  },
  "tests/ui/unboxed-closures/unboxed-closures-call-fn-autoderef.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1c0438e657cc67d7.32951.c:2:23: error: unknown type name 'T_fp1_int64_t_r_int64_t_e'\n    2 | int64_t f_call_with_2(T_fp1_int64_t_r_int64_t_e* a0);\n      |                       ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/d9664138e47be0d8.52060.c:2:23: error: unknown type name 'T_fp1_int64_t_r_int64_t_e'\n    2 | int64_t f_call_with_2(T_fp1_int64_t_r_int64_t_e* a0);\n      |                       ^"
  },
  "tests/ui/unboxed-closures/unboxed-closures-blanket-fn-mut.rs": {
   "status": "compile",
@@ -7842,7 +7736,7 @@
  "tests/ui/unboxed-closures/unboxed-closures-extern-fn.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/16640039991066cf.32961.c:2:44: error: unknown type name 'T_fp1_int64_t_r_int64_t_e'\n    2 | int64_t f_call_it__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_t a1);\n      |                                            ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/82b5ae306b16472c.52070.c:2:44: error: unknown type name 'T_fp1_int64_t_r_int64_t_e'\n    2 | int64_t f_call_it__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_t a1);\n      |                                            ^"
  },
  "tests/ui/type-alias-enum-variants/type-alias-enum-variants-pass.rs": {
   "status": "compile",
@@ -7884,7 +7778,7 @@
  },
  "tests/ui/extern/windows-tcb-trash-13259.rs": {
   "status": "compile",
-  "msg": "error: function test defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function test defined twice",
   "detail": ""
  },
  "tests/ui/extern/extern-pub.rs": {
@@ -7943,7 +7837,7 @@
  },
  "tests/ui/modules/use-statement-duplicate-check-7663.rs": {
   "status": "compile",
-  "msg": "error: function p defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function p defined twice",
   "detail": ""
  },
  "tests/ui/modules/mod_dir_simple/test.rs": {
@@ -7970,7 +7864,7 @@
  },
  "tests/ui/modules/nested-modules-basic.rs": {
   "status": "compile",
-  "msg": "error: function hello defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function hello defined twice",
   "detail": ""
  },
  "tests/ui/modules/mod_dir_recursive.rs": {
@@ -7983,7 +7877,7 @@
  },
  "tests/ui/modules/mod-same-item-names.rs": {
   "status": "compile",
-  "msg": "error: function baz defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function baz defined twice",
   "detail": ""
  },
  "tests/ui/modules/mod_file.rs": {
@@ -8036,16 +7930,14 @@
  "tests/ui/typeck/inference-method-chain-diverging-fallback.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ffe73fa859ff541c.33155.c:29:12: error: initializing 'uint64_t' (aka 'unsigned long long') with an expression of incompatible type 'void'\n   29 |   uint64_t v_x_6 = ({ T_R_uint64_t_NParseIntError_e v_r_4 = ({ T_R_s_NParseIntError_e v_r_1 = f_produce__NPa"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/86d33ea558874ae9.52348.c:29:12: error: initializing 'uint64_t' (aka 'unsigned long long') with an expression of incompatible type 'void'\n   29 |   uint64_t v_x_6 = ({ T_R_uint64_t_NParseIntError_e v_r_4 = ({ T_R_s_NParseIntError_e v_r_1 = f_produce__NPa"
  },
  "tests/ui/typeck/ufcs-type-params.rs": {
-  "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 23 (found P(\"<\")) (line 3)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/typeck/nested-generic-traits-performance.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 233 (found P(\"<\")) (line 8)",
+  "msg": "error: unknown type Output in fn unit::build",
   "detail": ""
  },
  "tests/ui/typeck/type-name-intrinsic-usage-61894.rs": {
@@ -8061,7 +7953,7 @@
  },
  "tests/ui/typeck/issue-18937-1.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 278 (found P(\"<\")) (line 8)",
+  "msg": "error: expected ';' at byte 355 (found P(\"]\")) (line 12)",
   "detail": ""
  },
  "tests/ui/typeck/method-call-on-computed-array-index.rs": {
@@ -8072,7 +7964,7 @@
  },
  "tests/ui/typeck/infer-struct-with-trait-object.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 268 (found P(\"<\")) (line 11)",
+  "msg": "error: in fn main: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/typeck/issue-2063.rs": {
@@ -8127,7 +8019,7 @@
  "tests/ui/coercion/coerce-reborrow-imm-vec-rcvr.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4e73131e26b3ec1a.33261.c:75:30: error: unknown type name 'T_v_int32_t'; did you mean '__int32_t'?\n   75 |   ({ T_v_uint64_t v_l_5 = ({ T_v_int32_t v_cs_4 = v_the_vec_2; T_v_int32_t __d = { malloc((v_cs_4.len ? v_cs_4.len : 1) * sizeof *v_cs_4.p), v_cs_4"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/941e4bfc630eee58.52500.c:75:30: error: unknown type name 'T_v_int32_t'; did you mean '__int32_t'?\n   75 |   ({ T_v_uint64_t v_l_5 = ({ T_v_int32_t v_cs_4 = v_the_vec_2; T_v_int32_t __d = { malloc((v_cs_4.len ? v_cs_4.len : 1) * sizeof *v_cs_4.p), v_cs_4"
  },
  "tests/ui/coercion/coerce-unsize-subtype.rs": {
   "status": "compile",
@@ -8148,7 +8040,7 @@
  "tests/ui/coercion/coerce-mut-trait-object-8248.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/29ae767e912e4be4.33296.c:12:10: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   12 |   f_foo(((fl_dyn)((&v_b_1))));\n      |          ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/9ca1c27191f2f132.52543.c:12:10: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   12 |   f_foo(((fl_dyn)((&v_b_1))));\n      |          ^       ~~~~~~~~~~"
  },
  "tests/ui/coercion/basic-ptr-coercions.rs": {
   "status": "pass"
@@ -8162,7 +8054,7 @@
  "tests/ui/coercion/fn-item-to-dyn-any.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/6cef002596072183.33331.c:12:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   12 |   fl_dyn v_let_1 = ((fl_dyn)((&f_foo)));\n      |                     ^       ~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/2a66a984dac2667a.52599.c:12:21: error: used type 'fl_dyn' (aka 'struct fl_dyn') where arithmetic or pointer type is required\n   12 |   fl_dyn v_let_1 = ((fl_dyn)((&f_foo)));\n      |                     ^       ~~~~~~~~~~"
  },
  "tests/ui/coercion/coerce-unify.rs": {
   "status": "compile",
@@ -8264,7 +8156,7 @@
  },
  "tests/ui/mir/mir-typeck-normalize-fn-sig.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 426 (found P(\"<\")) (line 12)",
+  "msg": "error: expected identifier at byte 574 (found P(\"<\")) (line 21)",
   "detail": ""
  },
  "tests/ui/mir/mir_void_return_2.rs": {
@@ -8276,7 +8168,9 @@
   "detail": ""
  },
  "tests/ui/mir/mir_static_subtype.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/6a43277154f9005a.52817.c:1:\n/Users/rohansharma/flint/conformance/cache/h-363bfb1cf47c44a2.h:211:8: error: unknown type name 'T_fp1_ru_r_u_e'\n  211 | extern T_fp1_ru_r_u_e g_X;"
  },
  "tests/ui/mir/mir_autoderef.rs": {
   "status": "compile",
@@ -8317,7 +8211,7 @@
  "tests/ui/mir/mir_build_match_comparisons.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f4472f781c0ed57a.33519.c:41:101: error: invalid operands to binary expression ('T_o_int8_t' (aka 'struct T_o_int8_t') and 'T_o_int8_t')\n   41 |   return ({ T_o_int8_t v_m_2 = ((T_o_int8_t){ .tag = 1, .val = v_x_1 }); int32_t v_mr_4; if ((v_m_2 == c_U)) "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/dcb223d1a0b9ffb3.52859.c:41:101: error: invalid operands to binary expression ('T_o_int8_t' (aka 'struct T_o_int8_t') and 'T_o_int8_t')\n   41 |   return ({ T_o_int8_t v_m_2 = ((T_o_int8_t){ .tag = 1, .val = v_x_1 }); int32_t v_mr_4; if ((v_m_2 == c_U)) "
  },
  "tests/ui/mir/mir_codegen_call_converging.rs": {
   "status": "pass"
@@ -8364,14 +8258,14 @@
  "tests/ui/consts/issue-33537.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/b6408346bb8500ab.33630.c:21:27: error: expected expression\n   21 |   return ((int8_t*)(((S__*)(({ const char* __s = \"foo\"; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; })))));\n      |                           ^"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/42778518b09d6927.53010.c:21:27: error: expected expression\n   21 |   return ((int8_t*)(((S__*)(({ const char* __s = \"foo\"; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; })))));\n      |                           ^"
  },
  "tests/ui/consts/issue-29914-2.rs": {
   "status": "pass"
  },
  "tests/ui/consts/const-item-with-block-body/macro-codegen.rs": {
   "status": "compile",
-  "msg": "error: function generated defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function generated defined twice",
   "detail": ""
  },
  "tests/ui/consts/const-item-with-block-body/static.rs": {
@@ -8478,7 +8372,7 @@
  },
  "tests/ui/consts/const-typeid-of-rpass.rs": {
   "status": "compile",
-  "msg": "error: in const ID_ISIZE: unknown function `TypeId::of`",
+  "msg": "error: in const T: unknown function `TypeId::of`",
   "detail": ""
  },
  "tests/ui/consts/tuple-struct-constructors.rs": {
@@ -8515,7 +8409,9 @@
   "status": "pass"
  },
  "tests/ui/consts/static-raw-pointer-interning.rs": {
-  "status": "pass"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/consts/issue-44255.rs": {
   "status": "compile",
@@ -8550,17 +8446,17 @@
  "tests/ui/consts/const-fn-nested.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1f2228314f6e50d9.33797.c:4:23: error: call to undeclared function 'f_sub'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]\n    4 |   ({ uint32_t v_l_1 = c_X; uint32_t v_r_2 = ((uint32_t)22ULL); if (!((v_"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/08be13b753468ef7.53240.c:4:23: error: call to undeclared function 'f_sub'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]\n    4 |   ({ uint32_t v_l_1 = c_X; uint32_t v_r_2 = ((uint32_t)22ULL); if (!((v_"
  },
  "tests/ui/consts/packed_pattern.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f9a96c9fa21f4d95.33805.c:4:248: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    4 |   ({ S_Foo v_m_1 = c_FOO; if ((v_m_1.m_field.m_0 == ((int64_t)5ULL)) && (v_m_1.m_field.m_1 == ((uint32_t)6ULL)) && (v_m_1.m_f"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ce778ed0ceb306b4.53248.c:4:248: error: invalid operands to binary expression ('S_Foo' (aka 'struct S_Foo') and 'S_Foo')\n    4 |   ({ S_Foo v_m_1 = c_FOO; if ((v_m_1.m_field.m_0 == ((int64_t)5ULL)) && (v_m_1.m_field.m_1 == ((uint32_t)6ULL)) && (v_m_1.m_f"
  },
  "tests/ui/consts/match-const-fn-structs.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/f76e1f10ba8c2df5.33813.c:5:99: error: invalid operands to binary expression ('S_A' (aka 'struct S_A') and 'S_A')\n    5 |   const char* v_a_str_4 = ({ S_A v_m_1 = f_new(((uint32_t)42ULL)); const char* v_mr_3; if ((v_m_1 == c_A_1)) { if (1) { v_mr_3 = \"A "
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/68e9597c9acebdc1.53256.c:5:99: error: invalid operands to binary expression ('S_A' (aka 'struct S_A') and 'S_A')\n    5 |   const char* v_a_str_4 = ({ S_A v_m_1 = f_new(((uint32_t)42ULL)); const char* v_mr_3; if ((v_m_1 == c_A_1)) { if (1) { v_mr_3 = \"A "
  },
  "tests/ui/consts/oncecell-const-init-57781.rs": {
   "status": "compile",
@@ -8600,9 +8496,7 @@
   "detail": ""
  },
  "tests/ui/consts/const_in_pattern/cyclic-const-dag-pass.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/be97fb249f93cf0f.33870.c:4:25: error: cannot take the address of an rvalue of type 'int32_t' (aka 'int')\n    4 |   ({ S_Pair v_iflet_1 = c_P; if (1) { ({ }); } else { ({ }); } });\n      |                         ^~~"
+  "status": "pass"
  },
  "tests/ui/consts/references.rs": {
   "status": "compile",
@@ -8610,11 +8504,13 @@
   "detail": ""
  },
  "tests/ui/consts/const-rec-and-tup.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/ddb33a0a2b03dde9.53353.c:1:\n/Users/rohansharma/flint/conformance/cache/h-d87dbad0388c4a9c.h:223:8: error: unknown type name 'T_t2_int32_t_int32_t_e'; did you mean 'T_t2_int64_t_int64_t_e'?\n  223 | extern T_t2_int32_t_int32_t_e g_x;"
  },
  "tests/ui/consts/const-fn-val.rs": {
   "status": "compile",
-  "msg": "error: in const b: cannot cast fn() -> isize as fn() -> isize",
+  "msg": "error: in static b: cannot cast fn() -> isize as fn() -> isize",
   "detail": ""
  },
  "tests/ui/consts/issue-105536-const-val-roundtrip-ptr-eq.rs": {
@@ -8649,9 +8545,7 @@
   "detail": ""
  },
  "tests/ui/consts/const-eval/variance-const-eval-cycle.rs": {
-  "status": "compile",
-  "msg": "error: function B::mul defined twice (overlapping impls are not supported yet)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-eval/issue-64908.rs": {
   "status": "compile",
@@ -8717,10 +8611,12 @@
  "tests/ui/consts/repeat_match.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ef4f6155895bf9e9.33958.c:12:29: error: cannot take the address of an rvalue of type 'T_a1_uint8_t' (aka 'struct T_a1_uint8_t')\n   12 |   ({ T_a1_uint8_t* v_m_1 = (&c_X); if (((*v_m_1) == c_X)) { if (1) { ({ fputs(\"a\\n\", stdout); }); goto v_mend_2; } } i"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/1b34a4c88c239b1c.53474.c:12:29: error: cannot take the address of an rvalue of type 'T_a1_uint8_t' (aka 'struct T_a1_uint8_t')\n   12 |   ({ T_a1_uint8_t* v_m_1 = (&c_X); if (((*v_m_1) == c_X)) { if (1) { ({ fputs(\"a\\n\", stdout); }); goto v_mend_2; } } i"
  },
  "tests/ui/consts/const-enum-vector.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/7bf7ae5053d9c72f.53482.c:1:\n/Users/rohansharma/flint/conformance/cache/h-1cf59f4276f070b0.h:213:8: error: unknown type name 'T_a3_NE'\n  213 | extern T_a3_NE g_C;"
  },
  "tests/ui/consts/rvalue-static-promotion.rs": {
   "status": "compile",
@@ -8752,7 +8648,9 @@
   "status": "pass"
  },
  "tests/ui/consts/issue-37222.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/40114b9701add08c.53542.c:1:\n/Users/rohansharma/flint/conformance/cache/h-65bd0980d93fe08c.h:215:8: error: unknown type name 'T_a2_NFoo'\n  215 | extern T_a2_NFoo g_FOO;"
  },
  "tests/ui/consts/const-region-ptrs.rs": {
   "status": "compile",
@@ -8760,7 +8658,9 @@
   "detail": ""
  },
  "tests/ui/consts/issue-17718-borrow-interior.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/d45a458460d46c79.53551.c:1:\n/Users/rohansharma/flint/conformance/cache/h-d538827f00940720.h:216:8: error: unknown type name 'T_a1_uint64_t'; did you mean '__uint64_t'?\n  216 | extern T_a1_uint64_t g_D;"
  },
  "tests/ui/consts/const-fn-const-eval.rs": {
   "status": "compile",
@@ -8781,7 +8681,7 @@
  "tests/ui/consts/promotion-mutable-ref.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/95bebd2ca732f396.34036.c:4:25: error: unknown type name 'T_a3_int32_t'; did you mean 'T_sl_int32_t'?\n    4 |   ({ int32_t v_l_1 = ({ c_TEST; }); int32_t v_r_2 = ((int32_t)2ULL); if (!((v_l_1 == v_r_2))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = op"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/c3c6487d2a348eab.53577.c:1:\n/Users/rohansharma/flint/conformance/cache/h-fe909c70a550be7a.h:212:8: error: unknown type name 'T_sl_int32_t'; did you mean '__int32_t'?\n  212 | extern T_sl_int32_t g_TEST2;"
  },
  "tests/ui/consts/offset_from.rs": {
   "status": "compile",
@@ -8796,7 +8696,7 @@
  "tests/ui/consts/issue-21721.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/c62b1f871c1d843d.34046.c:20:46: error: expected expression\n   20 |   uint8_t* v_ptr_1 = ({ (*((uint8_t**)(((S__*)((&c_NONE)))))); });\n      |                                              ^"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/e72826cdff730aff.53587.c:1:\n/Users/rohansharma/flint/conformance/cache/h-a06de3a820a54f01.h:211:8: error: unknown type name 'T_o_t2_u_ruint8_t_e'\n  211 | extern T_o_t2_u_ruint8_t_e g_NONE;"
  },
  "tests/ui/consts/issue-23968-const-not-overflow.rs": {
   "status": "pass"
@@ -8810,9 +8710,9 @@
   "status": "pass"
  },
  "tests/ui/consts/promoted_const_call4.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/805352ca6d6842c3.34073.c:4:20: error: cannot take the address of an rvalue of type 'int'\n    4 |   __atomic_store_n(&c_FLAG, true, __ATOMIC_SEQ_CST);\n      |                    ^~~~~~~"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/consts/const-struct.rs": {
   "status": "pass"
@@ -8853,12 +8753,12 @@
  "tests/ui/consts/issue-46553.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/b3badf46e5399727.34112.c:16:56: error: call to undeclared function 'f_Data__new__int32_t'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]\n   16 |   ({ { int32_t v_fa_2 = ({ T_fp0__r_int32_t_e v_fv_1 = c"
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/31caf9241898a6c6.53685.c:1:\n/Users/rohansharma/flint/conformance/cache/h-0b9c3255206516fd.h:211:8: error: unknown type name 'S_Data__int32_t'\n  211 | extern S_Data__int32_t g_DATA;"
  },
  "tests/ui/consts/const-enum-vec-ptr.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/6e8ada3a2b581444.34120.c:8:18: error: use of undeclared identifier 'T_a3_NE'\n    8 |   ({ S_E v_m_1 = c_C.p[fl_idx(((uint64_t)1ULL), c_C.len)]; if ((v_m_1.tag == 0)) { int64_t v_n_4 = v_m_1.u.v_V1.m_0; if (1) { ({ int64_t v_l_5 = v_n_4; int64_t v_r_6 = "
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/3a4de17144742511.53693.c:1:\n/Users/rohansharma/flint/conformance/cache/h-86bdc776ebcc68b3.h:213:8: error: unknown type name 'T_sl_NE'\n  213 | extern T_sl_NE g_C;"
  },
  "tests/ui/consts/const-negation.rs": {
   "status": "diff",
@@ -8869,12 +8769,14 @@
   "status": "pass"
  },
  "tests/ui/consts/const-cast-ptr-int.rs": {
-  "status": "pass"
+  "status": "diff",
+  "msg": "exit -11 vs 0",
+  "detail": ""
  },
  "tests/ui/consts/ice-48279.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e608fc35b8e711cf.34170.c:16:93: error: invalid operands to binary expression ('S_NonZeroU32' (aka 'struct S_NonZeroU32') and 'S_NonZeroU32')\n   16 |   ({ T_o_NNonZeroU32 v_m_1 = ((T_o_NNonZeroU32){ .tag = 0 }); if ((v_m_1.tag) && (v_m_1.val == c_FOO_ATO"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/51aede86369c894a.53749.c:16:93: error: invalid operands to binary expression ('S_NonZeroU32' (aka 'struct S_NonZeroU32') and 'S_NonZeroU32')\n   16 |   ({ T_o_NNonZeroU32 v_m_1 = ((T_o_NNonZeroU32){ .tag = 0 }); if ((v_m_1.tag) && (v_m_1.val == c_FOO_ATO"
  },
  "tests/ui/consts/return-in-const-fn.rs": {
   "status": "compile",
@@ -8891,7 +8793,7 @@
  },
  "tests/ui/consts/const-cast.rs": {
   "status": "compile",
-  "msg": "error: in const y: cannot cast fn() -> () as &u8",
+  "msg": "error: in fn main: cannot cast fn() -> () as &u8",
   "detail": ""
  },
  "tests/ui/consts/non-scalar-cast.rs": {
@@ -8925,12 +8827,12 @@
  "tests/ui/consts/control-flow/short-circuit.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/c7345736576d27ef.34204.c:4:12: error: invalid operands to binary expression ('int' and 'void')\n    4 |   ({ if (!(c_TRUE)) { fl_panic(\"assertion failed\"); } });\n      |            ^~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/e84190427b6b2ea8.53801.c:4:12: error: invalid operands to binary expression ('int' and 'void')\n    4 |   ({ if (!(c_TRUE)) { fl_panic(\"assertion failed\"); } });\n      |            ^~~~~~"
  },
  "tests/ui/consts/control-flow/short-circuit-let.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/b8909b7bb6f38fe6.34212.c:6:22: error: invalid operands to binary expression ('int' and 'void')\n    6 |   bool v_x_1 = (true && ({ return false; }));\n      |                 ~~~~ ^  ~~~~~~~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/159f2f1ed16af5ba.53809.c:6:22: error: invalid operands to binary expression ('int' and 'void')\n    6 |   bool v_x_1 = (true && ({ return false; }));\n      |                 ~~~~ ^  ~~~~~~~~~~~~~~~~~~~"
  },
  "tests/ui/consts/control-flow/basics.rs": {
   "status": "pass"
@@ -8938,7 +8840,7 @@
  "tests/ui/consts/packed_pattern2.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/96f4a98bab85dd62.34228.c:4:170: error: invalid operands to binary expression ('S_Bar' (aka 'struct S_Bar') and 'S_Bar')\n    4 |   ({ S_Bar v_m_1 = c_FOO; if ((v_m_1.m_a.m_field.m_0 == ((uint8_t)5ULL)) && (v_m_1.m_a.m_field.m_1 == ((uint16_t)6ULL))) { if"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/eecbba24b2d76031.53832.c:4:170: error: invalid operands to binary expression ('S_Bar' (aka 'struct S_Bar') and 'S_Bar')\n    4 |   ({ S_Bar v_m_1 = c_FOO; if ((v_m_1.m_a.m_field.m_0 == ((uint8_t)5ULL)) && (v_m_1.m_a.m_field.m_1 == ((uint16_t)6ULL))) { if"
  },
  "tests/ui/consts/const-enum-cast.rs": {
   "status": "pass"
@@ -8954,7 +8856,9 @@
   "detail": ""
  },
  "tests/ui/consts/const-enum-ptr.rs": {
-  "status": "pass"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/consts/const-block-non-item-statement-rpass.rs": {
   "status": "compile",
@@ -8989,7 +8893,7 @@
  },
  "tests/ui/consts/const-vec-of-fns.rs": {
   "status": "compile",
-  "msg": "error: in const closures: cannot cast fn() -> () as fn() -> ()",
+  "msg": "error: in fn main: cannot dereference fn() -> ()",
   "detail": ""
  },
  "tests/ui/consts/issue-17756.rs": {
@@ -9006,7 +8910,9 @@
   "detail": ""
  },
  "tests/ui/consts/issue-54582.rs": {
-  "status": "pass"
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint/conformance/cache/obj/f7b51ddc8aa5b9d3.53936.c:1:\n/Users/rohansharma/flint/conformance/cache/h-acbaddbb731911a6.h:213:8: error: unknown type name 'T_a1_t2_rDStage_s_e'\n  213 | extern T_a1_t2_rDStage_s_e g_ARRAY;"
  },
  "tests/ui/consts/locals-in-const-fn.rs": {
   "status": "pass"
@@ -9048,13 +8954,11 @@
   "detail": ""
  },
  "tests/ui/consts/const-binops.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/b5eaa55c35ec22ef.34380.c:14:65: error: cannot take the address of an rvalue of type 'double'\n   14 |   ({ ({ T_t2_rf64_rf64_e v_let_5 = ((T_t2_rf64_rf64_e){ .m_0 = (&c_B), .m_1 = (&((double[1]){ 5.7 })[0]) }); double* v_a_6 = v_let_5.m_0; double* v_b_7 "
+  "status": "pass"
  },
  "tests/ui/consts/const-block.rs": {
   "status": "compile",
-  "msg": "error: in const BLOCK_FN_INFERRED: generic function `foo` used as a value is not supported yet",
+  "msg": "error: in fn main: unknown function `BLOCK_FN_INFERRED`",
   "detail": ""
  },
  "tests/ui/consts/const-expr-in-vec-repeat.rs": {
@@ -9113,9 +9017,9 @@
   "status": "pass"
  },
  "tests/ui/for-loop-while/cleanup-rvalue-during-if-and-while.rs": {
-  "status": "cc",
-  "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/2be121d9c4eddef9.34449.c:9:17: error: expression is not assignable\n    9 |   ({ (c_DROPPED = ((int64_t)((uint64_t)(c_DROPPED) + (uint64_t)(((int64_t)1ULL))))); });\n      |       ~~~~~~~~~ ^"
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
  },
  "tests/ui/for-loop-while/foreach-put-structured.rs": {
   "status": "pass"
@@ -9179,7 +9083,7 @@
  "tests/ui/for-loop-while/loop-labeled-break-value.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/98a9e7078cb68bce.34580.c:4:28: error: initializing 'int32_t' (aka 'int') with an expression of incompatible type 'void'\n    4 |   ({ for (;;) { ({ int32_t v_let_7 = ({ for (;;) { ({ ({ goto v_brk_1; }); }); v_cont_5: ; } v_brk_4: ; }); }); v_cont_2: ; }"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/ea2efbe39e6b96be.54359.c:4:28: error: initializing 'int32_t' (aka 'int') with an expression of incompatible type 'void'\n    4 |   ({ for (;;) { ({ int32_t v_let_7 = ({ for (;;) { ({ ({ goto v_brk_1; }); }); v_cont_5: ; } v_brk_4: ; }); }); v_cont_2: ; }"
  },
  "tests/ui/for-loop-while/loop-scope.rs": {
   "status": "pass"
@@ -9190,7 +9094,7 @@
  "tests/ui/for-loop-while/nested-loop-break-unit.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/4f70f0788fc4a1bf.34606.c:4:12: error: initializing 'uint64_t' (aka 'unsigned long long') with an expression of incompatible type 'void'\n    4 |   uint64_t v__x_7 = ({ for (;;) { ({ ({ for (;;) { ({ ({ goto v_brk_4; }); }); v_cont_5: ; } v_brk_4: ; }); }"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/fc4dcb342309fb73.54400.c:4:12: error: initializing 'uint64_t' (aka 'unsigned long long') with an expression of incompatible type 'void'\n    4 |   uint64_t v__x_7 = ({ for (;;) { ({ ({ for (;;) { ({ ({ goto v_brk_4; }); }); v_cont_5: ; } v_brk_4: ; }); }"
  },
  "tests/ui/for-loop-while/for-destruct.rs": {
   "status": "pass"
@@ -9226,7 +9130,7 @@
  "tests/ui/for-loop-while/break-value.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint/conformance/cache/obj/8479c31e4e0cca74.34670.c:9:29: error: passing 'void' to parameter of incompatible type 'int64_t' (aka 'long long')\n    9 |   ({ for (;;) { ({ f_int_id(({ goto v_brk_1; })); }); v_cont_2: ; } v_brk_1: ; });\n      |                             ^~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint/conformance/cache/obj/34a1a1fa923cdde0.54509.c:9:29: error: passing 'void' to parameter of incompatible type 'int64_t' (aka 'long long')\n    9 |   ({ for (;;) { ({ f_int_id(({ goto v_brk_1; })); }); v_cont_2: ; } v_brk_1: ; });\n      |                             ^~~~~~~~~~~"
  },
  "tests/ui/for-loop-while/while-cont.rs": {
   "status": "pass"
@@ -9313,22 +9217,22 @@
  },
  "tests/ui/associated-type-bounds/struct-bounds.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 102 (found P(\"<\")) (line 7)",
+  "msg": "error: expected identifier at byte 446 (found P(\"<\")) (line 20)",
   "detail": ""
  },
  "tests/ui/associated-type-bounds/union-bounds.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 162 (found P(\"<\")) (line 8)",
+  "msg": "error: expected identifier at byte 553 (found P(\"<\")) (line 21)",
   "detail": ""
  },
  "tests/ui/associated-type-bounds/rpit.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 93 (found P(\"<\")) (line 6)",
+  "msg": "error: expected '(' at byte 306 (found P(\")\")) (line 10)",
   "detail": ""
  },
  "tests/ui/associated-type-bounds/enum-bounds.rs": {
   "status": "compile",
-  "msg": "error: generic traits are not supported yet at byte 117 (found P(\"<\")) (line 8)",
+  "msg": "error: expected identifier at byte 482 (found P(\"<\")) (line 21)",
   "detail": ""
  },
  "tests/ui/drop-bounds/drop-bounds-impl-drop.rs": {
@@ -9393,7 +9297,7 @@
  },
  "tests/ui/process/windows-exit-code-still-active.rs": {
   "status": "compile",
-  "msg": "error: function main defined twice (overlapping impls are not supported yet)",
+  "msg": "error: function main defined twice",
   "detail": ""
  },
  "tests/ui/c-variadic/copy.rs": {

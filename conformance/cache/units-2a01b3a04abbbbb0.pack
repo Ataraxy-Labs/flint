@@ -1,5 +1,5 @@
 16
-cc803eb0be78889a820
+02e12eb1529fa029820
 6
 f_main17
 void f_main(void)786
@@ -12,7 +12,7 @@ typedef struct T_a3_int64_t T_a3_int64_t;
 struct T_a3_int64_t { int64_t a[3]; };
 #endif
 void f_main(void) {
-  ({ { int64_t v_fa_1 = c_FOO.a[fl_idx(((uint64_t)0ULL), 3)]; { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_1)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs(" ", stdout); { int64_t v_fa_2 = c_FOO.a[fl_idx(((uint64_t)1ULL), 3)]; { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_2)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs(" ", stdout); { int64_t v_fa_3 = c_FOO.a[fl_idx(((uint64_t)2ULL), 3)]; { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_3)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); });
+  ({ { int64_t v_fa_1 = g_FOO.a[fl_idx(((uint64_t)0ULL), 3)]; { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_1)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs(" ", stdout); { int64_t v_fa_2 = g_FOO.a[fl_idx(((uint64_t)1ULL), 3)]; { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_2)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs(" ", stdout); { int64_t v_fa_3 = g_FOO.a[fl_idx(((uint64_t)2ULL), 3)]; { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_3)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); });
   
 }
 0

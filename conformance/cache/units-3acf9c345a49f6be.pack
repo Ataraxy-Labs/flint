@@ -1,5 +1,5 @@
 16
-c71cc97de03243f8773
+33c03ef78665ebf6773
 6
 f_main17
 void f_main(void)681
@@ -24,7 +24,7 @@ Foo::equals12
 [Int("i32")]11
 Foo::equals12
 [Int("i32")]16
-e3ff86031851237a569
+4289a779112319e1569
 22
 f_Foo__equals__int32_t174
 #ifndef F_S_Foo__int32_t

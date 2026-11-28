@@ -1,5 +1,5 @@
 16
-61d155d892d2ea342194
+ff54cb5b00c5d3a12194
 6
 f_main17
 void f_main(void)2001
@@ -24,7 +24,7 @@ call_it_mut37
 [FnPtr([Int("isize")], Int("isize"))]12
 call_it_once37
 [FnPtr([Int("isize")], Int("isize"))]16
-8668b2e3cf572b83456
+95cfd63eedf2e80e456
 39
 f_call_it_once__fp1_int64_t_r_int64_t_e223
 #ifndef D_T_fp1_int64_t_r_int64_t_e
@@ -39,7 +39,7 @@ int64_t f_call_it_once__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e a0, in
 }
 0
 16
-c85c7a005cc115b4324
+22e0a1e6ce37bb65324
 38
 f_call_it_mut__fp1_int64_t_r_int64_t_e89
 int64_t f_call_it_mut__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_t a1)185
@@ -50,7 +50,7 @@ int64_t f_call_it_mut__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, in
 }
 0
 16
-459a50818908130b312
+aa76006458638f1f312
 34
 f_call_it__fp1_int64_t_r_int64_t_e85
 int64_t f_call_it__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_t a1)181
@@ -61,7 +61,7 @@ int64_t f_call_it__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_
 }
 0
 16
-1a9b4c085aadc957163
+80640b352fe7b256163
 8
 f_square28
 int64_t f_square(int64_t a0)116

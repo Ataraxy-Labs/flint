@@ -1,5 +1,5 @@
 16
-0424c2ffc89e4a8d184
+55f1eebf3a423471184
 8
 f_S__bar25
 void f_S__bar(S_S v_self)140
@@ -9,7 +9,7 @@ void f_S__bar(S_S v_self) {
 }
 0
 16
-3ad18b210212c5af96
+a9b9d3250e239ca796
 8
 f_S__foo25
 void f_S__foo(S_S v_self)53
@@ -19,7 +19,7 @@ void f_S__foo(S_S v_self) {
 }
 0
 16
-b9a4ee838068a41b406
+157951c82c702f53406
 6
 f_main17
 void f_main(void)372

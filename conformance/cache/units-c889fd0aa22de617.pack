@@ -1,5 +1,5 @@
 16
-75afc8bb64ed7a1e199
+0063a2c0cf4c08c0199
 5
 f_bar27
 uint64_t f_bar(uint64_t a0)156
@@ -11,7 +11,7 @@ uint64_t f_bar(uint64_t a0) {
 }
 0
 16
-fd0f62f2a2a0759d215
+03998a14877e8d9f215
 5
 f_boo27
 uint64_t f_boo(uint64_t a0)172
@@ -22,7 +22,7 @@ uint64_t f_boo(uint64_t a0) {
 }
 0
 16
-b62a39dde4bcd553139
+805f0a6cb96d647e139
 5
 f_foo27
 uint64_t f_foo(uint64_t a0)97
@@ -33,14 +33,14 @@ uint64_t f_foo(uint64_t a0) {
 }
 0
 16
-6449c662868c21e2299
+1f23b203dad71929299
 6
 f_main17
 void f_main(void)265
 void f_main(void) {
-  ({ if (!((c_FOO == ((uint64_t)42ULL)))) { fl_panic("assertion failed"); } });
-  ({ if (!((c_BAR == ((uint64_t)50ULL)))) { fl_panic("assertion failed"); } });
-  ({ if (!((c_BOO == ((uint64_t)52ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((g_FOO == ((uint64_t)42ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((g_BAR == ((uint64_t)50ULL)))) { fl_panic("assertion failed"); } });
+  ({ if (!((g_BOO == ((uint64_t)52ULL)))) { fl_panic("assertion failed"); } });
   
 }
 0

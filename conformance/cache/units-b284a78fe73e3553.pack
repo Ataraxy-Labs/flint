@@ -1,18 +1,18 @@
 16
-3d0c53c3558c4a3b228
+1233d14569ee77ff249
 10
 f_S__index135
 #ifndef D_T_fp0__r_u_e
 #define D_T_fp0__r_u_e
 typedef void (*T_fp0__r_u_e)(void);
 #endif
-void* f_S__index(S_S* v_self, T_fp0__r_u_e a0)71
+void* f_S__index(S_S* v_self, T_fp0__r_u_e a0)92
 void* f_S__index(S_S* v_self, T_fp0__r_u_e a0) {
-  return (&c_UNIT);
+  return ({ g_UNIT; (void*)&fl_unit; });
 }
 0
 16
-c1c43af5b33255cd55
+58d83056c586d5a155
 5
 f_bar16
 void f_bar(void)24
@@ -21,7 +21,7 @@ void f_bar(void) {
 }
 0
 16
-a62fe61a4b28c62e303
+1509bc85b8c69d37303
 6
 f_main17
 void f_main(void)269

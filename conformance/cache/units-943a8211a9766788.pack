@@ -1,5 +1,5 @@
 16
-5544fb51c55bd52b279
+5009f7782ee30480279
 5
 f_foo174
 #ifndef D_T_fp1_int64_t_r_int64_t_e
@@ -13,7 +13,7 @@ void f_foo(T_fp1_int64_t_r_int64_t_e a0) {
 }
 0
 16
-6f63f1d8789dfbb3112
+2b8564c17f59cead112
 4
 f_id24
 int64_t f_id(int64_t a0)74
@@ -23,7 +23,7 @@ int64_t f_id(int64_t a0) {
 }
 0
 16
-4c80346be2254df4208
+d09991ff4492fb85208
 6
 f_main17
 void f_main(void)174

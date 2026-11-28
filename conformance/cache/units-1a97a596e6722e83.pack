@@ -1,5 +1,5 @@
 16
-97f95b7cddf63e80332
+0eab1fd81aeffcb2332
 5
 f_foo119
 #ifndef D_T_sl_u
@@ -18,10 +18,10 @@ void f_foo(T_sl_u a0) {
 }
 0
 16
-452fc05201e78fd4385
+8d184a2005a00d67401
 6
 f_main17
-void f_main(void)351
+void f_main(void)367
 #ifndef F_T_a1_u
 #define F_T_a1_u
 typedef struct T_a1_u T_a1_u;
@@ -35,7 +35,7 @@ struct T_a1_u { char a[1]; };
 typedef struct T_sl_u { char* p; uint64_t len; } T_sl_u;
 #endif
 void f_main(void) {
-  f_foo(((T_sl_u){ ((*(&((T_a1_u[1]){ ((T_a1_u){ .a = { ({ }) } }) })[0]))).a, 1 }));
+  f_foo(((T_sl_u){ ((*(&((T_a1_u[1]){ ((T_a1_u){ .a = { ({ ({ }); (char)0; }) } }) })[0]))).a, 1 }));
   
 }
 0

@@ -1,5 +1,5 @@
 16
-82a4c13d2194e72c164
+e1827df117aae803164
 5
 f_bar25
 int64_t f_bar(int64_t a0)123
@@ -9,7 +9,7 @@ int64_t f_bar(int64_t a0) {
 }
 0
 16
-2c8574ba60fa147784
+76d33edc0c4ca60384
 5
 f_foo19
 int64_t f_foo(void)50
@@ -18,7 +18,7 @@ int64_t f_foo(void) {
 }
 0
 16
-6e382e3e2b4378491574
+e7317df007acde6f1574
 6
 f_main17
 void f_main(void)1539

@@ -1,5 +1,5 @@
 16
-0357a336fd8f1cb4117
+0c79adfdd6f959d4117
 16
 f_WithDrop__drop41
 void f_WithDrop__drop(S_WithDrop* v_self)49
@@ -8,7 +8,7 @@ void f_WithDrop__drop(S_WithDrop* v_self) {
 }
 0
 16
-8b245677ff05f04758
+5e46e302c7d8c48d58
 6
 f_main17
 void f_main(void)25
@@ -17,13 +17,13 @@ void f_main(void) {
 }
 0
 16
-a6c22c25bf1333c7279
+802d1fc1cfa62bf0300
 23
 f_reborrow_from_closure39
-void* f_reborrow_from_closure(void* a0)205
+void* f_reborrow_from_closure(void* a0)226
 void* f_reborrow_from_closure(void* a0) {
   void* v_r_1 = a0;
   S_WithDrop v_d_2 = ((S_WithDrop){ ._unit = 0 });
-  void* __ret = ({ ({ v_d_2; (&(*v_r_1)); }); }); f_WithDrop__drop(&v_d_2); return __ret;
+  void* __ret = ({ ({ v_d_2; ({ (*v_r_1); (void*)&fl_unit; }); }); }); f_WithDrop__drop(&v_d_2); return __ret;
 }
 0

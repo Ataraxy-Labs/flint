@@ -1,5 +1,5 @@
 16
-e71cb872d1a80d9d412
+94cbe437a37768ee412
 5
 f_foo309
 #ifndef F_T_t2_int64_t_int64_t_e
@@ -17,7 +17,7 @@ int64_t f_foo(T_t2_int64_t_int64_t_e a0) {
 }
 0
 16
-6df6a46b9435be19925
+882c200b90081250925
 6
 f_main17
 void f_main(void)891

@@ -1,5 +1,5 @@
 16
-0c2a76a72ccc1452102
+48ffed6d0235ef4f102
 6
 f_S__a27
 int64_t f_S__a(S_S* v_self)59
@@ -8,7 +8,7 @@ int64_t f_S__a(S_S* v_self) {
 }
 0
 16
-c065813fd603cacd102
+c9d6e8de0f011f60102
 6
 f_S__b27
 int64_t f_S__b(S_S* v_self)59
@@ -17,7 +17,7 @@ int64_t f_S__b(S_S* v_self) {
 }
 0
 16
-06baab74c39cf91f102
+158ed57edd760e8d102
 6
 f_S__c27
 int64_t f_S__c(S_S* v_self)59
@@ -26,12 +26,12 @@ int64_t f_S__c(S_S* v_self) {
 }
 0
 16
-a638e33d690f270e203
+4be90e19dbb223aa219
 6
 f_main17
-void f_main(void)127
+void f_main(void)143
 void f_main(void) {
-  S_S* v_s_1 = (&((S_S[1]){ ((S_S){ .m_bogus = ({ }) }) })[0]);
+  S_S* v_s_1 = (&((S_S[1]){ ((S_S){ .m_bogus = ({ ({ }); (char)0; }) }) })[0]);
   f_f__NS_NS_NS(v_s_1, v_s_1, v_s_1);
   
 }
@@ -39,7 +39,7 @@ void f_main(void) {
 1
 f36
 [Named("S"), Named("S"), Named("S")]16
-99a1d410ef09bb812818
+5ab3b53f0ac4860b2818
 13
 f_f__NS_NS_NS45
 void f_f__NS_NS_NS(S_S* a0, S_S* a1, S_S* a2)2747

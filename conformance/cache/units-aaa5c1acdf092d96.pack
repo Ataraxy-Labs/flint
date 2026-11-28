@@ -1,5 +1,5 @@
 16
-788a2d76f55edc3994
+59b50e40e87c22ea94
 6
 f_main17
 void f_main(void)61
@@ -10,7 +10,7 @@ void f_main(void) {
 }
 0
 16
-1964acc2d13b4a54556
+c36b6d5ff6018755556
 12
 f_unsafe_imm23
 void f_unsafe_imm(void)509
@@ -26,7 +26,7 @@ void f_unsafe_imm(void) {
 }
 0
 16
-b82e75926cf453ee839
+8c223a1184113232839
 12
 f_unsafe_mut23
 void f_unsafe_mut(void)792

@@ -1,5 +1,5 @@
 16
-538741bae4553bcf415
+3f59682fd10d2c44415
 6
 f_main17
 void f_main(void)356
@@ -19,7 +19,7 @@ void f_main(void) {
 6
 altfoo14
 [Int("isize")]16
-e8f6fe24902f1f68996
+bb08180d117ff5db996
 17
 f_altfoo__int64_t286
 #ifndef F_S_foo__int64_t

@@ -1,5 +1,5 @@
 16
-a82f6ea82b4ca33673
+5d5a8b7e1bef2daf73
 6
 f_main17
 void f_main(void)40
@@ -9,7 +9,7 @@ void f_main(void) {
 }
 0
 16
-c999ede93f0906a392
+2f08cf6275e1d39b92
 5
 f_ten19
 int64_t f_ten(void)58
@@ -18,7 +18,7 @@ int64_t f_ten(void) {
 }
 0
 16
-c18d7335c3825e19737
+46c99f8366ca5a85737
 9
 f_test_fn20
 void f_test_fn(void)697

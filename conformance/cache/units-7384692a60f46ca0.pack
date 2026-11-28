@@ -1,5 +1,5 @@
 16
-66089b2dd273b586127
+5f28334a10d17e27127
 6
 f_main17
 void f_main(void)94
@@ -11,7 +11,7 @@ void f_main(void) {
 }
 0
 16
-5a82b38d035806ce758
+2d78bd868249d68b758
 17
 f_test_else_panic28
 void f_test_else_panic(void)701
@@ -22,7 +22,7 @@ void f_test_else_panic(void) {
 }
 0
 16
-682344aa5c37d218862
+7004a7c1ca8c7983862
 19
 f_test_elseif_panic30
 void f_test_elseif_panic(void)801
@@ -33,7 +33,7 @@ void f_test_elseif_panic(void) {
 }
 0
 16
-50d52e44e532c36d753
+a960111f0c636725753
 15
 f_test_if_panic26
 void f_test_if_panic(void)700

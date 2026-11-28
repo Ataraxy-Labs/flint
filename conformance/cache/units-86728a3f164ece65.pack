@@ -1,5 +1,5 @@
 16
-dd925ddd3bbd41dd120
+a9d1d59cd32dd822120
 7
 f_falsy18
 bool f_falsy(void)85
@@ -9,7 +9,7 @@ bool f_falsy(void) {
 }
 0
 16
-934fb15a4368cfe1708
+1826935c5f1e53d2708
 6
 f_main17
 void f_main(void)674
@@ -21,7 +21,7 @@ void f_main(void) {
 }
 0
 16
-a3ccee47f01fa162123
+5dae6e60dd15aeb1123
 8
 f_truthy19
 bool f_truthy(void)86

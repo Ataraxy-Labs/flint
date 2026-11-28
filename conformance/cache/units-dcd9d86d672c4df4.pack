@@ -1,8 +1,8 @@
 16
-04147533b6cbec4a342
+ed714fad75d26b9e363
 6
 f_main17
-void f_main(void)277
+void f_main(void)298
 #ifndef F_S_Pin__ru
 #define F_S_Pin__ru
 typedef struct S_Pin__ru S_Pin__ru;
@@ -13,7 +13,7 @@ struct S_Pin__ru { void* m_0; };
 #endif
 void f_main(void) {
   ({ });
-  S_Pin__ru v_pin_1 = ((S_Pin__ru){ .m_0 = (&0) });
+  S_Pin__ru v_pin_1 = ((S_Pin__ru){ .m_0 = ({ 0; (void*)&fl_unit; }) });
   f_Pin__poll__ru(v_pin_1);
   
 }
@@ -21,7 +21,7 @@ void f_main(void) {
 9
 Pin::poll17
 [Ref(Unit, true)]16
-25b237c15d99b1ae274
+55e7227ac5144a9a274
 15
 f_Pin__poll__ru201
 #ifndef F_S_Pin__ru

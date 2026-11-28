@@ -1,5 +1,5 @@
 16
-e76b71ea80c14d9b114
+7790fc5a0e2cef69114
 3
 f_f25
 int64_t* f_f(int64_t* a0)76
@@ -9,7 +9,7 @@ int64_t* f_f(int64_t* a0) {
 }
 0
 16
-ffc828117dc62536146
+9e080774b7d62d4c146
 3
 f_g25
 int64_t* f_g(int64_t* a0)107
@@ -20,7 +20,7 @@ int64_t* f_g(int64_t* a0) {
 }
 0
 16
-20cc4369791f69b075
+c64246b95753608c75
 6
 f_main17
 void f_main(void)42

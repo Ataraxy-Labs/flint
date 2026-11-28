@@ -1,15 +1,15 @@
 16
-ef5c4076eb698f93196
+05549f3966536bf2196
 17
 f_Droppable__drop43
 void f_Droppable__drop(S_Droppable* v_self)124
 void f_Droppable__drop(S_Droppable* v_self) {
-  ({ (c_DROP_COUNT = ((uint64_t)(c_DROP_COUNT + ((uint64_t)1ULL)))); });
+  ({ (g_DROP_COUNT = ((uint64_t)(g_DROP_COUNT + ((uint64_t)1ULL)))); });
   
 }
 0
 16
-f8eaf7da064e8efd152
+772293791faa6f8c152
 16
 f_Droppable__new34
 S_Droppable f_Droppable__new(void)91
@@ -18,16 +18,16 @@ S_Droppable f_Droppable__new(void) {
 }
 0
 16
-7b9b91adf517a7c0112
+c1e80bbd8b1a5a9f112
 12
 f_drop_count27
 uint64_t f_drop_count(void)62
 uint64_t f_drop_count(void) {
-  return ({ c_DROP_COUNT; });
+  return ({ g_DROP_COUNT; });
 }
 0
 16
-09b98ef94524ee82112
+40a1fbd4533d0850112
 6
 f_main17
 void f_main(void)79

@@ -1,0 +1,18 @@
+16
+02e247f99bf372e8333
+6
+f_main17
+void f_main(void)299
+#ifndef F_S_Foo__int32_t
+#define F_S_Foo__int32_t
+typedef struct S_Foo__int32_t S_Foo__int32_t;
+#endif
+#ifndef D_S_Foo__int32_t
+#define D_S_Foo__int32_t
+struct S_Foo__int32_t { int32_t m_v; };
+#endif
+void f_main(void) {
+  S_Foo__int32_t v_let_1 = ((S_Foo__int32_t){ .m_v = ((int32_t)10ULL) });
+  
+}
+0

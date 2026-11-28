@@ -1,5 +1,5 @@
 16
-0215eefcea87981386
+6fd65589322bdce286
 6
 f_A__f24
 S_A* f_A__f(S_A* v_self)46
@@ -8,7 +8,7 @@ S_A* f_A__f(S_A* v_self) {
 }
 0
 16
-81e9790694fed1921562
+015961da6b1c3f3e1562
 6
 f_main17
 void f_main(void)1527

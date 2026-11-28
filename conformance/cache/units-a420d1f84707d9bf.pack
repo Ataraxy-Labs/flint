@@ -1,5 +1,5 @@
 16
-d9b0a80d6772aabc58
+ce7ffda62f6fff0158
 6
 f_main17
 void f_main(void)25
@@ -8,12 +8,12 @@ void f_main(void) {
 }
 0
 16
-a62761946e39e0c6102
+8c1f275c1806b956102
 11
 f_should_ok22
 void f_should_ok(void)58
 void f_should_ok(void) {
-  (c_Y = ((uint32_t)1ULL));
+  (g_Y = ((uint32_t)1ULL));
   
 }
 0

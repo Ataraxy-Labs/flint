@@ -1,25 +1,25 @@
 16
-ec1124e8da946f8d165
+89528444ae0927e2165
 9
 f_A__drop27
 void f_A__drop(S_A* v_self)118
 void f_A__drop(S_A* v_self) {
-  ({ ({ if (!((!c_hit))) { fl_panic("assertion failed"); } }); (c_hit = true); });
+  ({ ({ if (!((!g_hit))) { fl_panic("assertion failed"); } }); (g_hit = true); });
   
 }
 0
 16
-882cc3221bf2e170145
+3b69c372eb9ecd3e145
 9
 f_B__drop27
 void f_B__drop(S_B* v_self)99
 void f_B__drop(S_B* v_self) {
-  ({ ({ if (!(c_hit)) { fl_panic("assertion failed"); } }); });
+  ({ ({ if (!(g_hit)) { fl_panic("assertion failed"); } }); });
   
 }
 0
 16
-e2e3d568127fa6c6145
+dad858f16c1a337f145
 6
 f_main17
 void f_main(void)111

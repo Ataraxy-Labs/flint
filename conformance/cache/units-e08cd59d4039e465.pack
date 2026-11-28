@@ -1,0 +1,51 @@
+16
+1b2022ab0b9c136b58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+ec41983e87cab141143
+5
+f_one16
+void f_one(void)64
+void f_one(void) {
+  f_want_foo__ASomeStruct_uint64_t_e();
+  
+}
+1
+8
+want_foo35
+[App("SomeStruct", [Int("usize")])]16
+2c2c7fae719f6ef5143
+34
+f_want_foo__ASomeStruct_uint64_t_e45
+void f_want_foo__ASomeStruct_uint64_t_e(void)53
+void f_want_foo__ASomeStruct_uint64_t_e(void) {
+  
+}
+0
+16
+822b9c973336850a149
+5
+f_two16
+void f_two(void)67
+void f_two(void) {
+  f_want_foo__AAnotherStruct_uint64_t_e();
+  
+}
+1
+8
+want_foo38
+[App("AnotherStruct", [Int("usize")])]16
+0c9c09e6ea60cf55152
+37
+f_want_foo__AAnotherStruct_uint64_t_e48
+void f_want_foo__AAnotherStruct_uint64_t_e(void)56
+void f_want_foo__AAnotherStruct_uint64_t_e(void) {
+  
+}
+0

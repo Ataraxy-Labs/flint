@@ -1,5 +1,5 @@
 16
-d44778e0dd21f4a11054
+b3dd86d2562fc2da1054
 29
 f_char__is_es_identifier_part51
 bool f_char__is_es_identifier_part(uint32_t v_self)962
@@ -8,7 +8,7 @@ bool f_char__is_es_identifier_part(uint32_t v_self) {
 }
 0
 16
-17a0c2bfb7ec82e9603
+111f7592089d5b9a603
 30
 f_char__is_es_identifier_start52
 bool f_char__is_es_identifier_start(uint32_t v_self)509
@@ -17,7 +17,7 @@ bool f_char__is_es_identifier_start(uint32_t v_self) {
 }
 0
 16
-95533cf0d180cb3a528
+e110b3f8597f1807528
 29
 f_char__is_es_line_terminator51
 bool f_char__is_es_line_terminator(uint32_t v_self)436
@@ -26,7 +26,7 @@ bool f_char__is_es_line_terminator(uint32_t v_self) {
 }
 0
 16
-50c7d8b2f34247e1634
+38a92db5ac2d3f53634
 24
 f_char__is_es_whitespace46
 bool f_char__is_es_whitespace(uint32_t v_self)552
@@ -35,7 +35,7 @@ bool f_char__is_es_whitespace(uint32_t v_self) {
 }
 0
 16
-831e5e4a14f80c207996
+dcdd2a326ec49d637996
 41
 f_char__is_unicode_combining_spacing_mark63
 bool f_char__is_unicode_combining_spacing_mark(uint32_t v_self)7879
@@ -44,7 +44,7 @@ bool f_char__is_unicode_combining_spacing_mark(uint32_t v_self) {
 }
 0
 16
-014e80556d6f6116774
+3cec4e3a37db564b774
 40
 f_char__is_unicode_connector_punctiation62
 bool f_char__is_unicode_connector_punctiation(uint32_t v_self)660
@@ -53,7 +53,7 @@ bool f_char__is_unicode_connector_punctiation(uint32_t v_self) {
 }
 0
 16
-37d30d56eda2631010681
+c8240ea75c3fca2d10681
 33
 f_char__is_unicode_decimal_number55
 bool f_char__is_unicode_decimal_number(uint32_t v_self)10579
@@ -62,7 +62,7 @@ bool f_char__is_unicode_decimal_number(uint32_t v_self) {
 }
 0
 16
-151637ed469ccf2e430
+9fad6a0a9fc40bcb430
 25
 f_char__is_unicode_letter47
 bool f_char__is_unicode_letter(uint32_t v_self)346
@@ -71,7 +71,7 @@ bool f_char__is_unicode_letter(uint32_t v_self) {
 }
 0
 16
-eb0f42c74026e7f52245
+9b21d9be9904a96b2245
 32
 f_char__is_unicode_letter_number54
 bool f_char__is_unicode_letter_number(uint32_t v_self)2146
@@ -80,7 +80,7 @@ bool f_char__is_unicode_letter_number(uint32_t v_self) {
 }
 0
 16
-220d9cac19a1334940460
+76f9fc566f3c069840460
 35
 f_char__is_unicode_lowercase_letter57
 bool f_char__is_unicode_lowercase_letter(uint32_t v_self)40354
@@ -89,7 +89,7 @@ bool f_char__is_unicode_lowercase_letter(uint32_t v_self) {
 }
 0
 16
-4e0292f3ce41beca6587
+1a4bc7e8ce10e3816587
 34
 f_char__is_unicode_modifier_letter56
 bool f_char__is_unicode_modifier_letter(uint32_t v_self)6484
@@ -98,7 +98,7 @@ bool f_char__is_unicode_modifier_letter(uint32_t v_self) {
 }
 0
 16
-3fcac7841d1d69d6158447
+0cf03ba95124c0a5158447
 34
 f_char__is_unicode_nonspacing_mark56
 bool f_char__is_unicode_nonspacing_mark(uint32_t v_self)158342
@@ -107,7 +107,7 @@ bool f_char__is_unicode_nonspacing_mark(uint32_t v_self) {
 }
 0
 16
-13eed083f1bddb53133597
+f5450a07fca7b3cf133597
 31
 f_char__is_unicode_other_letter53
 bool f_char__is_unicode_other_letter(uint32_t v_self)133498
@@ -116,7 +116,7 @@ bool f_char__is_unicode_other_letter(uint32_t v_self) {
 }
 0
 16
-18b27e6965849098981
+d22c951ed628a381981
 34
 f_char__is_unicode_space_separator56
 bool f_char__is_unicode_space_separator(uint32_t v_self)879
@@ -125,7 +125,7 @@ bool f_char__is_unicode_space_separator(uint32_t v_self) {
 }
 0
 16
-278117fc042109361412
+36f8153572d6b0551412
 35
 f_char__is_unicode_titlecase_letter57
 bool f_char__is_unicode_titlecase_letter(uint32_t v_self)1307
@@ -134,7 +134,7 @@ bool f_char__is_unicode_titlecase_letter(uint32_t v_self) {
 }
 0
 16
-c13701e58a3a19c831268
+299024a9c7fc2c1231268
 35
 f_char__is_unicode_uppercase_letter57
 bool f_char__is_unicode_uppercase_letter(uint32_t v_self)31162
@@ -143,7 +143,7 @@ bool f_char__is_unicode_uppercase_letter(uint32_t v_self) {
 }
 0
 16
-f8dd5536a36648fd58
+d4134cdeb621143758
 6
 f_main17
 void f_main(void)25
