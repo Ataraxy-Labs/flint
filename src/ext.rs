@@ -237,6 +237,44 @@ impl<'a> Fx<'a> {
 
     fn adapt_receiver(&mut self, mut c: String, t: Ty, lv: bool, sk: SelfKind, owner: &Ty) -> R<String> {
         let mut t = self.resolve(&t);
+        if sk == SelfKind::Value {
+            // impls for reference types (`impl Tr for &[T]` / `for &S`) take the reference itself as self
+            if let Ty::Ref(oi, _) = self.resolve(owner) {
+                let mut c2 = c.clone();
+                let mut t2 = t.clone();
+                loop {
+                    if let Ty::Ref(..) = t2 {
+                        if self.fits(owner, &t2) {
+                            self.unify(owner, &t2, "method receiver")?;
+                            return Ok(c2);
+                        }
+                    }
+                    if self.fits(&oi, &t2) && !matches!(self.resolve(&oi), Ty::Ref(..)) {
+                        self.unify(&oi, &t2, "method receiver")?;
+                        return Ok(if lv && c2 == c { format!("(&{})", c2) } else if c2 != c { c2.strip_prefix("(*").and_then(|x| x.strip_suffix(')')).map(|x| x.to_string()).unwrap_or_else(|| format!("(&{})", c2)) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t2), c2) });
+                    }
+                    match t2.clone() {
+                        Ty::Ref(i, _) if !matches!(self.resolve(&i), Ty::Slice(_)) => {
+                            c2 = format!("(*{})", c2);
+                            t2 = self.resolve(&i);
+                        }
+                        Ty::Vec(e) => {
+                            // Vec<T> auto-refs to &[T]
+                            let st = Ty::Ref(Box::new(Ty::Slice(e.clone())), false);
+                            if self.fits(owner, &st) {
+                                self.unify(owner, &st, "method receiver")?;
+                                let vt = Ty::Vec(e);
+                                self.use_ty(&st);
+                                self.use_ty(&vt);
+                                return Ok(format!("({{ {}* __v = &{}; ({}){{ __v->p, __v->len }}; }})", cty(&vt), c2, cty(&st)));
+                            }
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+        }
         loop {
             match t.clone() {
                 Ty::Ref(i, _) | Ty::Boxed(i) if matches!(self.resolve(&i), Ty::Ref(..) | Ty::Boxed(_)) || sk == SelfKind::Value => {
@@ -1584,6 +1622,15 @@ impl<'a> Fx<'a> {
         if !matches!(bt, Ty::Named(_) | Ty::App(..)) {
             if let Some((name, gargs)) = self.resolve_method(&bt, m)? {
                 return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
+            }
+        }
+        if let Ty::Vec(e) | Ty::Array(e, _) = &bt {
+            // a user trait implemented for slices (`impl Tr for &[T]` / `for [T]`), reached through Vec / array auto-ref
+            let st = Ty::Slice(e.clone());
+            if self.g.funcs.contains_key(&format!("slice::{}", m)) {
+                if let Some((name, gargs)) = self.resolve_method(&st, m)? {
+                    return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
+                }
             }
         }
         let blv = lv || bc.starts_with("(*");
