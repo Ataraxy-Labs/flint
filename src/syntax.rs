@@ -1074,6 +1074,7 @@ impl<'a> Parser<'a> {
                 }
             }
             "PathBuf" | "OsString" if !self.struct_names.contains(&short) => Ty::String,
+            "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
             "Option" => Ty::Opt(Box::new(self.type_args()?.remove(0))),
             "Vec" => Ty::Vec(Box::new(self.type_args()?.remove(0))),
             "Box" => match self.type_args()?.remove(0) {

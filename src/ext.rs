@@ -864,6 +864,28 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 (format!("({{ {0} __a = {{ 0 }}; for (int __k = 0; __k < fl_argc; __k++) {{ __a.p = fl_grow(__a.p, &__a.cap, __a.len + 1, sizeof *__a.p); __a.p[__a.len++] = fl_str_from(fl_argv[__k], strlen(fl_argv[__k])); }} __a; }})", cty(&t)), t)
             }
+            ("any::type_name" | "type_name", 0) if !self.g.funcs.contains_key(name) => {
+                let t = targs.first().cloned().ok_or("type_name needs a type: type_name::<T>()")?;
+                let t = self.deep(&t);
+                (format!("\"{}\"", crate::emit::esc_c(&crate::emit::rust_type_name(self.g, &t))), Ty::Str)
+            }
+            ("any::type_name_of_val" | "type_name_of_val", 1) if !self.g.funcs.contains_key(name) => {
+                let (_, t) = self.expr(&args[0], None)?;
+                let t = match self.deep(&t) {
+                    Ty::Ref(i, _) => *i,
+                    t => t,
+                };
+                (format!("\"{}\"", crate::emit::esc_c(&crate::emit::rust_type_name(self.g, &t))), Ty::Str)
+            }
+            ("TypeId::of" | "any::TypeId::of", 0) => {
+                let t = targs.first().cloned().ok_or("TypeId::of needs a type")?;
+                let s = format!("{:?}", self.deep(&t));
+                let mut h: u64 = 0xcbf29ce484222325;
+                for b in s.bytes() {
+                    h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+                }
+                (format!("((uint64_t){}ULL)", h), Ty::Int("u64"))
+            }
             ("thread::yield_now", 0) => ("sched_yield()".into(), Ty::Unit),
             ("hint::unreachable_unchecked", 0) => ("__builtin_unreachable()".into(), Ty::Never),
             ("ptr::eq", 2) => {

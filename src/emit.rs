@@ -22,6 +22,50 @@ pub struct EnumDef {
     pub variants: Vec<(String, Vec<(String, Ty)>, bool)>,
 }
 
+// the crate's name (the source file's stem), for std::any::type_name
+pub static CRATE_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+// a type written the way std::any::type_name spells it
+pub fn rust_type_name(g: &Globals, t: &Ty) -> String {
+    let cr = CRATE_NAME.get().map(|s| s.as_str()).unwrap_or("main");
+    let list = |ts: &[Ty]| ts.iter().map(|x| rust_type_name(g, x)).collect::<Vec<_>>().join(", ");
+    match t {
+        Ty::Int(n) if n.starts_with('?') => "i32".into(),
+        Ty::Int(n) | Ty::Float(n) => n.to_string(),
+        Ty::Bool => "bool".into(),
+        Ty::Char => "char".into(),
+        Ty::Str => "&str".into(),
+        Ty::Unit => "()".into(),
+        Ty::Never => "!".into(),
+        Ty::String => "alloc::string::String".into(),
+        Ty::Vec(i) => format!("alloc::vec::Vec<{}>", rust_type_name(g, i)),
+        Ty::Opt(i) => format!("core::option::Option<{}>", rust_type_name(g, i)),
+        Ty::Res(a, b) => format!("core::result::Result<{}, {}>", rust_type_name(g, a), rust_type_name(g, b)),
+        Ty::Boxed(i) => format!("alloc::boxed::Box<{}>", rust_type_name(g, i)),
+        Ty::Rc(i) => format!("alloc::rc::Rc<{}>", rust_type_name(g, i)),
+        Ty::Ref(i, m) => match &**i {
+            Ty::Slice(e) => format!("&{}[{}]", if *m { "mut " } else { "" }, rust_type_name(g, e)),
+            Ty::Dyn(d) => format!("&{}dyn {}::{}", if *m { "mut " } else { "" }, cr, d),
+            _ => format!("&{}{}", if *m { "mut " } else { "" }, rust_type_name(g, i)),
+        },
+        Ty::Slice(e) => format!("[{}]", rust_type_name(g, e)),
+        Ty::Tuple(ts) if ts.len() == 1 => format!("({},)", rust_type_name(g, &ts[0])),
+        Ty::Tuple(ts) => format!("({})", list(ts)),
+        Ty::Array(e, n) => format!("[{}; {}]", rust_type_name(g, e), n),
+        Ty::Named(n) if n.starts_with('#') => n[1..].to_string(),
+        Ty::Named(n) if n == "Ordering" && !g.enums.get(n).map_or(false, |e| e.variants.len() != 3) => "core::cmp::Ordering".into(),
+        Ty::Named(n) => format!("{}::{}", cr, n),
+        Ty::App(n, a) => format!("{}::{}<{}>", cr, n, list(a)),
+        Ty::Map(k, v, so) => format!("{}<{}, {}>", if *so { "alloc::collections::btree::map::BTreeMap" } else { "std::collections::hash::map::HashMap" }, rust_type_name(g, k), rust_type_name(g, v)),
+        Ty::Set(k, so) => format!("{}<{}>", if *so { "alloc::collections::btree::set::BTreeSet" } else { "std::collections::hash::set::HashSet" }, rust_type_name(g, k)),
+        Ty::FnPtr(a, r) => {
+            let r = if **r == Ty::Unit { String::new() } else { format!(" -> {}", rust_type_name(g, r)) };
+            format!("fn({}){}", list(a), r)
+        }
+        other => show(other),
+    }
+}
+
 pub struct Globals {
     pub structs: HashMap<String, StructDef>,
     pub enums: HashMap<String, EnumDef>,
