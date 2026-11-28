@@ -263,7 +263,9 @@ fn main() {
         sigs.sort();
         // trait default bodies are copied into impls, so they count as interface
         let traits: Vec<String> = prog.traits.iter().map(|t| format!("{:?}", t)).collect();
-        h64(&(env!("CARGO_PKG_VERSION"), hh, sigs, traits, format!("{:?}{:?}{:?}", prog.structs, prog.enums, prog.impls)))
+        // the compiler itself is part of the key: a rebuilt flint must not reuse code an older flint generated
+        let me = std::env::current_exe().ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()))).unwrap_or((0, None));
+        h64(&(env!("CARGO_PKG_VERSION"), me, hh, sigs, traits, format!("{:?}{:?}{:?}", prog.structs, prog.enums, prog.impls)))
     };
     // one packed file per program: key -> serialized unit
     let pack_path = cache.join(format!("units-{:016x}.pack", h64(&std::fs::canonicalize(&o.input).unwrap_or(o.input.clone()))));

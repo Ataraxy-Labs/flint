@@ -9,6 +9,7 @@ pub enum Tok {
     Float(String),
     Str(String),
     Char(u32),
+    ByteStr(String),
     Lifetime(String),
     P(&'static str),
     Eof,
@@ -77,6 +78,55 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
             continue;
         }
         pos.push(i);
+        // r"..." / r#"..."# / br"..."
+        let raw_at = if c == b'r' { Some(i + 1) } else if c == b'b' && b.get(i + 1) == Some(&b'r') { Some(i + 2) } else { None };
+        if let Some(mut j) = raw_at {
+            let mut hashes = 0;
+            while b.get(j) == Some(&b'#') {
+                hashes += 1;
+                j += 1;
+            }
+            if b.get(j) == Some(&b'"') {
+                let start = j + 1;
+                let close: String = std::iter::once('"').chain(std::iter::repeat('#').take(hashes)).collect();
+                let end = src[start..].find(&close).ok_or_else(|| format!("unterminated raw string at byte {}", i))? + start;
+                let text = src[start..end].to_string();
+                toks.push(if c == b'b' { Tok::ByteStr(text) } else { Tok::Str(text) });
+                i = end + close.len();
+                continue;
+            }
+        }
+        // b'x' and b"..."
+        if c == b'b' && b.get(i + 1) == Some(&b'\'') {
+            i += 2;
+            let v = if b[i] == b'\\' {
+                i += 1;
+                escape(b, &mut i)
+            } else {
+                i += 1;
+                b[i - 1] as u32
+            };
+            i += 1;
+            toks.push(Tok::Int(format!("{}u8", v)));
+            continue;
+        }
+        if c == b'b' && b.get(i + 1) == Some(&b'"') {
+            i += 2;
+            let mut s: Vec<u8> = Vec::new();
+            while i < b.len() && b[i] != b'"' {
+                if b[i] == b'\\' {
+                    i += 1;
+                    let v = escape(b, &mut i);
+                    s.push(v as u8);
+                } else {
+                    s.push(b[i]);
+                    i += 1;
+                }
+            }
+            i += 1;
+            toks.push(Tok::ByteStr(String::from_utf8_lossy(&s).to_string()));
+            continue;
+        }
         if c.is_ascii_alphabetic() || c == b'_' {
             let s = i;
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
@@ -233,6 +283,9 @@ pub enum Pat {
     Variant(String, Vec<Pat>),                 // E::V(p, q) / Some(p) / None / Point(a, b)
     Struct(String, Vec<(String, Pat)>, bool), // E::V { x, y: p, .. } / Point { x, .. }
     Ref(Box<Pat>),
+    Slice(Vec<Pat>),            // [a, b, .., z]
+    Rest(Option<String>),       // `..` or `name @ ..` inside a slice pattern
+    At(String, Box<Pat>),       // name @ pattern
 }
 
 #[derive(Debug, Clone)]
@@ -282,6 +335,7 @@ pub enum Expr {
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let(Pat, Option<Ty>, Option<Expr>),
+    LetElse(Pat, Option<Ty>, Expr, Block),
     Expr(Expr),
 }
 
@@ -337,6 +391,7 @@ pub struct Program {
     pub consts: Vec<(String, Ty, Expr)>,
     pub traits: Vec<Trait>,
     pub impls: Vec<(Option<String>, Ty, Vec<String>)>, // (trait, target, impl generics)
+    pub externs: Vec<Func>,                            // extern "C" declarations
 }
 
 #[derive(Debug, Clone)]
@@ -384,14 +439,17 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         }
     }
     let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![] };
-    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![] };
+    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
         p.vis();
         if !p.is_kw("struct") && !p.is_kw("enum") {
             p.derives.clear();
         }
-        if p.is_kw("fn") {
+        if p.is_kw("fn") || ((p.is_kw("async") || p.is_kw("unsafe") || p.is_kw("const")) && matches!(p.peek_at(1), Tok::Ident(k) if k == "fn")) || (p.is_kw("extern") && matches!(p.peek_at(1), Tok::Str(_)) && matches!(p.peek_at(2), Tok::Ident(k) if k == "fn")) {
+            if p.is_kw("extern") {
+                p.i += 2;
+            }
             prog.funcs.push(p.func(None, vec![], None)?);
         } else if p.is_kw("struct") {
             prog.structs.push(p.strukt()?);
@@ -440,8 +498,16 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     }
                     continue;
                 }
-                if p.is_kw("const") {
-                    return Err(p.err("associated consts are not supported yet"));
+                if p.is_kw("const") && matches!(p.peek_at(1), Tok::Ident(_)) && matches!(p.peek_at(2), Tok::P(":")) {
+                    p.i += 1;
+                    let n = p.ident()?;
+                    p.expect(":")?;
+                    let t = p.ty()?;
+                    p.expect("=")?;
+                    let e = p.expr()?;
+                    p.expect(";")?;
+                    prog.consts.push((format!("{}::{}", owner, n), t, e));
+                    continue;
                 }
                 let mut f = p.func(Some(owner.clone()), ig.clone(), Some(target.clone()))?;
                 f.trait_name = trait_name.clone();
@@ -518,6 +584,15 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.expect(";")?;
             p.aliases.insert(n, t);
         } else if p.eat(";") {
+        } else if p.is_kw("extern") && matches!(p.peek_at(1), Tok::Str(_)) && matches!(p.peek_at(2), Tok::P("{")) {
+            p.i += 3;
+            while !p.eat("}") {
+                p.skip_attrs()?;
+                p.vis();
+                let (mut f, _) = p.func_sig_or_def(None, vec![], None)?;
+                f.trait_name = Some("extern".into());
+                prog.externs.push(f);
+            }
         } else if p.is_kw("macro_rules") && matches!(p.peek_at(1), Tok::P("!")) {
             p.macro_def()?;
         } else if matches!(p.peek(), Tok::Ident(n) if p.macros.contains_key(n)) && matches!(p.peek_at(1), Tok::P("!")) {
@@ -703,6 +778,11 @@ impl<'a> Parser<'a> {
         if self.eat("!") {
             return Ok(Ty::Never);
         }
+        if self.is("*") && (matches!(self.peek_at(1), Tok::Ident(k) if k == "const" || k == "mut")) {
+            self.i += 1;
+            let m = self.ident()? == "mut";
+            return Ok(Ty::Ref(Box::new(self.ty()?), m));
+        }
         if self.is_kw("dyn") {
             self.i += 1;
             return self.dyn_trait();
@@ -758,6 +838,15 @@ impl<'a> Parser<'a> {
             "f64" => Ty::Float("f64"),
             "bool" => Ty::Bool,
             "char" => Ty::Char,
+            "c_int" => Ty::Int("i32"),
+            "c_uint" => Ty::Int("u32"),
+            "c_long" | "c_longlong" => Ty::Int("i64"),
+            "c_ulong" | "size_t" => Ty::Int("u64"),
+            "c_char" | "c_schar" => Ty::Int("i8"),
+            "c_uchar" => Ty::Int("u8"),
+            "c_double" => Ty::Float("f64"),
+            "c_float" => Ty::Float("f32"),
+            "c_void" => Ty::Unit,
             "String" => Ty::String,
             "Formatter" => {
                 if self.is("<") {
@@ -1112,9 +1201,7 @@ impl<'a> Parser<'a> {
 
     fn func_sig_or_def(&mut self, owner: Option<String>, outer: Vec<String>, self_ty: Option<Ty>) -> R<(Func, bool)> {
         while self.is_kw("const") || self.is_kw("unsafe") || self.is_kw("extern") || self.is_kw("async") {
-            if self.is_kw("async") {
-                return Err(self.err("async fn is not supported yet"));
-            }
+            // async fn runs synchronously; .await is a no-op
             self.i += 1;
         }
         let tok_start = self.i;
@@ -1161,6 +1248,8 @@ impl<'a> Parser<'a> {
                 if self.eat(":") {
                     let _ = self.ty()?;
                 }
+            } else if self.eat("...") {
+                params.push((Pat::Wild, Ty::Never)); // C varargs marker
             } else {
                 let p = self.pat()?;
                 self.expect(":")?;
@@ -1263,7 +1352,23 @@ impl<'a> Parser<'a> {
             return Ok(if v.len() == 1 { v.pop().unwrap() } else { Pat::Tuple(v) });
         }
         if self.eat("[") {
-            return Err(self.err("slice patterns are not supported yet"));
+            let mut v = Vec::new();
+            while !self.eat("]") {
+                if self.eat("..") {
+                    v.push(Pat::Rest(None));
+                } else if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::P("@")) && matches!(self.peek_at(2), Tok::P("..")) {
+                    let n = self.ident()?;
+                    self.i += 2;
+                    v.push(Pat::Rest(Some(n)));
+                } else {
+                    v.push(self.pat()?);
+                }
+                if !self.eat(",") {
+                    self.expect("]")?;
+                    break;
+                }
+            }
+            return Ok(Pat::Slice(v));
         }
         let mut name = self.ident()?;
         if name == "_" {
@@ -1275,6 +1380,10 @@ impl<'a> Parser<'a> {
         }
         if name == "mut" {
             name = self.ident()?;
+            if self.eat("@") {
+                let inner = self.pat1()?;
+                return Ok(Pat::At(name, Box::new(inner)));
+            }
             return Ok(Pat::Bind(name));
         }
         if name == "Self" {
@@ -1333,7 +1442,8 @@ impl<'a> Parser<'a> {
             return Ok(Pat::Struct(name, fs, rest));
         }
         if self.eat("@") {
-            return Err(self.err("@ bindings are not supported yet"));
+            let inner = self.pat1()?;
+            return Ok(Pat::At(name, Box::new(inner)));
         }
         // a bare path or an uppercase name is a unit variant / const (None, Color::Red), else a binding
         if name.contains("::") || name.chars().next().map_or(false, |c| c.is_ascii_uppercase()) {
@@ -1360,8 +1470,11 @@ impl<'a> Parser<'a> {
                 let pat = self.pat()?;
                 let t = if self.eat(":") { Some(self.ty()?) } else { None };
                 let init = if self.eat("=") { Some(self.expr()?) } else { None };
-                if self.is_kw("else") {
-                    return Err(self.err("let-else is not supported yet"));
+                if self.eat_kw("else") {
+                    let els = self.block()?;
+                    self.expect(";")?;
+                    stmts.push(Stmt::LetElse(pat, t, init.ok_or_else(|| self.err("let-else needs a value"))?, els));
+                    continue;
                 }
                 self.expect(";")?;
                 stmts.push(Stmt::Let(pat, t, init));
@@ -1380,7 +1493,7 @@ impl<'a> Parser<'a> {
             if self.is_kw("fn") || self.is_kw("struct") || self.is_kw("enum") {
                 return Err(self.err("items inside functions are not supported yet"));
             }
-            let block_like = self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{") || matches!(self.peek(), Tok::Lifetime(_));
+            let block_like = self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{") || matches!(self.peek(), Tok::Lifetime(_)) || ((self.is_kw("unsafe") || self.is_kw("async")) && matches!(self.peek_at(1), Tok::P("{")));
             let e = self.expr()?;
             if self.eat(";") {
                 stmts.push(Stmt::Expr(e));
@@ -1509,6 +1622,9 @@ impl<'a> Parser<'a> {
                     }
                     _ => self.ident()?,
                 };
+                if n == "await" {
+                    continue;
+                }
                 let mut targs = Vec::new();
                 if self.is("::") && matches!(self.peek_at(1), Tok::P("<")) {
                     self.i += 1;
@@ -1609,6 +1725,10 @@ impl<'a> Parser<'a> {
             Tok::Str(s) => {
                 self.i += 1;
                 Ok(Expr::Str(s))
+            }
+            Tok::ByteStr(s) => {
+                self.i += 1;
+                Ok(Expr::MCall(Box::new(Expr::Str(s)), "as_bytes".into(), vec![], vec![]))
             }
             Tok::P("(") => {
                 self.i += 1;
@@ -1759,13 +1879,27 @@ impl<'a> Parser<'a> {
                         }
                         return Ok(Expr::Return(Some(Box::new(self.expr()?))));
                     }
-                    "async" | "unsafe" => return Err(self.err(&format!("`{}` is not supported yet", s))),
+                    "unsafe" | "async" if self.is("{") || self.is_kw("move") => {
+                        self.eat_kw("move");
+                        return Ok(Expr::Block(self.block()?));
+                    }
                     _ => {}
                 }
                 if self.is("!") && self.macros.contains_key(&s) {
                     self.i -= 1;
                     self.expand_at(true)?;
                     return self.primary();
+                }
+                if self.is("!") && s == "matches" {
+                    self.i += 1;
+                    let close = if self.eat("(") { ")" } else { self.expect("[")?; "]" };
+                    let e = self.expr()?;
+                    self.expect(",")?;
+                    let p = self.pat()?;
+                    let guard = if self.eat_kw("if") { Some(self.expr()?) } else { None };
+                    self.eat(",");
+                    self.expect(close)?;
+                    return Ok(Expr::Match(Box::new(e), vec![(p, guard, Expr::Bool(true)), (Pat::Wild, None, Expr::Bool(false))]));
                 }
                 if self.is("!") && s == "vec" {
                     self.i += 1;
@@ -1820,6 +1954,7 @@ impl<'a> Parser<'a> {
                         "print" => Expr::Print(0, fmt.unwrap_or_default(), a),
                         "eprint" => Expr::Print(2, fmt.unwrap_or_default(), a),
                         "eprintln" => Expr::Print(3, fmt.unwrap_or_default(), a),
+                        "dbg" => Expr::Macro("dbg".into(), a),
                         "panic" | "unreachable" | "todo" | "unimplemented" | "assert" | "assert_eq" | "assert_ne" | "debug_assert" | "debug_assert_eq" => {
                             let mut v = Vec::new();
                             if let Some(f) = fmt {
@@ -1853,8 +1988,12 @@ impl<'a> Parser<'a> {
                     self.i += 1;
                     let mut fs = Vec::new();
                     while !self.eat("}") {
-                        if self.is("..") {
-                            return Err(self.err("struct update syntax is not supported yet"));
+                        if self.eat("..") {
+                            let base = self.expr()?;
+                            fs.push(("..".to_string(), base));
+                            self.eat(",");
+                            self.expect("}")?;
+                            break;
                         }
                         let f = match self.peek().clone() {
                             Tok::Int(k) => {

@@ -25,7 +25,7 @@ pub fn loop_breaks(b: &Block) -> bool {
     }
     fn blk(b: &Block, depth: usize) -> bool {
         b.stmts.iter().any(|s| match s {
-            Stmt::Let(_, _, Some(x)) | Stmt::Expr(x) => e(x, depth),
+            Stmt::Let(_, _, Some(x)) | Stmt::Expr(x) | Stmt::LetElse(_, _, x, _) => e(x, depth),
             _ => false,
         }) || b.tail.as_deref().map_or(false, |x| e(x, depth))
     }
@@ -310,6 +310,22 @@ impl<'a> Fx<'a> {
                 return Ok((format!("(({}){{ {} }})", cty(&ty), parts.join(", ")), ty));
             }
         }
+        if let Some(f) = self.g.externs.get(name).cloned() {
+            // extern "C": call the C function directly
+            let mut cs = Vec::new();
+            let fixed: Vec<Ty> = f.params.iter().map(|p| p.1.clone()).filter(|t| *t != Ty::Never).collect();
+            for (k, a) in args.iter().enumerate() {
+                match fixed.get(k) {
+                    Some(pt) => cs.push(self.expr_coerce(a, pt)?.0),
+                    None => {
+                        let (c, t) = self.expr(a, None)?;
+                        let (c, t) = self.deref_code(&c, &t);
+                        cs.push(if self.resolve(&t) == Ty::String { format!("({}).p", c) } else { c });
+                    }
+                }
+            }
+            return Ok((format!("{}({})", f.name, cs.join(", ")), f.ret.clone()));
+        }
         if let Some(r) = self.std_call(name, &targs, args, expect)? {
             return Ok(r);
         }
@@ -471,6 +487,43 @@ impl<'a> Fx<'a> {
                     }
                 }
                 (format!("({{ {} __dv = {}; {}}})", cty(&t), c, call), Ty::Unit)
+            }
+            ("block_on" | "executor::block_on" | "futures::executor::block_on", 1) => return Ok(Some(self.expr(&args[0], expect)?)),
+            ("ptr::null" | "ptr::null_mut", 0) => {
+                let t = match &exp {
+                    Some(t @ Ty::Ref(..)) => t.clone(),
+                    _ => Ty::Ref(Box::new(Ty::Unit), n.ends_with("mut")),
+                };
+                (format!("(({})0)", cty(&t)), t)
+            }
+            ("ptr::eq", 2) => {
+                let (a, _) = self.expr(&args[0], None)?;
+                let (b, _) = self.expr(&args[1], None)?;
+                (format!("((void*)({}) == (void*)({}))", a, b), Ty::Bool)
+            }
+            ("Box::into_raw" | "Box::leak", 1) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                match self.resolve(&t) {
+                    Ty::Boxed(i) => (c, Ty::Ref(i, true)),
+                    other => return Err(format!("Box::into_raw needs a Box, found {}", show(&other))),
+                }
+            }
+            ("Box::from_raw", 1) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                match self.resolve(&t) {
+                    Ty::Ref(i, _) => (c, Ty::Boxed(i)),
+                    other => return Err(format!("Box::from_raw needs a pointer, found {}", show(&other))),
+                }
+            }
+            ("ffi::CString::new" | "CString::new", 1) => {
+                let s = self.str_arg(Some(&args[0]))?;
+                let rt = Ty::Res(Box::new(Ty::Str), Box::new(Ty::Unit));
+                self.use_ty(&rt);
+                (format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), s), rt)
+            }
+            ("ffi::CStr::from_ptr" | "CStr::from_ptr", 1) => {
+                let (c, _) = self.expr(&args[0], None)?;
+                (format!("((const char*)({}))", c), Ty::Str)
             }
             ("io::stdin" | "stdin", 0) => ("((S_Stdin){ 0 })".into(), Ty::Named("Stdin".into())),
             ("io::stdout" | "stdout", 0) => ("((S_Stdout){ 0 })".into(), Ty::Named("Stdout".into())),
@@ -1050,6 +1103,36 @@ impl<'a> Fx<'a> {
             (Expr::MCall(r2, pm, pt, pa), Some(h)) if pm == "parse" && pt.is_empty() && pa.is_empty() => self.parse_call(r2, Some(h.clone()))?,
             _ => self.expr(recv, None)?,
         };
+        // raw-pointer arithmetic and access (references and raw pointers share a representation)
+        if matches!(m, "add" | "offset" | "sub" | "wrapping_add" | "is_null" | "read" | "write" | "cast" | "offset_from") {
+            if let Ty::Ref(inner, _) = self.resolve(&rt) {
+                if self.resolve_method(&self.resolve(&inner), m)?.is_none() || m == "is_null" || m == "read" {
+                    return Ok(match (m, args.len()) {
+                        ("is_null", 0) => (format!("((void*)({}) == 0)", rc), Ty::Bool),
+                        ("read", 0) => (format!("(*({}))", rc), (*inner).clone()),
+                        ("write", 1) => {
+                            let (v, _) = self.expr_coerce(&args[0], &inner)?;
+                            (format!("(*({}) = {})", rc, v), Ty::Unit)
+                        }
+                        ("cast", 0) => {
+                            let to = targs.first().cloned().unwrap_or_else(|| self.new_var());
+                            let t = Ty::Ref(Box::new(to), true);
+                            (format!("(({})({}))", cty(&t), rc), t)
+                        }
+                        ("offset_from", 1) => {
+                            let (o, _) = self.expr(&args[0], None)?;
+                            (format!("((int64_t)(({}) - ({})))", rc, o), Ty::Int("isize"))
+                        }
+                        (_, 1) => {
+                            let (k, _) = self.expr(&args[0], Some(&Ty::Int("isize")))?;
+                            let op = if m == "sub" { "-" } else { "+" };
+                            (format!("(({}) {} ({}))", rc, op, k), rt.clone())
+                        }
+                        _ => return Err(format!("raw pointer .{}() is not supported", m)),
+                    });
+                }
+            }
+        }
         // Rc::clone: copy the pointer
         if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
             return Ok((rc, rt));
@@ -1592,7 +1675,13 @@ impl<'a> Fx<'a> {
         Ok(match (m, nargs) {
             ("len", 0) => (if is_string { format!("({}).len", c) } else { format!("((uint64_t)strlen({}))", s) }, Ty::Int("usize")),
             ("is_empty", 0) => (format!("({}[0] == 0)", s), Ty::Bool),
-            ("as_str" | "as_ref" | "trim_matches_none", 0) => (s, Ty::Str),
+            ("as_str" | "as_ref" | "trim_matches_none" | "to_string_lossy", 0) => (s, Ty::Str),
+            ("as_ptr", 0) => (format!("((int8_t*)({}))", s), Ty::Ref(Box::new(Ty::Int("i8")), false)),
+            ("to_str", 0) => {
+                let rt = Ty::Res(Box::new(Ty::Str), Box::new(Ty::Unit));
+                self.use_ty(&rt);
+                (format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), s), rt)
+            }
             ("starts_with" | "ends_with" | "contains", 1) => {
                 let (p, ch) = pat_arg(self, 0)?;
                 let p = if ch { format!("({{ static char __cb[8]; fl_utf8(__cb, {}); (const char*)__cb; }})", p) } else { p };
@@ -1899,6 +1988,7 @@ impl<'a> Fx<'a> {
                 (wrap(format!("{0}* __x = {1}; uint64_t __lo = 0, __hi = {2}; int __found = 0; while (__lo < __hi) {{ uint64_t __m = __lo + (__hi - __lo) / 2; int __c = {3}; if (__c == 0) {{ __lo = __m; __found = 1; break; }} if (__c < 0) __lo = __m + 1; else __hi = __m; }} __found ? ({4}){{ .tag = 0, .u.ok = __lo }} : ({4}){{ .tag = 1, .u.err = __lo }};", fty(&el), x, len, cmp, cty(&rt))), rt)
             }
             ("iter" | "iter_mut" | "into_iter", 0) => return Err(format!("store or return of an iterator is not supported yet; consume it with a for loop or .collect()")),
+            ("as_ptr" | "as_mut_ptr", 0) => (wrap(format!("{};", p)), Ty::Ref(Box::new(el.clone()), m == "as_mut_ptr")),
             ("as_slice" | "as_mut_slice", 0) => {
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice");
                 self.use_ty(&st);
@@ -2591,7 +2681,7 @@ pub enum Terminal {
 }
 
 pub fn plain_spec() -> Spec {
-    Spec { debug: false, fill: ' ', align: '\0', zero: false, width: None, prec: None, plus: false }
+    Spec { debug: false, fill: ' ', align: '\0', zero: false, width: None, prec: None, plus: false, ..Default::default() }
 }
 
 // names an expression mentions (for closure captures); over-approximates, which is harmless
@@ -2619,6 +2709,10 @@ pub fn free_vars(e: &Expr, out: &mut Vec<String>) {
         for s in &b.stmts {
             match s {
                 Stmt::Let(_, _, Some(x)) | Stmt::Expr(x) => free_vars(x, out),
+                Stmt::LetElse(_, _, x, eb) => {
+                    free_vars(x, out);
+                    free_vars(&Expr::Block(eb.clone()), out);
+                }
                 _ => {}
             }
         }
