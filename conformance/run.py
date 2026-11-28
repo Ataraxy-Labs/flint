@@ -3,7 +3,7 @@
 run.py LIST_FILE [-j N] [--limit N]   -> results.json + a summary of failure causes."""
 import json, os, re, subprocess, sys, tempfile, concurrent.futures as cf, collections, hashlib
 HERE = os.path.dirname(os.path.abspath(__file__))
-FLINT = os.path.expanduser("~/flint/target/release/flint")
+FLINT = os.environ.get("FLINT") or os.path.join(os.path.dirname(HERE), "target/release/flint")
 CACHE = os.path.join(HERE, "rustc_cache.json")
 args = sys.argv[1:]
 lst = args[0]

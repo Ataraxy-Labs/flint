@@ -18,3 +18,4 @@ tests/*/*.txt
 tests/m6/proj/target/
 tests/mem/r_*
 tests/mem/f_*
+conformance/cache/
