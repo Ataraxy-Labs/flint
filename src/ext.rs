@@ -1006,7 +1006,7 @@ impl<'a> Fx<'a> {
             let (_, binds) = self.pat_test(p, &format!("__ca{}", i), pt, false, true)?;
             for (n, bt, bc) in binds {
                 let cn = self.fresh(&n);
-                pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, bc));
+                pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &bc)));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
         }
@@ -1191,7 +1191,7 @@ impl<'a> Fx<'a> {
             let (_, binds) = self.pat_test(p, &tmp, &t, false, true)?;
             for (n, bt, bc) in binds {
                 let cn = self.fresh(&n);
-                pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, bc));
+                pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &bc)));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
         }
@@ -1582,7 +1582,7 @@ impl<'a> Fx<'a> {
                 self.unify(&t, &ot, m)?;
                 let (a, b) = (self.fresh("ca"), self.fresh("cb"));
                 let cmp = self.cmp_code(&a, &b, &t)?;
-                let ord = format!("({{ {0} {1} = {2}; {0} {3} = {4}; (S_Ordering){{ .tag = (uint32_t)(({5}) + 1) }}; }})", cty(&t), a, c, b, o, cmp);
+                let ord = format!("({{ {0} {1} = {2}; {0} {3} = {4}; (S_Ordering){{ .tag = (uint32_t)(({5}) + 1) }}; }})", fty(&t), a, sval(&t, &c), b, sval(&t, &o), cmp);
                 if m == "partial_cmp" {
                     let ot = Ty::Opt(Box::new(Ty::Named("Ordering".into())));
                     self.use_ty(&ot);
@@ -1614,7 +1614,7 @@ impl<'a> Fx<'a> {
                 self.unify(&t, &ot, m)?;
                 let (a, b) = (self.fresh("ea"), self.fresh("eb"));
                 let eq = self.eq_code(&a, &b, &t)?;
-                return Ok((format!("({{ {0} {1} = {2}; {0} {3} = {4}; {6}({5}); }})", cty(&t), a, c, b, o, eq, if m == "ne" { "!" } else { "" }), Ty::Bool));
+                return Ok((format!("({{ {0} {1} = {2}; {0} {3} = {4}; {6}({5}); }})", fty(&t), a, sval(&t, &c), b, sval(&t, &o), eq, if m == "ne" { "!" } else { "" }), Ty::Bool));
             }
             _ => {}
         }
@@ -2685,7 +2685,7 @@ impl<'a> Fx<'a> {
                         let ety = if mode == 0 { (**inner).clone() } else { Ty::Ref(inner.clone(), mode == 2) };
                         let v = self.fresh("ov");
                         let ecode = if mode == 0 { format!("{}.val", base) } else { format!("(&{}.val)", base) };
-                        Ok(Source { setup: format!("{} {} = {}; ", cty(&bt), base, bc), head: format!("for (int {k} = {base}.tag; {k}; {k} = 0)"), init: format!("{} {} = {}; ", cty(&ety), v, ecode), elem: v, elem_ty: ety })
+                        Ok(Source { setup: format!("{}; ", vdecl(&bt, &base, &bc)), head: format!("for (int {k} = {base}.tag; {k}; {k} = 0)"), init: format!("{} {} = {}; ", cty(&ety), v, ecode), elem: v, elem_ty: ety })
                     }
                     ("iter" | "iter_mut" | "into_iter" | "keys" | "values" | "values_mut" | "drain", Ty::Map(kt, vt, _)) => {
                         let mt = bt.clone();
@@ -2814,7 +2814,7 @@ impl<'a> Fx<'a> {
                 let mut pre = String::new();
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, code));
+                    pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 let (bc, _) = self.block(b, None)?;

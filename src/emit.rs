@@ -307,6 +307,19 @@ pub fn fty(t: &Ty) -> String {
     }
 }
 
+// `T name = init` for a pattern binding; unit and never values have no C value, so they are stored as a char
+pub fn sval(t: &Ty, code: &str) -> String {
+    if matches!(t, Ty::Unit | Ty::Never) { format!("((void)({}), (char)0)", code) } else { code.to_string() }
+}
+
+pub fn vdecl(t: &Ty, name: &str, init: &str) -> String {
+    if matches!(t, Ty::Unit | Ty::Never) {
+        format!("char {} = ((void)({}), (char)0)", name, init)
+    } else {
+        format!("{} {} = {}", cty(t), name, init)
+    }
+}
+
 pub fn fname(n: &str) -> String {
     format!("f_{}", n.replace("::", "__"))
 }
@@ -778,7 +791,7 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
         let (_, binds) = x.pat_test(p, &format!("a{}", i), &t, false, true)?;
         for (n, bt, code) in binds {
             let c = x.fresh(&n);
-            body.push_str(&format!("  {} {} = {};\n", cty(&bt), c, code));
+            body.push_str(&format!("  {};\n", vdecl(&bt, &c, &code)));
             x.scopes[0].push((n, bt, c));
         }
     }
@@ -1671,7 +1684,7 @@ impl<'a> Fx<'a> {
                 let (_, binds) = self.pat_test(p, &tmp, &ty, false, true)?;
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    line.push_str(&format!(" {} {} = {};", cty(&bt), cn, code));
+                    line.push_str(&format!(" {};", vdecl(&bt, &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 Ok(line)
@@ -1694,7 +1707,7 @@ impl<'a> Fx<'a> {
                 let mut line = format!("{} {} = {}; if (!({})) {{ {}; }}", cty(&ty), tmp, c, cond, ec);
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    line.push_str(&format!(" {} {} = {};", cty(&bt), cn, code));
+                    line.push_str(&format!(" {};", vdecl(&bt, &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 Ok(line)
@@ -2032,6 +2045,10 @@ impl<'a> Fx<'a> {
                 if *op == "=" {
                     let (rc, rt) = self.expr_coerce(r, &lt)?;
                     self.consume(r, &rt);
+                    if matches!(self.resolve(&lt), Ty::Unit | Ty::Never) {
+                        // a unit place holds no value: evaluate both sides for their effects
+                        return Ok((format!("({{ (void)({}); (void)({}); }})", lc, rc), Ty::Unit));
+                    }
                     (format!("({} = {})", lc, rc), Ty::Unit)
                 } else if *op == "+=" && matches!(self.resolve(&lt), Ty::String) {
                     let (rc, rt) = self.expr(r, Some(&Ty::Str))?;
@@ -2079,7 +2096,7 @@ impl<'a> Fx<'a> {
                 let mut pre = String::new();
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, code));
+                    pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 let (tc, tt) = self.block(t, expect)?;
@@ -2119,7 +2136,7 @@ impl<'a> Fx<'a> {
                 let mut pre = String::new();
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, code));
+                    pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 let (bc, _) = self.block(b, None)?;
@@ -2604,12 +2621,12 @@ impl<'a> Fx<'a> {
                     let (a, b) = (self.fresh("ea"), self.fresh("eb"));
                     let eq = self.eq_code(&a, &b, &t)?;
                     let neg = if op == "!=" { "!" } else { "" };
-                    (format!("({{ {0} {1} = {2}; {0} {3} = {4}; {5}({6}); }})", cty(&t), a, lc, b, rc, neg, eq), Ty::Bool)
+                    (format!("({{ {0} {1} = {2}; {0} {3} = {4}; {5}({6}); }})", fty(&t), a, sval(&t, &lc), b, sval(&t, &rc), neg, eq), Ty::Bool)
                 }
                 _ => {
                     let (a, b) = (self.fresh("ca"), self.fresh("cb"));
                     let c = self.cmp_code(&a, &b, &t)?;
-                    (format!("({{ {0} {1} = {2}; {0} {3} = {4}; ({5}) {6} 0; }})", cty(&t), a, lc, b, rc, c, op), Ty::Bool)
+                    (format!("({{ {0} {1} = {2}; {0} {3} = {4}; ({5}) {6} 0; }})", fty(&t), a, sval(&t, &lc), b, sval(&t, &rc), c, op), Ty::Bool)
                 }
             });
         }
@@ -3281,7 +3298,7 @@ impl<'a> Fx<'a> {
             let mut pre = String::new();
             for (n, bt, code) in binds {
                 let cn = self.fresh(&n);
-                pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, code));
+                pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &code)));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
             let g = match guard {
@@ -3555,7 +3572,7 @@ impl<'a> Fx<'a> {
                 let t = self.deep(&t);
                 let tmp = self.fresh("fa");
                 let code = self.display_code(&tmp, &t, &sp, stream)?;
-                out.push(format!("{{ {} {} = {}; {} }}", cty(&t), tmp, c, code));
+                out.push(format!("{{ {}; {} }}", vdecl(&t, &tmp, &c), code));
                 i = close + 1;
             } else {
                 lit.push(ch[i]);
@@ -3642,8 +3659,8 @@ impl<'a> Fx<'a> {
                 } else {
                     String::new()
                 };
-                (format!("({{ {0} {1} = {2}; {0} {3} = {4}; if ({5}({6})) {{ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"assertion `left {7} right` failed\", __ms); {8} fputs(\"\\n  left: \", __ms); {9} fputs(\"\\n right: \", __ms); {10} fclose(__ms); fl_panic(__mb); }} }})",
-                    cty(&t), x, a, y, b, if name == "assert_eq" { "!" } else { "" }, eq, op, extra, dx, dy), Ty::Unit)
+                (format!("({{ {0}; {1}; if ({2}({3})) {{ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"assertion `left {4} right` failed\", __ms); {5} fputs(\"\\n  left: \", __ms); {6} fputs(\"\\n right: \", __ms); {7} fclose(__ms); fl_panic(__mb); }} }})",
+                    vdecl(&t, &x, &a), vdecl(&t, &y, &b), if name == "assert_eq" { "!" } else { "" }, eq, op, extra, dx, dy), Ty::Unit)
             }
             _ => return Err(format!("macro {}! is not supported yet", name)),
         })
