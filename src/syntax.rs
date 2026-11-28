@@ -1096,7 +1096,7 @@ impl<'a> Parser<'a> {
             _ => {
                 if self.is("<") {
                     let a = self.type_args()?;
-                    Ty::App(short, a)
+                    if a.is_empty() { Ty::Named(short) } else { Ty::App(short, a) }
                 } else {
                     Ty::Named(short)
                 }
