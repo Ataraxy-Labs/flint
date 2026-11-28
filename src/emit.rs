@@ -2925,3 +2925,164 @@ pub fn show(t: &Ty) -> String {
         Ty::Rc(t) => format!("Rc<{}>", show(t)),
     }
 }
+
+// ---- reading back a Ty from its Debug form (for the on-disk lowering cache)
+pub fn parse_ty(s: &str) -> Option<Ty> {
+    let b: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    let t = pty(&b, &mut i)?;
+    Some(t)
+}
+
+fn skip_ws(b: &[char], i: &mut usize) {
+    while *i < b.len() && (b[*i] == ' ' || b[*i] == ',') {
+        *i += 1;
+    }
+}
+
+fn pword(b: &[char], i: &mut usize) -> String {
+    skip_ws(b, i);
+    let st = *i;
+    while *i < b.len() && (b[*i].is_alphanumeric() || b[*i] == '_') {
+        *i += 1;
+    }
+    b[st..*i].iter().collect()
+}
+
+fn pstr(b: &[char], i: &mut usize) -> Option<String> {
+    skip_ws(b, i);
+    if b.get(*i) != Some(&'"') {
+        return None;
+    }
+    *i += 1;
+    let mut out = String::new();
+    while *i < b.len() && b[*i] != '"' {
+        if b[*i] == '\\' {
+            *i += 1;
+        }
+        out.push(b[*i]);
+        *i += 1;
+    }
+    *i += 1;
+    Some(out)
+}
+
+fn plist(b: &[char], i: &mut usize) -> Option<Vec<Ty>> {
+    skip_ws(b, i);
+    if b.get(*i) != Some(&'[') {
+        return None;
+    }
+    *i += 1;
+    let mut v = Vec::new();
+    loop {
+        skip_ws(b, i);
+        if b.get(*i) == Some(&']') {
+            *i += 1;
+            return Some(v);
+        }
+        v.push(pty(b, i)?);
+    }
+}
+
+fn open(b: &[char], i: &mut usize) -> Option<()> {
+    skip_ws(b, i);
+    if b.get(*i) == Some(&'(') {
+        *i += 1;
+        Some(())
+    } else {
+        None
+    }
+}
+
+fn close(b: &[char], i: &mut usize) -> Option<()> {
+    skip_ws(b, i);
+    if b.get(*i) == Some(&')') {
+        *i += 1;
+        Some(())
+    } else {
+        None
+    }
+}
+
+fn pbool(b: &[char], i: &mut usize) -> Option<bool> {
+    match pword(b, i).as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn pty(b: &[char], i: &mut usize) -> Option<Ty> {
+    let w = pword(b, i);
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let bx = |b: &[char], i: &mut usize| -> Option<Box<Ty>> { Some(Box::new(pty(b, i)?)) };
+    Some(match w.as_str() {
+        "Bool" => Ty::Bool,
+        "Char" => Ty::Char,
+        "Str" => Ty::Str,
+        "Unit" => Ty::Unit,
+        "Never" => Ty::Never,
+        "String" => Ty::String,
+        "Formatter" => Ty::Formatter,
+        _ => {
+            open(b, i)?;
+            let t = match w.as_str() {
+                "Int" => Ty::Int(leak(pstr(b, i)?)),
+                "Float" => Ty::Float(leak(pstr(b, i)?)),
+                "Named" => Ty::Named(pstr(b, i)?),
+                "Param" => Ty::Param(pstr(b, i)?),
+                "Dyn" => Ty::Dyn(pstr(b, i)?),
+                "Ref" => {
+                    let t = bx(b, i)?;
+                    Ty::Ref(t, pbool(b, i)?)
+                }
+                "Tuple" => Ty::Tuple(plist(b, i)?),
+                "Array" => {
+                    let t = bx(b, i)?;
+                    let n: usize = pword(b, i).parse().ok()?;
+                    Ty::Array(t, n)
+                }
+                "Opt" => Ty::Opt(bx(b, i)?),
+                "Res" => {
+                    let a = bx(b, i)?;
+                    Ty::Res(a, bx(b, i)?)
+                }
+                "App" => {
+                    let n = pstr(b, i)?;
+                    Ty::App(n, plist(b, i)?)
+                }
+                "Vec" => Ty::Vec(bx(b, i)?),
+                "Boxed" => Ty::Boxed(bx(b, i)?),
+                "Slice" => Ty::Slice(bx(b, i)?),
+                "Rc" => Ty::Rc(bx(b, i)?),
+                "Var" => Ty::Var(pword(b, i).parse().ok()?),
+                "Closure" => Ty::Closure(pword(b, i).parse().ok()?),
+                "Map" => {
+                    let k = bx(b, i)?;
+                    let v = bx(b, i)?;
+                    Ty::Map(k, v, pbool(b, i)?)
+                }
+                "Set" => {
+                    let k = bx(b, i)?;
+                    Ty::Set(k, pbool(b, i)?)
+                }
+                _ => return None,
+            };
+            close(b, i)?;
+            t
+        }
+    })
+}
+
+pub fn parse_ty_list(s: &str) -> Option<Vec<Ty>> {
+    let b: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    let mut v = Vec::new();
+    loop {
+        skip_ws(&b, &mut i);
+        if i >= b.len() {
+            return Some(v);
+        }
+        v.push(pty(&b, &mut i)?);
+    }
+}

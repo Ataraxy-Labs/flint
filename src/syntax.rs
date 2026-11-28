@@ -309,6 +309,7 @@ pub struct Func {
     pub generics: Vec<String>,    // impl generics followed by the fn's own
     pub self_ty: Option<Ty>,      // the impl's target type (may mention generics)
     pub trait_name: Option<String>,
+    pub src_hash: u64, // hash of the function's tokens (after macro expansion), for the lowering cache
 }
 
 #[derive(Debug, Clone)]
@@ -1099,6 +1100,7 @@ impl<'a> Parser<'a> {
             }
             self.i += 1;
         }
+        let tok_start = self.i;
         if !self.eat_kw("fn") {
             return Err(self.err("expected fn"));
         }
@@ -1164,7 +1166,13 @@ impl<'a> Parser<'a> {
         let has_body = !self.eat(";");
         let body = if has_body { self.block()? } else { Block { stmts: vec![], tail: None } };
         self.gparams = saved;
-        Ok((Func { name, self_kind, owner, params, ret, body, generics, self_ty, trait_name: None }, has_body))
+        let src_hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            format!("{:?}", &self.t[tok_start..self.i]).hash(&mut h);
+            h.finish()
+        };
+        Ok((Func { name, self_kind, owner, params, ret, body, generics, self_ty, trait_name: None, src_hash }, has_body))
     }
 
     // ---- patterns
