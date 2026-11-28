@@ -59,9 +59,31 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
     let (mut i, mut toks, mut pos) = (0usize, Vec::new(), Vec::new());
     while i < b.len() {
         let c = b[i];
-        if c.is_ascii_whitespace() {
+        if c.is_ascii_whitespace() || c == 0x0b {
             i += 1;
             continue;
+        }
+        if c >= 0x80 {
+            // unicode whitespace (BOM, LRM/RLM, NEL, line/paragraph separators) and identifiers
+            let ch = src[i..].chars().next().unwrap();
+            if matches!(ch, '\u{feff}' | '\u{200e}' | '\u{200f}' | '\u{85}' | '\u{2028}' | '\u{2029}') || ch.is_whitespace() {
+                i += ch.len_utf8();
+                continue;
+            }
+            if ch.is_alphabetic() {
+                pos.push(i);
+                let s = i;
+                while i < b.len() {
+                    let ch = src[i..].chars().next().unwrap();
+                    if ch.is_alphanumeric() || ch == '_' {
+                        i += ch.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                toks.push(Tok::Ident(src[s..i].to_string()));
+                continue;
+            }
         }
         if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
             while i < b.len() && b[i] != b'\n' {
@@ -71,10 +93,21 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
         }
         if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
             i += 2;
-            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
-                i += 1;
+            let mut depth = 1;
+            while i + 1 < b.len() && depth > 0 {
+                if b[i] == b'/' && b[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if b[i] == b'*' && b[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
             }
-            i += 2;
+            if depth > 0 {
+                i = b.len();
+            }
             continue;
         }
         pos.push(i);
@@ -95,6 +128,44 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
                 i = end + close.len();
                 continue;
             }
+        }
+        // raw identifier r#name
+        if c == b'r' && b.get(i + 1) == Some(&b'#') && b.get(i + 2).map_or(false, |x| x.is_ascii_alphabetic() || *x == b'_') {
+            let s = i + 2;
+            i = s;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            let w = &src[s..i];
+            // a raw identifier that spells a keyword gets a name no keyword check matches
+            let kw = matches!(w, "as" | "break" | "const" | "continue" | "crate" | "else" | "enum" | "extern" | "false" | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match" | "mod" | "move" | "mut" | "pub" | "ref" | "return" | "static" | "struct" | "super" | "trait" | "true" | "type" | "unsafe" | "use" | "where" | "while" | "async" | "await" | "dyn" | "union" | "macro_rules" | "try" | "yield" | "gen" | "default" | "auto" | "raw");
+            toks.push(Tok::Ident(if kw { format!("{}__r", w) } else { w.to_string() }));
+            continue;
+        }
+        // c"..." : a C string literal (a NUL-terminated byte string)
+        if c == b'c' && b.get(i + 1) == Some(&b'"') {
+            i += 2;
+            let mut s: Vec<u8> = Vec::new();
+            while i < b.len() && b[i] != b'"' {
+                if b[i] == b'\\' {
+                    i += 1;
+                    let x = b[i] == b'x';
+                    let v = escape(b, &mut i);
+                    if x {
+                        s.push(v as u8);
+                    } else {
+                        let mut buf = [0u8; 4];
+                        s.extend_from_slice(char::from_u32(v).unwrap_or('?').encode_utf8(&mut buf).as_bytes());
+                    }
+                } else {
+                    s.push(b[i]);
+                    i += 1;
+                }
+            }
+            i += 1;
+            s.push(0);
+            toks.push(Tok::ByteStr(String::from_utf8_lossy(&s).to_string()));
+            continue;
         }
         // b'x' and b"..."
         if c == b'b' && b.get(i + 1) == Some(&b'\'') {
@@ -129,8 +200,8 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
         }
         if c.is_ascii_alphabetic() || c == b'_' {
             let s = i;
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
-                i += 1;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || (b[i] >= 0x80 && src[i..].chars().next().map_or(false, |ch| ch.is_alphanumeric()))) {
+                i += src[i..].chars().next().map_or(1, |ch| ch.len_utf8());
             }
             toks.push(Tok::Ident(src[s..i].to_string()));
         } else if c.is_ascii_digit() {
@@ -144,6 +215,13 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
                 } else if ch == b'.' && !float && !hex && i + 1 < b.len() && b[i + 1].is_ascii_digit() {
                     float = true;
                     i += 1;
+                } else if ch == b'.' && !float && !hex && b.get(i + 1).map_or(true, |x| !(x.is_ascii_alphabetic() || *x == b'_' || *x == b'.' || *x >= 0x80))
+                    && !(toks.last() == Some(&Tok::P(".")))
+                {
+                    // `1.` is a float literal
+                    float = true;
+                    i += 1;
+                    break;
                 } else if (ch == b'e' || ch == b'E') && !hex && i + 1 < b.len()
                     && (b[i + 1].is_ascii_digit() || ((b[i + 1] == b'+' || b[i + 1] == b'-') && i + 2 < b.len() && b[i + 2].is_ascii_digit()))
                 {
@@ -159,7 +237,10 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
                     break;
                 }
             }
-            let t = src[s..i].replace('_', "");
+            let mut t = src[s..i].replace('_', "");
+            if t.ends_with('.') {
+                t.push('0');
+            }
             if (float && !hex) || t.ends_with("f64") || t.ends_with("f32") {
                 toks.push(Tok::Float(t));
             } else {

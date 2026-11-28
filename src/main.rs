@@ -331,7 +331,7 @@ fn main() {
         while let Some(p) = c[i..].find("f_") {
             let st = i + p;
             let mut e = st + 2;
-            while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_') {
+            while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_' || b[e] >= 0x80) {
                 e += 1;
             }
             let boundary = st == 0 || !(b[st - 1].is_ascii_alphanumeric() || b[st - 1] == b'_');

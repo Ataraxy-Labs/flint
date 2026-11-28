@@ -3493,7 +3493,7 @@ impl<'a> Fx<'a> {
                 s.push_str(&format!("fl_sep({});", stream));
             }
             if !tuple {
-                s.push_str(&lit(&format!("{}: ", f)));
+                s.push_str(&lit(&format!("{}: ", f.strip_suffix("__r").unwrap_or(f))));
             }
             s.push_str(&self.debug_code(&format!("{}m_{}", prefix, f), t, stream)?);
         }
