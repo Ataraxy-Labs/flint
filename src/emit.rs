@@ -302,6 +302,8 @@ pub fn cty(t: &Ty) -> String {
 pub fn fty(t: &Ty) -> String {
     if matches!(t, Ty::Unit | Ty::Never) {
         "char".into()
+    } else if let Ty::Var(id) = t {
+        format!("__TVF{}__", id)
     } else {
         cty(t)
     }
@@ -309,12 +311,17 @@ pub fn fty(t: &Ty) -> String {
 
 // `T name = init` for a pattern binding; unit and never values have no C value, so they are stored as a char
 pub fn sval(t: &Ty, code: &str) -> String {
-    if matches!(t, Ty::Unit | Ty::Never) { format!("((void)({}), (char)0)", code) } else { code.to_string() }
+    match t {
+        Ty::Unit | Ty::Never => format!("((void)({}), (char)0)", code),
+        // not inferred yet: settle picks FL_UNITV or nothing once the type is known
+        Ty::Var(id) => format!("__TVW{}__({})", id, code),
+        _ => code.to_string(),
+    }
 }
 
 pub fn vdecl(t: &Ty, name: &str, init: &str) -> String {
-    if matches!(t, Ty::Unit | Ty::Never) {
-        format!("char {} = ((void)({}), (char)0)", name, init)
+    if matches!(t, Ty::Unit | Ty::Never | Ty::Var(_)) {
+        format!("{} {} = {}", fty(t), name, sval(t, init))
     } else {
         format!("{} {} = {}", cty(t), name, init)
     }
@@ -791,7 +798,7 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
         let (_, binds) = x.pat_test(p, &format!("a{}", i), &t, false, true)?;
         for (n, bt, code) in binds {
             let c = x.fresh(&n);
-            body.push_str(&format!("  {};\n", vdecl(&bt, &c, &code)));
+            body.push_str(&format!("  {};\n", vdecl(&x.resolve(&bt), &c, &code)));
             x.scopes[0].push((n, bt, c));
         }
     }
@@ -1170,10 +1177,10 @@ impl<'a> Fx<'a> {
 
     // a value going into storage (a field, an element, an argument): unit becomes a byte
     pub fn slot(&self, c: String, t: &Ty) -> String {
-        if matches!(self.resolve(t), Ty::Unit | Ty::Never) {
-            format!("({{ {}; (char)0; }})", c)
-        } else {
-            c
+        match self.resolve(t) {
+            Ty::Unit | Ty::Never => format!("({{ {}; (char)0; }})", c),
+            Ty::Var(id) => sval(&Ty::Var(id), &c),
+            _ => c,
         }
     }
 
@@ -1300,7 +1307,7 @@ impl<'a> Fx<'a> {
                 if has_var(&t) {
                     return Err("type annotations needed: a value's type could not be inferred".into());
                 }
-                out.push_str(&if kind == "C" { cty(&t) } else { mangle(&t) });
+                out.push_str(&match kind { "C" => cty(&t), "F" => fty(&t), "W" => if matches!(t, Ty::Unit | Ty::Never) { "FL_UNITV".into() } else { String::new() }, _ => mangle(&t) });
                 rest = &after[end + 2..];
             }
         }
@@ -1684,7 +1691,7 @@ impl<'a> Fx<'a> {
                 let (_, binds) = self.pat_test(p, &tmp, &ty, false, true)?;
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    line.push_str(&format!(" {};", vdecl(&bt, &cn, &code)));
+                    line.push_str(&format!(" {};", vdecl(&self.resolve(&bt), &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 Ok(line)
@@ -1707,7 +1714,7 @@ impl<'a> Fx<'a> {
                 let mut line = format!("{} {} = {}; if (!({})) {{ {}; }}", cty(&ty), tmp, c, cond, ec);
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    line.push_str(&format!(" {};", vdecl(&bt, &cn, &code)));
+                    line.push_str(&format!(" {};", vdecl(&self.resolve(&bt), &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 Ok(line)
@@ -2096,7 +2103,7 @@ impl<'a> Fx<'a> {
                 let mut pre = String::new();
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &code)));
+                    pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 let (tc, tt) = self.block(t, expect)?;
@@ -2136,7 +2143,7 @@ impl<'a> Fx<'a> {
                 let mut pre = String::new();
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &code)));
+                    pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 let (bc, _) = self.block(b, None)?;
@@ -3298,7 +3305,7 @@ impl<'a> Fx<'a> {
             let mut pre = String::new();
             for (n, bt, code) in binds {
                 let cn = self.fresh(&n);
-                pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &code)));
+                pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &code)));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
             let g = match guard {

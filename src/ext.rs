@@ -1006,7 +1006,7 @@ impl<'a> Fx<'a> {
             let (_, binds) = self.pat_test(p, &format!("__ca{}", i), pt, false, true)?;
             for (n, bt, bc) in binds {
                 let cn = self.fresh(&n);
-                pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &bc)));
+                pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &bc)));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
         }
@@ -1191,7 +1191,7 @@ impl<'a> Fx<'a> {
             let (_, binds) = self.pat_test(p, &tmp, &t, false, true)?;
             for (n, bt, bc) in binds {
                 let cn = self.fresh(&n);
-                pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &bc)));
+                pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &bc)));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
         }
@@ -2120,10 +2120,12 @@ impl<'a> Fx<'a> {
                     return Err("push needs a mutable Vec place".into());
                 }
                 let (x, _) = self.expr_coerce(&args[0], &el)?;
+                let x = self.slot(x, &el);
                 (format!("({{ {0} __x = {1}; {2} {3}->p = fl_grow({3}->p, &{3}->cap, {3}->len + 1, sizeof *{3}->p); {3}->p[{3}->len++] = __x; }})", fty(&el), x, bind, base), Ty::Unit)
             }
             ("send", 1) if is_vec => {
                 let (x, _) = self.expr_coerce(&args[0], &el)?;
+                let x = self.slot(x, &el);
                 let rt = Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Unit));
                 self.use_ty(&rt);
                 (format!("({{ {0} __x = {1}; {2} fl_chan_acquire(); {3}->p = fl_grow({3}->p, &{3}->cap, {3}->len + 1, sizeof *{3}->p); {3}->p[{3}->len++] = __x; fl_chan_release(); ({4}){{ .tag = 0 }}; }})", fty(&el), x, bind, base, cty(&rt)), rt)
@@ -2152,6 +2154,7 @@ impl<'a> Fx<'a> {
             ("insert", 2) if is_vec => {
                 let (i, _) = self.expr_coerce(&args[0], &Ty::Int("usize"))?;
                 let (x, _) = self.expr_coerce(&args[1], &el)?;
+                let x = self.slot(x, &el);
                 (wrap(format!("uint64_t __i = {1}; {2} __x = {3}; if (__i > {0}->len) fl_panic(\"insertion index is out of bounds\"); {0}->p = fl_grow({0}->p, &{0}->cap, {0}->len + 1, sizeof *{0}->p); memmove({0}->p + __i + 1, {0}->p + __i, ({0}->len - __i) * sizeof *{0}->p); {0}->p[__i] = __x; {0}->len++;", base, i, fty(&el), x)), Ty::Unit)
             }
             ("remove", 1) if is_vec => {
@@ -2186,7 +2189,8 @@ impl<'a> Fx<'a> {
             ("fill", 1) => {
                 need_mut("fill")?;
                 let (x, _) = self.expr_coerce(&args[0], &el)?;
-                (wrap(format!("{} __x = {}; for (uint64_t __k = 0; __k < {}; __k++) {}[__k] = __x;", fty(&el), x, len, p)), Ty::Unit)
+                let x = self.slot(x, &el);
+                (wrap(format!("{} __x = {}; for (uint64_t __k = 0; __k < {}; __k++) {}[__k] = __x;", fty(&el), self.slot(x, &el), len, p)), Ty::Unit)
             }
             ("sort" | "sort_unstable", 0) => {
                 need_mut("sort")?;
@@ -2388,7 +2392,7 @@ impl<'a> Fx<'a> {
                     let (c, t) = self.invoke(&f, vec![(elem.clone(), ety.clone())])?;
                     let v = self.fresh("mp");
                     self.use_ty(&t);
-                    body.push_str(&format!("{} {} = {}; ", cty(&t), v, c));
+                    body.push_str(&format!("{}; ", vdecl(&self.resolve(&t), &v, &c)));
                     elem = v;
                     ety = t;
                 }
@@ -2814,7 +2818,7 @@ impl<'a> Fx<'a> {
                 let mut pre = String::new();
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    pre.push_str(&format!("{}; ", vdecl(&bt, &cn, &code)));
+                    pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 let (bc, _) = self.block(b, None)?;
