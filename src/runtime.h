@@ -122,6 +122,21 @@ static fl_strs fl_split_ws(const char* s) {
   for (;;) { while (*p == ' ' || (*p >= 9 && *p <= 13)) p++; if (!*p) break; const char* q = p; while (*q && !(*q == ' ' || (*q >= 9 && *q <= 13))) q++; fl_strs_push(&v, p, q - p); p = q; }
   return v;
 }
+static fl_string fl_char_escape(uint32_t c, int kind) {
+  char b[32];
+  if (kind > 0 && (c == '\t' || c == '\r' || c == '\n' || c == '\\' || c == '\'' || c == '"')) { b[0] = '\\'; b[1] = c == '\t' ? 't' : c == '\r' ? 'r' : c == '\n' ? 'n' : (char)c; b[2] = 0; }
+  else if (kind > 0 && c >= 0x20 && c < 0x7f) { b[0] = (char)c; b[1] = 0; }
+  else if (kind == 2 && c >= 0xa0) { int n = fl_utf8(b, c); b[n] = 0; }
+  else snprintf(b, sizeof b, "\\u{%x}", c);
+  return fl_str_from(b, strlen(b));
+}
+static fl_strs fl_split_ascii_ws(const char* s) {
+  fl_strs v = {0}; const char* p = s;
+  #define FL_AWS(c) ((c) == ' ' || (c) == '\t' || (c) == '\n' || (c) == '\f' || (c) == '\r')
+  for (;;) { while (FL_AWS(*p)) p++; if (!*p) break; const char* q = p; while (*q && !FL_AWS(*q)) q++; fl_strs_push(&v, p, q - p); p = q; }
+  #undef FL_AWS
+  return v;
+}
 static fl_strs fl_lines(const char* s) {
   fl_strs v = {0}; const char* p = s;
   while (*p) { const char* q = strchr(p, '\n'); size_t n = q ? (size_t)(q - p) : strlen(p); size_t m = n; if (m && p[m - 1] == '\r') m--; fl_strs_push(&v, p, m); if (!q) break; p = q + 1; }
