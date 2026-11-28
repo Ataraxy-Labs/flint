@@ -128,7 +128,8 @@ impl<'a> Fx<'a> {
 
     // call a user function (or method, with `recv` already evaluated) with these type arguments
     fn call_fn(&mut self, name: &str, gargs: Vec<Ty>, recv: Option<(String, Ty, bool)>, args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
-        let f = self.g.funcs.get(name).ok_or_else(|| format!("unknown function `{}`", name))?.clone();
+        let g = self.g;
+        let f = g.funcs.get(name).ok_or_else(|| format!("unknown function `{}`", name))?;
         let map: HashMap<String, Ty> = f.generics.iter().cloned().zip(gargs.iter().cloned()).collect();
         let params: Vec<Ty> = f.params.iter().map(|(_, t)| subst(t, &map)).collect();
         let ret = subst(&f.ret, &map);
@@ -296,7 +297,8 @@ impl<'a> Fx<'a> {
                 return self.method(&args[0], m, &[], &args[1..], expect);
             }
         }
-        let f = self.g.funcs.get(&name).ok_or_else(|| format!("unknown function `{}`", name))?.clone();
+        let g = self.g;
+        let f = g.funcs.get(&name).ok_or_else(|| format!("unknown function `{}`", name))?;
         // type arguments: impl generics from the owner (expected type, or Self's own), the rest fresh
         let mut map: HashMap<String, Ty> = HashMap::new();
         if let Some(Ty::App(on, ps)) = &f.self_ty {
