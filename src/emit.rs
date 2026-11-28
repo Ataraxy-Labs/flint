@@ -26,7 +26,19 @@ pub struct Globals {
     pub impls: HashSet<(String, String)>, // (type name, trait)
     pub traits: HashSet<String>,
     pub trait_sigs: HashMap<String, Vec<Func>>,
+    pub closure_defs: RefCell<Vec<ClosureDef>>,
 }
+
+// a closure passed to a generic function: its body is expanded inside the callee, reaching captured variables
+// through an environment of pointers
+#[derive(Clone)]
+pub struct ClosureDef {
+    pub params: Vec<(Pat, Option<Ty>)>,
+    pub body: Expr,
+    pub caps: Vec<(String, Ty)>,
+}
+
+pub const GLOBAL_CLOSURE: usize = 1 << 20;
 
 pub fn globals(p: &Program) -> R<Globals> {
     let mut structs = HashMap::new();
@@ -35,9 +47,10 @@ pub fn globals(p: &Program) -> R<Globals> {
             return Err(format!("struct {} defined twice", s.name));
         }
     }
-    for b in ["FmtError", "ParseIntError", "ParseFloatError"] {
+    for b in ["FmtError", "ParseIntError", "ParseFloatError", "Stdin", "Stdout", "VarError"] {
         structs.entry(b.to_string()).or_insert(StructDef { generics: vec![], fields: vec![], tuple: false });
     }
+    structs.entry("IoError".to_string()).or_insert(StructDef { generics: vec![], fields: vec![("code".into(), Ty::Int("i32"))], tuple: false });
     let mut enums = HashMap::new();
     for e in &p.enums {
         if structs.contains_key(&e.name) || enums.insert(e.name.clone(), EnumDef { generics: e.generics.clone(), variants: e.variants.clone() }).is_some() {
@@ -97,7 +110,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     let consts = p.consts.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
     let traits = p.traits.iter().map(|t| t.name.clone()).collect();
     let trait_sigs = p.traits.iter().map(|t| (t.name.clone(), t.sigs.clone())).collect();
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs })
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]) })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -195,11 +208,13 @@ pub fn mangle(t: &Ty) -> String {
         Ty::Map(k, v, so) => format!("{}_{}_{}_e", if *so { "bm" } else { "hm" }, mangle(k), mangle(v)),
         Ty::Set(k, so) => format!("{}_{}_e", if *so { "bs" } else { "hs" }, mangle(k)),
         Ty::Dyn(t) => format!("D{}", t),
+        Ty::Rc(t) => format!("r{}", mangle(t)),
     }
 }
 
 pub fn cty(t: &Ty) -> String {
     match t {
+        Ty::Rc(i) => format!("{}*", cty(i)),
         Ty::Int(n) if n.starts_with('?') => format!("__FLEX{}__", &n[1..]),
         Ty::Int(n) => ity(n).into(),
         Ty::Float(n) => if *n == "f32" { "float" } else { "double" }.into(),
@@ -222,6 +237,7 @@ pub fn cty(t: &Ty) -> String {
         Ty::Boxed(i) => if let Ty::Dyn(_) = **i { "fl_dyn".into() } else { format!("{}*", cty(i)) },
         Ty::Var(id) => format!("__TVC{}__", id),
         Ty::Param(n) => format!("PARAM_{}", n),
+        Ty::Closure(id) if *id >= GLOBAL_CLOSURE => format!("T_env_{}*", id - GLOBAL_CLOSURE),
         Ty::Closure(_) => "int".into(),
         Ty::Formatter => "FILE*".into(),
     }
@@ -278,6 +294,7 @@ pub fn subst(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
         Ty::Slice(i) => Ty::Slice(Box::new(subst(i, m))),
         Ty::Map(k, v, so) => Ty::Map(Box::new(subst(k, m)), Box::new(subst(v, m)), *so),
         Ty::Set(k, so) => Ty::Set(Box::new(subst(k, m)), *so),
+        Ty::Rc(i) => Ty::Rc(Box::new(subst(i, m))),
         t => t.clone(),
     }
 }
@@ -315,6 +332,9 @@ fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
 
 // C definitions for composite types, dependencies first, guarded so a chunk can carry a definition several times
 pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut HashSet<String>) {
+    if let Ty::Rc(i) = t {
+        return composite_defs(&Ty::Ref(i.clone(), true), g, out, seen);
+    }
     match t {
         Ty::Ref(i, _) | Ty::Boxed(i) => {
             if let Ty::Slice(e) = &**i {
@@ -329,6 +349,20 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
             return;
         }
         Ty::Slice(e) => return composite_defs(&Ty::Ref(Box::new(Ty::Slice(e.clone())), false), g, out, seen),
+        Ty::Closure(id) if *id >= GLOBAL_CLOSURE => {
+            let gid = id - GLOBAL_CLOSURE;
+            let n = format!("T_env_{}", gid);
+            if seen.insert(n.clone()) {
+                let def = g.closure_defs.borrow()[gid].clone();
+                let mut fields = String::new();
+                for (cn, ct) in &def.caps {
+                    fwd_def(ct, out, seen);
+                    fields.push_str(&format!(" {}* m_{};", fty(ct), cn));
+                }
+                out.push(format!("#ifndef D_{0}\n#define D_{0}\ntypedef struct {0} {{{1} char _u; }} {0};\n#endif\n", n, fields));
+            }
+            return;
+        }
         Ty::Map(k, v, _) => {
             fwd_def(k, out, seen);
             fwd_def(v, out, seen);
@@ -647,7 +681,7 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
 pub fn has_var(t: &Ty) -> bool {
     match t {
         Ty::Var(_) | Ty::Param(_) => true,
-        Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Vec(i) | Ty::Boxed(i) | Ty::Slice(i) => has_var(i),
+        Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Vec(i) | Ty::Boxed(i) | Ty::Slice(i) | Ty::Rc(i) => has_var(i),
         Ty::Tuple(ts) | Ty::App(_, ts) => ts.iter().any(has_var),
         Ty::Res(a, b) | Ty::Map(a, b, _) => has_var(a) || has_var(b),
         Ty::Set(a, _) => has_var(a),
@@ -850,6 +884,11 @@ impl<'a> Fx<'a> {
     pub fn use_ty(&mut self, t: &Ty) {
         match t {
             Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) | Ty::App(..) | Ty::Slice(_) | Ty::Map(..) | Ty::Set(..) => self.used.push(t.clone()),
+            Ty::Closure(id) if *id >= GLOBAL_CLOSURE => self.used.push(t.clone()),
+            Ty::Rc(i) => {
+                let i = (**i).clone();
+                self.use_ty(&i);
+            }
             Ty::Ref(i, _) | Ty::Boxed(i) => {
                 if let Ty::Slice(_) = **i {
                     self.used.push(t.clone());
@@ -881,6 +920,7 @@ impl<'a> Fx<'a> {
             Ty::Slice(i) => Ty::Slice(Box::new(self.freshen(i))),
             Ty::Map(k, v, so) => Ty::Map(Box::new(self.freshen(k)), Box::new(self.freshen(v)), *so),
             Ty::Set(k, so) => Ty::Set(Box::new(self.freshen(k)), *so),
+            Ty::Rc(i) => Ty::Rc(Box::new(self.freshen(i))),
             t => t.clone(),
         }
     }
@@ -954,6 +994,7 @@ impl<'a> Fx<'a> {
                     Some(u) => t = u.clone(),
                     None => return t,
                 },
+                Ty::Rc(i) => return Ty::Ref(i.clone(), true),
                 _ => return t,
             }
         }
@@ -1106,6 +1147,13 @@ impl<'a> Fx<'a> {
 
     pub fn expr_coerce(&mut self, e: &Expr, want: &Ty) -> R<(String, Ty)> {
         let (c, t) = self.expr(e, Some(want))?;
+        if let (Ty::Closure(id), Ty::Var(_)) = (self.resolve(&t), self.resolve(want)) {
+            if id < GLOBAL_CLOSURE {
+                let (code, gt) = self.export_closure(id)?;
+                self.unify(want, &gt, "closure argument")?;
+                return Ok((code, gt));
+            }
+        }
         if self.fits(want, &t) {
             self.unify(want, &t, "value")?;
             return Ok((c, t));
@@ -1383,7 +1431,9 @@ impl<'a> Fx<'a> {
             }
             Expr::Range(..) => return Err("ranges can only be used in `for` loops, iterator chains, slicing and patterns for now".into()),
             Expr::Assign(op, l, r) => {
-                if !is_lvalue(l) {
+                // a field or index of a method result is a place too (`cell.borrow_mut().x = 1`)
+                let through_call = matches!(&**l, Expr::Field(..) | Expr::Index(..));
+                if !is_lvalue(l) && !through_call {
                     return Err("can only assign to a variable, field, index or *reference".into());
                 }
                 let (lc, lt) = self.expr(l, None)?;
@@ -1611,6 +1661,14 @@ impl<'a> Fx<'a> {
                     Ty::Ref(i, _) if matches!(*i, Ty::Formatter) => {
                         let parts = self.format(&f, args, "__wf")?;
                         (format!("({{ FILE* __wf = {}; {} ({}){{ .tag = 0 }}; }})", tc, parts.join(" "), cty(&rt)), rt)
+                    }
+                    Ty::Named(n) if n == "Stdout" => {
+                        let parts = self.format(&f, args, "stdout")?;
+                        (format!("({{ {} ({}){{ .tag = 0 }}; }})", parts.join(" "), cty(&rt)), rt)
+                    }
+                    Ty::String if is_lvalue(target) => {
+                        let parts = self.format(&f, args, "__ms")?;
+                        (format!("({{ fl_string* __ws = &{}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {} fclose(__ms); fl_str_push_str(__ws, __mb, __ml); free(__mb); ({}){{ .tag = 0 }}; }})", tc, parts.join(" "), cty(&rt)), rt)
                     }
                     Ty::Ref(i, true) if matches!(self.resolve(&i), Ty::String) => {
                         let parts = self.format(&f, args, "__ms")?;
@@ -2435,6 +2493,14 @@ impl<'a> Fx<'a> {
             Ty::Ref(i, _) if !matches!(**i, Ty::Slice(_)) => self.display_code(&format!("(*{})", c), i, sp, stream)?,
             Ty::Boxed(i) => self.display_code(&format!("(*{})", c), i, sp, stream)?,
             Ty::Unit if sp.debug => format!("fputs(\"()\", {});", stream),
+            Ty::Named(n) if n == "IoError" => {
+                if sp.debug {
+                    format!("fprintf({0}, \"Os {{ code: %d, kind: %s, message: \\\"%s\\\" }}\", ({1}).m_code, ({1}).m_code == 2 ? \"NotFound\" : ({1}).m_code == 13 ? \"PermissionDenied\" : \"Other\", strerror(({1}).m_code));", stream, c)
+                } else {
+                    format!("fprintf({0}, \"%s (os error %d)\", strerror(({1}).m_code), ({1}).m_code);", stream, c)
+                }
+            }
+            Ty::Named(n) if n == "VarError" => format!("fputs(\"{}\", {});", if sp.debug { "NotPresent" } else { "environment variable not found" }, stream),
             Ty::Named(n) | Ty::App(n, _) if !sp.debug && self.g.impls.contains(&(n.clone(), "Display".into())) => {
                 let tmp = self.fresh("dv");
                 let call = self.user_fmt(&tmp, &t, "fmt", stream)?;
@@ -2739,5 +2805,6 @@ pub fn show(t: &Ty) -> String {
         Ty::Map(k, v, so) => format!("{}<{}, {}>", if *so { "BTreeMap" } else { "HashMap" }, show(k), show(v)),
         Ty::Set(k, so) => format!("{}<{}>", if *so { "BTreeSet" } else { "HashSet" }, show(k)),
         Ty::Dyn(t) => format!("dyn {}", t),
+        Ty::Rc(t) => format!("Rc<{}>", show(t)),
     }
 }

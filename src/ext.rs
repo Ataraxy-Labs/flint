@@ -74,6 +74,7 @@ const TERMINALS: &[&str] = &["next", "collect", "sum", "product", "count", "min"
 pub fn is_chain(e: &Expr) -> bool {
     match e {
         Expr::Range(..) => true,
+        Expr::Call(n, _, a) if a.is_empty() && (n == "env::args" || n == "std::env::args" || n == "args") => true,
         Expr::MCall(_, m, _, _) if SOURCES.contains(&m.as_str()) => true,
         Expr::MCall(r, m, _, _) if ADAPTERS.contains(&m.as_str()) => is_chain(r),
         _ => false,
@@ -91,10 +92,25 @@ struct Source {
 
 pub enum Callable {
     Closure(usize),
+    Global(usize, String), // a closure passed in from the caller, with its environment pointer
     Path(String),
 }
 
 impl<'a> Fx<'a> {
+    // the type before Rc is resolved away (follows inference variables only)
+    pub fn raw(&self, t: &Ty) -> Ty {
+        let mut t = t.clone();
+        loop {
+            match &t {
+                Ty::Var(id) => match self.tvars.borrow().get(id) {
+                    Some(u) => t = u.clone(),
+                    None => return t,
+                },
+                _ => return t,
+            }
+        }
+    }
+
     pub fn request(&mut self, name: &str, args: &[Ty]) -> String {
         if args.is_empty() {
             return fname(name);
@@ -191,6 +207,16 @@ impl<'a> Fx<'a> {
         let targs: Vec<Ty> = targs.iter().map(|t| self.src_ty(t)).collect();
         let normed = if self.lookup(name).is_some() { name.to_string() } else { self.norm(name) };
         let name = normed.as_str();
+        // a closure handed to us by a caller (we are a generic instance for it)
+        if let Some((Ty::Closure(id), env)) = self.lookup(name) {
+            if id >= GLOBAL_CLOSURE {
+                let mut vals = Vec::new();
+                for a in args {
+                    vals.push(self.expr(a, None)?);
+                }
+                return self.apply_global(id - GLOBAL_CLOSURE, &env, vals);
+            }
+        }
         // a closure in a local variable
         if let Some((Ty::Closure(id), _)) = self.lookup(name) {
             let mut vals = Vec::new();
@@ -396,6 +422,58 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 (format!("(({}){{ 0 }})", cty(&t)), t)
             }
+            ("io::stdin" | "stdin", 0) => ("((S_Stdin){ 0 })".into(), Ty::Named("Stdin".into())),
+            ("io::stdout" | "stdout", 0) => ("((S_Stdout){ 0 })".into(), Ty::Named("Stdout".into())),
+            ("env::var", 1) => {
+                let k = self.str_arg(Some(&args[0]))?;
+                let rt = Ty::Res(Box::new(Ty::String), Box::new(Ty::Named("VarError".into())));
+                self.use_ty(&rt);
+                (format!("({{ const char* __v = getenv({}); __v ? ({1}){{ .tag = 0, .u.ok = fl_str_from(__v, strlen(__v)) }} : ({1}){{ .tag = 1 }}; }})", k, cty(&rt)), rt)
+            }
+            ("fs::read_to_string", 1) => {
+                let path = self.str_arg(Some(&args[0]))?;
+                let rt = Ty::Res(Box::new(Ty::String), Box::new(Ty::Named("IoError".into())));
+                self.use_ty(&rt);
+                (format!("({{ fl_string __s; int __e = fl_read_file({}, &__s); __e ? ({1}){{ .tag = 1, .u.err = {{ __e }} }} : ({1}){{ .tag = 0, .u.ok = __s }}; }})", path, cty(&rt)), rt)
+            }
+            ("fs::write", 2) => {
+                let path = self.str_arg(Some(&args[0]))?;
+                let (d, dt) = self.expr(&args[1], None)?;
+                let d = self.as_cstr(&d, &dt)?;
+                let rt = Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Named("IoError".into())));
+                self.use_ty(&rt);
+                (format!("({{ const char* __d = {}; int __e = fl_write_file({}, __d, strlen(__d)); __e ? ({2}){{ .tag = 1, .u.err = {{ __e }} }} : ({2}){{ .tag = 0 }}; }})", d, path, cty(&rt)), rt)
+            }
+            ("Rc::new" | "Arc::new" | "sync::Arc::new" | "rc::Rc::new", 1) => {
+                let hint = match &exp {
+                    Some(Ty::Ref(i, _)) => Some((**i).clone()),
+                    _ => None,
+                };
+                let (c, t) = match &hint {
+                    Some(h) => self.expr_coerce(&args[0], h)?,
+                    None => self.expr(&args[0], None)?,
+                };
+                self.use_ty(&t);
+                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), c), Ty::Rc(Box::new(t)))
+            }
+            ("Rc::clone" | "Arc::clone", 1) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                match self.resolve(&t) {
+                    Ty::Ref(i, _) if matches!(self.resolve(&i), Ty::Ref(..)) => (format!("(*{})", c), self.resolve(&i)),
+                    other => (c, other),
+                }
+            }
+            ("Rc::ptr_eq" | "Arc::ptr_eq", 2) => {
+                let (a, _) = self.expr(&args[0], None)?;
+                let (b, _) = self.expr(&args[1], None)?;
+                (format!("((void*)*({}) == (void*)*({}))", a, b), Ty::Bool)
+            }
+            ("RefCell::new" | "Cell::new" | "Mutex::new" | "RwLock::new" | "sync::Mutex::new" | "cell::RefCell::new", 1) => {
+                return Ok(Some(match &exp {
+                    Some(e) => self.expr_coerce(&args[0], &e.clone())?,
+                    None => self.expr(&args[0], None)?,
+                }));
+            }
             ("Box::new", 1) => {
                 let hint = match &exp {
                     Some(Ty::Boxed(i)) if !matches!(**i, Ty::Dyn(_)) => Some((**i).clone()),
@@ -544,6 +622,7 @@ impl<'a> Fx<'a> {
                 Ok(Callable::Closure(self.closures.len() - 1))
             }
             Expr::Var(n) => match self.lookup(n) {
+                Some((Ty::Closure(id), env)) if id >= GLOBAL_CLOSURE => Ok(Callable::Global(id - GLOBAL_CLOSURE, env)),
                 Some((Ty::Closure(id), _)) => Ok(Callable::Closure(id)),
                 Some(_) => Err(format!("`{}` is not callable", n)),
                 None => Ok(Callable::Path(n.clone())),
@@ -556,6 +635,7 @@ impl<'a> Fx<'a> {
     fn invoke(&mut self, c: &Callable, args: Vec<(String, Ty)>) -> R<(String, Ty)> {
         match c {
             Callable::Closure(id) => self.apply_closure(*id, args),
+            Callable::Global(gid, env) => self.apply_global(*gid, env, args),
             Callable::Path(p) => {
                 // bind arguments to temporaries the expression can name
                 self.scopes.push(vec![]);
@@ -583,6 +663,54 @@ impl<'a> Fx<'a> {
                 Ok((format!("({{ {}{}; }})", pre, c), t))
             }
         }
+    }
+
+    // turn a local closure into one a generic callee can expand: capture the variables it uses by pointer
+    pub fn export_closure(&mut self, id: usize) -> R<(String, Ty)> {
+        let (ps, body) = self.closures[id].clone();
+        let mut names = Vec::new();
+        free_vars(&body, &mut names);
+        let bound: Vec<String> = ps.iter().flat_map(|(p, _)| pat_names(p)).collect();
+        let mut caps = Vec::new();
+        let mut inits = Vec::new();
+        for n in names {
+            if bound.contains(&n) || caps.iter().any(|(c, _): &(String, Ty)| *c == n) {
+                continue;
+            }
+            if let Some((t, code)) = self.lookup(&n) {
+                let t = self.deep(&t);
+                if matches!(t, Ty::Unit | Ty::Closure(_)) {
+                    if let Ty::Closure(_) = t {
+                        return Err("a closure that calls another closure cannot be passed to a function yet".into());
+                    }
+                    continue;
+                }
+                inits.push(format!(".m_{} = &{}", n, code));
+                caps.push((n, t));
+            }
+        }
+        let gid = {
+            let mut defs = self.g.closure_defs.borrow_mut();
+            defs.push(ClosureDef { params: ps, body, caps });
+            defs.len() - 1
+        };
+        let t = Ty::Closure(GLOBAL_CLOSURE + gid);
+        self.use_ty(&t);
+        if inits.is_empty() {
+            inits.push("._u = 0".into());
+        }
+        Ok((format!("(&((T_env_{}[1]){{ {{ {} }} }})[0])", gid, inits.join(", ")), t))
+    }
+
+    pub fn apply_global(&mut self, gid: usize, env: &str, args: Vec<(String, Ty)>) -> R<(String, Ty)> {
+        let def = self.g.closure_defs.borrow()[gid].clone();
+        // captured variables, reached through the environment pointer
+        self.scopes.push(def.caps.iter().map(|(n, t)| (n.clone(), t.clone(), format!("(*{}->m_{})", env, n))).collect());
+        self.closures.push((def.params.clone(), def.body.clone()));
+        let id = self.closures.len() - 1;
+        let r = self.apply_closure(id, args);
+        self.scopes.pop();
+        r
     }
 
     pub fn apply_closure(&mut self, id: usize, args: Vec<(String, Ty)>) -> R<(String, Ty)> {
@@ -772,6 +900,10 @@ impl<'a> Fx<'a> {
             (Expr::MCall(r2, pm, pt, pa), Some(h)) if pm == "parse" && pt.is_empty() && pa.is_empty() => self.parse_call(r2, Some(h.clone()))?,
             _ => self.expr(recv, None)?,
         };
+        // Rc::clone: copy the pointer
+        if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
+            return Ok((rc, rt));
+        }
         let lv = is_lvalue(recv);
         let (bc, bt) = self.deref_code(&rc, &rt);
         let bt = self.resolve(&bt);
@@ -885,6 +1017,24 @@ impl<'a> Fx<'a> {
                 }
                 return Ok((ord, Ty::Named("Ordering".into())));
             }
+            ("borrow" | "borrow_mut" | "get_mut", 0) if lv => {
+                return Ok((format!("(&{})", c), Ty::Ref(Box::new(t.clone()), m != "borrow")));
+            }
+            ("lock" | "write" | "read", 0) if lv && !matches!(&t, Ty::Named(n) if n == "Stdin" || n == "Stdout") => {
+                let rt = Ty::Res(Box::new(Ty::Ref(Box::new(t.clone()), true)), Box::new(Ty::Unit));
+                self.use_ty(&rt);
+                return Ok((format!("(({}){{ .tag = 0, .u.ok = &{} }})", cty(&rt), c), rt));
+            }
+            ("get", 0) if !matches!(t, Ty::Opt(_)) => return Ok((self.clone_code(c, &t)?, t.clone())),
+            ("set", 1) if lv => {
+                let (v, _) = self.expr_coerce(&args[0], &t)?;
+                return Ok((format!("({} = {})", c, v), Ty::Unit));
+            }
+            ("replace", 1) if lv && !matches!(t, Ty::Str | Ty::String) => {
+                let (v, _) = self.expr_coerce(&args[0], &t)?;
+                return Ok((format!("({{ {0}* __p = &{1}; {0} __o = *__p; *__p = {2}; __o; }})", cty(&t), c, v), t.clone()));
+            }
+            ("into_inner", 0) => return Ok((c.to_string(), t.clone())),
             ("eq" | "ne", 1) => {
                 let (o, ot) = self.expr(&args[0], None)?;
                 let (o, ot) = self.deref_code(&o, &ot);
@@ -1171,6 +1321,31 @@ impl<'a> Fx<'a> {
                         self.unify(e, &e2, "and_then")?;
                         (format!("({{ {0} {1} = {2}; !{1}.tag ? {4} : ({3}){{ .tag = 1, .u.err = {1}.u.err }}; }})", ct, tmp, c, cty(&rr), r), rr)
                     }
+                }
+            }
+            (Ty::Named(n), _, _) if n == "Stdin" || n == "Stdout" => {
+                let rt_io = |x: &mut Self, ok: Ty| -> Ty {
+                    let rt = Ty::Res(Box::new(ok), Box::new(Ty::Named("IoError".into())));
+                    x.use_ty(&rt);
+                    rt
+                };
+                match (m, nargs) {
+                    ("lock", 0) => (c.to_string(), t.clone()),
+                    ("read_line", 1) => {
+                        let (s, _) = self.expr_coerce(&args[0], &Ty::Ref(Box::new(Ty::String), true))?;
+                        let rt = rt_io(self, Ty::Int("usize"));
+                        (format!("(({}){{ .tag = 0, .u.ok = (uint64_t)fl_read_line({}) }})", cty(&rt), s), rt)
+                    }
+                    ("read_to_string", 1) => {
+                        let (s, _) = self.expr_coerce(&args[0], &Ty::Ref(Box::new(Ty::String), true))?;
+                        let rt = rt_io(self, Ty::Int("usize"));
+                        (format!("({{ fl_string* __s = {}; fl_string __a = fl_read_all(stdin); fl_str_push_str(__s, __a.p, __a.len); ({}){{ .tag = 0, .u.ok = __a.len }}; }})", s, cty(&rt)), rt)
+                    }
+                    ("flush", 0) => {
+                        let rt = rt_io(self, Ty::Unit);
+                        (format!("({{ fflush(stdout); ({}){{ .tag = 0 }}; }})", cty(&rt)), rt)
+                    }
+                    _ => return Err(format!("no method `{}` on {}", m, n)),
                 }
             }
             // ---- Ordering
@@ -1701,6 +1876,12 @@ impl<'a> Fx<'a> {
     fn source(&mut self, e: &Expr, rev: bool, _rest: &mut Vec<(String, Vec<Expr>)>) -> R<Source> {
         let i = self.fresh("i");
         match e {
+            Expr::Call(..) => {
+                // env::args()
+                let k = self.fresh("k");
+                let head = if rev { format!("for (uint64_t {k} = (uint64_t)fl_argc; {k}-- > 0; )") } else { format!("for (uint64_t {k} = 0; {k} < (uint64_t)fl_argc; {k}++)") };
+                return Ok(Source { setup: String::new(), head, init: format!("fl_string {} = fl_str_from(fl_argv[{}], strlen(fl_argv[{}])); ", i, k, k), elem: i, elem_ty: Ty::String });
+            }
             Expr::Range(lo, hi, incl) => {
                 let open = |x: &Expr| matches!(x, Expr::Var(v) if v == "..");
                 if open(lo) {
@@ -1780,6 +1961,13 @@ impl<'a> Fx<'a> {
                     Source { setup: ptr_setup, head, init: format!("{} {} = {}; ", cty(&ety), v, ecode), elem: v, elem_ty: ety }
                 };
                 match (m.as_str(), &bt) {
+                    ("lines", Ty::Named(n)) if n == "Stdin" => {
+                        let rt = Ty::Res(Box::new(Ty::String), Box::new(Ty::Named("IoError".into())));
+                        self.use_ty(&rt);
+                        let v = self.fresh("ln");
+                        let head = format!("for (uint64_t {k} = 0; {k} < {base}.len; {k}++)");
+                        return Ok(Source { setup: format!("fl_strs {} = fl_lines(fl_read_all(stdin).p); ", base), head, init: format!("{0} {1} = ({0}){{ .tag = 0, .u.ok = fl_str_from({2}.p[{3}], strlen({2}.p[{3}])) }}; ", cty(&rt), v, base, k), elem: v, elem_ty: rt });
+                    }
                     ("chars" | "bytes" | "char_indices" | "lines" | "split_whitespace" | "split", Ty::Str | Ty::String) => {
                         let s = if bt == Ty::String { format!("({}).p", bc) } else { bc.clone() };
                         match m.as_str() {
@@ -2130,4 +2318,106 @@ pub enum Terminal {
 
 pub fn plain_spec() -> Spec {
     Spec { debug: false, fill: ' ', align: '\0', zero: false, width: None, prec: None, plus: false }
+}
+
+// names an expression mentions (for closure captures); over-approximates, which is harmless
+pub fn free_vars(e: &Expr, out: &mut Vec<String>) {
+    let mut fmt_names = |f: &str, out: &mut Vec<String>| {
+        let b: Vec<char> = f.chars().collect();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == '{' && i + 1 < b.len() && b[i + 1] != '{' {
+                let st = i + 1;
+                let mut j = st;
+                while j < b.len() && (b[j].is_alphanumeric() || b[j] == '_') {
+                    j += 1;
+                }
+                if j > st && !b[st].is_ascii_digit() {
+                    out.push(b[st..j].iter().collect());
+                }
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+    };
+    let blk = |b: &Block, out: &mut Vec<String>| {
+        for s in &b.stmts {
+            match s {
+                Stmt::Let(_, _, Some(x)) | Stmt::Expr(x) => free_vars(x, out),
+                _ => {}
+            }
+        }
+        if let Some(t) = &b.tail {
+            free_vars(t, out);
+        }
+    };
+    match e {
+        Expr::Var(n) => out.push(n.clone()),
+        Expr::Bin(_, a, b) | Expr::Assign(_, a, b) | Expr::Index(a, b) | Expr::Range(a, b, _) | Expr::VecRep(a, b) => {
+            free_vars(a, out);
+            free_vars(b, out);
+        }
+        Expr::Un(_, a) | Expr::Field(a, _) | Expr::Try(a) | Expr::Ref(_, a) | Expr::Deref(a) | Expr::Cast(a, _) | Expr::Repeat(a, _) => free_vars(a, out),
+        Expr::Call(n, _, a) => {
+            out.push(n.clone());
+            a.iter().for_each(|x| free_vars(x, out));
+        }
+        Expr::MCall(r, _, _, a) => {
+            free_vars(r, out);
+            a.iter().for_each(|x| free_vars(x, out));
+        }
+        Expr::Tuple(v) | Expr::Array(v) | Expr::VecLit(v) | Expr::Macro(_, v) => v.iter().for_each(|x| free_vars(x, out)),
+        Expr::StructLit(_, fs) => fs.iter().for_each(|(_, x)| free_vars(x, out)),
+        Expr::Closure(_, b) => free_vars(b, out),
+        Expr::If(c, t, el) => {
+            free_vars(c, out);
+            blk(t, out);
+            if let Some(x) = el {
+                free_vars(x, out);
+            }
+        }
+        Expr::IfLet(_, c, t, el) => {
+            free_vars(c, out);
+            blk(t, out);
+            if let Some(x) = el {
+                free_vars(x, out);
+            }
+        }
+        Expr::While(_, c, b) | Expr::WhileLet(_, _, c, b) | Expr::For(_, _, c, b) => {
+            free_vars(c, out);
+            blk(b, out);
+        }
+        Expr::Loop(_, b) | Expr::Block(b) => blk(b, out),
+        Expr::Match(sc, arms) => {
+            free_vars(sc, out);
+            for (_, g, b) in arms {
+                if let Some(g) = g {
+                    free_vars(g, out);
+                }
+                free_vars(b, out);
+            }
+        }
+        Expr::Return(Some(x)) | Expr::Break(_, Some(x)) => free_vars(x, out),
+        Expr::Print(_, f, a) | Expr::Format(f, a) => {
+            fmt_names(f, out);
+            a.iter().for_each(|x| free_vars(x, out));
+        }
+        Expr::Write(t, _, f, a) => {
+            free_vars(t, out);
+            fmt_names(f, out);
+            a.iter().for_each(|x| free_vars(x, out));
+        }
+        _ => {}
+    }
+}
+
+pub fn pat_names(p: &Pat) -> Vec<String> {
+    match p {
+        Pat::Bind(n) => vec![n.clone()],
+        Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) => ps.iter().flat_map(pat_names).collect(),
+        Pat::Struct(_, fs, _) => fs.iter().flat_map(|(_, p)| pat_names(p)).collect(),
+        Pat::Ref(p) => pat_names(p),
+        _ => vec![],
+    }
 }

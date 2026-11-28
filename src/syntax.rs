@@ -204,6 +204,7 @@ pub enum Ty {
     Map(Box<Ty>, Box<Ty>, bool), // HashMap / BTreeMap (sorted)
     Set(Box<Ty>, bool),          // HashSet / BTreeSet
     Dyn(String),                 // dyn Trait (only behind & or Box)
+    Rc(Box<Ty>),                 // Rc / Arc: a shared heap pointer (resolves to &mut T; clone copies the pointer)
 }
 
 impl Ty {
@@ -753,9 +754,11 @@ impl<'a> Parser<'a> {
                 Ty::Map(Box::new(g.pop().unwrap()), Box::new(v), short == "BTreeMap")
             }
             "HashSet" | "BTreeSet" => Ty::Set(Box::new(self.type_args()?.remove(0)), short == "BTreeSet"),
-            "VecDeque" | "Rc" | "RefCell" | "Arc" | "Mutex" => {
-                return Err(self.err(&format!("{} is not supported yet", short)))
-            }
+            // shared ownership is modelled as a shared heap pointer; interior mutability as the value itself
+            // (no reference counts and no runtime borrow checks: memory is never freed yet)
+            "Rc" | "Arc" => Ty::Rc(Box::new(self.type_args()?.remove(0))),
+            "RefCell" | "Cell" | "Mutex" | "RwLock" => self.type_args()?.remove(0),
+            "VecDeque" | "Weak" => return Err(self.err(&format!("{} is not supported yet", short))),
             _ if self.gparams.iter().any(|g| *g == short) => Ty::Param(short),
             _ => {
                 if self.is("<") {
