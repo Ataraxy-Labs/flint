@@ -362,8 +362,18 @@ impl<'a> Fx<'a> {
                 return self.call_value(&code, &vt, args);
             }
         }
+        // a closure behind references (&F, &mut F): call through them
+        let looked = self.lookup(name).map(|(t, c)| {
+            if matches!(self.resolve(&t), Ty::Ref(..)) {
+                let (c2, t2) = self.deref_code(&c, &t);
+                if matches!(self.resolve(&t2), Ty::Closure(_)) {
+                    return (self.resolve(&t2), c2);
+                }
+            }
+            (t, c)
+        });
         // a closure handed to us by a caller (we are a generic instance for it)
-        if let Some((Ty::Closure(id), env)) = self.lookup(name) {
+        if let Some((Ty::Closure(id), env)) = looked.clone() {
             if id >= GLOBAL_CLOSURE {
                 let mut vals = Vec::new();
                 for a in args {
@@ -373,7 +383,7 @@ impl<'a> Fx<'a> {
             }
         }
         // a closure in a local variable
-        if let Some((Ty::Closure(id), _)) = self.lookup(name) {
+        if let Some((Ty::Closure(id), _)) = looked {
             let mut vals = Vec::new();
             for a in args {
                 vals.push(self.expr(a, None)?);

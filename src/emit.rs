@@ -461,6 +461,11 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 }
                 return;
             }
+            if let Ty::Closure(id) = &**i {
+                if *id >= GLOBAL_CLOSURE {
+                    return composite_defs(i, g, out, seen);
+                }
+            }
             fwd_def(i, out, seen);
             return;
         }
@@ -1585,6 +1590,22 @@ impl<'a> Fx<'a> {
             self.unify(&Ty::FnPtr(ps.clone(), r.clone()), &Ty::FnPtr(qs.clone(), q.clone()), "function value")?;
             let w = self.resolve(want);
             return Ok((self.fnptr_box(&c, &Ty::FnPtr(ps, r), &w)?, w));
+        }
+        // &closure / &mut closure passed for a generic parameter: export it, pass a pointer to its environment pointer
+        if let (Ty::Ref(inner, m), Ty::Var(_) | Ty::Ref(..)) = (self.resolve(&t), self.resolve(want)) {
+            if let Ty::Closure(id) = self.resolve(&inner) {
+                let generic = match self.resolve(want) {
+                    Ty::Var(_) => true,
+                    Ty::Ref(w, _) => matches!(self.resolve(&w), Ty::Var(_)),
+                    _ => false,
+                };
+                if id < GLOBAL_CLOSURE && generic {
+                    let (code, gt) = self.export_closure(id)?;
+                    let rt = Ty::Ref(Box::new(gt.clone()), m);
+                    self.unify(want, &rt, "closure argument")?;
+                    return Ok((format!("(&(({}[1]){{ {} }})[0])", cty(&gt), code), rt));
+                }
+            }
         }
         if let (Ty::Closure(id), Ty::Var(_)) = (self.resolve(&t), self.resolve(want)) {
             if id < GLOBAL_CLOSURE {
