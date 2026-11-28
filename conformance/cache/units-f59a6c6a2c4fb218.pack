@@ -1,5 +1,5 @@
 16
-bd04c3f95b2c114c130
+4b73de655c35da24130
 6
 f_main17
 void f_main(void)57
@@ -11,7 +11,7 @@ void f_main(void) {
 7
 is_send28
 [App("Bar", [Int("usize")])]16
-a7485d35693a6457119
+2c9efb38102e6198119
 26
 f_is_send__ABar_uint64_t_e37
 void f_is_send__ABar_uint64_t_e(void)45
@@ -20,7 +20,7 @@ void f_is_send__ABar_uint64_t_e(void) {
 }
 0
 16
-109dc284e4dca4e3101
+079b103048a9b3f9101
 12
 f_usize__foo35
 void f_usize__foo(uint64_t* v_self)43

@@ -1,5 +1,5 @@
 16
-da43b9a3bcc14560236
+6ff442a3507b30c3236
 6
 f_main17
 void f_main(void)202
@@ -16,7 +16,7 @@ void f_main(void) {
 }
 0
 16
-f2a820ece0a3fb45246
+a8184492683d4c8d246
 11
 f_test_else22
 void f_test_else(void)201
@@ -27,7 +27,7 @@ void f_test_else(void) {
 }
 0
 16
-15fdef8b531101d0337
+2b1c0126abcd098f337
 14
 f_test_elseif125
 void f_test_elseif1(void)286
@@ -38,7 +38,7 @@ void f_test_elseif1(void) {
 }
 0
 16
-e0891fb3d006c04a338
+724495ed2968662e338
 14
 f_test_elseif225
 void f_test_elseif2(void)287
@@ -49,7 +49,7 @@ void f_test_elseif2(void) {
 }
 0
 16
-68fb01712542eede339
+c0e189baedf6bf5d339
 14
 f_test_elseif325
 void f_test_elseif3(void)288
@@ -60,7 +60,7 @@ void f_test_elseif3(void) {
 }
 0
 16
-5b61329146a576d7238
+85395350693ed3c2238
 9
 f_test_if20
 void f_test_if(void)198
@@ -71,7 +71,7 @@ void f_test_if(void) {
 }
 0
 16
-c4b495c5ea041521378
+4d1f6e9538a694d7378
 25
 f_test_if_as_block_result36
 void f_test_if_as_block_result(void)305
@@ -82,7 +82,7 @@ void f_test_if_as_block_result(void) {
 }
 0
 16
-c092429cc20bc7a3642
+6bf2789169a740fc642
 25
 f_test_if_as_if_condition36
 void f_test_if_as_if_condition(void)569
@@ -95,7 +95,7 @@ void f_test_if_as_if_condition(void) {
 }
 0
 16
-8c5892b56acbec53263
+159877cccd98d7e2263
 17
 f_test_inferrence28
 void f_test_inferrence(void)206

@@ -1,0 +1,25 @@
+16
+083a7808cc0e3fd0765
+6
+f_main17
+void f_main(void)731
+#ifndef D_T_sl_uint8_t
+#define D_T_sl_uint8_t
+typedef struct T_sl_uint8_t { uint8_t* p; uint64_t len; } T_sl_uint8_t;
+#endif
+#ifndef F_T_a1_uint8_t
+#define F_T_a1_uint8_t
+typedef struct T_a1_uint8_t T_a1_uint8_t;
+#endif
+#ifndef D_T_a1_uint8_t
+#define D_T_a1_uint8_t
+struct T_a1_uint8_t { uint8_t a[1]; };
+#endif
+void f_main(void) {
+  T_sl_uint8_t v_let_1 = ((T_sl_uint8_t)(({ const char* __s = "x"; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; })));
+  T_a1_uint8_t* v_let_2 = ((T_a1_uint8_t*)(({ const char* __s = "y"; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; })));
+  uint8_t* v_let_3 = ((uint8_t*)(({ const char* __s = "z"; (T_sl_uint8_t){ (uint8_t*)__s, strlen(__s) }; })));
+  S_str* v_let_4 = ((S_str*)("\303\244"));
+  
+}
+0

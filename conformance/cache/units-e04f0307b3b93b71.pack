@@ -1,5 +1,5 @@
 16
-f07f7be1df93afca78
+b8561c242b8b84e078
 3
 f_a17
 int32_t f_a(void)48
@@ -8,7 +8,7 @@ int32_t f_a(void) {
 }
 0
 16
-bc3bb21d34c2eb9478
+e7c6843eded13c6178
 3
 f_b17
 int32_t f_b(void)48
@@ -17,7 +17,7 @@ int32_t f_b(void) {
 }
 0
 16
-62d08ec087798f3578
+98d269aee81224bd78
 3
 f_c17
 int32_t f_c(void)48
@@ -26,7 +26,7 @@ int32_t f_c(void) {
 }
 0
 16
-628eebc876fa75684352
+9509f2da9f06098c4352
 6
 f_main17
 void f_main(void)4317

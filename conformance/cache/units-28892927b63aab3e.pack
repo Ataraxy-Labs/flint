@@ -1,5 +1,5 @@
 16
-8b716b68fa543cec176
+ee0bcde34787bfd2176
 13
 f_Point__SetX47
 void f_Point__SetX(S_Point* v_self, int64_t a0)104
@@ -10,7 +10,7 @@ void f_Point__SetX(S_Point* v_self, int64_t a0) {
 }
 0
 16
-45e6d9c1131d80d8120
+8d99d98858eb86f5120
 10
 f_Point__X35
 int64_t f_Point__X(S_Point* v_self)64
@@ -19,7 +19,7 @@ int64_t f_Point__X(S_Point* v_self) {
 }
 0
 16
-6f3fc7c9b57343bc281
+0785cd859eaf9544281
 18
 f_Point__translate52
 void f_Point__translate(S_Point* v_self, int64_t a0)199
@@ -31,7 +31,7 @@ void f_Point__translate(S_Point* v_self, int64_t a0) {
 }
 0
 16
-a0eb01135cd45ca9720
+9e78b7178b972b19720
 6
 f_main17
 void f_main(void)686

@@ -1,0 +1,59 @@
+16
+46527d6c21f321f41317
+5
+f_foo17
+void* f_foo(void)1283
+#ifndef F_T_a20_uint8_t
+#define F_T_a20_uint8_t
+typedef struct T_a20_uint8_t T_a20_uint8_t;
+#endif
+#ifndef D_T_a20_uint8_t
+#define D_T_a20_uint8_t
+struct T_a20_uint8_t { uint8_t a[20]; };
+#endif
+#ifndef F_T_a20_int32_t
+#define F_T_a20_int32_t
+typedef struct T_a20_int32_t T_a20_int32_t;
+#endif
+#ifndef D_T_a20_int32_t
+#define D_T_a20_int32_t
+struct T_a20_int32_t { int32_t a[20]; };
+#endif
+#ifndef F_T_t1_a20_int32_t_e
+#define F_T_t1_a20_int32_t_e
+typedef struct T_t1_a20_int32_t_e T_t1_a20_int32_t_e;
+#endif
+#ifndef D_T_t1_a20_int32_t_e
+#define D_T_t1_a20_int32_t_e
+struct T_t1_a20_int32_t_e { T_a20_int32_t m_0; };
+#endif
+void* f_foo(void) {
+  ((S_Hash){ .m_0 = ({ T_a20_uint8_t v_rep_1; uint8_t v_rep_1__x = ((uint8_t)0ULL); for (uint64_t v_k_2 = 0; v_k_2 < 20; v_k_2++) v_rep_1.a[v_k_2] = v_rep_1__x; v_rep_1; }) });
+  f_init_hash((&((T_a20_uint8_t[1]){ ({ T_a20_uint8_t v_rep_3; uint8_t v_rep_3__x = ((uint8_t)0ULL); for (uint64_t v_k_4 = 0; v_k_4 < 20; v_k_4++) v_rep_3.a[v_k_4] = v_rep_3__x; v_rep_3; }) })[0]));
+  T_t1_a20_int32_t_e v__array_7 = ((T_t1_a20_int32_t_e){ .m_0 = ({ T_a20_int32_t v_rep_5; int32_t v_rep_5__x = ((int32_t)0ULL); for (uint64_t v_k_6 = 0; v_k_6 < 20; v_k_6++) v_rep_5.a[v_k_6] = v_rep_5__x; v_rep_5; }) });
+  return ({ ({ }); (void*)&fl_unit; });
+}
+0
+16
+a14da1afff88fe7c200
+11
+f_init_hash134
+#ifndef F_T_a20_uint8_t
+#define F_T_a20_uint8_t
+typedef struct T_a20_uint8_t T_a20_uint8_t;
+#endif
+void f_init_hash(T_a20_uint8_t* a0)43
+void f_init_hash(T_a20_uint8_t* a0) {
+  
+}
+0
+16
+2f2482144880d47169
+6
+f_main17
+void f_main(void)36
+void f_main(void) {
+  f_foo();
+  
+}
+0

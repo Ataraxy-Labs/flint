@@ -1,5 +1,5 @@
 16
-87aaab39fd3735a9102
+a85559c4628d3f42102
 13
 f_i32__to_int35
 void f_i32__to_int(int32_t* v_self)43
@@ -8,7 +8,7 @@ void f_i32__to_int(int32_t* v_self) {
 }
 0
 16
-74d624b8cede6767108
+a5f6f4b29376ac15108
 15
 f_isize__to_int37
 void f_isize__to_int(int64_t* v_self)45
@@ -17,7 +17,7 @@ void f_isize__to_int(int64_t* v_self) {
 }
 0
 16
-80f5258b4a0a8e83441
+6caeb14c9a2abf7b441
 15
 f_doit__int32_t221
 #ifndef D_T_fb1_int32_t_r_u_e
@@ -33,7 +33,7 @@ void f_doit__int32_t(int32_t a0, T_fb1_int32_t_r_u_e a1) {
 }
 0
 16
-32e391a97b58d6c1110
+94b02ca6f6dca12d110
 15
 f_usize__to_int38
 void f_usize__to_int(uint64_t* v_self)46

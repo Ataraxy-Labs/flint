@@ -1,5 +1,5 @@
 16
-be3eae1062821bd281
+74ed82304524599481
 9
 f_B__init27
 void f_B__init(S_B* v_self)35
@@ -8,7 +8,7 @@ void f_B__init(S_B* v_self) {
 }
 0
 16
-2d7ce97fd564c23f359
+f2ff0c2e34abe1b4359
 6
 f_main17
 void f_main(void)325

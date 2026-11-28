@@ -1,5 +1,5 @@
 16
-00c0ed19d2d71e1c102
+d5bd11b19f194412102
 13
 f_Kitty__drop35
 void f_Kitty__drop(S_Kitty* v_self)43
@@ -8,7 +8,7 @@ void f_Kitty__drop(S_Kitty* v_self) {
 }
 0
 16
-2964c6db6ea3d2211202
+608b5a284a6da6181202
 6
 f_main17
 void f_main(void)1167

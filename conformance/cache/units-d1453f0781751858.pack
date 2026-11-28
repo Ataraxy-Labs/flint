@@ -1,5 +1,5 @@
 16
-623dbb0332bfbdfe116
+7a52be9f7cd3e908116
 10
 f_i32__get35
 int32_t f_i32__get(int32_t* v_self)60
@@ -8,7 +8,7 @@ int32_t f_i32__get(int32_t* v_self) {
 }
 0
 16
-275b785774e6bc41117
+a632804f716a8f1b117
 6
 f_main17
 void f_main(void)84

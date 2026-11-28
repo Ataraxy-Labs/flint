@@ -1,5 +1,5 @@
 16
-5da9c5a5ab1e7947235
+1c4ae834ef8a9496235
 12
 f_MyInt__add48
 S_MyInt f_MyInt__add(S_MyInt v_self, S_MyInt a0)163
@@ -9,7 +9,7 @@ S_MyInt f_MyInt__add(S_MyInt v_self, S_MyInt a0) {
 }
 0
 16
-5ca8bf7146779419197
+6eb53bcd09aae613197
 11
 f_MyInt__eq46
 bool f_MyInt__eq(S_MyInt* v_self, S_MyInt* a0)128
@@ -19,7 +19,7 @@ bool f_MyInt__eq(S_MyInt* v_self, S_MyInt* a0) {
 }
 0
 16
-296ca7f15539a328235
+91df09c64efc49e7235
 12
 f_MyInt__mul48
 S_MyInt f_MyInt__mul(S_MyInt v_self, S_MyInt a0)163
@@ -29,7 +29,7 @@ S_MyInt f_MyInt__mul(S_MyInt v_self, S_MyInt a0) {
 }
 0
 16
-f04627e0e43602e5191
+05fa5e3a6d26d228191
 11
 f_MyInt__ne46
 bool f_MyInt__ne(S_MyInt* v_self, S_MyInt* a0)122
@@ -39,7 +39,7 @@ bool f_MyInt__ne(S_MyInt* v_self, S_MyInt* a0) {
 }
 0
 16
-f917e7fe6955f49d235
+9db2ad2a7b4b114d235
 12
 f_MyInt__sub48
 S_MyInt f_MyInt__sub(S_MyInt v_self, S_MyInt a0)163
@@ -49,7 +49,7 @@ S_MyInt f_MyInt__sub(S_MyInt v_self, S_MyInt a0) {
 }
 0
 16
-8ed349d37f5ec3c82849
+7ef161537a1f021e2849
 6
 f_main17
 void f_main(void)2792
@@ -97,7 +97,7 @@ void f_main(void) {
 1
 f16
 [Named("MyInt")]16
-e83a353dde59ca631160
+66a3b988b71aaeff1160
 11
 f_f__NMyInt380
 #ifndef F_T_t3_NMyInt_NMyInt_NMyInt_e
@@ -124,7 +124,7 @@ T_t3_NMyInt_NMyInt_NMyInt_e f_f__NMyInt(S_MyInt a0, S_MyInt a1) {
 }
 0
 16
-13b43a8b1e4bf83b129
+f8d58520097eb9c4129
 4
 f_mi24
 S_MyInt f_mi(int64_t a0)91

@@ -1,0 +1,14 @@
+16
+0eaf55d90b42d866229
+6
+f_main17
+void f_main(void)195
+#ifndef D_T_fp1_ruint32_t_r_u_e
+#define D_T_fp1_ruint32_t_r_u_e
+typedef void (*T_fp1_ruint32_t_r_u_e)(uint32_t*);
+#endif
+void f_main(void) {
+  T_fp1_ruint32_t_r_u_e v_let_1 = c_unit__ASSOC;
+  
+}
+0

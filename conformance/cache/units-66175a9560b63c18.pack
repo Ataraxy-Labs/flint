@@ -1,5 +1,5 @@
 16
-7ea6f4c384b0a6f478
+b5a8c388939907d978
 8
 f_B__foo26
 void f_B__foo(S_B* v_self)34
@@ -8,7 +8,7 @@ void f_B__foo(S_B* v_self) {
 }
 0
 16
-fa39975ab5e69542114
+76b5ac7ef896d96b114
 5
 f_foo16
 void f_foo(void)83
@@ -19,7 +19,7 @@ void f_foo(void) {
 }
 0
 16
-0b62670d40b572d058
+1165438282e319d158
 6
 f_main17
 void f_main(void)25

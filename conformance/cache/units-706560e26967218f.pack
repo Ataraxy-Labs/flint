@@ -1,0 +1,10 @@
+16
+b04a107640dea6ba101
+6
+f_main17
+void f_main(void)68
+void f_main(void) {
+  ({ fputs("Hello, world!\n", stdout); });
+  
+}
+0

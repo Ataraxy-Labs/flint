@@ -1,5 +1,5 @@
 16
-e105cb180d6c3ef0180
+3cf7a54d84a01bd8180
 23
 f_SpeechMaker__how_many55
 uint64_t f_SpeechMaker__how_many(S_SpeechMaker* v_self)91
@@ -8,7 +8,7 @@ uint64_t f_SpeechMaker__how_many(S_SpeechMaker* v_self) {
 }
 0
 16
-3717d43ac091c772203
+6b530de71f9cccf0203
 5
 f_foo33
 uint64_t f_foo(S_SpeechMaker* a0)154
@@ -18,7 +18,7 @@ uint64_t f_foo(S_SpeechMaker* a0) {
 }
 0
 16
-5e50925292724739697
+a084c0ef70fe6ca7697
 6
 f_main17
 void f_main(void)663

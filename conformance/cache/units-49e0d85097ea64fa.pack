@@ -1,5 +1,5 @@
 16
-7a77f74191398d05320
+96673827bd78a938320
 5
 f_bar20
 void f_bar(S_foo a0)284
@@ -10,7 +10,7 @@ void f_bar(S_foo a0) {
 }
 0
 16
-d15cfa6213da0c6858
+58e8960a4c9ed27558
 6
 f_main17
 void f_main(void)25

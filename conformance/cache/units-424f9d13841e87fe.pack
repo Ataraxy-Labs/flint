@@ -1,5 +1,5 @@
 16
-b8b660dbea7723fa108
+482c81311de14a5d108
 6
 f_main17
 void f_main(void)58
@@ -11,7 +11,7 @@ void f_main(void) {
 7
 crashes6
 [Unit]16
-ea5c821286d76fde176
+4990e6210dc460f1176
 12
 f_crashes__u29
 void f_crashes__u(int32_t a0)95
@@ -24,7 +24,7 @@ void f_crashes__u(int32_t a0) {
 11
 __any::doit12
 [Int("i32")]16
-41400f405f639af0129
+ecd1d3748e3ca4ed129
 22
 f___any__doit__int32_t44
 void f___any__doit__int32_t(int32_t* v_self)52

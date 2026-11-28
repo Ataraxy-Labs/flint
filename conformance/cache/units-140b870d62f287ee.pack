@@ -1,5 +1,5 @@
 16
-c69d62a9e430e266725
+f8655485600f9d6f725
 6
 f_main17
 void f_main(void)639
@@ -30,7 +30,7 @@ Bar::drop12
 [Int("i32")]9
 Foo::drop12
 [Int("i32")]16
-a8bfd32108e2d312241
+9a43eff42c9fad79241
 20
 f_Foo__drop__int32_t152
 #ifndef F_S_Foo__int32_t
@@ -43,7 +43,7 @@ void f_Foo__drop__int32_t(S_Foo__int32_t* v_self) {
 }
 0
 16
-bb0749ad518fb2fa241
+5fe52778c4f84c66241
 20
 f_Bar__drop__int32_t152
 #ifndef F_S_Bar__int32_t

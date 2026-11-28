@@ -1,5 +1,5 @@
 16
-e68f862b0481bea858
+98500592a146c3a258
 6
 f_main17
 void f_main(void)25
@@ -8,7 +8,7 @@ void f_main(void) {
 }
 0
 16
-6e2cae56bbd262fa143
+6fbdd9653875ba4f143
 5
 f_one16
 void f_one(void)64
@@ -20,7 +20,7 @@ void f_one(void) {
 8
 want_foo35
 [App("SomeStruct", [Int("usize")])]16
-7924339dce2f524e143
+bfd01ad7aaa6c32f143
 34
 f_want_foo__ASomeStruct_uint64_t_e45
 void f_want_foo__ASomeStruct_uint64_t_e(void)53
@@ -29,7 +29,7 @@ void f_want_foo__ASomeStruct_uint64_t_e(void) {
 }
 0
 16
-150e4d4d35dcd54a149
+b2f26be2716f3411149
 5
 f_two16
 void f_two(void)67
@@ -41,7 +41,7 @@ void f_two(void) {
 8
 want_foo38
 [App("AnotherStruct", [Int("usize")])]16
-d7fba0766841cadc152
+ecfc496d34827941152
 37
 f_want_foo__AAnotherStruct_uint64_t_e48
 void f_want_foo__AAnotherStruct_uint64_t_e(void)56
