@@ -2257,6 +2257,20 @@ impl<'a> Fx<'a> {
                 } else {
                     from
                 };
+                // `as` also performs the implicit coercions (&T as &dyn Trait, &Vec<T> as &[T], ...)
+                if matches!((&from, &t), (Ty::Ref(..), Ty::Ref(..)) | (Ty::Boxed(_), Ty::Boxed(_))) && !self.fits(&t, &from) {
+                    if let Some(cc) = self.coerce(&c, &from, &t) {
+                        return Ok((cc, t.clone()));
+                    }
+                    if let (Ty::Ref(a, _) | Ty::Boxed(a), Ty::Ref(b, _) | Ty::Boxed(b)) = (&from, &t) {
+                        if let Ty::Dyn(tr) = &**b {
+                            if matches!(self.resolve(a), Ty::Dyn(_)) {
+                                return Err(format!("trait object upcasting to dyn {} is not supported yet", tr));
+                            }
+                            self.vtable(tr, a)?;
+                        }
+                    }
+                }
                 match (&from, &t) {
                     (Ty::Float(_), Ty::Int(n)) => {
                         let (lo, hi) = match *n {
@@ -2273,6 +2287,19 @@ impl<'a> Fx<'a> {
                     }
                     (Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char, Ty::Int(_) | Ty::Float(_)) => (format!("(({})({}))", cty(&t), c), t.clone()),
                     (Ty::Int("u8"), Ty::Char) => (format!("((uint32_t)({}))", c), Ty::Char),
+                    (Ty::Str, Ty::Str) => (c, t.clone()),
+                    (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) && self.deep(fi) == self.deep(ti) => (c, t.clone()),
+                    // fat pointers: a slice or trait object cast to a thin pointer keeps the data pointer
+                    (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(fi), Ty::Slice(_) | Ty::Dyn(_)) && !matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) => {
+                        let fld = if matches!(self.resolve(fi), Ty::Slice(_)) { "p" } else { "d" };
+                        (format!("(({})({}).{})", cty(&t), c, fld), t.clone())
+                    }
+                    (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) && std::mem::discriminant(&self.resolve(fi)) != std::mem::discriminant(&self.resolve(ti)) => {
+                        return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t)));
+                    }
+                    (Ty::Str | Ty::Int(_), Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) => {
+                        return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t)));
+                    }
                     (Ty::Ref(..) | Ty::Str | Ty::Int(_), Ty::Ref(..)) => (format!("(({})({}))", cty(&t), c), t.clone()),
                     (Ty::Ref(..) | Ty::Str, Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
                     (Ty::Named(n), Ty::Int(_)) if self.g.enums.get(n).map_or(false, |v| v.variants.iter().all(|x| x.1.is_empty())) => {

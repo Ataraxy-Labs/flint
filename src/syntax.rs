@@ -934,7 +934,15 @@ impl<'a> Parser<'a> {
         if self.is("*") && (matches!(self.peek_at(1), Tok::Ident(k) if k == "const" || k == "mut")) {
             self.i += 1;
             let m = self.ident()? == "mut";
-            return Ok(Ty::Ref(Box::new(self.ty()?), m));
+            // raw pointers share the reference representation (`*const str` is a fat &str)
+            if self.is_kw("str") {
+                self.i += 1;
+                return Ok(Ty::Str);
+            }
+            return Ok(match self.ty()? {
+                t @ Ty::FnBox(..) => t,
+                t => Ty::Ref(Box::new(t), m),
+            });
         }
         if self.is_kw("for") && matches!(self.peek_at(1), Tok::P("<")) {
             self.i += 1;

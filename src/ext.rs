@@ -176,7 +176,7 @@ impl<'a> Fx<'a> {
         let key = crate::syntax::type_key(&t);
         let name = if self.g.funcs.contains_key(&format!("{}::{}", key, m)) {
             format!("{}::{}", key, m)
-        } else if !matches!(t, Ty::Named(_) | Ty::App(..) | Ty::Var(_)) && self.g.funcs.contains_key(&format!("__any::{}", m)) {
+        } else if !matches!(t, Ty::Var(_)) && self.g.funcs.contains_key(&format!("__any::{}", m)) {
             format!("__any::{}", m)
         } else {
             return Ok(None);

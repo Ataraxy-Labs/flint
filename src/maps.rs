@@ -383,7 +383,14 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             for f in &sigs {
                 let m = f.name.rsplit("::").next().unwrap();
                 let lookup = if tr == "Debug" && m == "fmt" { "fmt_dbg" } else { m };
-                let (fname_, gargs) = self.resolve_method(&concrete, lookup)?.ok_or_else(|| format!("{} does not implement {}::{}", show(&concrete), tr, m))?;
+                let found = self.resolve_method(&concrete, lookup).and_then(|r| r.ok_or_else(|| format!("{} does not implement {}::{}", show(&concrete), tr, m)));
+                let (fname_, gargs) = match found {
+                    Ok(x) => x,
+                    Err(e) => {
+                        self.helper_done.remove(&name);
+                        return Err(e);
+                    }
+                };
                 let cname = self.request(&fname_, &gargs);
                 entries.push(format!("(const void*){}", cname));
             }
