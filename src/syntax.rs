@@ -523,6 +523,7 @@ pub struct Parser<'a> {
     const_toks: std::rc::Rc<HashMap<String, Option<Vec<Tok>>>>, // `const NAME: T = <tokens>;` (None: the name is ambiguous)
     enum_discr: HashMap<String, i64>,                           // "Enum::Variant" -> discriminant, for constant evaluation
     const_env: std::cell::RefCell<Vec<HashMap<String, i128>>>,  // locals of the const fn being evaluated
+    alias_src: std::rc::Rc<HashMap<String, Vec<Tok>>>,          // every item-level `type X = ..;`, for aliases used before their declaration
 }
 
 type R<T> = Result<T, String>;
@@ -541,7 +542,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default() };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)) };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
@@ -614,6 +615,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.self_name = Some(owner.clone());
             while !p.eat("}") {
                 p.skip_attrs()?;
+                if std::mem::take(&mut p.cfg_off) {
+                    p.skip_item();
+                    continue;
+                }
                 p.vis();
                 if p.is_kw("type") {
                     // `type Item = T;` : recorded so Self::Item / <X as Trait>::Item resolve
@@ -677,6 +682,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             let mut tr = Trait { const_defaults: vec![], name: name.clone(), generics: tgen.clone(), required: vec![], defaults: vec![], sigs: vec![] };
             while !p.eat("}") {
                 p.skip_attrs()?;
+                if std::mem::take(&mut p.cfg_off) {
+                    p.skip_item();
+                    continue;
+                }
                 if p.is_kw("type") {
                     while !p.eat(";") {
                         p.i += 1;
@@ -740,6 +749,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.i += 3;
             while !p.eat("}") {
                 p.skip_attrs()?;
+                if std::mem::take(&mut p.cfg_off) {
+                    p.skip_item();
+                    continue;
+                }
                 p.vis();
                 if p.is_kw("static") || p.is_kw("type") || (p.is_kw("safe") && matches!(p.peek_at(1), Tok::Ident(k) if k == "static")) || (p.is_kw("unsafe") && matches!(p.peek_at(1), Tok::Ident(k) if k == "static")) {
                     // foreign statics / types are not modelled
@@ -948,6 +961,11 @@ impl<'a> Parser<'a> {
                 if self.eat(">") {
                     break;
                 }
+                if self.is(">>") {
+                    self.i += 1;
+                    self.gt = true;
+                    break;
+                }
                 continue;
             }
             if self.is(">>") {
@@ -1144,8 +1162,38 @@ impl<'a> Parser<'a> {
         }
         // module paths are flattened: geometry::Point is Point
         let short = last.clone();
+        if self.gparams.iter().any(|g| *g == short) && !n.contains("::") {
+            return Ok(Ty::Param(short)); // a generic parameter shadows std names (`trait Index<Result>`)
+        }
+        if self.struct_names.contains(&short) && !n.contains("::") && matches!(short.as_str(), "Box" | "Vec" | "Option" | "Result" | "String" | "Rc" | "Arc" | "Cell" | "RefCell" | "HashMap" | "HashSet" | "Mutex" | "Duration" | "Formatter") {
+            // a user type that shadows a std name
+            if self.is("<") {
+                let a = self.type_args()?;
+                return Ok(Ty::App(short, a));
+            }
+            return Ok(Ty::Named(short));
+        }
+        if !self.aliases.contains_key(&short) && !self.struct_names.contains(&short) && !self.gparams.contains(&short) {
+            if let Some(toks) = self.alias_src.get(&short).cloned() {
+                // an alias used before its declaration: parse the declaration now
+                let mut sp = self.sub_parser(&toks);
+                sp.gparams.clear();
+                sp.i = 2;
+                let ap = sp.generics()?;
+                sp.gparams = ap.clone();
+                sp.where_clause()?;
+                sp.expect("=")?;
+                if let Ok(t) = sp.ty() {
+                    self.aliases.insert(short.clone(), t);
+                    self.alias_params.insert(short.clone(), ap);
+                }
+            }
+        }
         if let Some(t) = self.aliases.get(&short).cloned() {
             let ps = self.alias_params.get(&short).cloned().unwrap_or_default();
+            if ps.is_empty() && self.is("<") {
+                self.type_args()?; // lifetime arguments only
+            }
             if !ps.is_empty() && self.is("<") {
                 let args = self.type_args()?;
                 let m: HashMap<String, Ty> = ps.into_iter().zip(args).collect();
@@ -1197,6 +1245,10 @@ impl<'a> Parser<'a> {
             },
             "Result" => {
                 let mut g = self.type_args()?;
+                if g.len() == 1 {
+                    // io::Result<T>
+                    g.push(Ty::Named("IoError".into()));
+                }
                 if g.len() != 2 {
                     return Err(self.err("Result needs two type arguments"));
                 }
@@ -1232,7 +1284,7 @@ impl<'a> Parser<'a> {
             _ => {
                 if self.is("<") {
                     let a = self.type_args()?;
-                    Ty::App(short, a)
+                    if a.is_empty() { Ty::Named(short) } else { Ty::App(short, a) }
                 } else {
                     Ty::Named(short)
                 }
@@ -1313,6 +1365,32 @@ impl<'a> Parser<'a> {
                     return;
                 }
             }
+        }
+    }
+
+    // after attributes: if they configured the next list element out, skip it (up to `,` or the closing bracket)
+    fn cfg_skip_elem(&mut self) -> bool {
+        if !std::mem::take(&mut self.cfg_off) {
+            return false;
+        }
+        let mut depth = 0i32;
+        loop {
+            match self.peek() {
+                Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
+                Tok::P(")") | Tok::P("]") | Tok::P("}") => {
+                    if depth == 0 {
+                        return true;
+                    }
+                    depth -= 1;
+                }
+                Tok::P(",") if depth == 0 => {
+                    self.i += 1;
+                    return true;
+                }
+                Tok::Eof => return true,
+                _ => {}
+            }
+            self.i += 1;
         }
     }
 
@@ -1590,6 +1668,9 @@ impl<'a> Parser<'a> {
             while !self.eat(")") {
                 self.vis();
                 self.skip_attrs()?;
+                if self.cfg_skip_elem() {
+                    continue;
+                }
                 self.vis();
                 fields.push((k.to_string(), self.ty()?));
                 k += 1;
@@ -1606,6 +1687,9 @@ impl<'a> Parser<'a> {
         self.expect("{")?;
         while !self.eat("}") {
             self.skip_attrs()?;
+            if self.cfg_skip_elem() {
+                continue;
+            }
             self.vis();
             let f = self.ident()?;
             self.expect(":")?;
@@ -1642,6 +1726,9 @@ impl<'a> Parser<'a> {
         let mut next_discr: i64 = 0;
         while !self.eat("}") {
             self.skip_attrs()?;
+            if self.cfg_skip_elem() {
+                continue;
+            }
             let v = self.ident()?;
             let mut fields = Vec::new();
             let mut is_struct = false;
@@ -1649,6 +1736,9 @@ impl<'a> Parser<'a> {
                 let mut k = 0;
                 while !self.eat(")") {
                     self.skip_attrs()?;
+                    if self.cfg_skip_elem() {
+                        continue;
+                    }
                 self.vis();
                 fields.push((k.to_string(), self.ty()?));
                     k += 1;
@@ -1660,6 +1750,11 @@ impl<'a> Parser<'a> {
             } else if self.eat("{") {
                 is_struct = true;
                 while !self.eat("}") {
+                    self.skip_attrs()?;
+                    if self.cfg_skip_elem() {
+                        continue;
+                    }
+                    self.vis();
                     let f = self.ident()?;
                     self.expect(":")?;
                     fields.push((f, self.ty()?));
@@ -2915,6 +3010,48 @@ fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
     m
 }
 
+// item-level type aliases (not associated types inside impl / trait blocks): name -> tokens `type .. ;`
+fn scan_aliases(t: &[Tok]) -> HashMap<String, Vec<Tok>> {
+    let mut m: HashMap<String, Vec<Tok>> = HashMap::new();
+    let mut dup = std::collections::HashSet::new();
+    let mut stack: Vec<bool> = Vec::new(); // is this brace an impl / trait body?
+    let mut last_kw_assoc = false;
+    let mut i = 0;
+    while i < t.len() {
+        match &t[i] {
+            Tok::Ident(k) if k == "impl" || k == "trait" => last_kw_assoc = true,
+            Tok::Ident(k) if k == "fn" || k == "mod" || k == "struct" || k == "enum" || k == "union" => last_kw_assoc = false,
+            Tok::P("{") => {
+                stack.push(last_kw_assoc);
+                last_kw_assoc = false;
+            }
+            Tok::P("}") => {
+                stack.pop();
+            }
+            Tok::Ident(k) if k == "type" && !stack.last().copied().unwrap_or(false) => {
+                if let Some(Tok::Ident(n)) = t.get(i + 1) {
+                    let mut j = i;
+                    while j < t.len() && !matches!(t[j], Tok::P(";") | Tok::P("{") | Tok::P("}") | Tok::Eof) {
+                        j += 1;
+                    }
+                    if t.get(j) == Some(&Tok::P(";")) && t[i..j].contains(&Tok::P("=")) {
+                        if m.insert(n.clone(), t[i..=j].to_vec()).is_some() {
+                            dup.insert(n.clone());
+                        }
+                        i = j;
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    for d in dup {
+        m.remove(&d);
+    }
+    m
+}
+
 // an integer literal's value (hex / octal / binary, `_` separators and a type suffix allowed)
 pub fn int_lit(s: &str) -> Option<i128> {
     let s = s.replace('_', "");
@@ -2954,7 +3091,7 @@ impl<'a> Parser<'a> {
     fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
         let mut t = toks.to_vec();
         t.push(Tok::Eof);
-        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default() }
+        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone() }
     }
 
     // resolve named constants, tuple fields and array indexing down to a literal-ish expression

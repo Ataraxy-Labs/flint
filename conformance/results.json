@@ -1,73 +1,59 @@
 {
  "tests/ui/array-slice-vec/array_const_index-2.rs": {
-  "status": "compile",
-  "msg": "error: expected array length at byte 178 (found P(\"(\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/array-slice-vec/cast-in-array-size.rs": {
-  "status": "compile",
-  "msg": "error: expected ']' at byte 102 (found Ident(\"as\")) (line 9)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/array-slice-vec/huge-largest-array.rs": {
-  "status": "compile",
-  "msg": "error: expected array length at byte 241 (found P(\"(\")) (line 13)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/array-slice-vec/subslice-patterns-const-eval-match.rs": {
   "status": "compile",
-  "msg": "error: expected ';' or '}' at byte 2723 (found Ident(\"compare_evaluation\")) (line 91)",
+  "msg": "error: function const_eval defined twice",
   "detail": ""
  },
  "tests/ui/array-slice-vec/subslice-patterns-const-eval.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 1496 (found P(\"..\")) (line 67)",
+  "msg": "error: function const_eval defined twice",
   "detail": ""
  },
  "tests/ui/array-slice-vec/vec-fixed-length.rs": {
-  "status": "compile",
-  "msg": "error: expected ']' at byte 190 (found P(\"<<\")) (line 12)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/array-slice-vec/vec-matching-autoslice.rs": {
-  "status": "compile",
-  "msg": "error: expected ']' at byte 181 (found P(\",\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/array-slice-vec/vec-matching-fold.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 268 (found P(\"..\")) (line 12)",
+  "msg": "error: in fn foldr::<i32, i32, closure>: slice pattern against [i32]",
   "detail": ""
  },
  "tests/ui/array-slice-vec/vec-matching-legal-tail-element-borrow.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 207 (found P(\"..\")) (line 10)",
+  "msg": "error: in fn main: slice pattern against [isize]",
   "detail": ""
  },
  "tests/ui/array-slice-vec/vec-matching.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 965 (found P(\"..\")) (line 51)",
+  "msg": "error: in fn b: type mismatch in value: expected [_], found [i32; 1]",
   "detail": ""
  },
  "tests/ui/array-slice-vec/vec-repeat-with-cast.rs": {
-  "status": "compile",
-  "msg": "error: expected ']' at byte 46 (found Ident(\"as\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/array-slice-vec/vec-tail-matching.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 229 (found P(\"..\")) (line 14)",
+  "msg": "error: in fn main: slice pattern against [_]",
   "detail": ""
  },
  "tests/ui/associated-consts/assoc-const-in-array-size.rs": {
-  "status": "compile",
-  "msg": "error: expected repeat length at byte 356 (found P(\"<\")) (line 21)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-consts/assoc-const-in-static-array-size.rs": {
-  "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 153 (found P(\"::\")) (line 11)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/c8cc34643713a4aa.59925.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-846a58caae553a49.h:213:8: error: unknown type name 'T_a3_uint8_t'; did you mean '__uint8_t'?\n  213 | extern T_a3_uint8_t g_STUFF;"
  },
  "tests/ui/associated-consts/associated-const-const-eval.rs": {
   "status": "compile",
@@ -91,42 +77,40 @@
  },
  "tests/ui/associated-type-bounds/enum-bounds.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 882 (found P(\"<<\")) (line 40)",
+  "msg": "error: in fn main: type mismatch in value: expected <_>::As1, found bool",
   "detail": ""
  },
  "tests/ui/associated-type-bounds/rpit.rs": {
   "status": "compile",
-  "msg": "thread 'main' (10837815) panicked at src/syntax.rs:682:16:",
+  "msg": "thread 'main' (11383931) panicked at src/syntax.rs:773:16:",
   "detail": "index out of bounds: the len is 463 but the index is 463\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
  },
  "tests/ui/associated-type-bounds/struct-bounds.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 1659 (found P(\"<<\")) (line 83)",
+  "msg": "error: in fn main: type mismatch in value: expected <<_>::As1>::As4, found i32",
   "detail": ""
  },
  "tests/ui/associated-type-bounds/union-bounds.rs": {
   "status": "compile",
-  "msg": "error: Self outside impl at byte 1571 (found Ident(\"as\")) (line 74)",
+  "msg": "error: in fn main: Un1 literal needs all 3 fields",
   "detail": ""
  },
  "tests/ui/associated-types/associated-item-long-paths.rs": {
   "status": "compile",
-  "msg": "error: expected ')' at byte 820 (found P(\"::\")) (line 41)",
+  "msg": "error: in fn foo::<MyFoo>: unknown function `__other::method`",
   "detail": ""
  },
  "tests/ui/associated-types/associated-types-region-erasure-issue-20582.rs": {
-  "status": "compile",
-  "msg": "error: expected '<' at byte 272 (found P(\"<<\")) (line 14)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/8fede6f544d097f5.59942.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-0c07766b0b450b62.h:223:42: error: unknown type name 'UNRESOLVED_ASAFoo__e_Item'\n  223 | struct T_o_ASAFoo__e_Item { uint8_t tag; UNRESOLVED_ASAFoo"
  },
  "tests/ui/associated-types/issue-18655.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 505 (found P(\",\")) (line 21)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/associated-types/issue-55846.rs": {
   "status": "compile",
-  "msg": "error: expected '{' at byte 385 (found P(\"<<\")) (line 31)",
+  "msg": "error: in fn Bar::this_shouldnt_crash: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/async-await/in-trait/async-default-fn-overridden.rs": {
@@ -141,7 +125,7 @@
  },
  "tests/ui/binding/irrefutable-slice-patterns.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 95 (found P(\"..\")) (line 6)",
+  "msg": "error: in fn foo: slice pattern against [i32]",
   "detail": ""
  },
  "tests/ui/binding/match-beginning-vert.rs": {
@@ -150,13 +134,11 @@
   "detail": ""
  },
  "tests/ui/binding/mut-in-ident-patterns.rs": {
-  "status": "compile",
-  "msg": "error: expected ',' after match arm at byte 924 (found P(\"=>\")) (line 53)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/binding/optional_comma_in_match_arm.rs": {
   "status": "compile",
-  "msg": "error: expected ',' after match arm at byte 791 (found P(\"=>\")) (line 36)",
+  "msg": "error: in fn main: tuple pattern against ()",
   "detail": ""
  },
  "tests/ui/binding/pat-tuple-5.rs": {
@@ -165,13 +147,13 @@
   "detail": ""
  },
  "tests/ui/binding/zero_sized_subslice_match.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 202 (found P(\"..\")) (line 9)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/08708a35ee38251f.60161.c:17:110: error: variable has incomplete type 'void'\n   17 |   ({ T_a2_u v_m_2 = v_x_1; if ((2 >= 1)) { T_sl_u v_y_5 = ((T_sl_u){ v_m_2.a + 1, 2 - 1 }); if (1) { ({ void v_l_6 = (*((void*)(({ v_x_1.a[fl_idx(((uint64_t)1ULL),"
  },
  "tests/ui/borrowck/borrowck-closures-slice-patterns-ok.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 241 (found P(\"..\")) (line 11)",
+  "msg": "error: in fn arr_box_by_move: refutable pattern in `let` (use `if let` or `match`)",
   "detail": ""
  },
  "tests/ui/borrowck/borrowck-scope-of-deref-issue-4666.rs": {
@@ -181,7 +163,7 @@
  },
  "tests/ui/borrowck/borrowck-slice-pattern-element-loan-rpass.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 145 (found P(\"..\")) (line 5)",
+  "msg": "error: in fn mut_head_tail::<i32>: slice pattern against [i32]",
   "detail": ""
  },
  "tests/ui/borrowck/two-phase-multiple-activations.rs": {
@@ -251,7 +233,7 @@
  },
  "tests/ui/closures/2229_closure_analysis/run_pass/issue-88372.rs": {
   "status": "compile",
-  "msg": "error: function without a body at byte 98 (found Int(\"1\")) (line 7)",
+  "msg": "error: in fn solve::<closure>: refutable pattern in `let` (use `if let` or `match`)",
   "detail": ""
  },
  "tests/ui/closures/2229_closure_analysis/run_pass/move_closure.rs": {
@@ -260,9 +242,7 @@
   "detail": ""
  },
  "tests/ui/closures/closure-with-fixed-size-array-param.rs": {
-  "status": "compile",
-  "msg": "error: function without a body at byte 130 (found Int(\"1\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/closures/local-enums-in-closure-2074.rs": {
   "status": "compile",
@@ -280,9 +260,7 @@
   "detail": ""
  },
  "tests/ui/codemap_tests/utf8-bom.rs": {
-  "status": "compile",
-  "msg": "error: unexpected character '\u00ef' at byte 0 (line 1)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/const-generics/early/const-param-hygiene.rs": {
   "status": "compile",
@@ -291,7 +269,7 @@
  },
  "tests/ui/const-generics/generic_arg_infer/array-repeat-expr.rs": {
   "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 102 (found P(\"]\")) (line 6)",
+  "msg": "error: array length must be a constant expression at byte 101 (found Ident(\"_\")) (line 6)",
   "detail": ""
  },
  "tests/ui/const-generics/issues/issue-62187-encountered-polymorphic-const.rs": {
@@ -301,43 +279,39 @@
  },
  "tests/ui/const-generics/issues/issue-69654-run-pass.rs": {
   "status": "compile",
-  "msg": "error: expected '{' at byte 166 (found P(\";\")) (line 8)",
+  "msg": "error: in fn main: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/const-generics/min_const_generics/macro.rs": {
   "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 764 (found P(\"!\")) (line 39)",
+  "msg": "error: macro gimme_a_const! is not supported yet at byte 771 (found P(\"]\")) (line 39)",
   "detail": ""
  },
  "tests/ui/const-generics/type-dependent/issue-69816.rs": {
   "status": "compile",
-  "msg": "error: expected fn at byte 143 (found Ident(\"N\")) (line 5)",
+  "msg": "error: in fn main: ranges can only be used in `for` loops, iterator chains, slicing and patterns for now",
   "detail": ""
  },
  "tests/ui/const-generics/type_of_anon_const.rs": {
   "status": "compile",
-  "msg": "error: expected '>' at byte 281 (found P(\"::\")) (line 15)",
+  "msg": "error: in fn main: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/const_prop/dont-propagate-generic-instance-2.rs": {
   "status": "compile",
-  "msg": "error: expected ';' or '}' at byte 471 (found P(\"{\")) (line 18)",
+  "msg": "error: in fn main: type mismatch in value: expected dyn Trait, found i32",
   "detail": ""
  },
  "tests/ui/consts/arithmetic-expr-in-array-len.rs": {
-  "status": "compile",
-  "msg": "error: expected ']' at byte 121 (found P(\"*\")) (line 6)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/assoc-const.rs": {
   "status": "compile",
-  "msg": "error: expected array length at byte 287 (found P(\"<\")) (line 20)",
+  "msg": "error: array length must be a constant expression at byte 287 (found P(\"<\")) (line 20)",
   "detail": ""
  },
  "tests/ui/consts/bool-comparison-in-const-array-len.rs": {
-  "status": "compile",
-  "msg": "error: expected array length at byte 103 (found P(\"(\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/cast-discriminant-zst-enum.rs": {
   "status": "compile",
@@ -345,9 +319,7 @@
   "detail": ""
  },
  "tests/ui/consts/const-bitshift-rhs-inference.rs": {
-  "status": "compile",
-  "msg": "error: expected ']' at byte 277 (found P(\"<<\")) (line 14)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-block-non-item-statement-3.rs": {
   "status": "compile",
@@ -355,14 +327,10 @@
   "detail": ""
  },
  "tests/ui/consts/const-block-non-item-statement-rpass.rs": {
-  "status": "compile",
-  "msg": "error: expected an item (fn, struct, enum, impl, const) at byte 93 (found P(\"}\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-blocks/fn-call-in-const.rs": {
-  "status": "compile",
-  "msg": "error: expected ',' at byte 380 (found P(\"{\")) (line 20)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-err-rpass.rs": {
   "status": "compile",
@@ -371,37 +339,29 @@
  },
  "tests/ui/consts/const-eval/ptr_fragments.rs": {
   "status": "compile",
-  "msg": "error: expected ':' at byte 197 (found Ident(\"fn\")) (line 9)",
+  "msg": "error: unknown type u128 in Pair",
   "detail": ""
  },
  "tests/ui/consts/const-eval/strlen.rs": {
   "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 223 (found P(\".\")) (line 10)",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected &[u8], found [u8; 3]",
   "detail": ""
  },
  "tests/ui/consts/const-expr-in-fixed-length-vec.rs": {
-  "status": "compile",
-  "msg": "error: expected ']' at byte 180 (found P(\"*\")) (line 9)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-expr-in-vec-repeat.rs": {
-  "status": "compile",
-  "msg": "error: expected ']' at byte 147 (found P(\"*\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-extern-fn/const-extern-fn.rs": {
-  "status": "compile",
-  "msg": "error: expected ':' at byte 27 (found Str(\"C\")) (line 3)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-fn-const-eval.rs": {
-  "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 112 (found P(\"(\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-fn-method.rs": {
   "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 221 (found P(\"::\")) (line 15)",
+  "msg": "error: array length must be a constant expression at byte 218 (found Ident(\"Foo\")) (line 15)",
   "detail": ""
  },
  "tests/ui/consts/const-fn-val.rs": {
@@ -411,13 +371,11 @@
  },
  "tests/ui/consts/const-fn.rs": {
   "status": "compile",
-  "msg": "error: expected ':' at byte 177 (found Ident(\"fn\")) (line 12)",
+  "msg": "error: array length must be a constant expression at byte 670 (found Ident(\"generic_arr\")) (line 37)",
   "detail": ""
  },
  "tests/ui/consts/const-index-feature-gate.rs": {
-  "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 84 (found P(\"[\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-int-arithmetic.rs": {
   "status": "compile",
@@ -455,9 +413,7 @@
   "detail": ""
  },
  "tests/ui/consts/const-labeled-break.rs": {
-  "status": "compile",
-  "msg": "error: expected '{' at byte 267 (found P(\";\")) (line 9)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-needs_drop.rs": {
   "status": "compile",
@@ -476,7 +432,7 @@
  },
  "tests/ui/consts/const-size_of-align_of.rs": {
   "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 1047 (found P(\"::\")) (line 42)",
+  "msg": "error: array length must be a constant expression at byte 1047 (found Ident(\"union_size_of\")) (line 42)",
   "detail": ""
  },
  "tests/ui/consts/const-typeid-of-rpass.rs": {
@@ -485,9 +441,7 @@
   "detail": ""
  },
  "tests/ui/consts/const-unsafe-fn.rs": {
-  "status": "compile",
-  "msg": "error: expected ':' at byte 99 (found Ident(\"fn\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const_constructor/const-construct-call.rs": {
   "status": "compile",
@@ -495,9 +449,7 @@
   "detail": ""
  },
  "tests/ui/consts/const_constructor/const_constructor_qpath.rs": {
-  "status": "compile",
-  "msg": "error: expected '>' at byte 447 (found P(\"::\")) (line 29)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const_discriminant.rs": {
   "status": "compile",
@@ -516,7 +468,7 @@
  },
  "tests/ui/consts/const_unsafe_unreachable.rs": {
   "status": "compile",
-  "msg": "error: expected ':' at byte 27 (found Ident(\"fn\")) (line 3)",
+  "msg": "error: in fn foo: unknown function `std::hint::unreachable_unchecked`",
   "detail": ""
  },
  "tests/ui/consts/deref_in_pattern.rs": {
@@ -530,23 +482,19 @@
   "detail": ""
  },
  "tests/ui/consts/issue-17756.rs": {
-  "status": "compile",
-  "msg": "error: expected ']' at byte 152 (found P(\"*\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/issue-19244.rs": {
-  "status": "compile",
-  "msg": "error: expected repeat length at byte 638 (found P(\"(\")) (line 20)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/issue-23833.rs": {
-  "status": "compile",
-  "msg": "error: expected array length at byte 79 (found P(\"(\")) (line 6)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/1bf49376b7b69460.61256.c:21:55: error: cannot take the address of an rvalue of type 'T_a126_uint32_t' (aka 'struct T_a126_uint32_t')\n   21 |   f_foo__rsl_uint32_t(({ T_a126_uint32_t* v_sl_1__p = &c_A_I8_T; T_a126_uint32_t v_sl_1 = *v_sl_1__p; uint"
  },
  "tests/ui/consts/issue-44255.rs": {
   "status": "compile",
-  "msg": "error: expected repeat length at byte 76 (found P(\"<\")) (line 6)",
+  "msg": "error: in const Multiply::VAL: unknown variable `N::VAL`",
   "detail": ""
  },
  "tests/ui/consts/method-reference-in-const-dyn-fn.rs": {
@@ -556,7 +504,7 @@
  },
  "tests/ui/consts/mozjs-error.rs": {
   "status": "compile",
-  "msg": "error: expected fn at byte 336 (found Str(\"C\")) (line 14)",
+  "msg": "error: in const unit::vftable: unknown variable `Self::trace`",
   "detail": ""
  },
  "tests/ui/consts/non-scalar-cast.rs": {
@@ -595,18 +543,16 @@
   "detail": ""
  },
  "tests/ui/consts/write_to_mut_ref_dest.rs": {
-  "status": "compile",
-  "msg": "error: in const FOO: type mismatch in &: expected (), found u32",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/zst_no_llvm_alloc.rs": {
   "status": "compile",
-  "msg": "error: expected '>' at byte 1834 (found P(\"::\")) (line 40)",
+  "msg": "error: in const A: no method `wrapping_byte_add` with 1 argument(s) on () (not supported yet)",
   "detail": ""
  },
  "tests/ui/derives/deriving-associated-types.rs": {
   "status": "compile",
-  "msg": "error: expected '<' at byte 617 (found P(\"<<\")) (line 37)",
+  "msg": "error: in fn main: cannot compare _",
   "detail": ""
  },
  "tests/ui/derives/deriving-hash.rs": {
@@ -615,8 +561,8 @@
   "detail": ""
  },
  "tests/ui/derives/eq-ord/derive-partial-ord-discriminant-64bit.rs": {
-  "status": "compile",
-  "msg": "error: expected '}' at byte 502 (found P(\"<<\")) (line 23)",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/destructuring-assignment/drop-order.rs": {
@@ -665,19 +611,13 @@
   "detail": ""
  },
  "tests/ui/enum-discriminant/const-implicit-enum-discriminant.rs": {
-  "status": "compile",
-  "msg": "error: expected repeat length at byte 408 (found P(\"(\")) (line 13)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/enum-discriminant/issue-50689.rs": {
-  "status": "compile",
-  "msg": "error: expected an item (fn, struct, enum, impl, const) at byte 75 (found P(\",\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/enum-discriminant/issue-70509-partial_eq.rs": {
-  "status": "compile",
-  "msg": "error: expected '}' at byte 84 (found P(\"=\")) (line 6)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/enum-discriminant/niche.rs": {
   "status": "compile",
@@ -690,14 +630,10 @@
   "detail": ""
  },
  "tests/ui/enum/issue-23304-1.rs": {
-  "status": "compile",
-  "msg": "error: expected '}' at byte 218 (found P(\"|\")) (line 13)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/enum/issue-23304-2.rs": {
-  "status": "compile",
-  "msg": "error: expected '}' at byte 51 (found Ident(\"as\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/env-macro/option_env-not-defined.rs": {
   "status": "compile",
@@ -710,14 +646,12 @@
   "detail": ""
  },
  "tests/ui/expr/if/if-ret.rs": {
-  "status": "compile",
-  "msg": "error: expected an expression at byte 61 (found P(\")\")) (line 5)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/e8d9e9cb5fb3aa47.62193.c:5:6: error: statement requires expression of scalar type ('void' invalid)\n    5 |   ({ if (({ return; })) { ({ }); } else { ({ }); } });\n      |      ^   ~~~~~~~~~~~~~"
  },
  "tests/ui/extern/issue-10025.rs": {
-  "status": "compile",
-  "msg": "error: expected an item (fn, struct, enum, impl, const) at byte 48 (found Ident(\"unsafe\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/fn/expr-fn.rs": {
   "status": "compile",
@@ -735,14 +669,10 @@
   "detail": ""
  },
  "tests/ui/foreign/foreign-mod-unused-const.rs": {
-  "status": "compile",
-  "msg": "error: expected fn at byte 74 (found Ident(\"static\")) (line 6)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/functions-closures/closure-returning-closure.rs": {
-  "status": "compile",
-  "msg": "error: expected '|' at byte 39 (found P(\"||\")) (line 3)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/functions-closures/closure-to-fn-coercion.rs": {
   "status": "compile",
@@ -751,18 +681,18 @@
  },
  "tests/ui/generic-associated-types/const-generics-gat-in-trait-return-type-1.rs": {
   "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 263 (found P(\"]\")) (line 12)",
-  "detail": ""
+  "msg": "thread 'main' (11389726) has overflowed its stack",
+  "detail": "fatal runtime error: stack overflow, aborting"
  },
  "tests/ui/generic-associated-types/const-generics-gat-in-trait-return-type-2.rs": {
   "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 279 (found P(\"]\")) (line 12)",
-  "detail": ""
+  "msg": "thread 'main' (11389729) has overflowed its stack",
+  "detail": "fatal runtime error: stack overflow, aborting"
  },
  "tests/ui/generic-associated-types/const-generics-gat-in-trait-return-type-3.rs": {
   "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 282 (found P(\"]\")) (line 14)",
-  "detail": ""
+  "msg": "thread 'main' (11389732) has overflowed its stack",
+  "detail": "fatal runtime error: stack overflow, aborting"
  },
  "tests/ui/generic-associated-types/streaming_iterator.rs": {
   "status": "compile",
@@ -776,7 +706,7 @@
  },
  "tests/ui/half-open-range-patterns/range_pat_interactions0.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 504 (found P(\"..\")) (line 18)",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected Vec<i32>, found [i32; 4]",
   "detail": ""
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-opt-in-copy.rs": {
@@ -825,29 +755,19 @@
   "detail": ""
  },
  "tests/ui/inline-const/const-expr-basic.rs": {
-  "status": "compile",
-  "msg": "error: expected ';' or '}' at byte 42 (found P(\"{\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/inline-const/const-expr-lifetime.rs": {
-  "status": "compile",
-  "msg": "error: expected ';' at byte 156 (found P(\"{\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/inline-const/const-expr-macro.rs": {
-  "status": "compile",
-  "msg": "error: expected ';' or '}' at byte 105 (found P(\"{\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/inline-const/const-expr-reference.rs": {
-  "status": "compile",
-  "msg": "error: expected ';' or '}' at byte 48 (found P(\"{\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/keyword/raw-identifier-for-function-57198.rs": {
-  "status": "compile",
-  "msg": "error: expected '(' at byte 84 (found P(\"#\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/layout/aggregate-lang/struct-align.rs": {
   "status": "compile",
@@ -880,9 +800,7 @@
   "detail": ""
  },
  "tests/ui/layout/big-type-no-err.rs": {
-  "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 139 (found P(\"::\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/layout/issue-112048-unsizing-niche.rs": {
   "status": "compile",
@@ -900,9 +818,7 @@
   "detail": ""
  },
  "tests/ui/lexer/unicode-pattern-white-space.rs": {
-  "status": "compile",
-  "msg": "error: unexpected character '",
-  "detail": "' at byte 422 (line 11)"
+  "status": "pass"
  },
  "tests/ui/lint/issue-49588-non-shorthand-field-patterns-in-pattern-macro.rs": {
   "status": "compile",
@@ -910,9 +826,9 @@
   "detail": ""
  },
  "tests/ui/lint/unused/no-unused-parens-return-block.rs": {
-  "status": "compile",
-  "msg": "error: expected an expression at byte 96 (found P(\")\")) (line 7)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/d8ef6244d7b5a3ee.63210.c:4:11: error: variable has incomplete type 'void'\n    4 |   ({ void v_m_1 = ({ return; }); fl_panic(\"internal error: entered unreachable code: no match arm matched\"); v_mend_2: ; });\n      |           ^"
  },
  "tests/ui/liveness/var-defined-after-early-return.rs": {
   "status": "compile",
@@ -980,9 +896,7 @@
   "detail": ""
  },
  "tests/ui/macros/macro-in-array-len-expr.rs": {
-  "status": "compile",
-  "msg": "error: array length must be a literal or a const at byte 248 (found P(\"!\")) (line 9)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/macro-in-or-pattern.rs": {
   "status": "compile",
@@ -1035,9 +949,7 @@
   "detail": ""
  },
  "tests/ui/match/issue-33498.rs": {
-  "status": "compile",
-  "msg": "error: expected ',' after match arm at byte 132 (found P(\"=>\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/match/issue-46920-byte-array-patterns.rs": {
   "status": "compile",
@@ -1050,9 +962,7 @@
   "detail": ""
  },
  "tests/ui/mir/mir_codegen_array_2.rs": {
-  "status": "compile",
-  "msg": "error: expected ']' at byte 61 (found P(\"*\")) (line 3)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/mir/mir_misc_casts.rs": {
   "status": "compile",
@@ -1096,18 +1006,14 @@
  },
  "tests/ui/numbers-arithmetic/float-int-invalid-const-cast.rs": {
   "status": "compile",
-  "msg": "error: expected ';' at byte 133 (found Ident(\"u16\")) (line 7)",
+  "msg": "error: in const X: cannot cast f64 as u128",
   "detail": ""
  },
  "tests/ui/numbers-arithmetic/float-nan.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 305 (found P(\")\")) (line 16)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/numbers-arithmetic/signed-shift-const-eval.rs": {
-  "status": "compile",
-  "msg": "error: expected '}' at byte 70 (found P(\">>\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/offset-of/offset-of-tuple-nested.rs": {
   "status": "compile",
@@ -1125,39 +1031,31 @@
   "detail": ""
  },
  "tests/ui/packed/packed-with-inference-vars-issue-61402.rs": {
-  "status": "compile",
-  "msg": "error: expected '<' at byte 507 (found P(\"<<\")) (line 19)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/718a111217436ec7.63491.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-7c2fc3e776436ac5.h:208:29: error: unknown type name 'UNRESOLVED_ASNS_Assoc'\n  208 | struct S_PackedAssocSized { UNRESOLVED_ASNS_Assoc* m_pos; };"
  },
  "tests/ui/parallel-rustc/read-stolen-value-issue-111520.rs": {
-  "status": "compile",
-  "msg": "error: expected fn at byte 164 (found Str(\"C\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/parser/generics-rangle-eq-15043.rs": {
-  "status": "compile",
-  "msg": "error: expected '>' at byte 144 (found P(\">>=\")) (line 9)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/cdd4c28d12e96224.63539.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-42f1ddd300c863d7.h:211:8: error: unknown type name 'S_S__AS_uint64_t_e'\n  211 | extern S_S__AS_uint64_t_e g_s1;"
  },
  "tests/ui/parser/macro/statement-boundaries.rs": {
   "status": "compile",
-  "msg": "error: expected ';' or '}' at byte 946 (found P(\"{\")) (line 31)",
+  "msg": "error: expected ',' after match arm at byte 2796 (found Ident(\"if\")) (line 87)",
   "detail": ""
  },
  "tests/ui/parser/nested-block-comments.rs": {
-  "status": "compile",
-  "msg": "error: expected an item (fn, struct, enum, impl, const) at byte 289 (found Ident(\"Back\")) (line 11)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/parser/parser-unicode-whitespace.rs": {
-  "status": "compile",
-  "msg": "error: unexpected character '\u00c2' at byte 417 (line 11)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/parser/pattern-matching-with-double-references-61475.rs": {
-  "status": "compile",
-  "msg": "error: expected ',' after match arm at byte 182 (found P(\"=>\")) (line 13)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/parser/ranges-precedence.rs": {
   "status": "compile",
@@ -1165,18 +1063,16 @@
   "detail": ""
  },
  "tests/ui/parser/utf8_idents-rpass.rs": {
-  "status": "compile",
-  "msg": "error: unexpected character '\u00ce' at byte 67 (line 6)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/pattern/issue-15080.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 160 (found P(\"..\")) (line 9)",
+  "msg": "error: in fn main: type mismatch in value: expected [_], found [i32; 4]",
   "detail": ""
  },
  "tests/ui/pattern/issue-22546.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 701 (found P(\"<<\")) (line 39)",
+  "msg": "error: in fn main: cannot infer the type of Default::default() here",
   "detail": ""
  },
  "tests/ui/pattern/issue-27320.rs": {
@@ -1186,12 +1082,12 @@
  },
  "tests/ui/pattern/move-ref-patterns/move-ref-patterns-dynamic-semantics.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 1652 (found P(\"..\")) (line 60)",
+  "msg": "error: unknown type DropOrderListPtr in X",
   "detail": ""
  },
  "tests/ui/pattern/slice-pattern-recursion-15104.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 277 (found P(\"..\")) (line 13)",
+  "msg": "error: in fn count_members: slice pattern against [usize]",
   "detail": ""
  },
  "tests/ui/privacy/privacy-ns.rs": {
@@ -1211,22 +1107,22 @@
  },
  "tests/ui/reachable/diverging-expressions-unreachable-code.rs": {
   "status": "compile",
-  "msg": "error: expected an expression at byte 192 (found P(\")\")) (line 16)",
+  "msg": "error: in fn _call_id: type mismatch in value: expected bool, found ()",
   "detail": ""
  },
  "tests/ui/reachable/unreachable-code-diverging-expressions.rs": {
   "status": "compile",
-  "msg": "error: expected an expression at byte 273 (found P(\")\")) (line 19)",
+  "msg": "error: expected '=>' at byte 429 (found Ident(\"true\")) (line 31)",
   "detail": ""
  },
  "tests/ui/recursion/future-stream-buffer-unordered-40003.rs": {
   "status": "compile",
-  "msg": "error: expected '<' at byte 3088 (found P(\"<<\")) (line 147)",
+  "msg": "error: in fn test: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/regions/regions-early-bound-used-in-bound-method.rs": {
   "status": "compile",
-  "msg": "thread 'main' (10838368) panicked at src/syntax.rs:1057:46:",
+  "msg": "thread 'main' (11392991) panicked at src/syntax.rs:1193:46:",
   "detail": "removal index (is 0) should be < len (is 0)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
  },
  "tests/ui/regions/regions-lifetime-nonfree-late-bound.rs": {
@@ -1236,7 +1132,7 @@
  },
  "tests/ui/rfcs/rfc-1445-restrict-constants-in-patterns/allow-use-behind-cousin-variant.rs": {
   "status": "compile",
-  "msg": "error: expected ',' after match arm at byte 1276 (found P(\"=>\")) (line 50)",
+  "msg": "error: in fn main: no variant THE_CONST in Eek",
   "detail": ""
  },
  "tests/ui/rfcs/rfc-1623-static/rfc1623.rs": {
@@ -1261,22 +1157,20 @@
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/general.rs": {
   "status": "compile",
-  "msg": "error: expected ',' after match arm at byte 3561 (found P(\"=>\")) (line 166)",
+  "msg": "error: in fn ref_some_or_none: type mismatch in value: expected &i32, found i32",
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/slice-ok.rs": {
-  "status": "compile",
-  "msg": "error: expected an expression at byte 243 (found P(\"]\")) (line 12)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/tuple.rs": {
   "status": "compile",
-  "msg": "error: expected ',' after match arm at byte 229 (found P(\"=>\")) (line 10)",
+  "msg": "error: in fn main: tuple pattern against ()",
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2091-track-caller/track-caller-ffi.rs": {
   "status": "compile",
-  "msg": "error: expected an item (fn, struct, enum, impl, const) at byte 41 (found Ident(\"unsafe\")) (line 5)",
+  "msg": "error: macro file! is not supported yet at byte 815 (found P(\")\")) (line 30)",
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2091-track-caller/tracked-trait-impls.rs": {
@@ -1290,14 +1184,10 @@
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2151-raw-identifiers/basic.rs": {
-  "status": "compile",
-  "msg": "error: expected '(' at byte 17 (found P(\"#\")) (line 2)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-2151-raw-identifiers/items.rs": {
-  "status": "compile",
-  "msg": "error: expected ':' at byte 177 (found P(\"#\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-2294-if-let-guard/run-pass.rs": {
   "status": "compile",
@@ -1320,18 +1210,16 @@
   "detail": ""
  },
  "tests/ui/rfcs/rfc-3348-c-string-literals/basic.rs": {
-  "status": "compile",
-  "msg": "error: expected ')' at byte 71 (found Str(\"test\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-3348-c-string-literals/non-ascii.rs": {
   "status": "compile",
-  "msg": "error: expected ')' at byte 69 (found Str(\"\u00ef\\u{80}\ud83e\udd80\ud83e\udd80\")) (line 6)",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected &[u8], found [i32; 11]",
   "detail": ""
  },
  "tests/ui/self/arbitrary_self_types_nested.rs": {
   "status": "compile",
-  "msg": "error: expected '>' at byte 496 (found P(\"::\")) (line 33)",
+  "msg": "error: in fn main: unknown function `Box_Ty::default`",
   "detail": ""
  },
  "tests/ui/statics/issue-17233.rs": {
@@ -1365,8 +1253,8 @@
   "detail": ""
  },
  "tests/ui/structs-enums/tag-variant-disr-val.rs": {
-  "status": "compile",
-  "msg": "error: expected '}' at byte 297 (found P(\"<<\")) (line 14)",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/thread-local/thread-local-with-attributes-30756.rs": {
@@ -1391,12 +1279,12 @@
  },
  "tests/ui/traits/default-method/skip-default-method-if-normalization-fails.rs": {
   "status": "compile",
-  "msg": "error: expected '<' at byte 635 (found P(\"<<\")) (line 22)",
+  "msg": "error: in fn Counter::clone_first: type mismatch in value: expected <Token>::Target, found Token",
   "detail": ""
  },
  "tests/ui/traits/dyn-trait.rs": {
   "status": "compile",
-  "msg": "error: expected identifier at byte 223 (found P(\"(\")) (line 11)",
+  "msg": "error: in fn main: type mismatch in value: expected (dyn Display), found u8",
   "detail": ""
  },
  "tests/ui/traits/impl-inherent-prefer-over-trait.rs": {
@@ -1426,7 +1314,7 @@
  },
  "tests/ui/traits/issue-38033.rs": {
   "status": "compile",
-  "msg": "error: expected '<' at byte 994 (found P(\"<<\")) (line 56)",
+  "msg": "error: in fn main: ranges can only be used in `for` loops, iterator chains, slicing and patterns for now",
   "detail": ""
  },
  "tests/ui/traits/issue-4107.rs": {
@@ -1441,17 +1329,17 @@
  },
  "tests/ui/traits/object/extern-c-trait-object-methods.rs": {
   "status": "compile",
-  "msg": "error: expected fn at byte 163 (found Str(\"C\")) (line 6)",
+  "msg": "error: in fn main: Foo::take cannot be called on a trait object",
   "detail": ""
  },
  "tests/ui/traits/typeclasses-eq-example-static.rs": {
   "status": "compile",
-  "msg": "error: expected ',' after match arm at byte 539 (found P(\"=>\")) (line 23)",
+  "msg": "error: in fn ColorTree::isEq: cannot dereference Color",
   "detail": ""
  },
  "tests/ui/traits/typeclasses-eq-example.rs": {
   "status": "compile",
-  "msg": "error: expected ',' after match arm at byte 505 (found P(\"=>\")) (line 22)",
+  "msg": "error: in fn ColorTree::isEq: cannot dereference Color",
   "detail": ""
  },
  "tests/ui/try-trait/try-operator-various-contexts.rs": {
@@ -1475,14 +1363,14 @@
   "detail": ""
  },
  "tests/ui/uniform-paths/basic.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 266 (found P(\")\")) (line 10)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/920bd2359a8a6e31.63917.c:4:20: error: initializing 'char' with an expression of incompatible type 'void'\n    4 |   ((S_Foo){ .m_0 = ({ }) });\n      |                    ^~~~~"
  },
  "tests/ui/uniform-paths/macros.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 400 (found P(\")\")) (line 18)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/a1628c2a6447d7af.63926.c:4:20: error: initializing 'char' with an expression of incompatible type 'void'\n    4 |   ((S_Foo){ .m_0 = ({ }) });\n      |                    ^~~~~"
  },
  "tests/ui/uniform-paths/same-crate.rs": {
   "status": "compile",
@@ -1520,8 +1408,6 @@
   "detail": ""
  },
  "tests/ui/whitespace/vertical_tab_lexer.rs": {
-  "status": "compile",
-  "msg": "error: unexpected character '",
-  "detail": "' at byte 853 (line 24)"
+  "status": "pass"
  }
 }
