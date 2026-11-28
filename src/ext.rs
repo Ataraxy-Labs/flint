@@ -219,7 +219,14 @@ impl<'a> Fx<'a> {
         if args.len() != params.len() {
             return Err(format!("{} takes {} arguments, given {}", name, params.len(), args.len()));
         }
-        for (a, p) in args.iter().zip(&params) {
+        for (k, (a, p)) in args.iter().zip(&params).enumerate() {
+            // a closure for a parameter bounded by `F: Fn(A) -> R`: type its body against the bound first
+            let bound = match &f.params[k].1 {
+                Ty::Param(pn) => f.fn_bounds.iter().find(|b| &b.0 == pn).map(|b| self.norm_ty(&subst(&b.1, &map))),
+                _ => None,
+            };
+            let typed = bound.and_then(|bt| self.closure_against_bound(a, &bt));
+            let a = typed.as_ref().unwrap_or(a);
             let (c, ct) = self.expr_coerce(a, p)?;
             self.consume(a, &ct);
             cs.push(self.slot(c, p));
@@ -257,6 +264,14 @@ impl<'a> Fx<'a> {
     }
 
     pub fn call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        if !targs.is_empty() && self.lookup(name).is_none() {
+            // Some::<T>(x) / E::V::<T>(x): the type arguments fix the enum type
+            if let Some(h) = self.turbofish_hint(name, targs) {
+                let (c, t) = self.call(name, &[], args, Some(&h))?;
+                self.unify(&h, &t, "value")?;
+                return Ok((c, t));
+            }
+        }
         let targs: Vec<Ty> = targs.iter().map(|t| self.src_ty(t)).collect();
         let normed = if self.lookup(name).is_some() { name.to_string() } else { self.norm(name) };
         let name = normed.as_str();
@@ -1182,6 +1197,54 @@ impl<'a> Fx<'a> {
         }
         let rt = Ty::Rc(Box::new(jh.clone()));
         Ok((format!("({{ {blk}* __b = calloc(1, sizeof *__b); __b->env = ({env_t}){{ {} }}; pthread_t __th; __atomic_fetch_add(&fl_threads_running, 1, __ATOMIC_SEQ_CST); pthread_create(&__th, 0, fl_thread_{k}, __b); __b->h.m_th = (uint64_t)__th; &__b->h; }})", inits.join(", ")), rt))
+    }
+
+    // type a closure's body with the parameter types of a `Fn(A..) -> R` bound (a dry run: the code is dropped),
+    // unify its result with R and write the now-known parameter types into the closure as annotations
+    pub fn closure_against_bound(&mut self, a: &Expr, bt: &Ty) -> Option<Expr> {
+        let Ty::FnBox(pts, rt) = self.resolve(bt) else { return None };
+        let (ps, body, var_id) = match a {
+            Expr::Closure(ps, b) => (ps.clone(), (**b).clone(), None),
+            Expr::Var(n) => match self.lookup(n) {
+                Some((Ty::Closure(id), _)) if id < GLOBAL_CLOSURE => {
+                    let (ps, b) = self.closures[id].clone();
+                    (ps, b, Some(id))
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if ps.len() != pts.len() {
+            return None;
+        }
+        self.closures.push((ps.clone(), body.clone()));
+        let id = self.closures.len() - 1;
+        let saved_moved = self.moved.clone();
+        let saved_unlocks = self.pending_unlocks.len();
+        let args: Vec<(String, Ty)> = pts.iter().map(|t| ("0".to_string(), t.clone())).collect();
+        let r = self.apply_closure(id, args);
+        self.moved = saved_moved;
+        self.pending_unlocks.truncate(saved_unlocks);
+        if let Ok((_, t)) = r {
+            if self.resolve(&t) != Ty::Never {
+                let _ = self.unify(&rt, &t, "closure result");
+            }
+        }
+        let ps2: Vec<(Pat, Option<Ty>)> = ps
+            .iter()
+            .zip(&pts)
+            .map(|((p, ann), pt)| {
+                let d = self.deep(pt);
+                (p.clone(), if ann.as_ref().map_or(true, has_var) && !has_var(&d) && !is_flex(&d) { Some(d) } else { ann.clone() })
+            })
+            .collect();
+        match var_id {
+            Some(id) => {
+                self.closures[id].0 = ps2;
+                None
+            }
+            None => Some(Expr::Closure(ps2, Box::new(body))),
+        }
     }
 
     pub fn apply_closure(&mut self, id: usize, args: Vec<(String, Ty)>) -> R<(String, Ty)> {

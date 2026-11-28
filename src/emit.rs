@@ -1309,6 +1309,10 @@ impl<'a> Fx<'a> {
                 let id: u32 = after[..end].parse().map_err(|_| "internal: bad placeholder")?;
                 let t = self.deep(&Ty::Var(id));
                 if has_var(&t) {
+                    if std::env::var("FLINT_DEBUG").is_ok() {
+                        let lo = out.len().saturating_sub(300);
+                        eprintln!("unresolved type near: {} <<{}>>", &out[out.floor_char_boundary(lo)..], &after[..after.len().min(200)]);
+                    }
                     return Err("type annotations needed: a value's type could not be inferred".into());
                 }
                 out.push_str(&if kind == "C" { cty(&t) } else { mangle(&t) });
@@ -2344,6 +2348,18 @@ impl<'a> Fx<'a> {
                     t => return Err(format!("cannot dereference {}", show(&self.deep(&t)))),
                 }
             }
+            Expr::Cast(x, Ty::App(tf, targs)) if tf == "<turbofish>" => {
+                let Expr::Var(n) = &**x else { unreachable!() };
+                let hint = self.turbofish_hint(n, targs);
+                match hint {
+                    Some(h) => {
+                        let (c, t) = self.var(n, Some(&h))?;
+                        self.unify(&h, &t, "value")?;
+                        (c, t)
+                    }
+                    None => self.var(n, expect)?,
+                }
+            }
             Expr::Cast(x, t) => {
                 let t = self.src_ty(t);
                 let (c, from) = self.expr(x, None)?;
@@ -2601,6 +2617,24 @@ impl<'a> Fx<'a> {
             return Ok((cname, t));
         }
         Err(format!("unknown variable `{}`", n))
+    }
+
+    // the enum type named by a variant path with turbofish arguments (None::<T>, Ok::<T, E>, E::V::<T>)
+    pub fn turbofish_hint(&mut self, name: &str, targs: &[Ty]) -> Option<Ty> {
+        let targs: Vec<Ty> = targs.iter().map(|t| self.src_ty(t)).collect();
+        let last = name.rsplit("::").next().unwrap_or("");
+        match (last, targs.len()) {
+            ("None" | "Some", 1) => return Some(Ty::Opt(Box::new(targs[0].clone()))),
+            ("Ok" | "Err", 2) => return Some(Ty::Res(Box::new(targs[0].clone()), Box::new(targs[1].clone()))),
+            _ => {}
+        }
+        let normed = self.norm(name);
+        let (en, _) = normed.rsplit_once("::")?;
+        let d = self.g.enums.get(en)?;
+        if d.generics.len() != targs.len() || self.variant(&normed, None).is_none() {
+            return None;
+        }
+        Some(Ty::App(en.to_string(), targs))
     }
 
     pub fn variant(&self, path: &str, expect: Option<&Ty>) -> Option<(Ty, usize, Vec<(String, Ty)>)> {
