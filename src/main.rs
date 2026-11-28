@@ -142,6 +142,73 @@ fn expand_mods(src: &str, dir: &Path, depth: usize) -> Result<String, String> {
     Ok(out)
 }
 
+// the lowering cache: units serialized as length-prefixed strings, all of a program's in one pack file
+fn save_unit(u: &emit::Unit) -> String {
+    let mut s = String::new();
+    for part in [&u.cname, &u.proto, &u.text] {
+        s.push_str(&format!("{}\n{}", part.len(), part));
+    }
+    s.push_str(&format!("{}\n", u.reqs.len()));
+    for (n, a) in &u.reqs {
+        let a = format!("{:?}", a);
+        s.push_str(&format!("{}\n{}{}\n{}", n.len(), n, a.len(), a));
+    }
+    s
+}
+
+fn take_field(rest: &mut &str) -> Option<String> {
+    let nl = rest.find('\n')?;
+    let n: usize = rest[..nl].parse().ok()?;
+    let v = rest.get(nl + 1..nl + 1 + n)?.to_string();
+    *rest = &rest[nl + 1 + n..];
+    Some(v)
+}
+
+fn load_unit(s: &str) -> Option<emit::Unit> {
+    let mut rest = s;
+    let cname = take_field(&mut rest)?;
+    let proto = take_field(&mut rest)?;
+    let text = take_field(&mut rest)?;
+    let nl = rest.find('\n')?;
+    let k: usize = rest[..nl].parse().ok()?;
+    rest = &rest[nl + 1..];
+    let mut reqs = Vec::new();
+    for _ in 0..k {
+        let n = take_field(&mut rest)?;
+        let a = take_field(&mut rest)?;
+        let inner = a.trim().strip_prefix('[')?.strip_suffix(']')?;
+        let tys = if inner.trim().is_empty() { vec![] } else { emit::parse_ty_list(inner)? };
+        reqs.push((n, tys));
+    }
+    Some(emit::Unit { cname, text, proto, reqs })
+}
+
+fn read_pack(path: &Path) -> std::collections::HashMap<u64, String> {
+    let mut m = std::collections::HashMap::new();
+    let Ok(s) = std::fs::read_to_string(path) else { return m };
+    let mut rest = s.as_str();
+    while !rest.is_empty() {
+        let Some(k) = take_field(&mut rest) else { break };
+        let Some(v) = take_field(&mut rest) else { break };
+        if let Ok(k) = u64::from_str_radix(&k, 16) {
+            m.insert(k, v);
+        }
+    }
+    m
+}
+
+fn write_pack(path: &Path, entries: &[(u64, String)]) {
+    let mut s = String::new();
+    for (k, v) in entries {
+        let k = format!("{:016x}", k);
+        s.push_str(&format!("{}\n{}{}\n{}", k.len(), k, v.len(), v));
+    }
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, s).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
 fn line_col(src: &str, msg: &str) -> String {
     // turn "at byte N" into "at line L"
     if let Some(p) = msg.find("at byte ") {
@@ -175,7 +242,22 @@ fn main() {
     let t_front = t0.elapsed();
 
     // lower every concrete function, then every generic instance they ask for, until no new ones appear
+    std::fs::create_dir_all(&o.cache).ok();
+    let cache = std::fs::canonicalize(&o.cache).unwrap_or(o.cache.clone());
     let hh = h64(&(&header, &o.opt));
+    // what any function body may depend on besides itself: signatures, types, traits, impls, consts, macros
+    let iface = {
+        let mut sigs: Vec<String> = g.funcs.values().map(|f| format!("{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", f.name, f.generics, f.params.iter().map(|p| &p.1).collect::<Vec<_>>(), f.ret, f.self_kind, f.self_ty, f.trait_name)).collect();
+        sigs.sort();
+        // trait default bodies are copied into impls, so they count as interface
+        let traits: Vec<String> = prog.traits.iter().map(|t| format!("{:?}", t)).collect();
+        h64(&(env!("CARGO_PKG_VERSION"), hh, sigs, traits, format!("{:?}{:?}{:?}", prog.structs, prog.enums, prog.impls)))
+    };
+    // one packed file per program: key -> serialized unit
+    let pack_path = cache.join(format!("units-{:016x}.pack", h64(&std::fs::canonicalize(&o.input).unwrap_or(o.input.clone()))));
+    let pack: std::collections::HashMap<u64, String> = read_pack(&pack_path);
+    let mut new_pack: Vec<(u64, String)> = Vec::new();
+    let mut lowered_cached = 0usize;
     let mut emitted: Vec<emit::Unit> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -194,6 +276,18 @@ fn main() {
             continue;
         }
         let f = &g.funcs[&n];
+        let ukey = h64(&(iface, &n, format!("{:?}", args), f.src_hash));
+        if let Some(u) = pack.get(&ukey).and_then(|t| load_unit(t)) {
+            new_pack.push((ukey, pack[&ukey].clone()));
+            for r in &u.reqs {
+                work.push(r.clone());
+            }
+            lowered_cached += 1;
+            names.push(n.clone());
+            emitted.push(u);
+            continue;
+        }
+        let closures_before = g.closure_defs.borrow().len();
         let u = emit::emit_unit(f, &g, &args).unwrap_or_else(|e| {
             let shown: Vec<String> = args.iter().map(emit::show).collect();
             if shown.is_empty() {
@@ -205,9 +299,15 @@ fn main() {
         for r in &u.reqs {
             work.push(r.clone());
         }
+        // units that hand closures to generic functions refer to this build's closure numbering: never cache them
+        let uses_closures = g.closure_defs.borrow().len() != closures_before || u.reqs.iter().any(|(_, a)| a.iter().any(|t| format!("{:?}", t).contains("Closure"))) || format!("{:?}", args).contains("Closure");
+        if !uses_closures {
+            new_pack.push((ukey, save_unit(&u)));
+        }
         names.push(n.clone());
         emitted.push(u);
     }
+    write_pack(&pack_path, &new_pack);
     let protos: std::collections::HashMap<String, String> = emitted.iter().map(|u| (u.cname.clone(), u.proto.clone())).collect();
     // the C functions a piece of C text calls: `f_name(`
     let callees = |c: &str| -> Vec<String> {
@@ -256,8 +356,6 @@ fn main() {
         }
     }
     chunks.retain(|c| !c.is_empty());
-    std::fs::create_dir_all(&o.cache).ok();
-    let cache = std::fs::canonicalize(&o.cache).unwrap_or(o.cache.clone());
     let objdir = cache.join("obj");
     std::fs::create_dir_all(&objdir).unwrap_or_else(|e| fail(format!("cache dir: {}", e)));
     let hpath = cache.join(format!("h-{:016x}.h", hh));
@@ -351,8 +449,9 @@ fn main() {
     if o.stats {
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
         eprintln!(
-            "flint: {} fns, {} chunks, {} compiled, {} cached | front {:.0}ms, lower {:.0}ms, cc {:.0}ms, link {:.0}ms, total {:.0}ms",
+            "flint: {} fns ({} lowered from cache), {} chunks, {} compiled, {} cached | front {:.0}ms, lower {:.0}ms, cc {:.0}ms, link {:.0}ms, total {:.0}ms",
             emitted.len(),
+            lowered_cached,
             jobs.len(),
             compiled.load(Ordering::SeqCst),
             jobs.len() - compiled.load(Ordering::SeqCst),
