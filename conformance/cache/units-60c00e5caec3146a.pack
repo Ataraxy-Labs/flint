@@ -1,0 +1,11 @@
+16
+ba954e2a0ad31002401
+6
+f_main17
+void f_main(void)367
+void f_main(void) {
+  bool v_b_4 = ({ S_WrapEmbedded** v_m_1 = c_WRAP_UNSAFE_EMBEDDED; bool v_mr_3; if (1) { if (1) { v_mr_3 = true; goto v_mend_2; } } if (1) { if (1) { v_mr_3 = false; goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; v_mr_3; });
+  ({ if (!(v_b_4)) { fl_panic("assertion failed"); } });
+  
+}
+0

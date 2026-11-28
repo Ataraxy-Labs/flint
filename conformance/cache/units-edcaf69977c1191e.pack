@@ -1,0 +1,20 @@
+16
+846d79ec34a52e9277
+5
+f_foo18
+void f_foo(S_A a0)44
+void f_foo(S_A a0) {
+  S_A v_x_1 = a0;
+  
+}
+0
+16
+64adfb71ce197ee3102
+6
+f_main17
+void f_main(void)69
+void f_main(void) {
+  f_foo(((S_A){ .m_0 = ((int64_t)0ULL) }));
+  
+}
+0

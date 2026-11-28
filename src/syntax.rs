@@ -397,11 +397,14 @@ pub struct Program {
     pub traits: Vec<Trait>,
     pub impls: Vec<(Option<String>, Ty, Vec<String>)>, // (trait, target, impl generics)
     pub externs: Vec<Func>,                            // extern "C" declarations
+    pub impl_targs: Vec<Vec<Ty>>,                      // the trait's type arguments, per impl (parallel to impls)
+    pub statics: Vec<(String, Ty, Expr)>,              // `static` items: real global variables
 }
 
 #[derive(Debug, Clone)]
 pub struct Trait {
     pub name: String,
+    pub generics: Vec<String>,
     pub required: Vec<String>,
     pub defaults: Vec<Func>, // methods with a body; `Self` is Ty::Param("Self")
     pub sigs: Vec<Func>,     // every method, in declaration order (the vtable layout)
@@ -446,7 +449,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         }
     }
     let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect() };
-    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![] };
+    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
         p.vis();
@@ -476,6 +479,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         } else if p.is_kw("enum") {
             prog.enums.push(p.enm()?);
         } else if p.is_kw("const") || p.is_kw("static") {
+            let is_static = p.is_kw("static");
             p.i += 1;
             p.eat_kw("mut");
             let n = p.ident()?;
@@ -484,12 +488,17 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.expect("=")?;
             let e = p.expr()?;
             p.expect(";")?;
-            prog.consts.push((n, t, e));
+            if is_static {
+                prog.statics.push((n, t, e));
+            } else {
+                prog.consts.push((n, t, e));
+            }
         } else if p.is_kw("impl") {
             p.i += 1;
             let ig = p.generics()?;
             p.gparams = ig.clone();
             let first = p.ty()?;
+            let first_trait = if p.is_kw("for") { Some(first.clone()) } else { None };
             let (trait_name, target) = if p.eat_kw("for") {
                 let tn = match &first {
                     Ty::Named(n) | Ty::App(n, _) => n.rsplit("::").next().unwrap().to_string(),
@@ -503,6 +512,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             let owner = type_key(&target);
             p.expect("{")?;
             prog.impls.push((trait_name.clone(), target.clone(), ig.clone()));
+            prog.impl_targs.push(match &first_trait { Some(Ty::App(_, a)) => a.clone(), _ => vec![] });
             p.self_ty = Some(target.clone());
             p.self_name = Some(owner.clone());
             while !p.eat("}") {
@@ -545,9 +555,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         } else if p.is_kw("trait") {
             p.i += 1;
             let name = p.ident()?;
-            if p.is("<") {
-                return Err(p.err("generic traits are not supported yet"));
-            }
+            let tgen = p.generics()?;
             if p.eat(":") {
                 while !p.is("{") && !p.is_kw("where") {
                     p.i += 1;
@@ -558,7 +566,8 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.self_ty = Some(Ty::Param("Self".into()));
             p.self_name = Some("Self".into());
             p.gparams = vec!["Self".into()];
-            let mut tr = Trait { name: name.clone(), required: vec![], defaults: vec![], sigs: vec![] };
+            p.gparams.extend(tgen.iter().cloned());
+            let mut tr = Trait { name: name.clone(), generics: tgen.clone(), required: vec![], defaults: vec![], sigs: vec![] };
             while !p.eat("}") {
                 p.skip_attrs()?;
                 if p.is_kw("type") {
@@ -570,7 +579,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 if p.is_kw("const") {
                     return Err(p.err("associated consts are not supported yet"));
                 }
-                let (f, has_body) = p.func_sig_or_def(Some("Self".into()), vec!["Self".into()], Some(Ty::Param("Self".into())))?;
+                let mut outer = vec!["Self".to_string()];
+                outer.extend(tgen.iter().cloned());
+                let (f, has_body) = p.func_sig_or_def(Some("Self".into()), outer, Some(Ty::Param("Self".into())))?;
                 tr.sigs.push(f.clone());
                 if has_body {
                     tr.defaults.push(f);

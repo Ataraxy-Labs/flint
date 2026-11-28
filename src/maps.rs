@@ -168,7 +168,9 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             ("clear", 0) => (format!("({{ {} __m->len = 0; if (__m->icap) memset(__m->ix, 0xff, __m->icap * sizeof *__m->ix); }})", bind), Ty::Unit),
             ("insert", 2) if !is_set => {
                 let (kc, _) = self.expr_coerce(&args[0], &k)?;
+                let kc = self.slot(kc, &k);
                 let (vc, _) = self.expr_coerce(&args[1], &v)?;
+                let vc = self.slot(vc, &v);
                 let ot = Ty::Opt(Box::new(v.clone()));
                 self.use_ty(&ot);
                 (format!("({{ {b} {kt} __k = {kc}; {vt} __v = {vc}; int64_t __e = {p}_find(__m, &__k); {ot} __o = {{ 0 }}; if (__e >= 0) {{ __o.tag = 1; __o.val = __m->v[__e]; __m->v[__e] = __v; }} else {{ int __x; {p}_put(__m, __k, __v, &__x); }} __o; }})", b = bind, kt = fty(&k), vt = fty(&v), ot = cty(&ot)), ot)
@@ -380,7 +382,16 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             "^" => "bitxor",
             _ => return Ok(None),
         };
-        let Some((name, gargs)) = self.resolve_method(&lt, m)? else { return Ok(None) };
+        let Some((name0, _)) = self.resolve_method(&lt, m)? else { return Ok(None) };
+        let name = self.pick_overload(&name0, if op == "neg" || op == "!" { None } else { Some(rt) });
+        let gargs = {
+            let f = &self.g.funcs[&name];
+            let mut map: std::collections::HashMap<String, Ty> = std::collections::HashMap::new();
+            if let Some(st) = &f.self_ty {
+                crate::ext::match_ty(st, &lt, &mut map);
+            }
+            f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect::<Vec<_>>()
+        };
         let mut vals = Vec::new();
         if op != "neg" && op != "!" {
             vals.push((rc.to_string(), rt.clone()));

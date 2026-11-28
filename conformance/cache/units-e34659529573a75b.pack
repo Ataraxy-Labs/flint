@@ -1,5 +1,5 @@
 16
-2e436e60814cf1dd136
+1bb7ad1ea7827769136
 18
 f_hotplug_callback35
 void f_hotplug_callback(int32_t a0)72
@@ -10,7 +10,7 @@ void f_hotplug_callback(int32_t a0) {
 }
 0
 16
-2ef83dba4d0f96a197
+de29cdc3358f55e497
 6
 f_main17
 void f_main(void)64

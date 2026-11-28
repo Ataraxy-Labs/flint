@@ -1,0 +1,18 @@
+16
+156e7f80babae791397
+6
+f_main17
+void f_main(void)363
+#ifndef F_T_a0_NB
+#define F_T_a0_NB
+typedef struct T_a0_NB T_a0_NB;
+#endif
+#ifndef D_T_a0_NB
+#define D_T_a0_NB
+struct T_a0_NB { S_B a[1]; };
+#endif
+void f_main(void) {
+  ({ T_a0_NB v_m_1 = ((T_a0_NB){ 0 }); if ((v_m_1 == c_FOO)) { if (1) { ({ }); goto v_mend_2; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_2: ; });
+  
+}
+0

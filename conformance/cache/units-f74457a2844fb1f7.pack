@@ -1,0 +1,33 @@
+16
+7722ad6c08afe6e1159
+6
+f_main17
+void f_main(void)125
+void f_main(void) {
+  
+  ({ int* v_g_1 = (&0); fl_dyn v_h_2 = ((fl_dyn)(v_g_1)); f_squarei(((int64_t)3ULL), v_h_2); });
+  
+}
+0
+16
+66a6b9c8b41730e1203
+6
+f_muli38
+int64_t f_muli(int64_t a0, int64_t a1)148
+int64_t f_muli(int64_t a0, int64_t a1) {
+  int64_t v_x_1 = a0;
+  int64_t v_y_2 = a1;
+  return ((int64_t)((uint64_t)(v_x_1) * (uint64_t)(v_y_2)));
+}
+0
+16
+6aa1bde3a0adba86258
+9
+f_squarei40
+int64_t f_squarei(int64_t a0, fl_dyn a1)198
+int64_t f_squarei(int64_t a0, fl_dyn a1) {
+  int64_t v_x_1 = a0;
+  fl_dyn v_op_2 = a1;
+  return ({ fl_dyn __d = v_op_2; ((int64_t (*)(void*, int64_t, int64_t))__d.vt[0])(__d.d, v_x_1, v_x_1); });
+}
+0

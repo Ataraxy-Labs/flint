@@ -1,0 +1,22 @@
+16
+6885228ff1bb2ed2167
+6
+f_main17
+void f_main(void)113
+void f_main(void) {
+  bool v_b_1 = f_f__int64_t();
+  ({ if (!(v_b_1)) { fl_panic("assertion failed"); } });
+  
+}
+1
+1
+f14
+[Int("isize")]16
+dcdc491db32cd4a589
+12
+f_f__int64_t23
+bool f_f__int64_t(void)43
+bool f_f__int64_t(void) {
+  return true;
+}
+0

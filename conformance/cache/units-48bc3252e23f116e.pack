@@ -1,0 +1,73 @@
+16
+1cb5116a3b1676cb269
+12
+f_async_main23
+void f_async_main(void)153
+void f_async_main(void) {
+  ({ });
+  uint8_t v_let_1 = f_bad__ru((&0));
+  uint8_t v_let_2 = f_foo_async__ru((&0));
+  uint8_t v_let_3 = f_bad__u(0);
+  
+}
+3
+3
+bad17
+[Ref(Unit, true)]9
+foo_async17
+[Ref(Unit, true)]3
+bad6
+[Unit]16
+80a331f54db3be5c143
+8
+f_bad__u25
+uint8_t f_bad__u(void a0)81
+uint8_t f_bad__u(void a0) {
+  void v_v_1 = a0;
+  return f_foo_async__u(v_v_1);
+}
+1
+9
+foo_async6
+[Unit]16
+5c2f04c9f418cd27138
+14
+f_foo_async__u31
+uint8_t f_foo_async__u(void a0)82
+uint8_t f_foo_async__u(void a0) {
+  void v__v_1 = a0;
+  return ((uint8_t)0ULL);
+}
+0
+16
+4c25ce6b37a4c116144
+15
+f_foo_async__ru33
+uint8_t f_foo_async__ru(void* a0)85
+uint8_t f_foo_async__ru(void* a0) {
+  void* v__v_1 = a0;
+  return ((uint8_t)0ULL);
+}
+0
+16
+c8db23ae453cb52f162
+9
+f_bad__ru27
+uint8_t f_bad__ru(void* a0)85
+uint8_t f_bad__ru(void* a0) {
+  void* v_v_1 = a0;
+  return f_foo_async__ru(v_v_1);
+}
+1
+9
+foo_async17
+[Ref(Unit, true)]16
+1215e094b6eb6ba376
+6
+f_main17
+void f_main(void)43
+void f_main(void) {
+  f_async_main();
+  
+}
+0

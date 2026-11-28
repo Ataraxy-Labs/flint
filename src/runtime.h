@@ -41,6 +41,7 @@ static void fl_out(FILE* f, const char* s, int width, char align, char fill, int
 static void fl_dbg_str(FILE* f, const char* s) { fputc('"', f); for (; *s; s++) { if (*s == '"' || *s == '\\') { fputc('\\', f); fputc(*s, f); } else if (*s == '\n') fputs("\\n", f); else if (*s == '\t') fputs("\\t", f); else fputc(*s, f); } fputc('"', f); }
 static void fl_dbg_char(FILE* f, uint32_t c) { char b[8]; fputc('\'', f); if (c == '\'') fputs("\\'", f); else if (c == '\n') fputs("\\n", f); else if (c == '\\') fputs("\\\\", f); else { fl_utf8(b, c); fputs(b, f); } fputc('\'', f); }
 #define FL_SAT(T, LO, HI, v) ({ double __v = (v); __v != __v ? (T)0 : __v <= (double)(LO) ? (T)(LO) : __v >= (double)(HI) ? (T)(HI) : (T)__v; })
+static char fl_unit;
 static inline int fl_sgn(int x) { return (x > 0) - (x < 0); }
 typedef struct fl_string { char* p; uint64_t len, cap; } fl_string;
 static void fl_str_reserve(fl_string* s, uint64_t extra) {

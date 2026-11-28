@@ -1,0 +1,74 @@
+16
+75d83a8e7243e59465
+5
+f_baz21
+void f_baz(fl_dyn a0)29
+void f_baz(fl_dyn a0) {
+  
+}
+0
+16
+73ac4fd0d32ce8d0908
+5
+f_foo274
+#ifndef F_S_Bar__
+#define F_S_Bar__
+typedef struct S_Bar__ S_Bar__;
+#endif
+#ifndef F_T_t1_DAaa_e
+#define F_T_t1_DAaa_e
+typedef struct T_t1_DAaa_e T_t1_DAaa_e;
+#endif
+#ifndef D_S_Bar__
+#define D_S_Bar__
+struct S_Bar__ { T_t1_DAaa_e* m_writer; };
+#endif
+void f_foo(S_Bar__ a0)617
+#ifndef F_S_Bar__
+#define F_S_Bar__
+typedef struct S_Bar__ S_Bar__;
+#endif
+#ifndef F_T_t1_DAaa_e
+#define F_T_t1_DAaa_e
+typedef struct T_t1_DAaa_e T_t1_DAaa_e;
+#endif
+#ifndef D_S_Bar__
+#define D_S_Bar__
+struct S_Bar__ { T_t1_DAaa_e* m_writer; };
+#endif
+#ifndef D_T_t1_DAaa_e
+#define D_T_t1_DAaa_e
+struct T_t1_DAaa_e { fl_dyn m_0; };
+#endif
+#ifndef HV_fl_vt_Aaa_rt1_DAaa_e
+#define HV_fl_vt_Aaa_rt1_DAaa_e
+static const void* fl_vt_Aaa_rt1_DAaa_e[] = { (const void*)f_tuple1__dummy };
+#endif
+void f_foo(S_Bar__ a0) {
+  S_Bar__ v_bar_1 = a0;
+  f_baz(((fl_dyn){ (void*)((&v_bar_1.m_writer)), fl_vt_Aaa_rt1_DAaa_e }));
+  
+}
+0
+16
+df5bee0593185b2e58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+434da5f193e0cfe0210
+15
+f_tuple1__dummy133
+#ifndef F_T_t1_DAaa_e
+#define F_T_t1_DAaa_e
+typedef struct T_t1_DAaa_e T_t1_DAaa_e;
+#endif
+void f_tuple1__dummy(T_t1_DAaa_e** v_self)50
+void f_tuple1__dummy(T_t1_DAaa_e** v_self) {
+  
+}
+0

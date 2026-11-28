@@ -1,0 +1,23 @@
+16
+9071ceb227489de5123
+6
+f_main17
+void f_main(void)56
+void f_main(void) {
+  f_test_float_ext__f32(1.0f);
+  
+}
+1
+14
+test_float_ext14
+[Float("f32")]16
+b308941bb1739c11257
+21
+f_test_float_ext__f3236
+void f_test_float_ext__f32(float a0)188
+void f_test_float_ext__f32(float a0) {
+  float v_n_1 = a0;
+  ({ { bool v_fa_2 = (v_n_1 < v_n_1); fl_out(stdout, (v_fa_2) ? "true" : "false", 0, 0, ' ', 0); } fputs("\n", stdout); });
+  
+}
+0

@@ -1,0 +1,72 @@
+16
+61d155d892d2ea342194
+6
+f_main17
+void f_main(void)2001
+#ifndef D_T_fp1_int64_t_r_int64_t_e
+#define D_T_fp1_int64_t_r_int64_t_e
+typedef int64_t (*T_fp1_int64_t_r_int64_t_e)(int64_t);
+#endif
+void f_main(void) {
+  int64_t v_x_1 = f_call_it__fp1_int64_t_r_int64_t_e((&f_square), ((int64_t)22ULL));
+  int64_t v_y_2 = f_call_it_mut__fp1_int64_t_r_int64_t_e((&f_square), ((int64_t)22ULL));
+  int64_t v_z_3 = f_call_it_once__fp1_int64_t_r_int64_t_e(f_square, ((int64_t)22ULL));
+  ({ int64_t v_l_4 = v_x_1; int64_t v_r_5 = f_square(((int64_t)22ULL)); if (!((v_l_4 == v_r_5))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_4)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ int64_t v_l_6 = v_y_2; int64_t v_r_7 = f_square(((int64_t)22ULL)); if (!((v_l_6 == v_r_7))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_6)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_7)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ int64_t v_l_8 = v_z_3; int64_t v_r_9 = f_square(((int64_t)22ULL)); if (!((v_l_8 == v_r_9))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_8)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_9)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  
+}
+3
+7
+call_it37
+[FnPtr([Int("isize")], Int("isize"))]11
+call_it_mut37
+[FnPtr([Int("isize")], Int("isize"))]12
+call_it_once37
+[FnPtr([Int("isize")], Int("isize"))]16
+8668b2e3cf572b83456
+39
+f_call_it_once__fp1_int64_t_r_int64_t_e223
+#ifndef D_T_fp1_int64_t_r_int64_t_e
+#define D_T_fp1_int64_t_r_int64_t_e
+typedef int64_t (*T_fp1_int64_t_r_int64_t_e)(int64_t);
+#endif
+int64_t f_call_it_once__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e a0, int64_t a1)181
+int64_t f_call_it_once__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e a0, int64_t a1) {
+  T_fp1_int64_t_r_int64_t_e v_f_1 = a0;
+  int64_t v_x_2 = a1;
+  return (v_f_1)(v_x_2);
+}
+0
+16
+c85c7a005cc115b4324
+38
+f_call_it_mut__fp1_int64_t_r_int64_t_e89
+int64_t f_call_it_mut__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_t a1)185
+int64_t f_call_it_mut__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_t a1) {
+  T_fp1_int64_t_r_int64_t_e* v_f_1 = a0;
+  int64_t v_x_2 = a1;
+  return ((*v_f_1))(v_x_2);
+}
+0
+16
+459a50818908130b312
+34
+f_call_it__fp1_int64_t_r_int64_t_e85
+int64_t f_call_it__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_t a1)181
+int64_t f_call_it__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e* a0, int64_t a1) {
+  T_fp1_int64_t_r_int64_t_e* v_f_1 = a0;
+  int64_t v_x_2 = a1;
+  return ((*v_f_1))(v_x_2);
+}
+0
+16
+1a9b4c085aadc957163
+8
+f_square28
+int64_t f_square(int64_t a0)116
+int64_t f_square(int64_t a0) {
+  int64_t v_x_1 = a0;
+  return ((int64_t)((uint64_t)(v_x_1) * (uint64_t)(v_x_1)));
+}
+0

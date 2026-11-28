@@ -1,0 +1,55 @@
+16
+db2dc6a0b7f369f61106
+6
+f_main17
+void f_main(void)965
+void f_main(void) {
+  ({ { bool v_fa_1 = f_equal__int32_t((&((int32_t[1]){ ((int32_t)1ULL) })[0]), (&((int32_t[1]){ ((int32_t)2ULL) })[0])); fl_out(stdout, (v_fa_1) ? "true" : "false", 0, 0, ' ', 0); } fputs("\n", stdout); });
+  ({ { bool v_fa_2 = f_equal__int32_t((&((int32_t[1]){ ((int32_t)1ULL) })[0]), (&((int32_t[1]){ ((int32_t)1ULL) })[0])); fl_out(stdout, (v_fa_2) ? "true" : "false", 0, 0, ' ', 0); } fputs("\n", stdout); });
+  ({ { bool v_fa_3 = f___any__equal__s((&((const char*[1]){ "hello" })[0]), (&((const char*[1]){ "hello" })[0])); fl_out(stdout, (v_fa_3) ? "true" : "false", 0, 0, ' ', 0); } fputs("\n", stdout); });
+  ({ { bool v_fa_4 = f___any__equals__s_int32_t_s((&((const char*[1]){ "hello" })[0]), (&((int32_t[1]){ ((int32_t)1ULL) })[0]), (&((int32_t[1]){ ((int32_t)1ULL) })[0]), (&((const char*[1]){ "foo" })[0]), (&((const char*[1]){ "bar" })[0])); fl_out(stdout, (v_fa_4) ? "true" : "false", 0, 0, ' ', 0); } fputs("\n", stdout); });
+  
+}
+4
+5
+equal12
+[Int("i32")]5
+equal12
+[Int("i32")]12
+__any::equal5
+[Str]13
+__any::equals22
+[Str, Int("i32"), Str]16
+df8132b92ed840d9460
+28
+f___any__equals__s_int32_t_s114
+bool f___any__equals__s_int32_t_s(const char** v_self, int32_t* a0, int32_t* a1, const char** a2, const char** a3)305
+bool f___any__equals__s_int32_t_s(const char** v_self, int32_t* a0, int32_t* a1, const char** a2, const char** a3) {
+  int32_t* v_this_1 = a0;
+  int32_t* v_other_2 = a1;
+  const char** v_x_3 = a2;
+  const char** v_y_4 = a3;
+  return (((*v_this_1) == (*v_other_2)) && (strcmp((*v_x_3), (*v_y_4)) == 0));
+}
+0
+16
+6bc0d19a019f7ab6234
+17
+f___any__equal__s60
+bool f___any__equal__s(const char** v_self, const char** a0)145
+bool f___any__equal__s(const char** v_self, const char** a0) {
+  const char** v_other_1 = a0;
+  return (strcmp((*v_self), (*v_other_1)) == 0);
+}
+0
+16
+d1ea3487ed0877e2206
+16
+f_equal__int32_t47
+bool f_equal__int32_t(int32_t* a0, int32_t* a1)131
+bool f_equal__int32_t(int32_t* a0, int32_t* a1) {
+  int32_t* v_x_1 = a0;
+  int32_t* v_y_2 = a1;
+  return ((*v_x_1) == (*v_y_2));
+}
+0

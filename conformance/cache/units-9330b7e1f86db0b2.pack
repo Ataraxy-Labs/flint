@@ -1,0 +1,19 @@
+16
+225cd16e695a64351010
+6
+f_main17
+void f_main(void)976
+#ifndef HP_fl_dbg_NBar
+#define HP_fl_dbg_NBar
+static void fl_dbg_NBar(FILE* __st, S_Bar* v);
+#endif
+#ifndef HB_fl_dbg_NBar
+#define HB_fl_dbg_NBar
+static void fl_dbg_NBar(FILE* __st, S_Bar* v) { fputs("Bar", __st);fl_open(__st, " { ", " {", 1);fputs("t: ", __st);fputs("()", __st);fl_close(__st, " }", "}", 1); }
+#endif
+void f_main(void) {
+  S_Bar v_bar_1 = ((S_Bar){ .m_t = ({ }) });
+  ({ const char* v_l_4 = "Bar { t: () }"; const char* v_r_5 = (({ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); { S_Bar v_fa_2 = v_bar_1; { S_Bar v_dv_3 = v_fa_2; fl_dbg_NBar(__ms, &v_dv_3); } } fclose(__ms); (fl_string){ __mb, __ml, __ml + 1 }; })).p; if (!((strcmp(v_l_4, v_r_5) == 0))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); fl_dbg_str(__ms, v_l_4); fputs("\n right: ", __ms); fl_dbg_str(__ms, v_r_5); fclose(__ms); fl_panic(__mb); } });
+  
+}
+0

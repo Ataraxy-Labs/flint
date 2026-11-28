@@ -1,0 +1,68 @@
+16
+58f6cd95b01022a01013
+6
+f_main17
+void f_main(void)956
+#ifndef F_S_clam__int64_t
+#define F_S_clam__int64_t
+typedef struct S_clam__int64_t S_clam__int64_t;
+#endif
+#ifndef D_S_clam__int64_t
+#define D_S_clam__int64_t
+struct S_clam__int64_t { uint32_t tag; union { struct { int64_t m_0; int64_t m_1; } v_a; struct { char _e; } v_b; } u; };
+#endif
+#ifndef F_T_v_Aclam_int64_t_e
+#define F_T_v_Aclam_int64_t_e
+typedef struct T_v_Aclam_int64_t_e T_v_Aclam_int64_t_e;
+#endif
+#ifndef D_T_v_Aclam_int64_t_e
+#define D_T_v_Aclam_int64_t_e
+struct T_v_Aclam_int64_t_e { S_clam__int64_t* p; uint64_t len, cap; };
+#endif
+void f_main(void) {
+  T_v_Aclam_int64_t_e v_v_2 = ({ T_v_Aclam_int64_t_e v_vl_1; v_vl_1.len = v_vl_1.cap = 3; v_vl_1.p = malloc((3 ? 3 : 1) * sizeof *v_vl_1.p); v_vl_1.p[0] = ((S_clam__int64_t){ .tag = 1 }); v_vl_1.p[1] = ((S_clam__int64_t){ .tag = 1 }); v_vl_1.p[2] = ((S_clam__int64_t){ .tag = 0, .u.v_a.m_0 = ((int64_t)42ULL), .u.v_a.m_1 = ((int64_t)17ULL) }); v_vl_1; });
+  f_uhoh__int64_t(v_v_2);
+  
+}
+1
+4
+uhoh14
+[Int("isize")]16
+94c8bd088508c2941700
+15
+f_uhoh__int64_t412
+#ifndef F_S_clam__int64_t
+#define F_S_clam__int64_t
+typedef struct S_clam__int64_t S_clam__int64_t;
+#endif
+#ifndef F_T_v_Aclam_int64_t_e
+#define F_T_v_Aclam_int64_t_e
+typedef struct T_v_Aclam_int64_t_e T_v_Aclam_int64_t_e;
+#endif
+#ifndef D_T_v_Aclam_int64_t_e
+#define D_T_v_Aclam_int64_t_e
+struct T_v_Aclam_int64_t_e { S_clam__int64_t* p; uint64_t len, cap; };
+#endif
+void f_uhoh__int64_t(T_v_Aclam_int64_t_e a0)1259
+#ifndef F_S_clam__int64_t
+#define F_S_clam__int64_t
+typedef struct S_clam__int64_t S_clam__int64_t;
+#endif
+#ifndef F_T_v_Aclam_int64_t_e
+#define F_T_v_Aclam_int64_t_e
+typedef struct T_v_Aclam_int64_t_e T_v_Aclam_int64_t_e;
+#endif
+#ifndef D_T_v_Aclam_int64_t_e
+#define D_T_v_Aclam_int64_t_e
+struct T_v_Aclam_int64_t_e { S_clam__int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_S_clam__int64_t
+#define D_S_clam__int64_t
+struct S_clam__int64_t { uint32_t tag; union { struct { int64_t m_0; int64_t m_1; } v_a; struct { char _e; } v_b; } u; };
+#endif
+void f_uhoh__int64_t(T_v_Aclam_int64_t_e a0) {
+  T_v_Aclam_int64_t_e v_v_1 = a0;
+  ({ S_clam__int64_t v_m_2 = v_v_1.p[fl_idx(((uint64_t)1ULL), v_v_1.len)]; if ((v_m_2.tag == 0)) { int64_t v__t_5 = v_m_2.u.v_a.m_0; int64_t v_u_6 = v_m_2.u.v_a.m_1; if (1) { ({ ({ fputs("incorrect\n", stdout); }); ({ { int64_t v_fa_7 = v_u_6; { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_fa_7)); fl_out(stdout, __b, 0, 0, ' ', 1); } } fputs("\n", stdout); }); ({ fl_panic("explicit panic"); }); }); goto v_mend_3; } } if ((v_m_2.tag == 1)) { if (1) { ({ ({ fputs("correct\n", stdout); }); }); goto v_mend_3; } } fl_panic("internal error: entered unreachable code: no match arm matched"); v_mend_3: ; });
+  
+}
+0

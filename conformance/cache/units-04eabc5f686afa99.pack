@@ -1,5 +1,5 @@
 16
-86bc445fa2a6f9ed397
+54d3f610f989897c397
 5
 f_foo288
 #ifndef F_T_t2_int8_t_int8_t_e
@@ -18,7 +18,7 @@ void f_foo(T_t2_int8_t_int8_t_e a0) {
 }
 0
 16
-35f073a061c23571395
+3970605bd44850d8395
 6
 f_main17
 void f_main(void)361

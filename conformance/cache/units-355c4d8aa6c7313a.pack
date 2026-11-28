@@ -1,0 +1,317 @@
+16
+3b5965925a29c4d25390
+6
+f_main17
+void f_main(void)5181
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_cat__int64_t
+#define F_S_cat__int64_t
+typedef struct S_cat__int64_t S_cat__int64_t;
+#endif
+#ifndef D_S_cat__int64_t
+#define D_S_cat__int64_t
+struct S_cat__int64_t { T_v_int64_t m_info; uint64_t m_meows; int64_t m_how_hungry; };
+#endif
+#ifndef F_T_v_S
+#define F_T_v_S
+typedef struct T_v_S T_v_S;
+#endif
+#ifndef D_T_v_S
+#define D_T_v_S
+struct T_v_S { fl_string* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_cat__S
+#define F_S_cat__S
+typedef struct S_cat__S S_cat__S;
+#endif
+#ifndef D_S_cat__S
+#define D_S_cat__S
+struct S_cat__S { T_v_S m_info; uint64_t m_meows; int64_t m_how_hungry; };
+#endif
+#ifndef F_T_v_int32_t
+#define F_T_v_int32_t
+typedef struct T_v_int32_t T_v_int32_t;
+#endif
+#ifndef D_T_v_int32_t
+#define D_T_v_int32_t
+struct T_v_int32_t { int32_t* p; uint64_t len, cap; };
+#endif
+#ifndef HP_fl_free_Acat_S_e
+#define HP_fl_free_Acat_S_e
+static void fl_free_Acat_S_e(S_cat__S* v);
+#endif
+#ifndef HP_fl_free_Acat_int64_t_e
+#define HP_fl_free_Acat_int64_t_e
+static void fl_free_Acat_int64_t_e(S_cat__int64_t* v);
+#endif
+#ifndef HB_fl_free_Acat_S_e
+#define HB_fl_free_Acat_S_e
+static void fl_free_Acat_S_e(S_cat__S* v) { for (uint64_t v_fk_15 = 0; v_fk_15 < ((*v).m_info).len; v_fk_15++) { if ((((*v).m_info).p[v_fk_15]).cap) free((((*v).m_info).p[v_fk_15]).p); } free(((*v).m_info).p);  }
+#endif
+#ifndef HB_fl_free_Acat_int64_t_e
+#define HB_fl_free_Acat_int64_t_e
+static void fl_free_Acat_int64_t_e(S_cat__int64_t* v) { free(((*v).m_info).p);  }
+#endif
+void f_main(void) {
+  S_cat__int64_t v_nyan_2 = f_cat__int64_t(((uint64_t)52ULL), ((int64_t)99ULL), ({ T_v_int64_t v_vl_1; v_vl_1.len = v_vl_1.cap = 1; v_vl_1.p = malloc((1 ? 1 : 1) * sizeof *v_vl_1.p); v_vl_1.p[0] = ((int64_t)9ULL); v_vl_1; }));
+  S_cat__S v_kitty_4 = f_cat__S(((uint64_t)1000ULL), ((int64_t)2ULL), ({ T_v_S v_vl_3; v_vl_3.len = v_vl_3.cap = 1; v_vl_3.p = malloc((1 ? 1 : 1) * sizeof *v_vl_3.p); v_vl_3.p[0] = ({ const char* __t = "tabby"; fl_str_from(__t, strlen(__t)); }); v_vl_3; }));
+  ({ int64_t v_l_5 = v_nyan_2.m_how_hungry; int64_t v_r_6 = ((int64_t)99ULL); if (!((v_l_5 == v_r_6))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_5)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_6)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  ({ int64_t v_l_7 = v_kitty_4.m_how_hungry; int64_t v_r_8 = ((int64_t)2ULL); if (!((v_l_7 == v_r_8))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_l_7)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%lld", (long long)(v_r_8)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  f_cat__speak__int64_t_int32_t((&v_nyan_2), ({ T_v_int32_t v_vl_9; v_vl_9.len = v_vl_9.cap = 3; v_vl_9.p = malloc((3 ? 3 : 1) * sizeof *v_vl_9.p); v_vl_9.p[0] = ((int32_t)1ULL); v_vl_9.p[1] = ((int32_t)2ULL); v_vl_9.p[2] = ((int32_t)3ULL); v_vl_9; }));
+  ({ uint64_t v_l_10 = f_cat__meow_count__int64_t((&v_nyan_2)); uint64_t v_r_11 = ((uint64_t)55ULL); if (!((v_l_10 == v_r_11))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_10)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_11)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  f_cat__speak__S_S((&v_kitty_4), ({ T_v_S v_vl_12; v_vl_12.len = v_vl_12.cap = 4; v_vl_12.p = malloc((4 ? 4 : 1) * sizeof *v_vl_12.p); v_vl_12.p[0] = ({ const char* __t = "meow"; fl_str_from(__t, strlen(__t)); }); v_vl_12.p[1] = ({ const char* __t = "mew"; fl_str_from(__t, strlen(__t)); }); v_vl_12.p[2] = ({ const char* __t = "purr"; fl_str_from(__t, strlen(__t)); }); v_vl_12.p[3] = ({ const char* __t = "chirp"; fl_str_from(__t, strlen(__t)); }); v_vl_12; }));
+  ({ uint64_t v_l_13 = f_cat__meow_count__S((&v_kitty_4)); uint64_t v_r_14 = ((uint64_t)1004ULL); if (!((v_l_13 == v_r_14))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_13)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_14)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } });
+  fl_free_Acat_S_e(&v_kitty_4); fl_free_Acat_int64_t_e(&v_nyan_2); 
+}
+6
+3
+cat14
+[Int("isize")]3
+cat8
+[String]10
+cat::speak26
+[Int("isize"), Int("i32")]15
+cat::meow_count14
+[Int("isize")]10
+cat::speak16
+[String, String]15
+cat::meow_count8
+[String]16
+2b65998986c5d26a595
+20
+f_cat__meow_count__S126
+#ifndef F_S_cat__S
+#define F_S_cat__S
+typedef struct S_cat__S S_cat__S;
+#endif
+uint64_t f_cat__meow_count__S(S_cat__S* v_self)436
+#ifndef F_S_cat__S
+#define F_S_cat__S
+typedef struct S_cat__S S_cat__S;
+#endif
+#ifndef F_T_v_S
+#define F_T_v_S
+typedef struct T_v_S T_v_S;
+#endif
+#ifndef D_T_v_S
+#define D_T_v_S
+struct T_v_S { fl_string* p; uint64_t len, cap; };
+#endif
+#ifndef D_S_cat__S
+#define D_S_cat__S
+struct S_cat__S { T_v_S m_info; uint64_t m_meows; int64_t m_how_hungry; };
+#endif
+uint64_t f_cat__meow_count__S(S_cat__S* v_self) {
+  return (*v_self).m_meows;
+}
+0
+16
+afb5f7c6124097dd1051
+17
+f_cat__speak__S_S286
+#ifndef F_T_v_S
+#define F_T_v_S
+typedef struct T_v_S T_v_S;
+#endif
+#ifndef D_T_v_S
+#define D_T_v_S
+struct T_v_S { fl_string* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_cat__S
+#define F_S_cat__S
+typedef struct S_cat__S S_cat__S;
+#endif
+void f_cat__speak__S_S(S_cat__S* v_self, T_v_S a0)735
+#ifndef F_S_cat__S
+#define F_S_cat__S
+typedef struct S_cat__S S_cat__S;
+#endif
+#ifndef F_T_v_S
+#define F_T_v_S
+typedef struct T_v_S T_v_S;
+#endif
+#ifndef D_T_v_S
+#define D_T_v_S
+struct T_v_S { fl_string* p; uint64_t len, cap; };
+#endif
+#ifndef D_S_cat__S
+#define D_S_cat__S
+struct S_cat__S { T_v_S m_info; uint64_t m_meows; int64_t m_how_hungry; };
+#endif
+void f_cat__speak__S_S(S_cat__S* v_self, T_v_S a0) {
+  T_v_S v_stuff_1 = a0;
+  ({ uint64_t* v_pl_3 = &(*v_self).m_meows; *v_pl_3 = ((uint64_t)((*v_pl_3) + ({ T_v_S* v_sq_2 = &v_stuff_1; (uint64_t)(v_sq_2->len); }))); });
+  for (uint64_t v_fk_4 = 0; v_fk_4 < (v_stuff_1).len; v_fk_4++) { if (((v_stuff_1).p[v_fk_4]).cap) free(((v_stuff_1).p[v_fk_4]).p); } free((v_stuff_1).p); 
+}
+0
+16
+c6eb2afc887542e0737
+26
+f_cat__meow_count__int64_t162
+#ifndef F_S_cat__int64_t
+#define F_S_cat__int64_t
+typedef struct S_cat__int64_t S_cat__int64_t;
+#endif
+uint64_t f_cat__meow_count__int64_t(S_cat__int64_t* v_self)536
+#ifndef F_S_cat__int64_t
+#define F_S_cat__int64_t
+typedef struct S_cat__int64_t S_cat__int64_t;
+#endif
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_S_cat__int64_t
+#define D_S_cat__int64_t
+struct S_cat__int64_t { T_v_int64_t m_info; uint64_t m_meows; int64_t m_how_hungry; };
+#endif
+uint64_t f_cat__meow_count__int64_t(S_cat__int64_t* v_self) {
+  return (*v_self).m_meows;
+}
+0
+16
+4c12b8bcafe7f12f1340
+29
+f_cat__speak__int64_t_int32_t374
+#ifndef F_T_v_int32_t
+#define F_T_v_int32_t
+typedef struct T_v_int32_t T_v_int32_t;
+#endif
+#ifndef D_T_v_int32_t
+#define D_T_v_int32_t
+struct T_v_int32_t { int32_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_cat__int64_t
+#define F_S_cat__int64_t
+typedef struct S_cat__int64_t S_cat__int64_t;
+#endif
+void f_cat__speak__int64_t_int32_t(S_cat__int64_t* v_self, T_v_int32_t a0)924
+#ifndef F_S_cat__int64_t
+#define F_S_cat__int64_t
+typedef struct S_cat__int64_t S_cat__int64_t;
+#endif
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef D_S_cat__int64_t
+#define D_S_cat__int64_t
+struct S_cat__int64_t { T_v_int64_t m_info; uint64_t m_meows; int64_t m_how_hungry; };
+#endif
+#ifndef F_T_v_int32_t
+#define F_T_v_int32_t
+typedef struct T_v_int32_t T_v_int32_t;
+#endif
+#ifndef D_T_v_int32_t
+#define D_T_v_int32_t
+struct T_v_int32_t { int32_t* p; uint64_t len, cap; };
+#endif
+void f_cat__speak__int64_t_int32_t(S_cat__int64_t* v_self, T_v_int32_t a0) {
+  T_v_int32_t v_stuff_1 = a0;
+  ({ uint64_t* v_pl_3 = &(*v_self).m_meows; *v_pl_3 = ((uint64_t)((*v_pl_3) + ({ T_v_int32_t* v_sq_2 = &v_stuff_1; (uint64_t)(v_sq_2->len); }))); });
+  free((v_stuff_1).p); 
+}
+0
+16
+cec47a79e5d48d721013
+8
+f_cat__S408
+#ifndef F_T_v_S
+#define F_T_v_S
+typedef struct T_v_S T_v_S;
+#endif
+#ifndef D_T_v_S
+#define D_T_v_S
+struct T_v_S { fl_string* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_cat__S
+#define F_S_cat__S
+typedef struct S_cat__S S_cat__S;
+#endif
+#ifndef D_S_cat__S
+#define D_S_cat__S
+struct S_cat__S { T_v_S m_info; uint64_t m_meows; int64_t m_how_hungry; };
+#endif
+S_cat__S f_cat__S(uint64_t a0, int64_t a1, T_v_S a2)585
+#ifndef F_T_v_S
+#define F_T_v_S
+typedef struct T_v_S T_v_S;
+#endif
+#ifndef D_T_v_S
+#define D_T_v_S
+struct T_v_S { fl_string* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_cat__S
+#define F_S_cat__S
+typedef struct S_cat__S S_cat__S;
+#endif
+#ifndef D_S_cat__S
+#define D_S_cat__S
+struct S_cat__S { T_v_S m_info; uint64_t m_meows; int64_t m_how_hungry; };
+#endif
+S_cat__S f_cat__S(uint64_t a0, int64_t a1, T_v_S a2) {
+  uint64_t v_in_x_1 = a0;
+  int64_t v_in_y_2 = a1;
+  T_v_S v_in_info_3 = a2;
+  return ((S_cat__S){ .m_meows = v_in_x_1, .m_how_hungry = v_in_y_2, .m_info = v_in_info_3 });
+}
+0
+16
+7c8bdbb3592834361244
+14
+f_cat__int64_t514
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_cat__int64_t
+#define F_S_cat__int64_t
+typedef struct S_cat__int64_t S_cat__int64_t;
+#endif
+#ifndef D_S_cat__int64_t
+#define D_S_cat__int64_t
+struct S_cat__int64_t { T_v_int64_t m_info; uint64_t m_meows; int64_t m_how_hungry; };
+#endif
+S_cat__int64_t f_cat__int64_t(uint64_t a0, int64_t a1, T_v_int64_t a2)703
+#ifndef F_T_v_int64_t
+#define F_T_v_int64_t
+typedef struct T_v_int64_t T_v_int64_t;
+#endif
+#ifndef D_T_v_int64_t
+#define D_T_v_int64_t
+struct T_v_int64_t { int64_t* p; uint64_t len, cap; };
+#endif
+#ifndef F_S_cat__int64_t
+#define F_S_cat__int64_t
+typedef struct S_cat__int64_t S_cat__int64_t;
+#endif
+#ifndef D_S_cat__int64_t
+#define D_S_cat__int64_t
+struct S_cat__int64_t { T_v_int64_t m_info; uint64_t m_meows; int64_t m_how_hungry; };
+#endif
+S_cat__int64_t f_cat__int64_t(uint64_t a0, int64_t a1, T_v_int64_t a2) {
+  uint64_t v_in_x_1 = a0;
+  int64_t v_in_y_2 = a1;
+  T_v_int64_t v_in_info_3 = a2;
+  return ((S_cat__int64_t){ .m_meows = v_in_x_1, .m_how_hungry = v_in_y_2, .m_info = v_in_info_3 });
+}
+0

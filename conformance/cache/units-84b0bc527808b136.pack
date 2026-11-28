@@ -1,5 +1,5 @@
 16
-d867bf0b1f1a69dd6132
+156c52e049b068fd6132
 6
 f_main17
 void f_main(void)6097
@@ -82,7 +82,7 @@ void f_main(void) {
 }
 0
 16
-c99f77d1d833f8204472
+a7df93db32c83a1b4472
 5
 f_mir2031
 #ifndef F_T_t2_int32_t_int32_t_e
@@ -175,7 +175,7 @@ T_t4_NPoint_t2_int32_t_int32_t_e_t2_s_s_e_t2_ANewtype_int32_t_e_ANewtype_int32_t
 }
 0
 16
-4b610abc8f0109191510
+53c7aed5a7c8939c1510
 31
 f_test_promoted_newtype_str_ref42
 void f_test_promoted_newtype_str_ref(void)1424

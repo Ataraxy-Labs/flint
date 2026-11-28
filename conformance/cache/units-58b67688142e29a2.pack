@@ -1,0 +1,37 @@
+16
+60bb717e7073568d184
+17
+f_T__my_to_string40
+fl_string f_T__my_to_string(S_T* v_self)115
+fl_string f_T__my_to_string(S_T* v_self) {
+  return ({ const char* __t = "t"; fl_str_from(__t, strlen(__t)); });
+}
+0
+16
+4690ab2f2f45b49058
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+098ea9708ca1f41f347
+7
+f_new_t20
+void f_new_t(S_T a0)309
+#ifndef HP_fl_free_NT
+#define HP_fl_free_NT
+static void fl_free_NT(S_T* v);
+#endif
+#ifndef HB_fl_free_NT
+#define HB_fl_free_NT
+static void fl_free_NT(S_T* v) { fl_free_NT(&(*(*v).m_0)); free((*v).m_0);  }
+#endif
+void f_new_t(S_T a0) {
+  S_T v_x_1 = a0;
+  f_T__my_to_string((&v_x_1));
+  fl_free_NT(&v_x_1); 
+}
+0

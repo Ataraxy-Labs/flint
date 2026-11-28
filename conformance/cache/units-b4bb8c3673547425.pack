@@ -1,5 +1,5 @@
 16
-7f2423c84b225749200
+be4846d2d35e2a92200
 5
 f_foo33
 void* f_foo(int8_t a0, int8_t a1)151
@@ -10,7 +10,7 @@ void* f_foo(int8_t a0, int8_t a1) {
 }
 0
 16
-30fd6bc630d3309f872
+137e4c83b4e34356872
 6
 f_main17
 void f_main(void)838

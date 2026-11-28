@@ -1,5 +1,5 @@
 16
-6f8dbe5cd525c2f5370
+9769f4ce331d3ab5370
 5
 f_foo22
 void f_foo(int32_t a0)332
@@ -11,7 +11,7 @@ void f_foo(int32_t a0) {
 }
 0
 16
-8eceb926ca48fa2485
+cdaa527cc80e344385
 6
 f_main17
 void f_main(void)52

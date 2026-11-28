@@ -1,0 +1,35 @@
+16
+f8b9347cf3d0e0ac217
+16
+f_Registry__drop138
+#ifndef F_S_Registry__
+#define F_S_Registry__
+typedef struct S_Registry__ S_Registry__;
+#endif
+void f_Registry__drop(S_Registry__* v_self)51
+void f_Registry__drop(S_Registry__* v_self) {
+  
+}
+0
+16
+6d4d48da6b055372703
+6
+f_main17
+void f_main(void)669
+#ifndef D_T_fb1_rNRegistry_r_u_e
+#define D_T_fb1_rNRegistry_r_u_e
+typedef struct T_fb1_rNRegistry_r_u_e { void* env; void (*f)(void*, S_Registry*); } T_fb1_rNRegistry_r_u_e;
+#endif
+#ifndef F_T_o_fb1_rNRegistry_r_u_e
+#define F_T_o_fb1_rNRegistry_r_u_e
+typedef struct T_o_fb1_rNRegistry_r_u_e T_o_fb1_rNRegistry_r_u_e;
+#endif
+#ifndef D_T_o_fb1_rNRegistry_r_u_e
+#define D_T_o_fb1_rNRegistry_r_u_e
+struct T_o_fb1_rNRegistry_r_u_e { uint8_t tag; T_fb1_rNRegistry_r_u_e val; };
+#endif
+void f_main(void) {
+  S_Listener v_registry_listener_1 = ((S_Listener){ .m_announce = ((T_o_fb1_rNRegistry_r_u_e){ .tag = 0 }), .m_remove = ((T_o_fb1_rNRegistry_r_u_e){ .tag = 0 }) });
+  
+}
+0

@@ -1,0 +1,20 @@
+16
+75425311d112ab3789
+10
+f_Bar__foo30
+void f_Bar__foo(S_Bar* v_self)38
+void f_Bar__foo(S_Bar* v_self) {
+  
+}
+0
+16
+8f992cc2203f9d79123
+6
+f_main17
+void f_main(void)90
+void f_main(void) {
+  S_Bar v_b_1 = ((S_Bar){ ._unit = 0 });
+  f_Bar__foo((&v_b_1));
+  
+}
+0

@@ -1,5 +1,5 @@
 16
-99dfef4f1a7a79561053
+da95b5fd9724a5661053
 17
 f_lotsa_lifetimes387
 #ifndef F_T_t2_ruint32_t_ruint32_t_e
@@ -28,7 +28,7 @@ T_t2_ruint32_t_ruint32_t_e f_lotsa_lifetimes(uint32_t* a0, uint32_t* a1, uint32_
 }
 0
 16
-43a242dd9ba9c529550
+a7b7ec3581b45056550
 6
 f_main17
 void f_main(void)516

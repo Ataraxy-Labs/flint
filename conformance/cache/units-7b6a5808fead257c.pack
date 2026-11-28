@@ -1,0 +1,52 @@
+16
+003dc5c0f28b155c164
+5
+f_bar25
+int64_t f_bar(int64_t a0)123
+int64_t f_bar(int64_t a0) {
+  int64_t v_x_1 = a0;
+  return ((int64_t)((uint64_t)(v_x_1) * (uint64_t)(((int64_t)4ULL))));
+}
+0
+16
+ec192bca7fe27101164
+5
+f_foo25
+int64_t f_foo(int64_t a0)123
+int64_t f_foo(int64_t a0) {
+  int64_t v_x_1 = a0;
+  return ((int64_t)((uint64_t)(v_x_1) * (uint64_t)(((int64_t)2ULL))));
+}
+0
+16
+622ec29f91f0b136327
+6
+f_main17
+void f_main(void)249
+#ifndef D_T_fp1_int64_t_r_int64_t_e
+#define D_T_fp1_int64_t_r_int64_t_e
+typedef int64_t (*T_fp1_int64_t_r_int64_t_e)(int64_t);
+#endif
+void f_main(void) {
+  T_fp1_int64_t_r_int64_t_e v_f_1 = f_foo;
+  f_eq__fp1_int64_t_r_int64_t_e(f_foo, f_bar);
+  
+}
+1
+2
+eq37
+[FnPtr([Int("isize")], Int("isize"))]16
+74c88180a78ede00452
+29
+f_eq__fp1_int64_t_r_int64_t_e228
+#ifndef D_T_fp1_int64_t_r_int64_t_e
+#define D_T_fp1_int64_t_r_int64_t_e
+typedef int64_t (*T_fp1_int64_t_r_int64_t_e)(int64_t);
+#endif
+void f_eq__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e a0, T_fp1_int64_t_r_int64_t_e a1)182
+void f_eq__fp1_int64_t_r_int64_t_e(T_fp1_int64_t_r_int64_t_e a0, T_fp1_int64_t_r_int64_t_e a1) {
+  T_fp1_int64_t_r_int64_t_e v_x_1 = a0;
+  T_fp1_int64_t_r_int64_t_e v_y_2 = a1;
+  
+}
+0

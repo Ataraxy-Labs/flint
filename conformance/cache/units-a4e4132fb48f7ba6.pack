@@ -1,5 +1,5 @@
 16
-6d7e7e1e0d58b1c5116
+7dda23c50e484f08116
 10
 f_Foo__new22
 S_Foo f_Foo__new(void)73
@@ -8,7 +8,7 @@ S_Foo f_Foo__new(void) {
 }
 0
 16
-90a2215e84dac586260
+191a2ce2614eec97260
 6
 f_main17
 void f_main(void)226

@@ -1,0 +1,44 @@
+16
+a22733313a54399b58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0
+16
+cbcfe2077b5bb31e791
+6
+f_use_352
+#ifndef F_S_Covariant__
+#define F_S_Covariant__
+typedef struct S_Covariant__ S_Covariant__;
+#endif
+#ifndef D_T_fp1_rint64_t_r_u_e
+#define D_T_fp1_rint64_t_r_u_e
+typedef void (*T_fp1_rint64_t_r_u_e)(int64_t*);
+#endif
+#ifndef D_S_Covariant__
+#define D_S_Covariant__
+struct S_Covariant__ { T_fp1_rint64_t_r_u_e m_f; };
+#endif
+void f_use_(S_Covariant__ a0)421
+#ifndef F_S_Covariant__
+#define F_S_Covariant__
+typedef struct S_Covariant__ S_Covariant__;
+#endif
+#ifndef D_T_fp1_rint64_t_r_u_e
+#define D_T_fp1_rint64_t_r_u_e
+typedef void (*T_fp1_rint64_t_r_u_e)(int64_t*);
+#endif
+#ifndef D_S_Covariant__
+#define D_S_Covariant__
+struct S_Covariant__ { T_fp1_rint64_t_r_u_e m_f; };
+#endif
+void f_use_(S_Covariant__ a0) {
+  S_Covariant__ v_c_1 = a0;
+  S_Covariant__ v_let_2 = v_c_1;
+  
+}
+0
