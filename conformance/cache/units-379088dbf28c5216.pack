@@ -1,5 +1,5 @@
 16
-1d097d92a7b03c06343
+37f1bff6f83e4ca0343
 8
 f_Foo__x33
 uint64_t* f_Foo__x(S_Foo* v_self)291
@@ -16,7 +16,7 @@ uint64_t* f_Foo__x(S_Foo* v_self) {
 }
 0
 16
-1e65260c19682e5f556
+325dc6c18538e895556
 6
 f_main17
 void f_main(void)522
@@ -29,7 +29,7 @@ typedef struct T_a2_uint64_t T_a2_uint64_t;
 struct T_a2_uint64_t { uint64_t a[2]; };
 #endif
 void f_main(void) {
-  ({ S_Foo* v_sfoo_1 = (&c_SFOO); uint64_t* v_x_2 = f_Foo__x((&(*v_sfoo_1))); ({ uint64_t* v_pl_3 = &(*v_sfoo_1).m_x.a[fl_idx(((uint64_t)1ULL), 2)]; *v_pl_3 = ((uint64_t)((*v_pl_3) + ((uint64_t)1ULL))); }); ({ uint64_t* v_pl_4 = &(*v_x_2); *v_pl_4 = ((uint64_t)((*v_pl_4) + ((uint64_t)1ULL))); }); });
+  ({ S_Foo* v_sfoo_1 = (&g_SFOO); uint64_t* v_x_2 = f_Foo__x((&(*v_sfoo_1))); ({ uint64_t* v_pl_3 = &(*v_sfoo_1).m_x.a[fl_idx(((uint64_t)1ULL), 2)]; *v_pl_3 = ((uint64_t)((*v_pl_3) + ((uint64_t)1ULL))); }); ({ uint64_t* v_pl_4 = &(*v_x_2); *v_pl_4 = ((uint64_t)((*v_pl_4) + ((uint64_t)1ULL))); }); });
   
 }
 0

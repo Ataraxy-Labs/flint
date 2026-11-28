@@ -1,5 +1,5 @@
 16
-efc22e9b81dd0c21297
+cdae9263a4e0fccf297
 11
 f_altsimple28
 void f_altsimple(int64_t a0)246
@@ -10,7 +10,7 @@ void f_altsimple(int64_t a0) {
 }
 0
 16
-ff63a1b0f1b5b25158
+9cbf67f7b9f10cc058
 6
 f_main17
 void f_main(void)25

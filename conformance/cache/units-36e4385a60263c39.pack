@@ -1,5 +1,5 @@
 16
-05954ff4b8bd7cc9136
+3b385bd219bce1e9136
 25
 f_i32___method_on_numbers46
 void f_i32___method_on_numbers(int32_t v_self)54
@@ -8,7 +8,7 @@ void f_i32___method_on_numbers(int32_t v_self) {
 }
 0
 16
-8cdbd381a9dfc9bc105
+0b33f7fb0ee7f3d3105
 6
 f_main17
 void f_main(void)72

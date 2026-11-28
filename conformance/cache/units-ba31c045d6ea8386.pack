@@ -1,30 +1,30 @@
 16
-9046f5b33e0ec0d1102
+1e6b5b027ebb3633102
 3
 f_f23
 uint32_t f_f(S_Foo* a0)66
 uint32_t f_f(S_Foo* a0) {
   S_Foo* v_b_1 = a0;
-  return c_FNUM;
+  return g_FNUM;
 }
 0
 16
-1d5d3574b9ccd6a6102
+1088b172595580d5102
 3
 f_g23
 uint32_t f_g(S_Foo* a0)66
 uint32_t f_g(S_Foo* a0) {
   S_Foo* v_b_1 = a0;
-  return c_GNUM;
+  return g_GNUM;
 }
 0
 16
-fbbe2c745e2ca72c243
+89d968980b2de93e243
 6
 f_main17
 void f_main(void)209
 void f_main(void) {
-  S_Foo v_b_1 = ((S_Foo){ .tag = 1, .u.v_Baz.m_0 = (&c_NUM), .u.v_Baz.m_1 = (&c_NUM) });
+  S_Foo v_b_1 = ((S_Foo){ .tag = 1, .u.v_Baz.m_0 = (&g_NUM), .u.v_Baz.m_1 = (&g_NUM) });
   (v_b_1 = ((S_Foo){ .tag = 0, .u.v_Bar.m_0 = f_f((&v_b_1)), .u.v_Bar.m_1 = f_g((&v_b_1)) }));
   
 }

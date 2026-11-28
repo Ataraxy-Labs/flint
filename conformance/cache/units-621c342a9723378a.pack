@@ -1,5 +1,5 @@
 16
-5fc1f4a26e5e3576102
+b459b8fa5cb4250a102
 6
 f_S__a27
 int64_t f_S__a(S_S* v_self)59
@@ -8,7 +8,7 @@ int64_t f_S__a(S_S* v_self) {
 }
 0
 16
-dc0ea248db6b758a102
+f3c0d4b04679e5a7102
 6
 f_S__b27
 int64_t f_S__b(S_S* v_self)59
@@ -17,7 +17,7 @@ int64_t f_S__b(S_S* v_self) {
 }
 0
 16
-4f5e1d18d3173e1e102
+28bb135c16c2c751102
 6
 f_S__c27
 int64_t f_S__c(S_S* v_self)59
@@ -26,7 +26,7 @@ int64_t f_S__c(S_S* v_self) {
 }
 0
 16
-241b914a45bbd952102
+ca2e1c2817821f52102
 6
 f_S__d27
 int64_t f_S__d(S_S* v_self)59
@@ -35,12 +35,12 @@ int64_t f_S__d(S_S* v_self) {
 }
 0
 16
-b2f21459d2058f61167
+658b7dc2bd1eda7e183
 6
 f_main17
-void f_main(void)115
+void f_main(void)131
 void f_main(void) {
-  S_S* v_value_1 = (&((S_S[1]){ ((S_S){ .m_bogus = ({ }) }) })[0]);
+  S_S* v_value_1 = (&((S_S[1]){ ((S_S){ .m_bogus = ({ ({ }); (char)0; }) }) })[0]);
   f_f__NS(v_value_1);
   
 }
@@ -48,7 +48,7 @@ void f_main(void) {
 1
 f12
 [Named("S")]16
-919014245a24ff022188
+a8667e46a8eac21a2188
 7
 f_f__NS21
 void f_f__NS(S_S* a0)2148

@@ -1,40 +1,40 @@
 16
-8289c1f37dab1e90156
+23ebbc45721f4ce1156
 11
 f_Foo__bar131
 void f_Foo__bar1(S_Foo* v_self)102
 void f_Foo__bar1(S_Foo* v_self) {
-  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)7ULL)))); });
+  ({ (g_COUNT = ((uint64_t)(g_COUNT * ((uint64_t)7ULL)))); });
   
 }
 0
 16
-9b2cf2a0cdefbe57155
+e6a94a0208161d84155
 11
 f_Foo__bar230
 void f_Foo__bar2(S_Foo v_self)102
 void f_Foo__bar2(S_Foo v_self) {
-  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)11ULL)))); });
+  ({ (g_COUNT = ((uint64_t)(g_COUNT * ((uint64_t)11ULL)))); });
   
 }
 0
 16
-a671adf901545fae155
+9a8e7325ef3384f5155
 11
 f_Foo__bar330
 void f_Foo__bar3(S_Foo v_self)102
 void f_Foo__bar3(S_Foo v_self) {
-  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)13ULL)))); });
+  ({ (g_COUNT = ((uint64_t)(g_COUNT * ((uint64_t)13ULL)))); });
   
 }
 0
 16
-1a7b66830cf1fad0452
+f7d1014132e5fb9b452
 10
 f_Foo__baz29
 void f_Foo__baz(S_Foo v_self)401
 void f_Foo__baz(S_Foo v_self) {
-  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)17ULL)))); });
+  ({ (g_COUNT = ((uint64_t)(g_COUNT * ((uint64_t)17ULL)))); });
   f_Foo__foo1((&v_self));
   f_Foo__foo2(v_self);
   f_Foo__foo3((*({ S_Foo* __b = malloc(sizeof(S_Foo) ? sizeof(S_Foo) : 1); *__b = v_self; __b; })));
@@ -45,37 +45,37 @@ void f_Foo__baz(S_Foo v_self) {
 }
 0
 16
-15a4a67293c66c01156
+d520f3dc9a93d2a8156
 11
 f_Foo__foo131
 void f_Foo__foo1(S_Foo* v_self)102
 void f_Foo__foo1(S_Foo* v_self) {
-  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)2ULL)))); });
+  ({ (g_COUNT = ((uint64_t)(g_COUNT * ((uint64_t)2ULL)))); });
   
 }
 0
 16
-670e95ff18708753154
+2c4667e7d9c2b383154
 11
 f_Foo__foo230
 void f_Foo__foo2(S_Foo v_self)101
 void f_Foo__foo2(S_Foo v_self) {
-  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)3ULL)))); });
+  ({ (g_COUNT = ((uint64_t)(g_COUNT * ((uint64_t)3ULL)))); });
   
 }
 0
 16
-c905625426bbac1d154
+ef6c47a12b161958154
 11
 f_Foo__foo330
 void f_Foo__foo3(S_Foo v_self)101
 void f_Foo__foo3(S_Foo v_self) {
-  ({ (c_COUNT = ((uint64_t)(c_COUNT * ((uint64_t)5ULL)))); });
+  ({ (g_COUNT = ((uint64_t)(g_COUNT * ((uint64_t)5ULL)))); });
   
 }
 0
 16
-2cee7d8cc868474a1363
+506cfb07e52198951363
 6
 f_main17
 void f_main(void)1328
@@ -88,7 +88,7 @@ void f_main(void) {
   f_Foo__bar2(v_x_1);
   f_Foo__bar3((*({ S_Foo* __b = malloc(sizeof(S_Foo) ? sizeof(S_Foo) : 1); *__b = v_x_1; __b; })));
   f_Foo__baz(v_x_1);
-  ({ ({ uint64_t v_l_2 = c_COUNT; uint64_t v_r_3 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)2ULL) * ((uint64_t)2ULL))) * ((uint64_t)3ULL))) * ((uint64_t)3ULL))) * ((uint64_t)5ULL))) * ((uint64_t)5ULL))) * ((uint64_t)7ULL))) * ((uint64_t)7ULL))) * ((uint64_t)11ULL))) * ((uint64_t)11ULL))) * ((uint64_t)13ULL))) * ((uint64_t)13ULL))) * ((uint64_t)17ULL))); if (!((v_l_2 == v_r_3))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); });
+  ({ ({ uint64_t v_l_2 = g_COUNT; uint64_t v_r_3 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)2ULL) * ((uint64_t)2ULL))) * ((uint64_t)3ULL))) * ((uint64_t)3ULL))) * ((uint64_t)5ULL))) * ((uint64_t)5ULL))) * ((uint64_t)7ULL))) * ((uint64_t)7ULL))) * ((uint64_t)11ULL))) * ((uint64_t)11ULL))) * ((uint64_t)13ULL))) * ((uint64_t)13ULL))) * ((uint64_t)17ULL))); if (!((v_l_2 == v_r_3))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs("assertion `left == right` failed", __ms);  fputs("\n  left: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_l_2)); fl_out(__ms, __b, 0, 0, ' ', 1); } fputs("\n right: ", __ms); { char __b[48]; snprintf(__b, sizeof __b, "%llu", (unsigned long long)(v_r_3)); fl_out(__ms, __b, 0, 0, ' ', 1); } fclose(__ms); fl_panic(__mb); } }); });
   
 }
 0

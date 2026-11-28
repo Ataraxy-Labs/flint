@@ -1,5 +1,5 @@
 16
-67993420316ce901102
+878197a2f201fbfa102
 6
 f_A__f27
 int64_t f_A__f(S_A* v_self)59
@@ -8,7 +8,7 @@ int64_t f_A__f(S_A* v_self) {
 }
 0
 16
-50037963398277ba102
+5933d479c7846fb9102
 6
 f_A__g27
 int64_t f_A__g(S_A* v_self)59
@@ -17,7 +17,7 @@ int64_t f_A__g(S_A* v_self) {
 }
 0
 16
-1e39ed0fb2d09ed5675
+94419793a71965db675
 6
 f_main17
 void f_main(void)622
@@ -30,7 +30,7 @@ void f_main(void) {
 2
 gg12
 [Named("A")]16
-db4da9cfbce9bbbb116
+e68384b603a3797c116
 8
 f_gg__NA25
 int64_t f_gg__NA(S_A* a0)73

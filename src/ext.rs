@@ -75,6 +75,7 @@ pub fn is_chain(e: &Expr) -> bool {
     match e {
         Expr::Range(..) => true,
         Expr::Call(n, _, a) if a.is_empty() && (n == "env::args" || n == "std::env::args" || n == "args") => true,
+        Expr::Call(n, _, _) if matches!(n.trim_start_matches("std::"), "iter::once" | "iter::empty" | "iter::repeat" | "once" | "repeat" | "empty" | "iter::successors") => true,
         Expr::MCall(_, m, _, _) if SOURCES.contains(&m.as_str()) => true,
         Expr::MCall(r, m, _, _) if ADAPTERS.contains(&m.as_str()) => is_chain(r),
         _ => false,
@@ -670,6 +671,47 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), c), bt)
             }
+            ("mem::size_of" | "size_of" | "mem::align_of" | "align_of", 0) if !self.g.funcs.contains_key(name) => {
+                let t = targs.first().cloned().ok_or("size_of needs a type: size_of::<T>()")?;
+                let t = self.resolve(&t);
+                self.use_ty(&t);
+                let k = if n.ends_with("align_of") { "_Alignof" } else { "sizeof" };
+                (if matches!(t, Ty::Unit | Ty::Never) { "((uint64_t)0)".to_string() } else { format!("((uint64_t){}({}))", k, cty(&t)) }, Ty::Int("usize"))
+            }
+            ("mem::size_of_val" | "size_of_val" | "mem::align_of_val", 1) if !self.g.funcs.contains_key(name) => {
+                let (_, t) = self.expr(&args[0], None)?;
+                let t = match self.resolve(&t) {
+                    Ty::Ref(i, _) => *i,
+                    t => t,
+                };
+                let t = self.resolve(&t);
+                (if matches!(t, Ty::Unit) { "((uint64_t)0)".into() } else { format!("((uint64_t)sizeof({}))", cty(&t)) }, Ty::Int("usize"))
+            }
+            ("mem::transmute" | "transmute", 1) => {
+                let (c, from) = self.expr(&args[0], None)?;
+                let to = targs.get(1).cloned().or_else(|| exp.clone()).ok_or("transmute needs a target type")?;
+                let to = self.resolve(&to);
+                self.use_ty(&to);
+                (format!("({{ union {{ {} a; {} b; }} __u; __u.a = {}; __u.b; }})", fty(&self.resolve(&from)), fty(&to), c), to)
+            }
+            ("mem::zeroed" | "zeroed" | "mem::uninitialized", 0) => {
+                let t = targs.first().cloned().or_else(|| exp.clone()).ok_or("mem::zeroed needs a type")?;
+                let t = self.resolve(&t);
+                self.use_ty(&t);
+                (format!("({{ {0} __z; memset(&__z, 0, sizeof __z); __z; }})", fty(&t)), t)
+            }
+            ("mem::forget" | "forget", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                self.consume(&args[0], &t);
+                (format!("({{ (void)({}); }})", c), Ty::Unit)
+            }
+            ("ManuallyDrop::new" | "mem::ManuallyDrop::new" | "UnsafeCell::new" | "cell::UnsafeCell::new" | "hint::black_box" | "black_box" | "convert::identity" | "identity", 1) if !self.g.funcs.contains_key(name) => return Ok(Some(match &exp {
+                Some(e) => self.expr_coerce(&args[0], &e.clone())?,
+                None => self.expr(&args[0], None)?,
+            })),
+            ("swap", 2) if !self.g.funcs.contains_key(name) => return self.std_call("mem::swap", targs, args, expect),
+            ("replace", 2) if !self.g.funcs.contains_key(name) => return self.std_call("mem::replace", targs, args, expect),
+            ("take", 1) if !self.g.funcs.contains_key(name) => return self.std_call("mem::take", targs, args, expect),
             ("mem::swap", 2) => {
                 let (a, at) = self.expr(&args[0], None)?;
                 let (b, bt) = self.expr(&args[1], Some(&at))?;
@@ -2452,6 +2494,22 @@ impl<'a> Fx<'a> {
             return Ok(Source { setup: format!("{} {} = {}; ", cty(&t), it, c), head: "for (;;)".into(), init: format!("{} {} = {}; if (!{}.tag) goto {}; {} {} = {}.val; ", cty(&ot), o, call, o, brk, cty(&el), i, o), elem: i, elem_ty: el });
         }
         match e {
+            Expr::Call(n, targs, a) if matches!(n.trim_start_matches("std::"), "iter::once" | "iter::empty" | "iter::repeat" | "once" | "repeat" | "empty") => {
+                let n = n.trim_start_matches("std::").trim_start_matches("iter::");
+                let k = self.fresh("k");
+                if n == "empty" {
+                    let t = targs.first().cloned().map(|t| self.src_ty(&t)).unwrap_or_else(|| self.new_var());
+                    return Ok(Source { setup: String::new(), head: "for (int __never = 0; __never; )".into(), init: format!("{} {}; ", cty(&t), i), elem: i, elem_ty: t });
+                }
+                let (c, t) = self.expr(&a[0], None)?;
+                self.use_ty(&t);
+                let v = self.fresh("rv");
+                if n == "once" {
+                    return Ok(Source { setup: format!("{} {} = {}; ", cty(&t), v, c), head: format!("for (int {k} = 0; {k} < 1; {k}++)"), init: format!("{} {} = {}; ", cty(&t), i, v), elem: i, elem_ty: t });
+                }
+                let cl = self.clone_code(&v, &t)?;
+                return Ok(Source { setup: format!("{} {} = {}; ", cty(&t), v, c), head: "for (;;)".into(), init: format!("{} {} = {}; ", cty(&t), i, cl), elem: i, elem_ty: t });
+            }
             Expr::Call(..) => {
                 // env::args()
                 let k = self.fresh("k");

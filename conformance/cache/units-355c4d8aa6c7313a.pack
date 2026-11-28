@@ -1,5 +1,5 @@
 16
-3b5965925a29c4d25390
+0bd726e8ec9b59ba5390
 6
 f_main17
 void f_main(void)5181
@@ -84,7 +84,7 @@ cat::speak16
 [String, String]15
 cat::meow_count8
 [String]16
-2b65998986c5d26a595
+48ae76b05cac2809595
 20
 f_cat__meow_count__S126
 #ifndef F_S_cat__S
@@ -113,7 +113,7 @@ uint64_t f_cat__meow_count__S(S_cat__S* v_self) {
 }
 0
 16
-afb5f7c6124097dd1051
+479168e5cc7654f21051
 17
 f_cat__speak__S_S286
 #ifndef F_T_v_S
@@ -152,7 +152,7 @@ void f_cat__speak__S_S(S_cat__S* v_self, T_v_S a0) {
 }
 0
 16
-c6eb2afc887542e0737
+81d1dac07b926ecb737
 26
 f_cat__meow_count__int64_t162
 #ifndef F_S_cat__int64_t
@@ -181,7 +181,7 @@ uint64_t f_cat__meow_count__int64_t(S_cat__int64_t* v_self) {
 }
 0
 16
-4c12b8bcafe7f12f1340
+83e6e6eec98aba091340
 29
 f_cat__speak__int64_t_int32_t374
 #ifndef F_T_v_int32_t
@@ -228,7 +228,7 @@ void f_cat__speak__int64_t_int32_t(S_cat__int64_t* v_self, T_v_int32_t a0) {
 }
 0
 16
-cec47a79e5d48d721013
+27a67669d331ed301013
 8
 f_cat__S408
 #ifndef F_T_v_S
@@ -272,7 +272,7 @@ S_cat__S f_cat__S(uint64_t a0, int64_t a1, T_v_S a2) {
 }
 0
 16
-7c8bdbb3592834361244
+5e90381c7d530c241244
 14
 f_cat__int64_t514
 #ifndef F_T_v_int64_t

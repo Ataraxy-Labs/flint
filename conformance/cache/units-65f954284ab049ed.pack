@@ -1,5 +1,5 @@
 16
-0b69c21543842735203
+cf329b59b39fddcf203
 11
 f_foo__drop31
 void f_foo__drop(S_foo* v_self)149
@@ -9,7 +9,7 @@ void f_foo__drop(S_foo* v_self) {
 }
 0
 16
-170c1469f1326d32432
+12831b5bf3aaa42b432
 6
 f_main17
 void f_main(void)398

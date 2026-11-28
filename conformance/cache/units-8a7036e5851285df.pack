@@ -1,5 +1,5 @@
 16
-94457934fcb60bc4887
+87ccd1857f454b51887
 6
 f_main17
 void f_main(void)649
@@ -32,7 +32,7 @@ u_foo19
 [Boxed(Int("i32"))]5
 u_foo12
 [Int("i32")]16
-6468bfe31f389635129
+fcdbd075b153b2cb129
 16
 f_u_foo__int32_t33
 void f_u_foo__int32_t(int32_t a0)69
@@ -42,7 +42,7 @@ void f_u_foo__int32_t(int32_t a0) {
 }
 0
 16
-58846face67f1284157
+d0ee6fa0389c68d2157
 18
 f_u_foo__B_int32_t36
 void f_u_foo__B_int32_t(int32_t* a0)92
@@ -52,7 +52,7 @@ void f_u_foo__B_int32_t(int32_t* a0) {
 }
 0
 16
-89c3178cb5d22623129
+c1608464b8e63528129
 16
 f_s_foo__int32_t33
 void f_s_foo__int32_t(int32_t a0)69
@@ -62,7 +62,7 @@ void f_s_foo__int32_t(int32_t a0) {
 }
 0
 16
-354c70c354fc6762157
+f435aceba302dece157
 18
 f_s_foo__B_int32_t36
 void f_s_foo__B_int32_t(int32_t* a0)92
@@ -72,7 +72,7 @@ void f_s_foo__B_int32_t(int32_t* a0) {
 }
 0
 16
-3658091187d7f816129
+e54f42491c2c64a3129
 16
 f_p_foo__int32_t33
 void f_p_foo__int32_t(int32_t a0)69
@@ -82,7 +82,7 @@ void f_p_foo__int32_t(int32_t a0) {
 }
 0
 16
-3060396fb7569f97157
+4e26545a880b5f4c157
 18
 f_p_foo__B_int32_t36
 void f_p_foo__B_int32_t(int32_t* a0)92
@@ -92,7 +92,7 @@ void f_p_foo__B_int32_t(int32_t* a0) {
 }
 0
 16
-d5b9076170c06fd2130
+f6251032205aeffe130
 13
 f_p_foo__B_Nr27
 void f_p_foo__B_Nr(S_r* a0)79
@@ -102,7 +102,7 @@ void f_p_foo__B_Nr(S_r* a0) {
 }
 0
 16
-ad5e75c0605fee1f127
+bd37033901217b94127
 11
 f_p_foo__Nr24
 void f_p_foo__Nr(S_r a0)81
@@ -112,7 +112,7 @@ void f_p_foo__Nr(S_r a0) {
 }
 0
 16
-4470a7f0a783e254112
+463eaa309afc38d8112
 3
 f_r19
 S_r f_r(int64_t a0)80
@@ -122,7 +122,7 @@ S_r f_r(int64_t a0) {
 }
 0
 16
-5504d7edf023302481
+f7428055fba7ff6f81
 9
 f_r__drop27
 void f_r__drop(S_r* v_self)35

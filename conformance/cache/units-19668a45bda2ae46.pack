@@ -1,5 +1,5 @@
 16
-bf87bcfdf3dbbfe6319
+40efc100e8959058319
 6
 f_main17
 void f_main(void)253
@@ -14,7 +14,7 @@ void f_main(void) {
 4
 use_23
 [Ref(Int("i32"), true)]16
-6f48e2768e1f6748103
+42e6e08fc5a86095103
 16
 f_use___rint32_t34
 void f_use___rint32_t(int32_t* a0)42
@@ -23,7 +23,7 @@ void f_use___rint32_t(int32_t* a0) {
 }
 0
 16
-9dbe6bb4214fd2ef74
+b7a0073b34b3d40874
 7
 f_maybe18
 bool f_maybe(void)39

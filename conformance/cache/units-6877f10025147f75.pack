@@ -1,5 +1,5 @@
 16
-01017e88843c30e6119
+dd8cb1f9b69b33c6119
 5
 f_bar28
 uint64_t f_bar(uint64_t* a0)76
@@ -9,7 +9,7 @@ uint64_t f_bar(uint64_t* a0) {
 }
 0
 16
-0c34a1b5a078b0cf118
+54cebeb899e5ee43118
 5
 f_foo29
 uint64_t* f_foo(uint64_t* a0)74
@@ -19,7 +19,7 @@ uint64_t* f_foo(uint64_t* a0) {
 }
 0
 16
-5bc73bc4bbe10eb0751
+bae29437ff8fd8b8751
 6
 f_main17
 void f_main(void)717

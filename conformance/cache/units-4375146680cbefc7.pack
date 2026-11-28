@@ -1,0 +1,27 @@
+16
+97bc5915cd966c5a157
+6
+f_S__f17
+S_S* f_S__f(void)123
+S_S* f_S__f(void) {
+  return ({ S_S* __b = malloc(sizeof(S_S) ? sizeof(S_S) : 1); *__b = ((S_S){ ._unit = 0 }); __b; });
+}
+0
+16
+e2e5d8c2cfcf38f2173
+11
+f_S__f__ov122
+S_S* f_S__f__ov1(void)128
+S_S* f_S__f__ov1(void) {
+  return ({ S_S* __b = malloc(sizeof(S_S) ? sizeof(S_S) : 1); *__b = ((S_S){ ._unit = 0 }); __b; });
+}
+0
+16
+1479fe2aeb2877fc58
+6
+f_main17
+void f_main(void)25
+void f_main(void) {
+  
+}
+0

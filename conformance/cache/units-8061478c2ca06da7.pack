@@ -1,5 +1,5 @@
 16
-be3890bf87ee3149691
+6bb3f1ff97d1727a691
 6
 f_main17
 void f_main(void)657
@@ -20,7 +20,7 @@ typedef struct T_o_t2_u_ruint8_t_e T_o_t2_u_ruint8_t_e;
 struct T_o_t2_u_ruint8_t_e { uint8_t tag; T_t2_u_ruint8_t_e val; };
 #endif
 void f_main(void) {
-  uint8_t* v_ptr_1 = ({ (*((uint8_t**)(((S__*)((&c_NONE)))))); });
+  uint8_t* v_ptr_1 = ({ (*((uint8_t**)(((S__*)((&g_NONE)))))); });
   ({ if (!(((void*)(v_ptr_1) == 0))) { fl_panic("assertion failed"); } });
   
 }

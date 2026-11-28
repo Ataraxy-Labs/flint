@@ -1,5 +1,5 @@
 16
-88e3f51d6ad1380771
+8e7e2071c35a1d3d71
 10
 f__Y___bar21
 void f__Y___bar(void)29
@@ -8,7 +8,7 @@ void f__Y___bar(void) {
 }
 0
 16
-da47077a97522e0758
+383476702a212b4b58
 6
 f__foo17
 void f__foo(void)25
@@ -17,7 +17,7 @@ void f__foo(void) {
 }
 0
 16
-12d7d72e092a0bc258
+bf0ef38f6e34915258
 6
 f__qux17
 void f__qux(void)25
@@ -26,7 +26,7 @@ void f__qux(void) {
 }
 0
 16
-732db5b06bc23f5e58
+7767a6935518ec3f58
 6
 f_main17
 void f_main(void)25

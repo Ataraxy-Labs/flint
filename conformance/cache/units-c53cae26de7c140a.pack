@@ -1,5 +1,5 @@
 16
-efa117bb5043cc19767
+4f4617c19ed7be13767
 5
 f_foo32
 uint32_t f_foo(bool a0, bool a1)719
@@ -18,7 +18,7 @@ uint32_t f_foo(bool a0, bool a1) {
 }
 0
 16
-7534fd1ca83b44232260
+7038d66d662681732260
 6
 f_main17
 void f_main(void)2225

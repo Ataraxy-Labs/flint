@@ -1,5 +1,5 @@
 16
-06d9d48c06ed4b3558
+f923bc77f0ef1d8058
 6
 f_bare17
 void f_bare(void)25
@@ -8,7 +8,7 @@ void f_bare(void) {
 }
 0
 16
-afdc7e4fdf32e7b6219
+2454d57619558bbf219
 6
 f_main17
 void f_main(void)151
@@ -24,7 +24,7 @@ void f_main(void) {
 11
 likes_block17
 [FnPtr([], Unit)]16
-772cd239cb56485e268
+f14f60da0b33b88b268
 25
 f_likes_block__fp0__r_u_e136
 #ifndef D_T_fp0__r_u_e

@@ -1,8 +1,8 @@
 16
-d08b1b406cf2c890651
+84b6df60dc0f3c45741
 6
 f_main17
-void f_main(void)617
+void f_main(void)707
 #ifndef F_T_a1_u
 #define F_T_a1_u
 typedef struct T_a1_u T_a1_u;
@@ -20,8 +20,8 @@ typedef struct T_a2_u T_a2_u;
 struct T_a2_u { char a[2]; };
 #endif
 void f_main(void) {
-  void** v_let_2 = (&((void*[1]){ (&({ T_a1_u v_ix_1 = ((T_a1_u){ .a = { ({ }) } }); v_ix_1.a[fl_idx(((uint64_t)0ULL), 1)]; })) })[0]);
-  ({ { void* v_fa_4 = (&({ T_a2_u v_ix_3 = ((T_a2_u){ .a = { ({ }), ({ }) } }); v_ix_3.a[fl_idx(((uint64_t)1ULL), 2)]; })); fputs("()", stdout); } fputs("\n", stdout); });
+  void** v_let_2 = (&((void*[1]){ ({ ({ T_a1_u v_ix_1 = ((T_a1_u){ .a = { ({ ({ }); (char)0; }) } }); v_ix_1.a[fl_idx(((uint64_t)0ULL), 1)]; }); (void*)&fl_unit; }) })[0]);
+  ({ { void* v_fa_4 = ({ ({ T_a2_u v_ix_3 = ((T_a2_u){ .a = { ({ ({ }); (char)0; }), ({ ({ }); (char)0; }) } }); v_ix_3.a[fl_idx(((uint64_t)1ULL), 2)]; }); (void*)&fl_unit; }); fputs("()", stdout); } fputs("\n", stdout); });
   
 }
 0

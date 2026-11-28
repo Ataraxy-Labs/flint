@@ -1,5 +1,5 @@
 16
-ade97a166ac1ab2596
+e44571874eaef46296
 6
 f_good24
 void f_good(int64_t* a0)56
@@ -9,7 +9,7 @@ void f_good(int64_t* a0) {
 }
 0
 16
-4750d20693efe59a268
+efd5a3584f36ac9c268
 6
 f_main17
 void f_main(void)182
@@ -25,7 +25,7 @@ void f_main(void) {
 6
 called41
 [FnPtr([Ref(Int("isize"), false)], Unit)]16
-12f63a41a06e0300318
+cdf1250845338407318
 28
 f_called__fp1_rint64_t_r_u_e175
 #ifndef D_T_fp1_rint64_t_r_u_e

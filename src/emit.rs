@@ -34,6 +34,7 @@ pub struct Globals {
     pub externs: HashMap<String, Func>,
     pub overloads: HashMap<String, Vec<String>>,
     pub statics: HashMap<String, Ty>,
+    pub assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)>,
 }
 
 // a closure passed to a generic function: its body is expanded inside the callee, reaching captured variables
@@ -137,7 +138,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     let traits = p.traits.iter().map(|t| t.name.clone()).collect();
     let trait_sigs = p.traits.iter().map(|t| (t.name.clone(), t.sigs.clone())).collect();
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect() })
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc: p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect() })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -238,6 +239,7 @@ pub fn mangle(t: &Ty) -> String {
         Ty::Set(k, so) => format!("{}_{}_e", if *so { "bs" } else { "hs" }, mangle(k)),
         Ty::Dyn(t) => format!("D{}", t),
         Ty::Rc(t) => format!("r{}", mangle(t)),
+        Ty::Assoc(b, n) => format!("AS{}_{}", mangle(b), n),
         Ty::FnPtr(ps, r) => format!("fp{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle).collect::<Vec<_>>().join("_"), mangle(r)),
         Ty::FnBox(ps, r) => format!("fb{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle).collect::<Vec<_>>().join("_"), mangle(r)),
     }
@@ -270,6 +272,7 @@ pub fn cty(t: &Ty) -> String {
         Ty::Param(n) => format!("PARAM_{}", n),
         Ty::Closure(id) if *id >= GLOBAL_CLOSURE => format!("T_env_{}*", id - GLOBAL_CLOSURE),
         Ty::FnPtr(..) | Ty::FnBox(..) => format!("T_{}", mangle(t)),
+        Ty::Assoc(..) => format!("UNRESOLVED_{}", mangle(t)),
         Ty::Closure(_) => "int".into(),
         Ty::Formatter => "FILE*".into(),
     }
@@ -327,6 +330,7 @@ pub fn subst(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
         Ty::Map(k, v, so) => Ty::Map(Box::new(subst(k, m)), Box::new(subst(v, m)), *so),
         Ty::Set(k, so) => Ty::Set(Box::new(subst(k, m)), *so),
         Ty::Rc(i) => Ty::Rc(Box::new(subst(i, m))),
+        Ty::Assoc(b, n) => Ty::Assoc(Box::new(subst(b, m)), n.clone()),
         Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| subst(x, m)).collect(), Box::new(subst(r, m))),
         Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| subst(x, m)).collect(), Box::new(subst(r, m))),
         t => t.clone(),
@@ -704,14 +708,33 @@ pub fn proto_of(f: &Func, m: &HashMap<String, Ty>, cname: &str) -> String {
     format!("{}{} {}({})", nr, cty(&ret), cname, ps.join(", "))
 }
 
+fn fgen_map(name: &str, g: &Globals, args: &[Ty]) -> HashMap<String, Ty> {
+    g.funcs.get(name).map(|f| f.generics.iter().cloned().zip(args.iter().cloned()).collect()).unwrap_or_default()
+}
+
 pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     if args.len() != f.generics.len() {
         return Err(format!("{} needs {} type arguments", f.name, f.generics.len()));
     }
     let m: HashMap<String, Ty> = f.generics.iter().cloned().zip(args.iter().cloned()).collect();
     let cname = inst_name(&f.name, args);
-    let ret = subst(&f.ret, &m);
-    let mut x = Fx::new(g, ret.clone(), m.clone());
+    // associated types in the signature (Self::Item, T::Output): resolve them now that the generics are known
+    let probe = Fx::new(g, Ty::Unit, m.clone());
+    let fixed = Func {
+        params: f.params.iter().map(|(p, t)| (p.clone(), probe.deep(&subst(t, &m)))).collect(),
+        ret: probe.deep(&subst(&f.ret, &m)),
+        self_ty: f.self_ty.as_ref().map(|t| probe.deep(&subst(t, &m))),
+        generics: vec![],
+        ..f.clone()
+    };
+    drop(probe);
+    let f = &fixed;
+    let m: HashMap<String, Ty> = HashMap::new();
+    let ret = f.ret.clone();
+    let mut x = Fx::new(g, ret.clone(), f.generics.iter().cloned().zip(args.iter().cloned()).collect());
+    for (k, v) in fgen_map(&f.name, g, args) {
+        x.sub.insert(k, v);
+    }
     let mut body = String::new();
     if let Some(t) = self_param_ty(f, &m) {
         x.scopes[0].push(("self".into(), t, "v_self".into()));
@@ -809,6 +832,7 @@ pub fn has_var(t: &Ty) -> bool {
         Ty::Var(_) | Ty::Param(_) => true,
         Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Vec(i) | Ty::Boxed(i) | Ty::Slice(i) | Ty::Rc(i) => has_var(i),
         Ty::FnPtr(ps, r) | Ty::FnBox(ps, r) => ps.iter().any(has_var) || has_var(r),
+        Ty::Assoc(..) => true,
         Ty::Tuple(ts) | Ty::App(_, ts) => ts.iter().any(has_var),
         Ty::Res(a, b) | Ty::Map(a, b, _) => has_var(a) || has_var(b),
         Ty::Set(a, _) => has_var(a),
@@ -1152,6 +1176,7 @@ impl<'a> Fx<'a> {
             Ty::Map(k, v, so) => Ty::Map(Box::new(self.freshen(k)), Box::new(self.freshen(v)), *so),
             Ty::Set(k, so) => Ty::Set(Box::new(self.freshen(k)), *so),
             Ty::Rc(i) => Ty::Rc(Box::new(self.freshen(i))),
+            Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.freshen(b)), n.clone()),
             Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| self.freshen(x)).collect(), Box::new(self.freshen(r))),
             Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.freshen(x)).collect(), Box::new(self.freshen(r))),
             t => t.clone(),
@@ -1228,9 +1253,26 @@ impl<'a> Fx<'a> {
                     None => return t,
                 },
                 Ty::Rc(i) => return Ty::Ref(i.clone(), true),
+                Ty::Assoc(b, n) => match self.assoc_of(b, n) {
+                    Some(u) => t = u,
+                    None => return t,
+                },
                 _ => return t,
             }
         }
+    }
+
+    // <B as Trait>::N once B is known: the impl's `type N = ..`, with the impl's generics bound from B
+    pub fn assoc_of(&self, b: &Ty, n: &str) -> Option<Ty> {
+        let b = self.deep(b);
+        if has_var(&b) {
+            return None;
+        }
+        let key = crate::syntax::type_key(&b);
+        let (at, _ig, target) = self.g.assoc.get(&(key.clone(), n.to_string())).or_else(|| self.g.assoc.get(&("__any".to_string(), n.to_string())))?.clone();
+        let mut map: HashMap<String, Ty> = HashMap::new();
+        crate::ext::match_ty(&target, &b, &mut map);
+        Some(subst(&at, &map))
     }
 
     pub fn deep(&self, t: &Ty) -> Ty {
@@ -2840,6 +2882,39 @@ impl<'a> Fx<'a> {
     }
 
     pub fn pat_test(&mut self, p: &Pat, code: &str, ty: &Ty, by_ref: bool, irrefutable: bool) -> R<(Vec<String>, Vec<(String, Ty, String)>)> {
+        // `(a, .., z)` / `V(x, ..)`: fill the rest with wildcards once the arity is known
+        let expand = |ps: &Vec<Pat>, n: usize| -> Vec<Pat> {
+            match ps.iter().position(|q| matches!(q, Pat::Rest(None))) {
+                Some(r) if !matches!(ty, Ty::Ref(..)) || true => {
+                    let fill = n.saturating_sub(ps.len() - 1);
+                    let mut v: Vec<Pat> = ps[..r].to_vec();
+                    v.extend(std::iter::repeat(Pat::Wild).take(fill));
+                    v.extend(ps[r + 1..].iter().cloned());
+                    v
+                }
+                _ => ps.clone(),
+            }
+        };
+        if let Pat::Tuple(ps) = p {
+            if ps.iter().any(|q| matches!(q, Pat::Rest(None))) {
+                if let Ty::Tuple(ts) = self.resolve(&self.deref_code("", ty).1) {
+                    return self.pat_test(&Pat::Tuple(expand(ps, ts.len())), code, ty, by_ref, irrefutable);
+                }
+            }
+        }
+        if let Pat::Variant(name, ps) = p {
+            if ps.iter().any(|q| matches!(q, Pat::Rest(None))) {
+                let base = self.resolve(&self.deref_code("", ty).1);
+                let last = name.rsplit("::").next().unwrap_or("");
+                let n = if let Some(vs) = enum_variants(self.g, &base) {
+                    vs.iter().find(|v| v.0 == last).map(|v| v.1.len())
+                } else {
+                    struct_fields(self.g, &base).map(|f| f.0.len())
+                };
+                let n = n.unwrap_or(if matches!(last, "Some" | "Ok" | "Err") { 1 } else { 0 });
+                return self.pat_test(&Pat::Variant(name.clone(), expand(ps, n)), code, ty, by_ref, irrefutable);
+            }
+        }
         // a binding keeps Rc as Rc (so clone stays a pointer copy)
         if let (Pat::Bind(n), Ty::Rc(_), false) = (p, self.raw(ty), by_ref) {
             return Ok((vec![], vec![(n.clone(), self.raw(ty), code.to_string())]));
@@ -2876,9 +2951,29 @@ impl<'a> Fx<'a> {
                 if let (Ty::String, Ty::Str) = (&ty, self.resolve(&t)) {
                     conds.push(format!("(strcmp({}.p, {}) == 0)", code, c));
                 } else {
-                    self.unify(&ty, &t, "pattern")?;
-                    conds.push(if self.resolve(&ty) == Ty::Str { format!("(strcmp({}, {}) == 0)", code, c) } else { format!("({} == {})", code, c) });
+                    let rt = self.resolve(&ty);
+                    if let (Ty::Ref(..), Ty::Ref(..)) = (&rt, self.resolve(&t)) {
+                        // b"abc" against a byte slice / array reference: compare contents as &[u8]
+                        let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
+                        self.use_ty(&st);
+                        let sc = if self.fits(&st, &rt) { code.to_string() } else { self.coerce(code, &rt, &st).ok_or("byte-string pattern against a non-byte value")? };
+                        let (a, b) = (self.fresh("pa"), self.fresh("pb"));
+                        let eq = self.eq_code(&a, &b, &st)?;
+                        conds.push(format!("({{ {0} {1} = {2}; {0} {3} = {4}; {5}; }})", cty(&st), a, sc, b, c, eq));
+                    } else {
+                        self.unify(&ty, &t, "pattern")?;
+                        conds.push(if rt == Ty::Str { format!("(strcmp({}, {}) == 0)", code, c) } else if matches!(rt, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool) { format!("({} == {})", code, c) } else {
+                            let (a, b) = (self.fresh("la"), self.fresh("lb"));
+                            let eq = self.eq_code(&a, &b, &rt)?;
+                            format!("({{ {0} {1} = {2}; {0} {3} = {4}; {5}; }})", cty(&rt), a, code, b, c, eq)
+                        });
+                    }
                 }
+            }
+            Pat::Range(lo, hi, _) if matches!(&**hi, Expr::Var(v) if v == "..") => {
+                let (a, at) = self.expr(lo, Some(&ty))?;
+                self.unify(&ty, &at, "range pattern")?;
+                conds.push(format!("({} >= {})", code, a));
             }
             Pat::Range(lo, hi, incl) => {
                 let (a, at) = self.expr(lo, Some(&ty))?;
@@ -3502,6 +3597,7 @@ pub fn show(t: &Ty) -> String {
         Ty::Set(k, so) => format!("{}<{}>", if *so { "BTreeSet" } else { "HashSet" }, show(k)),
         Ty::Dyn(t) => format!("dyn {}", t),
         Ty::Rc(t) => format!("Rc<{}>", show(t)),
+        Ty::Assoc(b, n) => format!("<{}>::{}", show(b), n),
         Ty::FnPtr(ps, r) => format!("fn({}) -> {}", ps.iter().map(show).collect::<Vec<_>>().join(", "), show(r)),
         Ty::FnBox(ps, r) => format!("Box<dyn Fn({}) -> {}>", ps.iter().map(show).collect::<Vec<_>>().join(", "), show(r)),
     }
