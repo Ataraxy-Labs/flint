@@ -172,6 +172,20 @@ impl<'a> Fx<'a> {
     // the function implementing method `m` for type `t`, with its type arguments (impl generics bound from `t`,
     // the method's own generics as fresh variables)
     pub fn resolve_method(&mut self, t: &Ty, m: &str) -> R<Option<(String, Vec<Ty>)>> {
+        // an integer literal of undecided type: pick the integer type that has this method (i32 when several do)
+        let mut inner = self.resolve(t);
+        while let Ty::Ref(i, _) | Ty::Boxed(i) = inner.clone() {
+            inner = self.resolve(&i);
+        }
+        if let Ty::Int(n) = &inner {
+            if n.starts_with('?') && !self.g.funcs.contains_key(&format!("i32::{}", m)) {
+                const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16"];
+                if let Some(k) = INTS.iter().find(|k| self.g.funcs.contains_key(&format!("{}::{}", k, m))) {
+                    self.unify(&Ty::Int(k), &inner, "method receiver")?;
+                }
+            }
+        }
+        let raw_t = self.resolve(t);
         let t = self.deep(t);
         let key = crate::syntax::type_key(&t);
         let name = if self.g.funcs.contains_key(&format!("{}::{}", key, m)) {
@@ -188,10 +202,42 @@ impl<'a> Fx<'a> {
                 Ty::Ref(i, _) => (**i).clone(),
                 s => s.clone(),
             };
-            match_ty(&st, &t, &mut map);
+            // bind from the undecided type, so integer literals can still take a type from trait bounds
+            let raw_t = match raw_t {
+                Ty::Ref(i, _) if !matches!(st, Ty::Ref(..)) => self.resolve(&i),
+                r => r,
+            };
+            match_ty(&st, &raw_t, &mut map);
+            if map.is_empty() {
+                match_ty(&st, &t, &mut map);
+            }
         }
         let args: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
         Ok(Some((name, args)))
+    }
+
+    // an integer literal passed for a generic parameter bounded by user traits takes the integer type implementing them
+    pub fn default_by_bounds(&mut self, name: &str, gargs: &[Ty]) -> R<()> {
+        let g = self.g;
+        let (Some(f), Some(bs)) = (g.funcs.get(name), g.bounds.get(name)) else { return Ok(()) };
+        for (gn, a) in f.generics.iter().zip(gargs) {
+            let mut inner = self.resolve(a);
+            while let Ty::Vec(i) | Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Opt(i) | Ty::Array(i, _) = inner.clone() {
+                inner = self.resolve(&i);
+            }
+            if !matches!(&inner, Ty::Int(n) if n.starts_with('?')) {
+                continue;
+            }
+            let trs: Vec<&String> = bs.iter().filter(|(p, t)| p == gn && g.traits.contains(t)).map(|(_, t)| t).collect();
+            if trs.is_empty() {
+                continue;
+            }
+            const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16"];
+            if let Some(k) = INTS.iter().find(|k| trs.iter().all(|t| g.impls.contains(&(k.to_string(), (*t).clone())))) {
+                self.unify(&Ty::Int(k), &inner, "trait bound")?;
+            }
+        }
+        Ok(())
     }
 
     // call a user function (or method, with `recv` already evaluated) with these type arguments
@@ -224,13 +270,18 @@ impl<'a> Fx<'a> {
             self.consume(a, &ct);
             cs.push(self.slot(c, p));
         }
+        self.default_by_bounds(name, &gargs)?;
         let cname = self.request(name, &gargs);
         Ok((format!("{}({})", cname, cs.join(", ")), ret))
     }
 
     fn adapt_receiver(&mut self, mut c: String, t: Ty, lv: bool, sk: SelfKind, owner: &Ty) -> R<String> {
         let mut t = self.resolve(&t);
+        let box_owner = matches!(self.resolve(owner), Ty::Boxed(_));
         loop {
+            if box_owner && matches!(t, Ty::Boxed(_)) {
+                break;
+            }
             match t.clone() {
                 Ty::Ref(i, _) | Ty::Boxed(i) if matches!(self.resolve(&i), Ty::Ref(..) | Ty::Boxed(_)) || sk == SelfKind::Value => {
                     c = format!("(*{})", c);
@@ -1394,6 +1445,31 @@ impl<'a> Fx<'a> {
         // Rc::clone: copy the pointer
         if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
             return Ok((rc, rt));
+        }
+        // a method implemented on Box<T> itself (before auto-deref to T)
+        if let Ty::Boxed(inner) = self.resolve(&rt) {
+            let ik = self.resolve(&inner);
+            if let Ty::Int(n) = &ik {
+                if n.starts_with('?') {
+                    const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16"];
+                    if let Some(k) = INTS.iter().find(|k| self.g.funcs.contains_key(&format!("Box_{}::{}", k, m))) {
+                        self.unify(&Ty::Int(k), &ik, "method receiver")?;
+                    }
+                }
+            }
+            let bt0 = self.deep(&rt);
+            let key = crate::syntax::type_key(&bt0);
+            let cand = [format!("{}::{}", key, m), "Box___any::".to_string() + m];
+            if let Some(name) = cand.iter().find(|c| self.g.funcs.contains_key(*c)).cloned() {
+                let f = &self.g.funcs[&name];
+                let mut map: HashMap<String, Ty> = HashMap::new();
+                if let Some(st) = &f.self_ty {
+                    match_ty(st, &self.resolve(&rt), &mut map);
+                }
+                let gargs: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
+                let lv = is_lvalue(recv);
+                return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
+            }
         }
         let lv = is_lvalue(recv);
         let (bc, bt) = self.deref_code(&rc, &rt);

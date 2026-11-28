@@ -36,6 +36,7 @@ pub struct Globals {
     pub statics: HashMap<String, Ty>,
     pub assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)>,
     pub uses: Vec<(String, String)>,
+    pub bounds: HashMap<String, Vec<(String, String)>>, // function -> (generic parameter, trait)
 }
 
 // a closure passed to a generic function: its body is expanded inside the callee, reaching captured variables
@@ -97,6 +98,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     }
     // trait default methods, copied into each impl that does not override them
     let mut impls = HashSet::new();
+    let mut bounds = p.bounds.clone();
     for (ii, (tr, target, ig)) in p.impls.iter().enumerate() {
         let Some(tr) = tr else { continue };
         let targs = p.impl_targs.get(ii).cloned().unwrap_or_default();
@@ -126,6 +128,9 @@ pub fn globals(p: &Program) -> R<Globals> {
                 f.generics = gen;
                 f.trait_name = Some(tr.clone());
                 f.body = subst_block(&f.body, &sub);
+                if let Some(b) = bounds.get(&d.name).cloned() {
+                    bounds.insert(name.clone(), b);
+                }
                 funcs.insert(name, f);
             }
         }
@@ -148,7 +153,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     let traits = p.traits.iter().map(|t| t.name.clone()).collect();
     let trait_sigs = p.traits.iter().map(|t| (t.name.clone(), t.sigs.clone())).collect();
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc: p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect(), uses: p.uses.clone() })
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc: p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect(), uses: p.uses.clone(), bounds })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
