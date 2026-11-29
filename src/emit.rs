@@ -219,6 +219,17 @@ pub fn globals(p: &Program) -> R<Globals> {
             }
         }
     }
+    if !funcs.contains_key("main") {
+        // `use path::to::f as main;`
+        if let Some((_, full)) = p.uses.iter().find(|(l, _)| l == "main") {
+            let last = full.rsplit("::").next().unwrap_or("").to_string();
+            if let Some(f) = funcs.get(&last).cloned() {
+                let mut f = f;
+                f.name = "main".into();
+                funcs.insert("main".into(), f);
+            }
+        }
+    }
     match funcs.get("main") {
         None => return Err("no fn main".into()),
         Some(f) if f.ret != Ty::Unit && !matches!(f.ret, Ty::Res(..)) => return Err("fn main must return () or a Result".into()),
