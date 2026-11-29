@@ -489,6 +489,14 @@ impl<'a> Fx<'a> {
             }
             (t, c)
         });
+        // a function pointer or boxed closure in a static
+        if self.lookup(name).is_none() {
+            if let Some(st) = self.g.statics.get(name).cloned() {
+                if let Ty::FnPtr(..) | Ty::FnBox(..) = self.resolve(&st) {
+                    return self.call_value(&format!("g_{}", name.replace("::", "__")), &st, args);
+                }
+            }
+        }
         // a closure handed to us by a caller (we are a generic instance for it)
         if let Some((Ty::Closure(id), env)) = looked.clone() {
             if id >= GLOBAL_CLOSURE {
@@ -709,6 +717,7 @@ impl<'a> Fx<'a> {
             "char" => Ty::Char,
             "str" => Ty::Str,
             "String" => Ty::String,
+            "unit" => Ty::Unit,
             _ => return None,
         })
     }
