@@ -1250,6 +1250,18 @@ impl<'a> Fx<'a> {
                 let t = Ty::Named("IoError".into());
                 (format!("({{ (void)({}); ((S_IoError){{ .m_code = {} }}); }})", m, k), t)
             }
+            (_, 1) if n.starts_with("NonZero") && matches!(n.rsplit("::").next(), Some("new" | "new_unchecked")) && !self.g.funcs.contains_key(name) => {
+                let tn = n.split("::").next().unwrap().trim_start_matches("NonZero").to_lowercase();
+                let want = if tn.is_empty() { match &exp { Some(Ty::Opt(i)) => self.resolve(i), Some(t) => t.clone(), None => self.new_var() } } else { Ty::Int(Box::leak(tn.into_boxed_str())) };
+                let (c, t) = self.expr_coerce(&args[0], &want)?;
+                if n.ends_with("new_unchecked") {
+                    (c, t)
+                } else {
+                    let ot = Ty::Opt(Box::new(t.clone()));
+                    self.use_ty(&ot);
+                    (format!("({{ {0} __nz = {1}; ({2}){{ .tag = __nz != 0, .val = __nz }}; }})", cty(&self.resolve(&t)), c, cty(&ot)), ot)
+                }
+            }
             ("ExitCode::from" | "process::ExitCode::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
                 (c, Ty::Int("u8"))

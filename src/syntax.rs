@@ -719,6 +719,11 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             };
             p.where_clause()?;
             p.impl_assoc_bounds = std::mem::take(&mut p.assoc_bound_pos);
+            // `impl Tr for <i32 as Int>::T`: the projection of an impl seen earlier
+            let target = match &target {
+                Ty::Assoc(b, an) => prog.assoc.iter().find(|a| a.0 == type_key(b) && &a.1 == an).map(|a| a.2.clone()).unwrap_or(target.clone()),
+                _ => target,
+            };
             let owner = type_key(&target);
             p.expect("{")?;
             prog.impls.push((trait_name.clone(), target.clone(), ig.clone()));
@@ -1662,6 +1667,12 @@ impl<'a> Parser<'a> {
             }
             "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
             "ExitCode" if !self.struct_names.contains(&short) => Ty::Int("u8"),
+            // NonZero integers are their integers
+            "NonZero" if self.is("<") && !self.struct_names.contains(&short) => self.type_args()?.remove(0),
+            "NonZeroU8" | "NonZeroU16" | "NonZeroU32" | "NonZeroU64" | "NonZeroUsize" | "NonZeroI8" | "NonZeroI16" | "NonZeroI32" | "NonZeroI64" | "NonZeroIsize" | "NonZeroU128" | "NonZeroI128" if !self.struct_names.contains(&short) => {
+                let t = short.trim_start_matches("NonZero").to_lowercase();
+                Ty::Int(Box::leak(t.into_boxed_str()))
+            }
             "str" => Ty::Str,
             // NonNull<T> is a raw pointer
             "NonNull" if self.is("<") && !self.struct_names.contains(&short) => {
