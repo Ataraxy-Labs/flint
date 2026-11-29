@@ -434,6 +434,9 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
     match t {
         Ty::Ref(i, _) | Ty::Boxed(i) => {
             if let Ty::Slice(e) = &**i {
+                if let Ty::FnPtr(..) | Ty::FnBox(..) = &**e {
+                    composite_defs(e, g, out, seen); // a typedef, not a struct: it cannot be forward-declared
+                }
                 fwd_def(e, out, seen);
                 let n = cty(&Ty::Ref(i.clone(), false));
                 if seen.insert(n.clone()) {
@@ -683,6 +686,9 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
     for (_, t, _) in &p.consts {
         composite_defs(t, g, &mut defs, &mut seen);
     }
+    for (_, t, _) in &p.statics {
+        composite_defs(t, g, &mut defs, &mut seen);
+    }
     h.push_str(&out);
     h.push_str(&defs.concat());
     const LIBC: &[&str] = &["abs", "labs", "strlen", "strcmp", "strncmp", "strcpy", "strcat", "printf", "puts", "putchar", "malloc", "calloc", "realloc", "free", "exit", "atoi", "atol", "atof", "getenv", "rand", "srand", "time", "sqrt", "sin", "cos", "tan", "pow", "exp", "log", "floor", "ceil", "fabs", "memcpy", "memset", "memcmp", "fflush", "getchar", "toupper", "tolower", "isdigit", "isalpha", "sleep", "usleep", "system", "qsort"];
@@ -695,9 +701,6 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
             ps.push("void".into());
         }
         h.push_str(&format!("{} {}({});\n", cty(&f.ret), f.name, ps.join(", ")));
-    }
-    for (_, t, _) in &p.statics {
-        composite_defs(t, g, &mut defs, &mut seen);
     }
     // statics: `extern` declarations here, definitions in the entry unit (see static_defs)
     for (n, t, _) in &p.statics {
