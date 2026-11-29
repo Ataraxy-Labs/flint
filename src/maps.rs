@@ -77,6 +77,17 @@ impl<'a> Fx<'a> {
         let parts: Vec<&str> = name.split("::").collect();
         for k in 1..parts.len() {
             let c = parts[k..].join("::");
+            if k + 1 < parts.len() && self.g.funcs.contains_key(&c) {
+                return c;
+            }
+            // a function named by its module path (m1::m2::f), reached through a shorter path (m2::f)
+            if k == 1 {
+                let suffix = format!("::{}", name);
+                let mut hits = self.g.funcs.keys().filter(|f| f.ends_with(&suffix));
+                if let (Some(h), None) = (hits.next(), hits.next()) {
+                    return h.clone();
+                }
+            }
             if exists(&c) {
                 return c;
             }
@@ -383,7 +394,14 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             for f in &sigs {
                 let m = f.name.rsplit("::").next().unwrap();
                 let lookup = if tr == "Debug" && m == "fmt" { "fmt_dbg" } else { m };
-                let (fname_, gargs) = self.resolve_method(&concrete, lookup)?.ok_or_else(|| format!("{} does not implement {}::{}", show(&concrete), tr, m))?;
+                let found = self.resolve_method(&concrete, lookup).and_then(|r| r.ok_or_else(|| format!("{} does not implement {}::{}", show(&concrete), tr, m)));
+                let (fname_, gargs) = match found {
+                    Ok(x) => x,
+                    Err(e) => {
+                        self.helper_done.remove(&name);
+                        return Err(e);
+                    }
+                };
                 let cname = self.request(&fname_, &gargs);
                 entries.push(format!("(const void*){}", cname));
             }
@@ -460,7 +478,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
         let mut names = Vec::new();
         for (code, t) in args {
             let cn = self.fresh("oa");
-            pre.push_str(&format!("{} {} = {}; ", cty(&t), cn, code));
+            pre.push_str(&format!("{}; ", vdecl(&self.resolve(&t), &cn, &code)));
             let nm = format!("__op{}", self.n);
             self.scopes.last_mut().unwrap().push((nm.clone(), t, cn));
             names.push(Expr::Var(nm));
