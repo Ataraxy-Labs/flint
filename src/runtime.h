@@ -17,6 +17,24 @@ static inline void* fl_alloc(size_t size, size_t align) {
     return aligned_alloc(align, (size + align - 1) / align * align);
 }
 
+// Rc / Arc boxes: a (mark, strong count) header before the value. A pointer without the mark (a channel, a join
+// handle, a value flint made some other way) is not counted.
+#define FL_RC_MARK 0x52635f666c696e74ULL
+static inline void* fl_rc_alloc(size_t size, size_t align) {
+    size_t h = align > 16 ? align : 16;
+    char* b = (char*)fl_alloc(size + h, h) + h;
+    ((uint64_t*)b)[-2] = FL_RC_MARK;
+    ((int64_t*)b)[-1] = 1;
+    return b;
+}
+static inline void fl_rc_inc(const void* p) {
+    if (p && ((const uint64_t*)p)[-2] == FL_RC_MARK) __atomic_add_fetch(&((int64_t*)p)[-1], 1, __ATOMIC_RELAXED);
+}
+// one owner less: true when it was the last (the contents are then dropped, once)
+static inline int fl_rc_dec(const void* p) {
+    return p && ((const uint64_t*)p)[-2] == FL_RC_MARK && __atomic_sub_fetch(&((int64_t*)p)[-1], 1, __ATOMIC_ACQ_REL) == 0;
+}
+
 static __thread jmp_buf fl_catch_bufs[32];
 static __thread int fl_catch_depth;
 __attribute__((noreturn, cold)) static void fl_panic(const char* m) { fflush(stdout); fprintf(stderr, "thread 'main' panicked:\n%s\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", m); if (fl_catch_depth > 0) longjmp(fl_catch_bufs[--fl_catch_depth], 1); exit(101); }

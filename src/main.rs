@@ -369,7 +369,13 @@ fn main() {
             continue;
         }
         let closures_before = g.closure_defs.borrow().len();
-        let u = emit::emit_unit(f, &g, &args).unwrap_or_else(|e| {
+        let res = emit::emit_unit(f, &g, &args);
+        // a trait's default method nobody asked for whose where-clause this impl does not meet
+        // (`fn clone_first(..) where Self::Item: Deref`): it is never callable, so it is not lowered
+        if res.is_err() && args.is_empty() && syntax::COPIED_DEFAULTS.lock().unwrap().contains(&n) {
+            continue;
+        }
+        let u = res.unwrap_or_else(|e| {
             let shown: Vec<String> = args.iter().map(emit::show).collect();
             if shown.is_empty() {
                 fail(format!("in fn {}: {}", n, e))

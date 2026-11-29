@@ -32,6 +32,12 @@ thread_local! {
     static PAT_TARGS: std::cell::RefCell<Option<(String, Vec<Ty>)>> = const { std::cell::RefCell::new(None) };
 }
 
+// trait default methods copied into an impl that did not write them (impl type::method names)
+pub static COPIED_DEFAULTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+// trait methods taking `self: Box<Self>` (their copies into impls are methods of Box<Target>)
+pub static BOX_SELF: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
 // types with #[derive(Clone)] or #[derive(Copy)]
 pub static CLONE_DERIVES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
@@ -159,9 +165,28 @@ pub fn dyn_base(n: &str) -> String {
     DYN_SPECS.lock().unwrap().iter().find(|s| s.0 == n).map_or_else(|| n.to_string(), |s| s.1.clone())
 }
 
-// `dyn Foo<A>` written in generic code stays `dyn Foo`: it is the same object type as any `dyn Foo<X>` specialisation
+// the type arguments of a `dyn Foo<A>` specialisation
+pub fn dyn_args(n: &str) -> Option<(String, Vec<Ty>)> {
+    if !n.contains("__dyn") {
+        return None;
+    }
+    DYN_SPECS.lock().unwrap().iter().find(|s| s.0 == n).map(|s| (s.1.clone(), s.2.clone()))
+}
+
+fn has_param(t: &Ty) -> bool {
+    format!("{:?}", t).contains("Param(")
+}
+
+// `dyn Foo` and `dyn Foo<A>` written in generic code are the same object type as any `dyn Foo<X>` specialisation
 pub fn dyn_same(a: &str, b: &str) -> bool {
-    a == b || (a.contains("__dyn") != b.contains("__dyn") && dyn_base(a) == dyn_base(b))
+    if a == b {
+        return true;
+    }
+    if dyn_base(a) != dyn_base(b) {
+        return false;
+    }
+    let generic = |n: &str| !n.contains("__dyn") || dyn_args(n).map_or(false, |(_, xs)| xs.iter().any(has_param));
+    generic(a) || generic(b)
 }
 
 pub fn reprs_of(name: &str) -> Vec<String> {
@@ -786,7 +811,144 @@ fn tts_to_string(t: &[Tok], pos: &[usize]) -> String {
 
 type R<T> = Result<T, String>;
 
+// `struct S(.., [T]);` / `struct S { .., tail: dyn Tr }`: a struct whose last field is unsized without being generic.
+// It is the generic unsized struct at that tail: `struct S__dst<__Tail: ?Sized>(.., __Tail); type S = S__dst<[T]>;`
+fn desugar_unsized_structs(lx: &Lexed) -> Lexed {
+    let t = &lx.toks;
+    let closer = |open: usize| -> Option<usize> {
+        let mut d = 0i32;
+        for (k, x) in t.iter().enumerate().skip(open) {
+            match x {
+                Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                Tok::P(")") | Tok::P("]") | Tok::P("}") => {
+                    d -= 1;
+                    if d == 0 {
+                        return Some(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    // (struct keyword index, tail type range, end of the item)
+    let mut found: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i + 3 < t.len() {
+        let is_struct = matches!((&t[i], &t[i + 1], &t[i + 2]), (Tok::Ident(k), Tok::Ident(_), Tok::P("(") | Tok::P("{")) if k == "struct");
+        if !is_struct || (i > 0 && matches!(&t[i - 1], Tok::P(".") | Tok::P("::") | Tok::P("$"))) {
+            i += 1;
+            continue;
+        }
+        let tuple = t[i + 2] == Tok::P("(");
+        let Some(close) = closer(i + 2) else { break };
+        // the last field: after the last top-level comma (a trailing comma aside)
+        let mut end = close;
+        if end > i + 3 && t[end - 1] == Tok::P(",") {
+            end -= 1;
+        }
+        let (mut start, mut d, mut angle) = (i + 3, 0i32, 0i32);
+        for k in i + 3..end {
+            match &t[k] {
+                Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                Tok::P(")") | Tok::P("]") | Tok::P("}") => d -= 1,
+                Tok::P("<") => angle += 1,
+                Tok::P(">") => angle -= 1,
+                Tok::P(">>") => angle -= 2,
+                Tok::P(",") if d == 0 && angle <= 0 => start = k + 1,
+                _ => {}
+            }
+        }
+        // skip attributes, visibility and (in a record struct) the field name
+        loop {
+            if start + 1 < end && t[start] == Tok::P("#") && t[start + 1] == Tok::P("[") {
+                match closer(start + 1) {
+                    Some(c) if c < end => start = c + 1,
+                    _ => break,
+                }
+            } else if start < end && matches!(&t[start], Tok::Ident(k) if k == "pub") {
+                start += 1;
+                if start < end && t[start] == Tok::P("(") {
+                    match closer(start) {
+                        Some(c) if c < end => start = c + 1,
+                        _ => break,
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+        if !tuple && start + 1 < end && matches!(&t[start], Tok::Ident(_)) && t[start + 1] == Tok::P(":") {
+            start += 2;
+        }
+        let slice = start < end && t[start] == Tok::P("[") && closer(start) == Some(end - 1) && {
+            let mut d = 0i32;
+            !t[start..end].iter().any(|x| {
+                match x {
+                    Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                    Tok::P(")") | Tok::P("]") | Tok::P("}") => d -= 1,
+                    _ => {}
+                }
+                d == 1 && *x == Tok::P(";")
+            })
+        };
+        let object = start < end && matches!(&t[start], Tok::Ident(k) if k == "dyn");
+        let item_end = if tuple { close + 1 } else { close };
+        if (slice || object) && (!tuple || t.get(close + 1) == Some(&Tok::P(";"))) {
+            found.push((i, start, end, item_end));
+        }
+        i = close + 1;
+    }
+    if found.is_empty() {
+        return Lexed { toks: lx.toks.clone(), pos: lx.pos.clone() };
+    }
+    let mut toks = Vec::with_capacity(t.len() + 16 * found.len());
+    let mut pos = Vec::with_capacity(t.len() + 16 * found.len());
+    let mut next = found.iter().peekable();
+    let mut k = 0;
+    while k < t.len() {
+        let at = lx.pos.get(k).copied().unwrap_or(0);
+        let mut push = |x: Tok| {
+            toks.push(x);
+            pos.push(at);
+        };
+        match next.peek() {
+            Some(&&(si, ts, te, ie)) if k == si + 1 => {
+                let Tok::Ident(name) = &t[k] else { unreachable!() };
+                push(Tok::Ident(format!("{}__dst", name)));
+                for x in [Tok::P("<"), Tok::Ident("__Tail".into()), Tok::P(":"), Tok::P("?"), Tok::Ident("Sized".into()), Tok::P(">")] {
+                    push(x);
+                }
+                for x in &t[k + 1..ts] {
+                    push(x.clone());
+                }
+                push(Tok::Ident("__Tail".into()));
+                for x in &t[te..=ie] {
+                    push(x.clone());
+                }
+                for x in [Tok::Ident("type".into()), Tok::Ident(name.clone()), Tok::P("="), Tok::Ident(format!("{}__dst", name)), Tok::P("<")] {
+                    push(x);
+                }
+                for x in &t[ts..te] {
+                    push(x.clone());
+                }
+                push(Tok::P(">"));
+                push(Tok::P(";"));
+                k = ie + 1;
+                next.next();
+            }
+            _ => {
+                push(t[k].clone());
+                k += 1;
+            }
+        }
+    }
+    Lexed { toks, pos }
+}
+
 pub fn parse(lx: &Lexed) -> R<Program> {
+    let desugared = desugar_unsized_structs(lx);
+    let lx = &desugared;
     // pre-scan `const NAME: T = INT;` so array lengths can name them
     let mut consts = HashMap::new();
     for w in lx.toks.windows(6) {
@@ -1056,7 +1218,11 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     p.expand_at(false)?;
                     continue;
                 }
+                p.self_box = false;
                 let (f, has_body) = p.func_sig_or_def(Some("Self".into()), outer, Some(Ty::Param("Self".into())))?;
+                if std::mem::take(&mut p.self_box) {
+                    BOX_SELF.lock().unwrap().insert(f.name.clone());
+                }
                 tr.sigs.push(f.clone());
                 if has_body {
                     tr.defaults.push(f);
@@ -1758,7 +1924,9 @@ impl<'a> Parser<'a> {
             // a user type that shadows a std name
             if self.is("<") {
                 let a = self.type_args()?;
-                return Ok(Ty::App(short, a));
+                if !a.is_empty() {
+                    return Ok(Ty::App(short, a));
+                }
             }
             return Ok(Ty::Named(short));
         }
@@ -1862,6 +2030,11 @@ impl<'a> Parser<'a> {
                 Ty::App("FlIter".into(), vec![Ty::Char])
             }
             "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
+            // mem::Discriminant<T>: what mem::discriminant returns (the variant's index)
+            "Discriminant" if self.is("<") && !self.struct_names.contains(&short) => {
+                self.type_args()?;
+                Ty::Int("u64")
+            }
             "ExitCode" if !self.struct_names.contains(&short) => Ty::Int("u8"),
             // NonZero integers are their integers
             "NonZero" if self.is("<") && !self.struct_names.contains(&short) => self.type_args()?.remove(0),
@@ -2345,7 +2518,7 @@ impl<'a> Parser<'a> {
         // `dyn Foo<isize>`: a copy of Foo specialised to these type arguments (built in globals)
         // `dyn Foo<A = Bar>`: the associated types the object fixes are part of the specialisation
         let binds: Vec<(String, Ty)> = binds.into_iter().filter(|(b, t)| !b.is_empty() && !matches!(t, Ty::Param(_) | Ty::Var(_))).collect();
-        if (!targs.is_empty() || !binds.is_empty()) && !targs.iter().any(|t| matches!(t, Ty::Param(_) | Ty::Var(_))) && self.declares_trait(&n) {
+        if (!targs.is_empty() || !binds.is_empty()) && !targs.iter().any(|t| matches!(t, Ty::Var(_))) && self.declares_trait(&n) {
             let key = format!("{:?}{:?}", targs, binds);
             let mut specs = DYN_SPECS.lock().unwrap();
             let mut all_binds = DYN_BINDS.lock().unwrap();
@@ -2403,7 +2576,40 @@ impl<'a> Parser<'a> {
         }
         let r = self.strukt_body(name, generics);
         self.self_ty = self_was;
-        r
+        // `F: FnOnce() -> T` on the struct: `F::Output` in a field is T
+        let mut st = r?;
+        let mut outs: Vec<(String, Ty)> = Vec::new();
+        let saved_gp = std::mem::replace(&mut self.gparams, st.generics.clone());
+        for (n, pos) in std::mem::take(&mut self.fn_bound_pos) {
+            let save = self.i;
+            self.i = pos;
+            if let Ok(Ty::FnBox(_, ret)) = self.fn_sig_ty(true) {
+                outs.push((n, *ret));
+            }
+            self.i = save;
+        }
+        self.gparams = saved_gp;
+        if !outs.is_empty() {
+            fn fix(t: &Ty, outs: &[(String, Ty)]) -> Ty {
+                match t {
+                    Ty::Assoc(b, a) if a == "Output" => match &**b {
+                        Ty::Param(p) => outs.iter().find(|o| &o.0 == p).map_or_else(|| t.clone(), |o| o.1.clone()),
+                        _ => t.clone(),
+                    },
+                    Ty::App(n, xs) => Ty::App(n.clone(), xs.iter().map(|x| fix(x, outs)).collect()),
+                    Ty::Tuple(xs) => Ty::Tuple(xs.iter().map(|x| fix(x, outs)).collect()),
+                    Ty::Opt(x) => Ty::Opt(Box::new(fix(x, outs))),
+                    Ty::Vec(x) => Ty::Vec(Box::new(fix(x, outs))),
+                    Ty::Boxed(x) => Ty::Boxed(Box::new(fix(x, outs))),
+                    Ty::Ref(x, m) => Ty::Ref(Box::new(fix(x, outs)), *m),
+                    t => t.clone(),
+                }
+            }
+            for f in st.fields.iter_mut() {
+                f.1 = fix(&f.1, &outs);
+            }
+        }
+        Ok(st)
     }
 
     fn strukt_body(&mut self, name: String, generics: Vec<String>) -> R<Struct> {
@@ -2932,6 +3138,22 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     Tok::P("+") if depth == 0 && param.is_some() => want = true,
+                    // `for<'a> ..` and `&'a T: Tr`: the bound still constrains T (a reference to it implements Tr)
+                    Tok::Ident(k) if depth == 0 && at_start && k == "for" && matches!(self.peek_at(1), Tok::P("<")) => {
+                        self.i += 2;
+                        while !matches!(self.peek(), Tok::P(">") | Tok::Eof) {
+                            self.i += 1;
+                        }
+                        self.i += 1;
+                        continue;
+                    }
+                    Tok::P("&") if depth == 0 && at_start => {
+                        self.i += 1;
+                        while matches!(self.peek(), Tok::Lifetime(_)) || self.is_kw("mut") {
+                            self.i += 1;
+                        }
+                        continue;
+                    }
                     Tok::Ident(n) if depth == 0 && at_start && matches!(self.peek_at(1), Tok::P(":")) => {
                         param = Some(n);
                         want = true;
@@ -3381,14 +3603,25 @@ impl<'a> Parser<'a> {
         if name == "Self" {
             name = self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))?;
         }
+        let mut alias_of = None;
         if self.is("{") || self.is("::") || self.is("(") {
             if let Some(n) = self.alias_head(&name) {
+                alias_of = Some(name.clone());
                 name = n;
             }
         }
         while self.eat("::") {
             if self.is("<") {
-                let ta = self.type_args()?;
+                let mut ta = self.type_args()?;
+                // through `type Alias<U> = S<U, char>`: the alias's arguments in S's places
+                if let Some(an) = &alias_of {
+                    if let (Some(Ty::App(sn, aargs)), Some(ap)) = (self.aliases.get(an).cloned(), self.alias_params.get(an).cloned()) {
+                        if sn == name {
+                            let m: HashMap<String, Ty> = ap.iter().cloned().enumerate().map(|(k, p)| (p, ta.get(k).cloned().unwrap_or(Ty::Var(u32::MAX)))).collect();
+                            ta = aargs.iter().map(|a| subst_params(a, &m)).collect();
+                        }
+                    }
+                }
                 PAT_TARGS.with(|p| *p.borrow_mut() = Some((name.clone(), ta)));
                 continue;
             }
@@ -4402,11 +4635,16 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 let mut t = self.ty()?;
                 let mut via_trait = None;
+                let mut trait_args: Option<(String, Vec<Ty>)> = None;
                 if self.eat_kw("as") {
                     if self.gt {
                         return Err(self.err("expected a trait after `as`"));
                     }
-                    via_trait = match self.ty()? {
+                    let tt = self.ty()?;
+                    if let Ty::App(tn, ta) = &tt {
+                        trait_args = Some((tn.rsplit("::").next().unwrap_or(tn).to_string(), ta.clone()));
+                    }
+                    via_trait = match tt {
                         Ty::Named(n) | Ty::App(n, _) => Some(n.rsplit("::").next().unwrap_or(&n).to_string()),
                         _ => None,
                     };
@@ -4431,6 +4669,14 @@ impl<'a> Parser<'a> {
                 }
                 let owner = type_key(&t);
                 let name = format!("{}::{}", owner, m);
+                if self.is("(") && trait_args.is_some() && !matches!(t, Ty::Assoc(..)) {
+                    // <S as Tr<A>>::f(..): the trait's arguments pick the impl and bind its generics
+                    let (tn, ta) = trait_args.clone().unwrap();
+                    let a = self.args()?;
+                    let mut tys = vec![t.clone(), Ty::App(tn, ta)];
+                    tys.extend(targs);
+                    return Ok(Expr::Call("__qtrait".into(), tys, std::iter::once(Expr::Var(m)).chain(a).collect()));
+                }
                 if self.is("(") && matches!(t, Ty::Assoc(..)) {
                     // <T as Tr>::A::f(..): the function of the type the projection names, found once it is known
                     let a = self.args()?;
@@ -4536,13 +4782,21 @@ impl<'a> Parser<'a> {
                     // `async || ..` / `async move |x| ..`: async runs synchronously, so a plain closure
                     "async" if self.is("|") || self.is("||") || (self.is_kw("move") && matches!(self.peek_at(1), Tok::P("|") | Tok::P("||"))) => return self.closure(),
                     "match" => {
-                        let scrut = self.cond()?;
+                        let mut scrut = self.cond()?;
                         self.expect("{")?;
                         let mut arms = Vec::new();
+                        let mut ascribe: Option<Ty> = None;
                         while !self.eat("}") {
                             self.skip_attrs()?;
                             let arm_off = std::mem::take(&mut self.cfg_off);
+                            PAT_TARGS.with(|p| *p.borrow_mut() = None);
                             let p = self.pat()?;
+                            // `S::<A> { .. } =>`: the pattern's type arguments type the scrutinee
+                            if let (Some((pn, ta)), Pat::Variant(n, _) | Pat::Struct(n, _, _)) = (PAT_TARGS.with(|x| x.borrow_mut().take()), &p) {
+                                if ascribe.is_none() && pn == *n && self.struct_names.contains(n) && ta.iter().any(|x| !matches!(x, Ty::Var(_))) {
+                                    ascribe = Some(Ty::App(pn, ta));
+                                }
+                            }
                             let guard = if self.eat_kw("if") { Some(self.guard()?) } else { None };
                             self.expect("=>")?;
                             let body = if self.block_like_start() { self.block_like_expr()? } else { self.expr()? };
@@ -4553,6 +4807,9 @@ impl<'a> Parser<'a> {
                             if !self.eat(",") && !blocky && !self.is("}") {
                                 return Err(self.err("expected ',' after match arm"));
                             }
+                        }
+                        if let Some(t) = ascribe {
+                            scrut = Expr::Cast(Box::new(scrut), t);
                         }
                         return Ok(Expr::Match(Box::new(scrut), arms));
                     }
@@ -4748,10 +5005,11 @@ impl<'a> Parser<'a> {
                     });
                 }
                 let was_self = s == "Self";
-                let was_self = s == "Self";
                 let mut name = if s == "Self" { self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))? } else { s };
+                let mut alias_of = None;
                 if self.is("{") || self.is("::") || self.is("(") {
                     if let Some(n) = self.alias_head(&name) {
+                        alias_of = Some(name.clone());
                         name = n; // `Alias { .. }` / `Alias::Variant` / `Alias(..)` name the aliased type
                     }
                 }
@@ -4824,6 +5082,15 @@ impl<'a> Parser<'a> {
                         }
                     }
                     let lit = Expr::StructLit(name.clone(), fs);
+                    // `Alias::<A> { .. }` for `type Alias<U> = S<U, char>`: the alias's arguments in S's places
+                    if let Some(an) = &alias_of {
+                        if let (Some(Ty::App(sn, aargs)), Some(ap)) = (self.aliases.get(an).cloned(), self.alias_params.get(an).cloned()) {
+                            if sn == name && !ap.is_empty() {
+                                let m: HashMap<String, Ty> = ap.iter().cloned().enumerate().map(|(k, p)| (p, targs.get(k).cloned().unwrap_or(Ty::Var(u32::MAX)))).collect();
+                                targs = aargs.iter().map(|a| subst_params(a, &m)).collect();
+                            }
+                        }
+                    }
                     // `Self { .. }` in a generic impl: the impl's own type arguments
                     if was_self && targs.is_empty() {
                         if let Some(Ty::App(sn, sa)) = &self.self_ty {
@@ -4833,7 +5100,7 @@ impl<'a> Parser<'a> {
                         }
                     }
                     let real: Vec<Ty> = targs.iter().filter(|t| !matches!(t, Ty::Var(u32::MAX))).cloned().collect();
-                    if !real.is_empty() && real.len() == targs.len() && !name.contains("::") {
+                    if !real.is_empty() && (real.len() == targs.len() || alias_of.is_some()) && !name.contains("::") {
                         // `S::<A> { .. }`: the type arguments are kept as the literal's declared type
                         let tn = format!("__sl{}", self.i);
                         return Ok(Expr::Block(Block { stmts: vec![Stmt::Let(Pat::Bind(tn.clone()), Some(Ty::App(name, targs)), Some(lit))], tail: Some(Box::new(Expr::Var(tn))) }));
@@ -6330,6 +6597,17 @@ impl fmt::Display for Location {
 }
 "#;
 
+// UnsafeCell<T>: a struct holding the value; get() hands out a raw pointer to it
+const UNSAFE_CELL_PRELUDE: &str = r#"
+pub struct UnsafeCell<T> { value: T }
+impl<T> UnsafeCell<T> {
+    pub const fn new(value: T) -> UnsafeCell<T> { UnsafeCell { value: value } }
+    pub fn get(&self) -> *mut T { &self.value as *const T as *mut T }
+    pub fn get_mut(&mut self) -> &mut T { &mut self.value }
+    pub fn into_inner(self) -> T { self.value }
+}
+"#;
+
 pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
     if src.contains("Location") && !prog.structs.iter().any(|s| s.name == "Location") && !prog.enums.iter().any(|s| s.name == "Location") {
         let tracked = TRACKED_NAMES.with(|t| std::mem::take(&mut *t.borrow_mut()));
@@ -6345,6 +6623,17 @@ pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
         }
         TRACKED_NAMES.with(|t| *t.borrow_mut() = tracked);
         *TRACKED_DECLS.lock().unwrap() = decls;
+    }
+    if src.contains("UnsafeCell") && !prog.structs.iter().any(|s| s.name == "UnsafeCell") {
+        if let Ok(lx) = lex(UNSAFE_CELL_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
     }
     if src.contains("MaybeUninit") && !prog.structs.iter().any(|s| s.name == "MaybeUninit") {
         if let Ok(lx) = lex(MAYBE_UNINIT_PRELUDE) {

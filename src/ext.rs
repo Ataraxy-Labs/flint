@@ -305,6 +305,9 @@ impl<'a> Fx<'a> {
         let key = crate::syntax::type_key(&t);
         let name = if self.g.funcs.contains_key(&format!("{}::{}", key, m)) {
             format!("{}::{}", key, m)
+        } else if matches!(&t, Ty::Boxed(i) if !matches!(**i, Ty::Dyn(_))) && self.g.funcs.contains_key(&format!("Box___any::{}", m)) {
+            // `impl<A> Tr for Box<A>`
+            format!("Box___any::{}", m)
         } else if !matches!(t, Ty::Var(_)) && self.g.funcs.contains_key(&format!("__any::{}", m)) {
             format!("__any::{}", m)
         } else {
@@ -328,6 +331,23 @@ impl<'a> Fx<'a> {
                 _ => name,
             }
         };
+        // an impl whose where-clause the receiver does not meet (`impl<T> Down for W<T> where T: Foo` on W<i32>)
+        // does not apply: a blanket impl's method does
+        let blanket = format!("__any::{}", m);
+        let name = if !name.starts_with("__any::") && self.g.funcs.contains_key(&blanket) && {
+            let f = &self.g.funcs[&name];
+            let mut pm: HashMap<String, Ty> = HashMap::new();
+            if let Some(st) = &f.self_ty {
+                let st = match st { Ty::Ref(i, _) => (**i).clone(), s => s.clone() };
+                match_ty(&st, &t, &mut pm);
+            }
+            self.g.bounds.get(&name).map_or(false, |bs| bs.iter().any(|(p, tr)| {
+                self.g.traits.contains(tr) && pm.get(p).map_or(false, |pt| {
+                    let pt = self.deep(pt);
+                    !has_var(&pt) && !matches!(pt, Ty::Int(k) if k.starts_with('?')) && !matches!(pt, Ty::Param(_)) && !self.implements(&crate::syntax::type_key(&pt), tr, 0)
+                })
+            }))
+        } { blanket } else { name };
         let f = &self.g.funcs[&name];
         let mut map: HashMap<String, Ty> = HashMap::new();
         if let Some(st) = &f.self_ty {
@@ -359,6 +379,13 @@ impl<'a> Fx<'a> {
                 inner = self.resolve(&i);
             }
             if !matches!(&inner, Ty::Int(n) if n.starts_with('?')) {
+                // a compound type with literals still open (`(1, 2)` for `T: Trait`): the one impl that fits decides
+                let d = format!("{:?}", self.deep_open(a));
+                if d.contains("(\"?") {
+                    for tr in bs.iter().filter(|(p, t)| p == gn && g.traits.contains(t)).map(|(_, t)| t.clone()).collect::<Vec<_>>() {
+                        self.settle_by_trait(a, &tr, 0);
+                    }
+                }
                 continue;
             }
             let trs: Vec<&String> = bs.iter().filter(|(p, t)| p == gn && g.traits.contains(t)).map(|(_, t)| t).collect();
@@ -371,6 +398,50 @@ impl<'a> Fx<'a> {
             }
         }
         Ok(())
+    }
+
+    // a type with literals still open that must implement `tr`: the one impl that fits decides it, and that
+    // impl's own bounds decide its parameters in turn (`F<F<{integer}>>: Ser` with `impl<A: Ser> Ser for F<A>`)
+    fn settle_by_trait(&mut self, a: &Ty, tr: &str, depth: usize) {
+        let g = self.g;
+        if depth > 6 {
+            return;
+        }
+        let at = self.resolve(a);
+        if let Ty::Int(n) = &at {
+            if n.starts_with('?') {
+                const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16"];
+                if let Some(k) = INTS.iter().find(|k| self.implements(k, tr, 0)) {
+                    let _ = self.unify(&Ty::Int(k), a, "trait bound");
+                }
+            }
+            return;
+        }
+        if !format!("{:?}", self.deep_open(a)).contains("(\"?") {
+            return;
+        }
+        let mut fit = Vec::new();
+        for (k, (itr, target, ig, _)) in g.trait_impls.iter().enumerate() {
+            if itr != tr || matches!(target, Ty::Param(_)) {
+                continue;
+            }
+            let fresh: HashMap<String, Ty> = ig.iter().map(|x| (x.clone(), self.new_var())).collect();
+            let t = subst(target, &fresh);
+            if self.fits(&t, a) {
+                fit.push((t, fresh, k));
+            }
+        }
+        if fit.len() == 1 {
+            let (t, fresh, k) = fit.remove(0);
+            let _ = self.unify(&t, a, "trait bound");
+            for (p, btr) in g.trait_impl_bounds.get(k).cloned().unwrap_or_default() {
+                if let Some(pt) = fresh.get(&p) {
+                    if g.traits.contains(&btr) {
+                        self.settle_by_trait(pt, &btr, depth + 1);
+                    }
+                }
+            }
+        }
     }
 
     // does a type implement Clone? (user types: derived or implemented; containers: when their contents do)
@@ -557,6 +628,7 @@ impl<'a> Fx<'a> {
         self.default_by_bounds(name, &gargs)?;
         let cname = self.request(name, &gargs);
         let ret = self.norm_ty(&ret);
+        let ret = self.concrete_dyns(&ret, &map);
         if let Some((pre, glue)) = temp_drop {
             let call = format!("{}({})", cname, cs.join(", "));
             return Ok((if matches!(self.resolve(&ret), Ty::Unit | Ty::Never) {
@@ -570,6 +642,13 @@ impl<'a> Fx<'a> {
 
     fn adapt_receiver(&mut self, mut c: String, t: Ty, lv: bool, sk: SelfKind, owner: &Ty) -> R<String> {
         let mut t = self.resolve(&t);
+        // `&self` of an impl for a reference type (`impl Tr for &u32`) called on that reference: its address
+        if let (Ty::Ref(oi, _), SelfKind::Ref | SelfKind::RefMut, Ty::Ref(ti, _)) = (self.resolve(owner), sk, &t) {
+            if !matches!(self.resolve(&oi), Ty::Ref(..) | Ty::Dyn(_)) && !matches!(self.resolve(ti), Ty::Ref(..)) && self.fits(&oi, ti) {
+                self.unify(&oi, ti, "method receiver")?;
+                return Ok(if lv { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) });
+            }
+        }
         // an impl for [T] called on an array or Vec: pass a slice of it
         if let (Ty::Slice(oe), SelfKind::Ref | SelfKind::RefMut) = (self.resolve(owner), sk) {
             let (dc, dt) = self.deref_code(&c, &t);
@@ -997,7 +1076,7 @@ impl<'a> Fx<'a> {
                         // Rc<T>::default(): a fresh shared T
                         let d = self.default_code(&inner)?;
                         let it = self.resolve(&inner);
-                        return Ok(Some((format!("({{ {0}* __rc = malloc(sizeof({0}) ? sizeof({0}) : 1); *__rc = {1}; __rc; }})", fty(&it), d), self.raw(expect.unwrap()))));
+                        return Ok(Some((format!("({{ {0}* __rc = fl_rc_alloc(sizeof({0}) ? sizeof({0}) : 1, _Alignof({0})); *__rc = {1}; __rc; }})", fty(&it), d), self.raw(expect.unwrap()))));
                     }
                     let code = self.default_code(&want)?;
                     return Ok(Some((code, want)));
@@ -1093,6 +1172,15 @@ impl<'a> Fx<'a> {
                         }
                     }
                 }
+                // `let f2 = Float::two_pi();`: Self is whatever a later use makes the result (the call is
+                // chosen once the function's types are settled)
+                if args.is_empty() && targs.is_empty() && matches!(&sig.ret, Ty::Param(p) if p == "Self") && impls.len() > 1 {
+                    let t = expect.cloned().unwrap_or_else(|| self.new_var());
+                    self.n += 1;
+                    let ph = format!("__FLSTATIC{}__", self.n);
+                    self.pending_statics.push((ph.clone(), t.clone(), m.to_string()));
+                    return Ok(Some((ph, t)));
+                }
             }
         }
         if self.g.traits.contains(seg) || STD_TRAITS.contains(&seg) {
@@ -1141,6 +1229,40 @@ impl<'a> Fx<'a> {
             self.scopes.last_mut().unwrap().push((tmp.clone(), t.clone(), tmp.clone()));
             let (cc, ct) = self.method(&Expr::Var(tmp.clone()), "into", &[], &[], Some(&want))?;
             return Ok(Some((format!("({{ {} {} = {}; {}; }})", cty(&self.resolve(&t)), tmp, c, cc), ct)));
+        }
+        if n == "__qtrait" && targs.len() >= 2 && !args.is_empty() {
+            let owner = self.deep(&self.src_ty(&targs[0]));
+            let Ty::App(tn, ta) = &targs[1] else { return Err("bad qualified path".into()) };
+            let ta: Vec<Ty> = ta.iter().map(|t| self.src_ty(t)).collect();
+            let Expr::Var(m) = &args[0] else { return Err("bad qualified path".into()) };
+            let full = format!("{}::{}", type_key(&owner), m);
+            let Some(f) = self.g.funcs.get(&full).cloned().filter(|f| f.self_kind.is_none()) else {
+                // a method (UFCS with a receiver) or not a function of that type: the ordinary path call
+                return self.call(&full, &targs[2..], &args[1..], expect).map(Some);
+            };
+            let mut map: HashMap<String, Ty> = HashMap::new();
+            let mut impl_gen: Vec<String> = Vec::new();
+            for (itr, target, ig, itargs) in &self.g.trait_impls {
+                if itr != tn || itargs.len() != ta.len() || !self.fits(&subst(target, &ig.iter().map(|g| (g.clone(), self.new_var())).collect()), &owner) {
+                    continue;
+                }
+                match_ty(target, &owner, &mut map);
+                for (p, a) in itargs.iter().zip(&ta) {
+                    match_ty(p, a, &mut map);
+                }
+                impl_gen = ig.clone();
+                break;
+            }
+            let own_start = impl_gen.len();
+            let mut gargs: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
+            for (k, t) in targs[2..].iter().enumerate() {
+                if let Some(v) = gargs.get_mut(own_start + k) {
+                    let t = self.src_ty(t);
+                    self.unify(v, &t, "type argument")?;
+                    *v = t;
+                }
+            }
+            return self.call_fn(&full, gargs, None, &args[1..], expect).map(Some);
         }
         if n == "__qpath" && !targs.is_empty() && !args.is_empty() {
             let owner = self.deep(&self.src_ty(&targs[0]));
@@ -1306,10 +1428,19 @@ impl<'a> Fx<'a> {
                 let t = Ty::Tuple(vec![q.clone(), q.clone()]);
                 self.use_ty(&t);
                 self.use_ty(&Ty::Vec(Box::new(self.resolve(&match &q { Ty::Rc(v) => (**v).clone(), _ => unreachable!() }))));
-                (format!("({{ void* __q = calloc(1, 64); ({}){{ .m_0 = __q, .m_1 = __q }}; }})", cty(&t)), t)
+                (format!("({{ void* __q = fl_rc_alloc(64, 16); memset(__q, 0, 64); ({}){{ .m_0 = __q, .m_1 = __q }}; }})", cty(&t)), t)
             }
             ("drop" | "mem::drop", 1) => {
+                self.rc_fresh = false;
                 let (c, t) = self.expr(&args[0], None)?;
+                // dropping an Rc this function made (a local still owning its count, or a fresh one): one owner less
+                let made = std::mem::take(&mut self.rc_fresh) && Self::rc_producer(&args[0]);
+                let owner = matches!(&args[0], Expr::Var(v) if self.lookup(v).map_or(false, |(_, cn)| self.rc_made.contains(&cn)));
+                if (made || owner) && matches!(self.raw(&t), Ty::Rc(_)) {
+                    self.consume(&args[0], &t);
+                    let glue = self.rc_drop_code("__dv", &t)?;
+                    return Ok(Some((format!("({{ {} __dv = {}; {}}})", self.cty_late(&t), c, glue), Ty::Unit)));
+                }
                 self.consume(&args[0], &t);
                 let call = self.drop_glue("__dv", &t)?;
                 (format!("({{ {} __dv = {}; {}}})", cty(&t), c, call), Ty::Unit)
@@ -1630,10 +1761,22 @@ impl<'a> Fx<'a> {
                     None => self.expr(&args[0], None)?,
                 };
                 self.use_ty(&t);
-                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), Ty::Rc(Box::new(t)))
+                self.rc_fresh = true;
+                (format!("({{ {0}* __b = fl_rc_alloc(sizeof({0}) ? sizeof({0}) : 1, _Alignof({0})); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), Ty::Rc(Box::new(t)))
             }
             ("Rc::clone" | "Arc::clone", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
+                // a new owner of the same box: the count goes up
+                if let Ty::Ref(i, _) = self.raw(&t) {
+                    if let Ty::Rc(_) = self.raw(&i) {
+                        let rt = self.raw(&i);
+                        return Ok(Some((self.rc_clone_code(&format!("(*{})", c), &rt), rt)));
+                    }
+                }
+                if let Ty::Rc(_) = self.raw(&t) {
+                    let rt = self.raw(&t);
+                    return Ok(Some((self.rc_clone_code(&c, &rt), rt)));
+                }
                 match self.resolve(&t) {
                     Ty::Ref(i, _) if matches!(self.resolve(&i), Ty::Ref(..)) => (format!("(*{})", c), self.resolve(&i)),
                     other => (c, other),
@@ -1857,8 +2000,17 @@ impl<'a> Fx<'a> {
                 (format!("({{ {0}* __a = {1}; {0} __o = *__a; *__a = {2}; __o; }})", cty(&inner), a, d), inner)
             }
             ("Default::default", 0) => {
-                let t = exp.clone().ok_or("cannot infer the type of Default::default() here")?;
-                (self.default_code(&t)?, t)
+                match exp.clone().filter(|t| !matches!(self.resolve(t), Ty::Var(_))) {
+                    Some(t) => (self.default_code(&t)?, t),
+                    None => {
+                        // the type comes from a later use (`[("a", Default::default()), (&s, &s)]`)
+                        let t = exp.clone().unwrap_or_else(|| self.new_var());
+                        self.n += 1;
+                        let ph = format!("__FLDEFAULT{}__", self.n);
+                        self.pending_defaults.push((ph.clone(), t.clone()));
+                        (ph, t)
+                    }
+                }
             }
             ("char::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
@@ -2462,6 +2614,50 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // the address of an Rc's box, from its pointer (thin, or the data half of a fat one)
+    pub fn rc_box_ptr(&self, c: &str, t: &Ty) -> String {
+        let Ty::Rc(i) = self.raw(t) else { return c.to_string() };
+        let di = self.deep(&i);
+        match &di {
+            Ty::Dyn(_) => format!("({}).d", c),
+            Ty::Slice(_) => format!("({}).p", c),
+            _ if crate::emit::unsized_app(&di) => format!("({}).p", c),
+            _ => c.to_string(),
+        }
+    }
+
+    // Rc::clone: the same pointer, one more owner
+    pub fn rc_clone_code(&mut self, c: &str, t: &Ty) -> String {
+        self.rc_fresh = true;
+        format!("({{ __auto_type __rcc = {}; fl_rc_inc({}); __rcc; }})", c, self.rc_box_ptr("__rcc", t))
+    }
+
+    // an Rc owner goes away: one count less, and the contents are dropped when it was the last
+    pub fn rc_drop_code(&mut self, c: &str, t: &Ty) -> R<String> {
+        let Ty::Rc(i) = self.raw(t) else { return Ok(String::new()) };
+        let di = self.deep(&i);
+        let ptr = self.rc_box_ptr("__rd", t);
+        let inner = match &di {
+            Ty::Dyn(tr) => {
+                let k = self.dyn_drop_index(tr);
+                format!("void (*__df)(void*) = (void (*)(void*))__rd.vt[{}]; if (__df) __df(__rd.d); ", k)
+            }
+            Ty::Slice(_) | Ty::Str => String::new(),
+            _ if crate::emit::unsized_app(&di) || has_var(&di) => String::new(),
+            _ => self.drop_glue("(*__rd)", &di)?,
+        };
+        Ok(format!("{{ __auto_type __rd = {}; if (fl_rc_dec({})) {{ {}}} }} ", c, ptr, inner))
+    }
+
+    // whether `e` makes a new Rc owner: Rc::new / Arc::new, or a clone of an Rc
+    pub fn rc_producer(e: &Expr) -> bool {
+        match e {
+            Expr::Call(n, _, a) => a.len() == 1 && matches!(n.trim_start_matches("std::").trim_start_matches("rc::").trim_start_matches("sync::"), "Rc::new" | "Arc::new" | "Rc::clone" | "Arc::clone"),
+            Expr::MCall(_, m, _, a) => m == "clone" && a.is_empty(),
+            _ => false,
+        }
+    }
+
     // size and alignment (as C expressions) of the unsized struct value behind the fat pointer `c`
     pub fn unsized_size_align(&mut self, c: &str, t: &Ty) -> R<(String, String)> {
         // the chain of structs down to the unsized tail, and the field path to it
@@ -2516,6 +2712,11 @@ impl<'a> Fx<'a> {
         let byte = m.starts_with("byte_") || m.starts_with("wrapping_byte_");
         let base = m.trim_start_matches("wrapping_byte_").trim_start_matches("byte_").trim_start_matches("wrapping_");
         Ok(Some(match (m, args.len()) {
+            // a raw slice pointer carries its length; a fat pointer is null when its data address is
+            ("len", 0) if matches!(self.resolve(inner), Ty::Slice(_)) => (format!("((uint64_t)({}).len)", rc), Ty::Int("usize")),
+            ("is_empty", 0) if matches!(self.resolve(inner), Ty::Slice(_)) => (format!("(({}).len == 0)", rc), Ty::Bool),
+            ("is_null", 0) if matches!(self.resolve(inner), Ty::Slice(_)) => (format!("((void*)({}).p == 0)", rc), Ty::Bool),
+            ("is_null", 0) if matches!(self.resolve(inner), Ty::Dyn(_)) => (format!("((void*)({}).d == 0)", rc), Ty::Bool),
             ("is_null", 0) => (format!("((void*)({}) == 0)", rc), Ty::Bool),
             ("read" | "read_volatile" | "read_unaligned", 0) => (format!("(*({}))", rc), inner.clone()),
             ("write" | "write_volatile" | "write_unaligned", 1) => {
@@ -2795,15 +2996,17 @@ impl<'a> Fx<'a> {
         let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el))), m);
         self.use_ty(&st);
         // the base must stay addressable: take its address when it is a place
-        let rv_array = matches!(t, Ty::Array(..)) && !(is_lvalue(base) || c.starts_with("(*"));
+        // a const is a value (`#define c_X (..)`), not a place
+        let place = (is_lvalue(base) && !c.starts_with("c_")) || c.starts_with("(*");
+        let rv_array = matches!(t, Ty::Array(..)) && !place;
         if rv_array {
             // a temporary array: the slice outlives this expression, so the array lives on the heap
             let bind = format!("{0}* {1}__p = malloc(sizeof({0})); *{1}__p = {2};", cty(&t), tmp, c);
             let ptr = format!("{}__p->a", tmp);
             return Ok((format!("({{ {} uint64_t __a = {}, __b = {}; fl_range_check(__a, __b, {}); ({}){{ {} + __a, __b - __a }}; }})", bind, lo_c, hi, len, cty(&st), ptr), st));
         }
-        let bind = if is_lvalue(base) || c.starts_with("(*") { format!("{0}* {1}__p = &{2}; {0} {1} = *{1}__p;", cty(&t), tmp, c) } else { format!("{} {} = {};", cty(&t), tmp, c) };
-        let ptr = if is_lvalue(base) || c.starts_with("(*") { ptr.replacen(&tmp, &format!("{}__p->", tmp), 1).replace("->.", "->") } else { ptr };
+        let bind = if place { format!("{0}* {1}__p = &{2}; {0} {1} = *{1}__p;", cty(&t), tmp, c) } else { format!("{} {} = {};", cty(&t), tmp, c) };
+        let ptr = if place { ptr.replacen(&tmp, &format!("{}__p->", tmp), 1).replace("->.", "->") } else { ptr };
         Ok((format!("({{ {} uint64_t __a = {}, __b = {}; fl_range_check(__a, __b, {}); ({}){{ {} + __a, __b - __a }}; }})", bind, lo_c, hi, len, cty(&st), ptr), st))
     }
 
@@ -3022,7 +3225,8 @@ impl<'a> Fx<'a> {
         }
         // Rc::clone: copy the pointer
         if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
-            return Ok((rc, rt));
+            let t = self.raw(&rt);
+            return Ok((self.rc_clone_code(&rc, &t), rt));
         }
         // Weak::upgrade: the pointer if there is one
         if m == "upgrade" && args.is_empty() {
@@ -3054,7 +3258,9 @@ impl<'a> Fx<'a> {
                     }
                 }
                 let key = crate::syntax::type_key(&self.deep(&bt0));
-                let cand = [format!("{}::{}", key, m), "Box___any::".to_string() + m];
+                // `impl<A> Tr for Box<A>` needs a sized A: a boxed trait object goes on to its own methods
+                let any_ok = !matches!(self.resolve(&inner), Ty::Dyn(_));
+                let cand = [format!("{}::{}", key, m), if any_ok { "Box___any::".to_string() + m } else { String::new() }];
                 if let Some(name) = cand.iter().find(|c| self.g.funcs.contains_key(*c)).cloned() {
                     let f = &self.g.funcs[&name];
                     let mut map: HashMap<String, Ty> = HashMap::new();
@@ -3077,7 +3283,7 @@ impl<'a> Fx<'a> {
                 t0 = self.raw(&i);
             }
             if let Ty::Rc(_) = t0 {
-                return Ok((c0, t0));
+                return Ok((self.rc_clone_code(&c0, &t0), t0));
             }
         }
         if m == "clone" && args.is_empty() {
@@ -3271,8 +3477,44 @@ impl<'a> Fx<'a> {
             if let Some((name, gargs)) = self.resolve_method(&bt, m)? {
                 // an inherent std method (slice.iter(), v.len()) wins over a user trait method of the same name
                 let inherent = matches!(bt, Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) | Ty::Str | Ty::String | Ty::Opt(_)) || matches!(&bt, Ty::Ref(i, _) if matches!(**i, Ty::Slice(_)));
-                let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next") || (matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains") && !matches!(bt, Ty::Opt(_))));
+                // iterator adapters and consumers (map, filter, sum, ..) are Option's own methods, not a Vec's or a slice's
+                let seq_like = !matches!(bt, Ty::Opt(_));
+                let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || (!seq_like && (ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next"))) || (matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains" | "iter" | "into_iter") && seq_like));
                 if !shadowed {
+                    // impls for several element types (`impl Foo for Vec<u32>`, `for Vec<i32>`) on a receiver whose
+                    // element type a later line decides: the call is settled with the function's types
+                    let cands: Vec<String> = self.g.overloads.get(&name).cloned().unwrap_or_default();
+                    if cands.len() > 1 && has_var(&self.deep(&bt)) && targs.is_empty() {
+                        let fits: Vec<String> = cands.iter().filter(|c| {
+                            let Some(st) = self.g.funcs[*c].self_ty.clone() else { return false };
+                            let fresh: HashMap<String, Ty> = self.g.funcs[*c].generics.iter().map(|g| (g.clone(), self.new_var())).collect();
+                            self.fits(&subst(&st, &fresh), &bt)
+                        }).cloned().collect();
+                        if fits.len() > 1 {
+                            let first = fits[0].clone();
+                            let fresh: Vec<Ty> = self.g.funcs[&first].generics.iter().map(|_| self.new_var()).collect();
+                            let cname = crate::emit::inst_name(&first, &fresh.iter().map(|t| self.deep(t)).collect::<Vec<_>>());
+                            // typed against the first impl without fixing the receiver: its own copy of the self type
+                            let fm: HashMap<String, Ty> = self.g.funcs[&first].generics.iter().cloned().zip(fresh.iter().cloned()).collect();
+                            let st = subst(self.g.funcs[&first].self_ty.as_ref().unwrap(), &fm);
+                            let rt2 = match self.resolve(&rt) { Ty::Ref(_, mm) if !matches!(st, Ty::Ref(..)) => Ty::Ref(Box::new(st), mm), _ => st };
+                            let mark = self.reqs.len();
+                            let (code, t) = self.call_fn(&first, fresh, Some((rc, rt2, lv)), args, expect)?;
+                            // only the impl chosen at the end is instantiated
+                            let mut k = mark;
+                            while k < self.reqs.len() {
+                                if self.reqs[k].0 == first {
+                                    self.reqs.remove(k);
+                                } else {
+                                    k += 1;
+                                }
+                            }
+                            self.n += 1;
+                            let ph = format!("__FLOVL{}__", self.n);
+                            self.pending_overloads.push((ph.clone(), fits, bt.clone()));
+                            return Ok((code.replacen(&cname, &ph, 1), t));
+                        }
+                    }
                     let (name, gargs) = self.overload_by_self(&name, gargs, &bt);
                     self.apply_targs(&name, &gargs, &targs)?;
                     return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
@@ -4980,6 +5222,10 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
     // ---- for loops and iterator chains
     // is `e` (a variable or a call) a value of a user type that implements Iterator?
     pub fn user_iter(&self, e: &Expr) -> bool {
+        // a program with its own `trait Iterator` has no std iterators of its own types
+        if self.g.traits.contains("Iterator") {
+            return false;
+        }
         let t = match e {
             Expr::Var(n) => self.lookup(n).map(|(t, _)| self.resolve(&t)),
             Expr::Call(n, _, _) => {
