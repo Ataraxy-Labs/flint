@@ -742,6 +742,11 @@ impl<'a> Fx<'a> {
             if let Some(r) = self.call_fallback(&name, &targs, args, expect)? {
                 return Ok(r);
             }
+            // a const or static holding a function value: `PLUS_ONE(2)`
+            let nn = self.norm(&name);
+            if self.g.consts.contains_key(&nn) || self.g.statics.contains_key(&nn) {
+                return self.expr(&Expr::CallE(Box::new(Expr::Var(nn)), args.to_vec()), expect);
+            }
         }
         let g = self.g;
         let f = g.funcs.get(&name).ok_or_else(|| format!("unknown function `{}`", name))?;
