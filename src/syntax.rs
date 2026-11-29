@@ -1202,10 +1202,22 @@ impl<'a> Parser<'a> {
         if self.eat("!") {
             return Ok(Ty::Never);
         }
+        if matches!(self.peek(), Tok::Ident(k) if k == "_") {
+            self.i += 1;
+            return Ok(Ty::Var(u32::MAX)); // "infer this"
+        }
         if self.is("*") && (matches!(self.peek_at(1), Tok::Ident(k) if k == "const" || k == "mut")) {
             self.i += 1;
             let m = self.ident()? == "mut";
-            return Ok(Ty::Ref(Box::new(self.ty()?), m));
+            // raw pointers share the reference representation (`*const str` is a fat &str)
+            if self.is_kw("str") {
+                self.i += 1;
+                return Ok(Ty::Str);
+            }
+            return Ok(match self.ty()? {
+                t @ Ty::FnBox(..) => t,
+                t => Ty::Ref(Box::new(t), m),
+            });
         }
         if self.is_kw("for") && matches!(self.peek_at(1), Tok::P("<")) {
             self.i += 1;
@@ -1407,6 +1419,7 @@ impl<'a> Parser<'a> {
             _ => {
                 if self.is("<") {
                     let a = self.type_args()?;
+                    // only lifetime arguments (`Foo<'a>`): the plain type
                     if a.is_empty() { Ty::Named(short) } else { Ty::App(short, a) }
                 } else {
                     Ty::Named(short)

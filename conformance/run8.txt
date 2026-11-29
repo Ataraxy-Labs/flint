@@ -1,0 +1,57 @@
+  0/2263
+  200/2263
+  400/2263
+  600/2263
+  800/2263
+  1000/2263
+  1200/2263
+  1400/2263
+  1600/2263
+  1800/2263
+  2000/2263
+  2200/2263
+
+== 2263 tests, 72 skipped (rustc itself rejects them as written)
+== flint passes 1209 / 2191 = 55.2%   compile errors 775  C-backend errors 122  wrong output 83  timeouts 2
+
+== top failure causes:
+   122  flint: internal error, the C backend rejected generated code:
+    59  error:  unknown function `_`
+    26  error: expected identifier
+    24  error:  type annotations needed: a value's type could not be inferred
+    20  error:  no method `_` with N argument(s) on iN (not supported yet)
+    17  error:  store or return of an iterator is not supported yet; consume it with a for loop or .collect()
+    13  error: array length must be a literal or a const
+    12  error:  ranges can only be used in `_` loops, iterator chains, slicing and patterns for now
+    11  error:  unknown variable `_`
+    10  error: expected an item (fn, struct, enum, impl, const)
+    10  error: expected '<'
+    10  error: expected ')'
+    10  error: expected '}'
+    10  error: expected ']'
+     9  error: expected ',' after match arm
+     9  error: expected '>'
+     9  error: expected fn
+     8  error: expected an expression
+     8  error: expected '=>'
+     7  error: expected ';'
+     7  error: expected '{'
+     7  error: expected ';' or '}'
+     6  error:  generic function `_` used as a value is not supported yet
+     6  error: function f defined twice
+     6  error: expected ':'
+     5  error: expected array length
+     5  error:  cannot cast fn() -> () as fn() -> ()
+     4  error: :<iN>: no method `_` with N argument(s) on iN (not supported yet)
+     4  error: macro stringify! is not supported yet
+     4  error:  cannot borrow `_` as immutable because it is also borrowed as mutable by `_`, which is used later (err
+     4  error: macro concat! is not supported yet
+     4  error:  an array repeat length must be known at compile time
+     4  error: expected repeat length
+     3  error:  type mismatch in value: expected [uN], found [iN; N]
+     3  error: no fn main
+     3  error:  U literal needs all N fields
+     2  error:  cannot cast S as Box<dyn Foo>
+     2  error:  type mismatch in value: expected [uN], found [uN; N]
+     2  error:  cannot cast P as Box<dyn M>
+     2  error: function test defined twice
