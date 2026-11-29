@@ -36,7 +36,7 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
     let (tn, k) = n.rsplit_once("::")?;
     let tn = tn.trim_start_matches("std::").trim_start_matches("core::");
     let tn = if tn == "consts" { "f64::consts" } else { tn };
-    const INTS: &[&str] = &["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"];
+    const INTS: &[&str] = &["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "i128", "u128"];
     if let Some(tn) = INTS.iter().find(|x| **x == tn) {
         let t = Ty::Int(tn);
         let bits = int_bits(&t);
@@ -44,7 +44,7 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
         let v = match (k, signed(&t)) {
             ("MAX", true) => format!("(({0})(~(({0})1 << {1})))", c, bits - 1),
             ("MIN", true) => format!("(({0})(({0})1 << {1}))", c, bits - 1),
-            ("MAX", false) => format!("(({})~0ULL)", c),
+            ("MAX", false) => format!("(~({})0)", c),
             ("MIN", false) => format!("(({})0)", c),
             ("BITS", _) => return Some((format!("((uint32_t){})", bits), Ty::Int("u32"))),
             _ => return None,
@@ -84,7 +84,7 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
         ("f32", "MIN") => "-3.40282347e+38f",
         ("f32", "EPSILON") => "1.1920929e-7f",
         ("f32", "MIN_POSITIVE") => "1.17549435e-38f",
-        ("f64" | "f32", "MIN_POSITIVE") => "2.2250738585072014e-308",
+        ("f64", "MIN_POSITIVE") => "2.2250738585072014e-308",
         ("f64::consts" | "f32::consts", "FRAC_PI_2") => "1.5707963267948966",
         ("f64::consts" | "f32::consts", "FRAC_PI_3") => "1.0471975511965979",
         ("f64::consts" | "f32::consts", "FRAC_PI_4") => "0.7853981633974483",
@@ -1210,6 +1210,7 @@ impl<'a> Fx<'a> {
                     t => t,
                 };
                 let t = self.resolve(&t);
+                let t = self.closure_as_captures(&t);
                 if let Some((sz, al, _)) = rust_layout(&t, self.g) {
                     return Ok(Some((format!("((uint64_t){})", if n.ends_with("align_of_val") { al } else { sz }), Ty::Int("usize"))));
                 }
@@ -1328,7 +1329,7 @@ impl<'a> Fx<'a> {
                 };
                 return self.int_try_from(&args[0], &to).map(Some);
             }
-            (_, 1) if n.ends_with("::from") && matches!(n.split("::").next(), Some("i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "f64" | "f32")) => {
+            (_, 1) if n.ends_with("::from") && matches!(n.split("::").next(), Some("i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "i128" | "u128" | "f64" | "f32")) => {
                 let tn = n.split("::").next().unwrap();
                 let t = if tn.starts_with('f') { Ty::Float(if tn == "f32" { "f32" } else { "f64" }) } else { Ty::Int(Box::leak(tn.to_string().into_boxed_str())) };
                 let (c, _) = self.expr(&args[0], None)?;
@@ -1840,6 +1841,37 @@ impl<'a> Fx<'a> {
                 None
             }
             None => Some(Expr::Closure(ps2, Box::new(body))),
+        }
+    }
+
+    // for layout questions: a local closure is the tuple of what it captures (by reference, or by value if `move`)
+    pub fn closure_as_captures(&self, t: &Ty) -> Ty {
+        match self.resolve(t) {
+            Ty::Opt(i) => Ty::Opt(Box::new(self.closure_as_captures(&i))),
+            Ty::Closure(id) if id < GLOBAL_CLOSURE && id < self.closures.len() => {
+                let (ps, body) = self.closures[id].clone();
+                let mv = crate::emit::is_move_body(&body);
+                let mut names = Vec::new();
+                free_vars(&body, &mut names);
+                let bound: Vec<String> = ps.iter().flat_map(|(p, _)| pat_names(p)).collect();
+                let mut seen = Vec::new();
+                let mut caps = Vec::new();
+                for n in names {
+                    if bound.contains(&n) || seen.contains(&n) {
+                        continue;
+                    }
+                    if let Some((ct, _)) = self.lookup(&n) {
+                        let ct = self.deep(&ct);
+                        if matches!(ct, Ty::Closure(_)) {
+                            continue;
+                        }
+                        seen.push(n);
+                        caps.push(if mv { ct } else { Ty::Ref(Box::new(ct), false) });
+                    }
+                }
+                Ty::Tuple(caps)
+            }
+            t => t,
         }
     }
 
@@ -2993,6 +3025,103 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 };
                 (format!("({{ {0} __x = {1}, __y = {2}, __r; {3}(__x, __y, &__r) ? ({4} ? {5} : {6}) : __r; }})", ct, c, o, b, high_when, hi, lo), t.clone())
             }
+            (Ty::Int(_), "overflowing_add" | "overflowing_sub" | "overflowing_mul", 1) => {
+                let o = arg(self, 0, &t)?;
+                let b = match m {
+                    "overflowing_add" => "__builtin_add_overflow",
+                    "overflowing_sub" => "__builtin_sub_overflow",
+                    _ => "__builtin_mul_overflow",
+                };
+                let tt = Ty::Tuple(vec![t.clone(), Ty::Bool]);
+                self.use_ty(&tt);
+                (format!("({{ {0} __r; bool __o = {1}({2}, {3}, &__r); ({4}){{ .m_0 = __r, .m_1 = __o }}; }})", ct, b, c, o, cty(&tt)), tt)
+            }
+            (Ty::Int(_), "checked_rem" | "checked_div_euclid" | "checked_rem_euclid", 1) => {
+                let o = arg(self, 0, &t)?;
+                let rt = Ty::Opt(Box::new(t.clone()));
+                self.use_ty(&rt);
+                let min_ok = if signed(&t) { format!(" && !(__x == ({0})(({0})1 << {1}) && __y == -1)", ct, int_bits(&t) - 1) } else { String::new() };
+                let op = if m == "checked_rem" { "__x % __y".to_string() } else if m == "checked_div_euclid" { "({ __typeof__(__x) __q = __x / __y; if (__x % __y < 0) __q = __y > 0 ? __q - 1 : __q + 1; __q; })".to_string() } else { "({ __typeof__(__x) __r = __x % __y; if (__r < 0) __r = __y < 0 ? __r - __y : __r + __y; __r; })".to_string() };
+                (format!("({{ {0} __x = {1}, __y = {2}; bool __ok = __y != 0{5}; ({3}){{ .tag = __ok, .val = __ok ? {4} : 0 }}; }})", ct, c, o, cty(&rt), op, min_ok), rt)
+            }
+            (Ty::Int(_), "checked_neg", 0) => {
+                let rt = Ty::Opt(Box::new(t.clone()));
+                self.use_ty(&rt);
+                (format!("({{ {0} __r; bool __o = __builtin_sub_overflow(({0})0, {1}, &__r); ({2}){{ .tag = !__o, .val = __r }}; }})", ct, c, cty(&rt)), rt)
+            }
+            (Ty::Int(_), "checked_shl" | "checked_shr" | "wrapping_shl" | "wrapping_shr", 1) => {
+                let o = arg(self, 0, &Ty::Int("u32"))?;
+                let bits = int_bits(&t);
+                let op = if m.ends_with("shl") { "<<" } else { ">>" };
+                let shifted = if op == "<<" { format!("(({0})((uint64_t)__x << (__n % {1})))", ct, bits) } else { format!("(({0})(__x >> (__n % {1})))", ct, bits) };
+                if m.starts_with("checked") {
+                    let rt = Ty::Opt(Box::new(t.clone()));
+                    self.use_ty(&rt);
+                    (format!("({{ {0} __x = {1}; uint32_t __n = {2}; ({3}){{ .tag = __n < {4}, .val = {5} }}; }})", ct, c, o, cty(&rt), bits, shifted), rt)
+                } else {
+                    (format!("({{ {0} __x = {1}; uint32_t __n = {2}; {3}; }})", ct, c, o, shifted), t.clone())
+                }
+            }
+            (Ty::Int(_), "wrapping_neg", 0) => (format!("(({0})(0ULL - (uint64_t)({1})))", ct, c), t.clone()),
+            (Ty::Int(_), "wrapping_div" | "wrapping_rem", 1) => {
+                let o = arg(self, 0, &t)?;
+                let op = if m == "wrapping_div" { "/" } else { "%" };
+                let min_case = if signed(&t) { format!("(__x == ({0})(({0})1 << {1}) && __y == -1) ? {2} : ", ct, int_bits(&t) - 1, if op == "/" { "__x" } else { "0" }) } else { String::new() };
+                (format!("({{ {0} __x = {1}, __y = {2}; if (__y == 0) fl_panic(\"attempt to divide by zero\"); ({0})({3}(__x {4} __y)); }})", ct, c, o, min_case, op), t.clone())
+            }
+            (Ty::Int(_), "wrapping_pow" | "saturating_pow" | "checked_pow" | "overflowing_pow", 1) => {
+                let e = arg(self, 0, &Ty::Int("u32"))?;
+                let core = format!("{0} __b = {1}, __r = 1; uint32_t __e = {2}; bool __o = 0; while (__e--) {{ __o |= __builtin_mul_overflow(__r, __b, &__r); }}", ct, c, e);
+                match m {
+                    "wrapping_pow" => (format!("({{ {} __r; }})", core), t.clone()),
+                    "checked_pow" => {
+                        let rt = Ty::Opt(Box::new(t.clone()));
+                        self.use_ty(&rt);
+                        (format!("({{ {} ({}){{ .tag = !__o, .val = __r }}; }})", core, cty(&rt)), rt)
+                    }
+                    "overflowing_pow" => {
+                        let tt = Ty::Tuple(vec![t.clone(), Ty::Bool]);
+                        self.use_ty(&tt);
+                        (format!("({{ {} ({}){{ .m_0 = __r, .m_1 = __o }}; }})", core, cty(&tt)), tt)
+                    }
+                    _ => {
+                        let (lo, hi) = if signed(&t) {
+                            let bits = int_bits(&t);
+                            (format!("(({})(({0})1 << {}))", ct, bits - 1), format!("(({0})~(({0})1 << {1}))", ct, bits - 1))
+                        } else {
+                            ("0".to_string(), format!("(({})~0ULL)", ct))
+                        };
+                        (format!("({{ {0} __o ? ((__b < 0 && ({1} & 1)) ? {2} : {3}) : __r; }})", core, e, lo, hi), t.clone())
+                    }
+                }
+            }
+            (Ty::Int(_), "rotate_left" | "rotate_right", 1) => {
+                let o = arg(self, 0, &Ty::Int("u32"))?;
+                let bits = int_bits(&t);
+                let mask = if bits == 64 { "~0ULL".to_string() } else { format!("((1ULL << {}) - 1)", bits) };
+                let (a, b) = if m == "rotate_left" { ("<<", ">>") } else { (">>", "<<") };
+                (format!("({{ uint64_t __v = (uint64_t)({1}) & {3}; uint32_t __r = ({2}) % {4}; ({0})(__r ? ((__v {5} __r) | (__v {6} ({4} - __r))) & {3} : __v); }})", ct, c, o, mask, bits, a, b), t.clone())
+            }
+            (Ty::Int(_), "reverse_bits", 0) => {
+                let bits = int_bits(&t);
+                (format!("({{ uint64_t __v = (uint64_t)({1}), __r = 0; for (int __k = 0; __k < {2}; __k++) {{ __r = (__r << 1) | (__v & 1); __v >>= 1; }} ({0})__r; }})", ct, c, bits), t.clone())
+            }
+            (Ty::Int(_), "swap_bytes" | "to_be" | "from_be" | "to_le" | "from_le", 0) => {
+                if m.ends_with("le") {
+                    (c.to_string(), t.clone())
+                } else {
+                    let f = match int_bits(&t) { 8 => "", 16 => "__builtin_bswap16", 32 => "__builtin_bswap32", _ => "__builtin_bswap64" };
+                    (format!("(({})({}({})))", ct, f, c), t.clone())
+                }
+            }
+            (Ty::Int(_), "count_zeros", 0) => (format!("((uint32_t)({1} - __builtin_popcountll((uint64_t)({0}) & (~0ULL >> (64 - {1})))))", c, int_bits(&t)), Ty::Int("u32")),
+            (Ty::Int(_), "leading_ones" | "trailing_ones", 0) => {
+                let inner = Expr::Un("!", Box::new(recv.clone()));
+                let mm = if m == "leading_ones" { "leading_zeros" } else { "trailing_zeros" };
+                return self.method(&inner, mm, &[], &[], None);
+            }
+            (Ty::Int(_), "next_power_of_two", 0) => (format!("({{ {0} __v = {1}, __p = 1; while (__p < __v) __p <<= 1; __p; }})", ct, c), t.clone()),
+            (Ty::Int(_), "ilog2", 0) => (format!("((uint32_t)(63 - __builtin_clzll((uint64_t)({}))))", c), Ty::Int("u32")),
             (Ty::Int(_), "rem_euclid", 1) => {
                 let o = arg(self, 0, &t)?;
                 (format!("({{ {0} __m = {2}; if (__m == 0) fl_panic(\"attempt to calculate the remainder with a divisor of zero\"); {0} __r = {1} % __m; if (__r < 0) __r = __m < 0 ? __r - __m : __r + __m; __r; }})", ct, c, o), t.clone())
