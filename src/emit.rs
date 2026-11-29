@@ -362,6 +362,36 @@ pub fn subst(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
     }
 }
 
+// <Concrete as Trait>::Name inside a field type, resolved from the impls once the generics are substituted
+pub fn assoc_g(g: &Globals, t: &Ty) -> Ty {
+    let r = |x: &Ty| assoc_g(g, x);
+    match t {
+        Ty::Assoc(b, n) => {
+            let b = r(b);
+            if !has_var(&b) && !matches!(b, Ty::Param(_) | Ty::Assoc(..)) {
+                let key = crate::syntax::type_key(&b);
+                if let Some((at, _, target)) = g.assoc.get(&(key, n.clone())).cloned() {
+                    let mut map: HashMap<String, Ty> = HashMap::new();
+                    crate::ext::match_ty(&target, &b, &mut map);
+                    return r(&subst(&at, &map));
+                }
+            }
+            Ty::Assoc(Box::new(b), n.clone())
+        }
+        Ty::Ref(i, m) => Ty::Ref(Box::new(r(i)), *m),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(r).collect()),
+        Ty::Array(i, n) => Ty::Array(Box::new(r(i)), *n),
+        Ty::Opt(i) => Ty::Opt(Box::new(r(i))),
+        Ty::Res(a, b) => Ty::Res(Box::new(r(a)), Box::new(r(b))),
+        Ty::App(n, a) => Ty::App(n.clone(), a.iter().map(r).collect()),
+        Ty::Vec(i) => Ty::Vec(Box::new(r(i))),
+        Ty::Boxed(i) => Ty::Boxed(Box::new(r(i))),
+        Ty::Slice(i) => Ty::Slice(Box::new(r(i))),
+        Ty::Rc(i) => Ty::Rc(Box::new(r(i))),
+        t => t.clone(),
+    }
+}
+
 pub fn struct_fields(g: &Globals, t: &Ty) -> Option<(Vec<(String, Ty)>, bool)> {
     let (n, args) = match t {
         Ty::Named(n) => (n, &[][..]),
@@ -370,7 +400,7 @@ pub fn struct_fields(g: &Globals, t: &Ty) -> Option<(Vec<(String, Ty)>, bool)> {
     };
     let d = g.structs.get(n)?;
     let m: HashMap<String, Ty> = d.generics.iter().cloned().zip(args.iter().cloned()).collect();
-    Some((d.fields.iter().map(|(f, ft)| (f.clone(), subst(ft, &m))).collect(), d.tuple))
+    Some((d.fields.iter().map(|(f, ft)| (f.clone(), assoc_g(g, &subst(ft, &m)))).collect(), d.tuple))
 }
 
 pub fn enum_variants(g: &Globals, t: &Ty) -> Option<Vec<(String, Vec<(String, Ty)>, bool)>> {
@@ -381,7 +411,7 @@ pub fn enum_variants(g: &Globals, t: &Ty) -> Option<Vec<(String, Vec<(String, Ty
     };
     let d = g.enums.get(n)?;
     let m: HashMap<String, Ty> = d.generics.iter().cloned().zip(args.iter().cloned()).collect();
-    Some(d.variants.iter().map(|(v, fs, s)| (v.clone(), fs.iter().map(|(f, ft)| (f.clone(), subst(ft, &m))).collect(), *s)).collect())
+    Some(d.variants.iter().map(|(v, fs, s)| (v.clone(), fs.iter().map(|(f, ft)| (f.clone(), assoc_g(g, &subst(ft, &m)))).collect(), *s)).collect())
 }
 
 fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
@@ -1365,6 +1395,16 @@ impl<'a> Fx<'a> {
 
     // <B as Trait>::N once B is known: the impl's `type N = ..`, with the impl's generics bound from B
     pub fn assoc_of(&self, b: &Ty, n: &str) -> Option<Ty> {
+        if let Ty::Int(fl) = self.resolve(b) {
+            if fl.starts_with('?') {
+                // an integer literal whose type only a trait impl decides: the one integer type with this associated type
+                let ints = ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"];
+                let found: Vec<&str> = ints.iter().copied().filter(|k| self.g.assoc.contains_key(&(k.to_string(), n.to_string()))).collect();
+                if found.len() == 1 {
+                    self.flex.borrow_mut().insert(fl.to_string(), Ty::Int(found[0]));
+                }
+            }
+        }
         let b = self.deep(b);
         if has_var(&b) {
             return None;
