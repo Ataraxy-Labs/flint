@@ -2669,7 +2669,7 @@ impl<'a> Fx<'a> {
     pub fn int_lit(&self, s: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
         const SUF: &[&str] = &["usize", "isize", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
         let hex = s.starts_with("0x");
-        let suf = SUF.iter().find(|x| s.ends_with(**x) && (!hex || x.len() >= 3) && s.len() > x.len());
+        let suf = SUF.iter().find(|x| s.ends_with(**x) && s.len() > x.len()); let _ = hex;
         let (digits, ty) = match suf {
             Some(x) => (&s[..s.len() - x.len()], Ty::Int(x)),
             None => (
