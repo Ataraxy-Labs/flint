@@ -733,6 +733,26 @@ impl<'a> Fx<'a> {
     // `Type::f(..)`, `Trait::f(..)`, `module::Type::f(..)` that no user function is filed under
     fn call_fallback(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
         let Some((owner, m)) = name.rsplit_once("::") else { return Ok(None) };
+        // `<_>::f()`: the type comes from the expected result
+        if owner == "__other" {
+            if let Some(want) = expect.map(|t| self.resolve(t)).filter(|t| !matches!(t, Ty::Var(_))) {
+                let key = crate::syntax::type_key(&self.deep(&want));
+                let full = format!("{}::{}", key, m);
+                if self.g.funcs.contains_key(&full) {
+                    return self.call(&full, targs, args, expect).map(Some);
+                }
+                if m == "default" && args.is_empty() {
+                    if let Ty::Rc(inner) = self.raw(expect.unwrap()) {
+                        // Rc<T>::default(): a fresh shared T
+                        let d = self.default_code(&inner)?;
+                        let it = self.resolve(&inner);
+                        return Ok(Some((format!("({{ {0}* __rc = malloc(sizeof({0}) ? sizeof({0}) : 1); *__rc = {1}; __rc; }})", fty(&it), d), self.raw(expect.unwrap()))));
+                    }
+                    let code = self.default_code(&want)?;
+                    return Ok(Some((code, want)));
+                }
+            }
+        }
         let seg = owner.rsplit("::").next().unwrap_or(owner);
         // a module-qualified path to a user function: a::b::f / a::Type::f
         if owner.contains("::") {
@@ -1113,6 +1133,18 @@ impl<'a> Fx<'a> {
                 let ot = Ty::Opt(Box::new(t.clone()));
                 self.use_ty(&ot);
                 (format!("({{ {0} __p = {1}; ({2}){{ .tag = __p != 0, .val = __p }}; }})", cty(&t), c, cty(&ot)), ot)
+            }
+            ("iter::empty" | "iter::once" | "empty" | "once", _) if !self.g.funcs.contains_key(name) && (n.ends_with("empty") == args.is_empty()) => {
+                // an iterator value: materialised
+                let e = Expr::Call(format!("std::{}", if n.starts_with("iter::") { n.to_string() } else { format!("iter::{}", n) }), targs.to_vec(), args.to_vec());
+                let mut r = self.materialize(&e)?;
+                if let (Some(Ty::App(an, aa)), Ty::App(_, ra)) = (&exp, &r.1) {
+                    if an == "FlIter" {
+                        self.unify(&aa[0], &ra[0], "iterator item")?;
+                        r.1 = self.resolve(&r.1);
+                    }
+                }
+                r
             }
             ("ExitCode::from" | "process::ExitCode::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
@@ -4062,7 +4094,8 @@ impl<'a> Fx<'a> {
                         let t = self.resolve(&t);
                         let el = a[0].clone();
                         let it = self.fresh("fi");
-                        let setup = if is_lvalue(e) || c.starts_with("(*") { format!("{}* {} = &{}; ", cty(&t), it, c) } else { format!("{0} {1}_v = {2}; {0}* {1} = &{1}_v; ", cty(&t), it, c) };
+                        let local = match e { Expr::Var(n) => self.lookup(n).is_some(), _ => true };
+                        let setup = if (is_lvalue(e) && local) || c.starts_with("(*") { format!("{}* {} = &{}; ", cty(&t), it, c) } else { format!("{0} {1}_v = {2}; {0}* {1} = &{1}_v; ", cty(&t), it, c) };
                         let take = if rev { format!("{}->m_v.p[--{}->m_hi]", it, it) } else { format!("{}->m_v.p[{}->m_lo++]", it, it) };
                         return Ok(Source { setup, head: format!("for (; {0}->m_lo < {0}->m_hi; )", it), init: format!("{} {} = {}; ", cty(&el), i, take), elem: i, elem_ty: el });
                     }

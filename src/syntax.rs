@@ -1537,6 +1537,10 @@ impl<'a> Parser<'a> {
                 };
                 Ty::App("FlIter".into(), vec![el])
             }
+            "Empty" | "Once" if self.is("<") && !self.struct_names.contains(&short) && (n.contains("iter::") || n == short) => {
+                let a = self.type_args()?;
+                Ty::App("FlIter".into(), vec![a.last().cloned().unwrap_or(Ty::Unit)])
+            }
             "Chars" if !self.struct_names.contains(&short) => {
                 if self.is("<") {
                     self.type_args()?;
