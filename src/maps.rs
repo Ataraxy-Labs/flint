@@ -415,6 +415,14 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 let m = f.name.rsplit("::").next().unwrap();
                 let lookup = if tr == "Debug" && m == "fmt" { "fmt_dbg" } else { m };
                 let found = self.resolve_method(&concrete, lookup).and_then(|r| r.ok_or_else(|| format!("{} does not implement {}::{}", show(&concrete), tr, m)));
+                // `self: Box<Self>` methods live on Box<T>; the object's data pointer is that box
+                let found = match found {
+                    Err(e) => match self.resolve_method(&Ty::Boxed(Box::new(concrete.clone())), lookup) {
+                        Ok(Some(x)) => Ok(x),
+                        _ => Err(e),
+                    },
+                    ok => ok,
+                };
                 let (fname_, gargs) = match found {
                     Ok(x) => x,
                     Err(e) => {
@@ -444,9 +452,10 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
         let sigs = self.g.trait_sigs.get(tr).cloned().ok_or_else(|| format!("unknown trait {}", tr))?;
         let k = sigs.iter().position(|f| f.name.rsplit("::").next() == Some(m)).ok_or_else(|| format!("trait {} has no method {}", tr, m))?;
         let f = &sigs[k];
-        if f.self_kind == Some(SelfKind::Value) || f.self_kind.is_none() {
+        if f.self_kind.is_none() {
             return Err(format!("{}::{} cannot be called on a trait object", tr, m));
         }
+        // by-value self on a trait object only type-checks as `self: Box<Self>`: the data pointer is the box
         if f.params.len() != args.len() {
             return Err(format!("{} takes {} arguments, given {}", m, f.params.len(), args.len()));
         }
