@@ -2323,6 +2323,32 @@ impl<'a> Parser<'a> {
         }
         let semi_only = matches!(self.peek(), Tok::Ident(s) if s == "const" || s == "static" || s == "type") && !self.fn_qualifiers_then_fn();
         let mut j = start;
+        // the item's attributes (already read past) move with it: they are read again where the item is parsed
+        let mut start = start;
+        while start >= 3 && self.t[start - 1] == Tok::P("]") {
+            let mut k = start - 1;
+            let mut d = 0i32;
+            loop {
+                match &self.t[k] {
+                    Tok::P("]") => d += 1,
+                    Tok::P("[") => d -= 1,
+                    _ => {}
+                }
+                if d == 0 || k == 0 {
+                    break;
+                }
+                k -= 1;
+            }
+            if d != 0 || k == 0 || self.t[k - 1] != Tok::P("#") {
+                break;
+            }
+            start = k - 1;
+        }
+        if start != j {
+            self.derives.clear();
+            TRACK_NEXT.with(|c| c.set(false));
+            self.i = start;
+        }
         let mut depth = 0i32;
         loop {
             match &self.t[j] {
