@@ -3178,7 +3178,7 @@ impl<'a> Parser<'a> {
             match &self.t[k] {
                 Tok::P("{") | Tok::P("(") | Tok::P("[") => depth += 1,
                 Tok::P("}") | Tok::P(")") | Tok::P("]") => depth -= 1,
-                Tok::Ident(kw) if depth == 1 && matches!(kw.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "static" | "const" | "type") => {
+                Tok::Ident(kw) if depth == 1 && matches!(kw.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "static" | "const") => {
                     let after = self.t.get(k + 2).cloned().unwrap_or(Tok::Eof);
                     let is_item = match kw.as_str() {
                         "union" => matches!(after, Tok::P("{") | Tok::P("<")),
@@ -3217,6 +3217,14 @@ impl<'a> Parser<'a> {
     }
 
     fn block(&mut self) -> R<Block> {
+        // local type aliases and renamed imports are scoped to the block
+        let saved_aliases = self.aliases.clone();
+        let r = self.block_inner();
+        self.aliases = saved_aliases;
+        r
+    }
+
+    fn block_inner(&mut self) -> R<Block> {
         if self.is("{") {
             self.rename_block_items();
         }
@@ -4197,6 +4205,7 @@ impl<'a> Parser<'a> {
                         _ => return Err(self.err(&format!("macro {}! is not supported yet", s))),
                     });
                 }
+                let was_self = s == "Self";
                 let mut name = if s == "Self" { self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))? } else { s };
                 if self.is("{") || self.is("::") || self.is("(") {
                     if let Some(n) = self.alias_head(&name) {
@@ -4217,7 +4226,7 @@ impl<'a> Parser<'a> {
                     name = format!("{}::{}", name, m);
                 }
                 // `Alias::f` / `Alias::Variant` through a type alias
-                if let Some((head, rest)) = name.split_once("::") {
+                if let Some((head, rest)) = name.split_once("::").filter(|_| !was_self) {
                     if let Some(at) = self.aliases.get(head) {
                         let k = type_key(at);
                         if !k.starts_with("__") && k != head {
