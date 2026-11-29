@@ -2025,6 +2025,12 @@ impl<'a> Fx<'a> {
             Ty::Vec(i) => Ty::Vec(Box::new(self.deep_open(&i))),
             Ty::Boxed(i) => Ty::Boxed(Box::new(self.deep_open(&i))),
             Ty::Slice(i) => Ty::Slice(Box::new(self.deep_open(&i))),
+            Ty::Map(k, v, so) => Ty::Map(Box::new(self.deep_open(&k)), Box::new(self.deep_open(&v)), so),
+            Ty::Set(k, so) => Ty::Set(Box::new(self.deep_open(&k)), so),
+            Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| self.deep_open(x)).collect(), Box::new(self.deep_open(&r))),
+            Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.deep_open(x)).collect(), Box::new(self.deep_open(&r))),
+            Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.deep_open(&b)), n),
+            Ty::ArrayN(e, n) => Ty::ArrayN(Box::new(self.deep_open(&e)), Box::new(self.deep_open(&n))),
             t @ Ty::Int(_) => t,
             _ => self.deep(t),
         }
@@ -2524,11 +2530,18 @@ impl<'a> Fx<'a> {
                     self.scopes.last_mut().unwrap().push((n.clone(), Ty::Closure(id), "0".into()));
                     return Ok(line);
                 }
+                let holes = t.as_ref().map_or(false, |t| has_var(&self.deep_open(t)));
                 let (c, ty) = match &t {
                     Some(t) => self.expr_coerce(e, t)?,
                     None => self.expr(e, None)?,
                 };
-                let ty = t.unwrap_or(ty);
+                // a partial annotation (`HashMap<_, _>`): the value's type fills in its holes, and names the variable
+                if let Some(t0) = &t {
+                    if self.fits(t0, &ty) {
+                        let _ = self.unify(t0, &ty, "value");
+                    }
+                }
+                let ty = if holes && self.fits(t.as_ref().unwrap(), &ty) { ty } else { t.unwrap_or(ty) };
                 let rty = self.resolve(&ty);
                 if rty == Ty::Unit || rty == Ty::Never {
                     if let Pat::Bind(n) = p {
@@ -5576,7 +5589,7 @@ impl<'a> Fx<'a> {
                     String::new()
                 };
                 (format!("({{ {0}; {1}; if ({2}({3})) {{ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); fputs(\"assertion `left {4} right` failed\", __ms); {5} fputs(\"\\n  left: \", __ms); {6} fputs(\"\\n right: \", __ms); {7} fclose(__ms); fl_panic(__mb); }} }})",
-                    vdecl(&t, &x, &a), vdecl(&t2, &y, &b), if name == "assert_eq" { "!" } else { "" }, eq, op, extra, dx, dy), Ty::Unit)
+                    vdecl(&self.deep_open(&at), &x, &a), vdecl(&self.deep_open(&bt), &y, &b), if name == "assert_eq" { "!" } else { "" }, eq, op, extra, dx, dy), Ty::Unit)
             }
             _ => return Err(format!("macro {}! is not supported yet", name)),
         })
