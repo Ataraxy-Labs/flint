@@ -107,6 +107,8 @@ pub fn globals(p: &Program) -> R<Globals> {
     structs.entry("PhantomData".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec!["T".into()], fields: vec![], tuple: false });
     structs.entry("Reverse".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec!["T".into()], fields: vec![("0".into(), Ty::Param("T".into()))], tuple: true });
     structs.entry("BoxError".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec![], fields: vec![("msg".into(), Ty::String), ("dbg".into(), Ty::String)], tuple: false });
+    // an iterator object (stored / returned / dyn Iterator): the remaining items, materialised, with a cursor
+    structs.entry("FlIter".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Vec(Box::new(Ty::Param("T".into())))), ("lo".into(), Ty::Int("u64")), ("hi".into(), Ty::Int("u64"))], tuple: false });
     structs.entry("BinaryHeap".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Vec(Box::new(Ty::Param("T".into()))))], tuple: false });
     structs.entry("Mutex".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("lk".into(), Ty::Int("u32")), ("val".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("JoinHandle".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("th".into(), Ty::Int("u64")), ("res".into(), Ty::Param("T".into()))], tuple: false });
@@ -196,9 +198,27 @@ pub fn globals(p: &Program) -> R<Globals> {
         }
     }
     let traits = p.traits.iter().map(|t| t.name.clone()).collect();
-    let trait_sigs = p.traits.iter().map(|t| (t.name.clone(), t.sigs.clone())).collect();
+    let mut trait_sigs: HashMap<String, Vec<Func>> = p.traits.iter().map(|t| (t.name.clone(), t.sigs.clone())).collect();
+    // a trait object's vtable also holds its supertraits' methods (after its own)
+    for t in &p.traits {
+        let mut todo: Vec<String> = t.supers.clone();
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(sname) = todo.pop() {
+            if !seen.insert(sname.clone()) || sname == t.name {
+                continue;
+            }
+            if let Some(st) = p.traits.iter().find(|x| x.name == sname) {
+                todo.extend(st.supers.iter().cloned());
+                let have: HashSet<String> = trait_sigs[&t.name].iter().map(|f| f.name.rsplit("::").next().unwrap().to_string()).collect();
+                let add: Vec<Func> = st.sigs.iter().filter(|f| !have.contains(f.name.rsplit("::").next().unwrap())).cloned().collect();
+                trait_sigs.get_mut(&t.name).unwrap().extend(add);
+            }
+        }
+    }
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc: p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect(), uses: p.uses.clone(), bounds })
+    let mut assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)> = p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect();
+    assoc.entry(("FlIter".into(), "Item".into())).or_insert((Ty::Param("T".into()), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -1425,6 +1445,21 @@ impl<'a> Fx<'a> {
             return None;
         }
         let key = crate::syntax::type_key(&b);
+        if !self.g.assoc.contains_key(&(key.clone(), n.to_string())) && matches!(n, "IntoIter" | "Item") {
+            // std collections: IntoIterator::IntoIter / Item
+            let item = match &b {
+                Ty::Vec(e) | Ty::Array(e, _) => Some((**e).clone()),
+                Ty::Ref(i, m) => match &**i {
+                    Ty::Vec(e) | Ty::Array(e, _) | Ty::Slice(e) => Some(Ty::Ref(e.clone(), *m)),
+                    _ => None,
+                },
+                Ty::Opt(e) => Some((**e).clone()),
+                _ => None,
+            };
+            if let Some(it) = item {
+                return Some(if n == "Item" { it } else { Ty::App("FlIter".into(), vec![it]) });
+            }
+        }
         let (at, _ig, target) = self.g.assoc.get(&(key.clone(), n.to_string())).or_else(|| self.g.assoc.get(&("__any".to_string(), n.to_string())))?.clone();
         let mut map: HashMap<String, Ty> = HashMap::new();
         crate::ext::match_ty(&target, &b, &mut map);
@@ -2189,6 +2224,7 @@ impl<'a> Fx<'a> {
                 let cl = self.clone_code(&format!("{}__x", v), &t0)?;
                 (format!("({{ {0} {1}; {2} {1}__x = {3}; for (uint64_t {4} = 0; {4} < {5}; {4}++) {1}.a[{4}] = {6}; {1}; }})", cty(&t), v, fty(&t0), c, k, n, cl), t)
             }
+            Expr::Range(lo, hi, _) if !matches!(&**lo, Expr::Var(v) if v == "..") && !matches!(&**hi, Expr::Var(v) if v == "..") => return self.materialize(e),
             Expr::Range(..) => return Err("ranges can only be used in `for` loops, iterator chains, slicing and patterns for now".into()),
             Expr::Assign(op, l, r) => {
                 // a field or index of a method result is a place too (`cell.borrow_mut().x = 1`)
@@ -2484,6 +2520,18 @@ impl<'a> Fx<'a> {
                         (c, t.clone())
                     }
                     (Ty::FnPtr(..), Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
+                    (Ty::Ref(a, _) | Ty::Boxed(a), Ty::Ref(b, _) | Ty::Boxed(b)) if matches!(**b, Ty::Dyn(_)) && !matches!(self.resolve(a), Ty::Dyn(_)) => {
+                        // `x as &dyn Trait`
+                        let c2 = self.coerce(&c, &from, &t).ok_or_else(|| format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t)))?;
+                        (c2, t.clone())
+                    }
+                    (Ty::Ref(a, _), Ty::Ref(b, _)) if matches!(**b, Ty::Dyn(_)) && matches!(self.resolve(a), Ty::Dyn(_)) => {
+                        // dyn upcast: same representation only when the trait is the same
+                        if self.resolve(a) != **b {
+                            return Err("trait object upcasting is not supported yet".into());
+                        }
+                        (c, t.clone())
+                    }
                     (Ty::Ref(..) | Ty::Str | Ty::Int(_), Ty::Ref(..)) => {
                         // `as *const _`: the pointee comes from the source pointer
                         if let (Ty::Ref(fi, _), Ty::Ref(ti, _)) = (&from, &t) {
@@ -2704,6 +2752,33 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 return Ok((format!("(({}){{ ._unit = 0 }})", cty(&t)), t));
             }
+        }
+        // a tuple struct or tuple variant constructor used as a function value
+        let ctor: Option<(Ty, Vec<Ty>, String)> = if let Some(d) = self.g.structs.get(n).filter(|d| d.tuple && !d.fields.is_empty() && d.generics.is_empty()) {
+            Some((Ty::Named(n.to_string()), d.fields.iter().map(|f| f.1.clone()).collect(), String::new()))
+        } else if let Some((ety, k, fs)) = self.variant(n, None).filter(|(t, _, fs)| !fs.is_empty() && matches!(t, Ty::Named(_))) {
+            Some((ety, fs.iter().map(|f| f.1.clone()).collect(), format!("{}|{}", k, n.rsplit("::").next().unwrap())))
+        } else {
+            None
+        };
+        if let Some((rt, ps, var)) = ctor {
+            let name = format!("fl_ctor_{}", n.replace("::", "__"));
+            if self.helper_done.insert(name.clone()) {
+                let params: Vec<String> = ps.iter().enumerate().map(|(i, t)| format!("{} a{}", fty(t), i)).collect();
+                let body = if var.is_empty() {
+                    let inits: Vec<String> = (0..ps.len()).map(|i| format!(".m_{0} = a{0}", i)).collect();
+                    format!("return ({}){{ {} }};", cty(&rt), inits.join(", "))
+                } else {
+                    let (k, vn) = var.split_once('|').unwrap();
+                    let mut inits = vec![format!(".tag = {}", k)];
+                    inits.extend((0..ps.len()).map(|i| format!(".u.v_{1}.m_{0} = a{0}", i, vn)));
+                    format!("return ({}){{ {} }};", cty(&rt), inits.join(", "))
+                };
+                self.helper_bodies.push(format!("#ifndef HC_{0}\n#define HC_{0}\nstatic {1} {0}({2}) {{ {3} }}\n#endif\n", name, cty(&rt), params.join(", "), body));
+            }
+            let t = Ty::FnPtr(ps, Box::new(rt));
+            self.use_ty(&t);
+            return Ok((name, t));
         }
         if let Some(f) = self.g.funcs.get(n) {
             // a generic function becomes the instance its uses decide (fresh type variables, settled later)

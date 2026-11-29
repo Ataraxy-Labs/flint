@@ -416,6 +416,7 @@ pub struct Trait {
     pub required: Vec<String>,
     pub defaults: Vec<Func>, // methods with a body; `Self` is Ty::Param("Self")
     pub sigs: Vec<Func>,     // every method, in declaration order (the vtable layout)
+    pub supers: Vec<String>, // supertraits (last path segment)
 }
 
 pub struct Parser<'a> {
@@ -445,6 +446,7 @@ pub struct Parser<'a> {
     bounds: Vec<(String, String)>, // (generic parameter, trait) bounds seen in the current item
     fn_bounds: HashMap<String, Vec<(String, String)>>,
     extra_funcs: Vec<Func>, // functions synthesised from derives (Default on an enum)
+    last_item: Option<Ty>,  // the `Item = T` binding seen by the last type_args
     fn_bound_pos: Vec<(String, usize)>, // (generic parameter, token index of its Fn(..) bound)
 }
 
@@ -464,7 +466,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), fn_bound_pos: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![] };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), fn_bound_pos: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![], bounds: HashMap::new() };
     while p.peek() != &Tok::Eof {
         p.bounds.clear();
@@ -591,8 +593,17 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.i += 1;
             let name = p.ident()?;
             let tgen = p.generics()?;
+            let mut supers = Vec::new();
             if p.eat(":") {
+                let mut depth = 0i32;
                 while !p.is("{") && !p.is_kw("where") {
+                    match p.peek().clone() {
+                        Tok::P("<") | Tok::P("(") => depth += 1,
+                        Tok::P(">") | Tok::P(")") => depth -= 1,
+                        Tok::P(">>") => depth -= 2,
+                        Tok::Ident(n) if depth == 0 && !matches!(p.peek_at(1), Tok::P("::")) && !matches!(p.t.get(p.i.wrapping_sub(1)), Some(Tok::P("?"))) && n != "for" && n != "dyn" => supers.push(n),
+                        _ => {}
+                    }
                     p.i += 1;
                 }
             }
@@ -602,7 +613,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.self_name = Some("Self".into());
             p.gparams = vec!["Self".into()];
             p.gparams.extend(tgen.iter().cloned());
-            let mut tr = Trait { const_defaults: vec![], name: name.clone(), generics: tgen.clone(), required: vec![], defaults: vec![], sigs: vec![] };
+            let mut tr = Trait { const_defaults: vec![], name: name.clone(), generics: tgen.clone(), required: vec![], defaults: vec![], sigs: vec![], supers };
             while !p.eat("}") {
                 p.skip_attrs()?;
                 if p.is_kw("type") {
@@ -825,8 +836,12 @@ impl<'a> Parser<'a> {
                 v.push(Ty::Named(format!("#{}", lit.unwrap_or_else(|| "0".into()))));
             } else if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::P("=")) && !matches!(self.peek_at(2), Tok::P("=")) {
                 // an associated-type binding: Iterator<Item = u32> (constraints only; dropped)
+                let is_item = matches!(self.peek(), Tok::Ident(k) if k == "Item");
                 self.i += 2;
-                let _ = self.ty()?;
+                let t = self.ty()?;
+                if is_item {
+                    self.last_item = Some(t);
+                }
             } else {
                 v.push(self.ty()?);
             }
@@ -976,6 +991,16 @@ impl<'a> Parser<'a> {
             }
             return Ok(t);
         }
+        if self.is_kw("impl") && matches!(self.peek_at(1), Tok::Ident(k) if k == "Iterator" || k == "DoubleEndedIterator" || k == "ExactSizeIterator") && matches!(self.peek_at(2), Tok::P("<")) {
+            let save = self.i;
+            self.i += 1;
+            if let Ok(Ty::App(n, a)) = self.dyn_trait() {
+                if n == "FlIter" {
+                    return Ok(Ty::App(n, a));
+                }
+            }
+            self.i = save;
+        }
         if self.is_kw("impl") {
             // `impl Trait` in an argument: an anonymous generic parameter of the function
             self.i += 1;
@@ -1081,6 +1106,23 @@ impl<'a> Parser<'a> {
                 }
             }
             "PathBuf" | "OsString" if !self.struct_names.contains(&short) => Ty::String,
+            // std iterator types are iterator objects
+            "IntoIter" | "Iter" | "IterMut" | "Drain" if self.is("<") && !self.struct_names.contains(&short) => {
+                let a = self.type_args()?;
+                let el = a.last().cloned().ok_or_else(|| self.err("iterator type needs an item type"))?;
+                let el = match short.as_str() {
+                    "Iter" => Ty::Ref(Box::new(el), false),
+                    "IterMut" => Ty::Ref(Box::new(el), true),
+                    _ => el,
+                };
+                Ty::App("FlIter".into(), vec![el])
+            }
+            "Chars" if !self.struct_names.contains(&short) => {
+                if self.is("<") {
+                    self.type_args()?;
+                }
+                Ty::App("FlIter".into(), vec![Ty::Char])
+            }
             "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
             "Option" => Ty::Opt(Box::new(self.type_args()?.remove(0))),
             "Vec" => Ty::Vec(Box::new(self.type_args()?.remove(0))),
@@ -1415,8 +1457,23 @@ impl<'a> Parser<'a> {
         while self.eat("::") {
             n = self.ident()?;
         }
+        let mut item = None;
         if self.is("<") {
+            self.last_item = None;
             self.type_args()?;
+            item = self.last_item.take();
+        }
+        if let (Some(t), true) = (&item, matches!(n.as_str(), "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator")) {
+            // an iterator object: a materialised sequence with a cursor
+            let t = t.clone();
+            while self.eat("+") {
+                if let Tok::Lifetime(_) = self.peek() {
+                    self.i += 1;
+                } else {
+                    self.ident()?;
+                }
+            }
+            return Ok(Ty::App("FlIter".into(), vec![t]));
         }
         while self.eat("+") {
             // `dyn Trait + Send`: marker traits change nothing here
@@ -2112,6 +2169,17 @@ impl<'a> Parser<'a> {
                 self.macro_def()?;
                 continue;
             }
+            if self.is_kw("type") && matches!(self.peek_at(1), Tok::Ident(_)) && matches!(self.peek_at(2), Tok::P("=")) {
+                // a local type alias: known from here on
+                self.i += 1;
+                let n = self.ident()?;
+                self.expect("=")?;
+                let t = self.ty()?;
+                self.expect(";")?;
+                self.aliases.insert(n.clone(), t);
+                self.alias_params.insert(n, vec![]);
+                continue;
+            }
             if self.item_starts_here() {
                 self.hoist_item();
                 continue;
@@ -2642,6 +2710,18 @@ impl<'a> Parser<'a> {
                     }
                     let m = self.ident()?;
                     name = format!("{}::{}", name, m);
+                }
+                // `Alias::f` / `Alias::Variant` through a type alias
+                if let Some((head, rest)) = name.split_once("::") {
+                    if let Some(at) = self.aliases.get(head) {
+                        let k = type_key(at);
+                        if !k.starts_with("__") && k != head {
+                            if let (Ty::Vec(e), true) = (at, targs.is_empty()) {
+                                targs = vec![(**e).clone()];
+                            }
+                            name = format!("{}::{}", k.rsplit("::").next().unwrap(), rest);
+                        }
+                    }
                 }
                 if self.is("(") {
                     let a = self.args()?;

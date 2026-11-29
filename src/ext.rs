@@ -112,7 +112,7 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
 }
 
 const SOURCES: &[&str] = &["keys", "values", "values_mut", "intersection", "union", "difference", "symmetric_difference", "drain", "iter", "iter_mut", "into_iter", "chars", "bytes", "char_indices", "lines", "split", "split_whitespace", "split_ascii_whitespace", "windows", "chunks", "escape_unicode", "escape_default", "escape_debug"];
-const ADAPTERS: &[&str] = &["map", "filter", "filter_map", "enumerate", "rev", "skip", "take", "step_by", "zip", "cloned", "copied", "take_while", "skip_while", "inspect"];
+const ADAPTERS: &[&str] = &["map", "filter", "filter_map", "enumerate", "rev", "skip", "take", "step_by", "zip", "cloned", "copied", "take_while", "skip_while", "inspect", "flat_map", "flatten"];
 const TERMINALS: &[&str] = &["next", "collect", "sum", "product", "count", "min", "max", "min_by_key", "max_by_key", "min_by", "max_by", "any", "all", "fold", "for_each", "last", "nth", "position", "find", "find_map"];
 
 pub fn is_chain(e: &Expr) -> bool {
@@ -234,7 +234,7 @@ impl<'a> Fx<'a> {
         let key = crate::syntax::type_key(&t);
         let name = if self.g.funcs.contains_key(&format!("{}::{}", key, m)) {
             format!("{}::{}", key, m)
-        } else if !matches!(t, Ty::Named(_) | Ty::App(..) | Ty::Var(_)) && self.g.funcs.contains_key(&format!("__any::{}", m)) {
+        } else if !matches!(t, Ty::Var(_)) && (!matches!(t, Ty::Named(_) | Ty::App(..)) || self.blanket_ok(&key, m)) && self.g.funcs.contains_key(&format!("__any::{}", m)) {
             format!("__any::{}", m)
         } else {
             return Ok(None);
@@ -284,6 +284,19 @@ impl<'a> Fx<'a> {
         Ok(())
     }
 
+    // may a blanket impl (`impl<T: Bound> Tr for T`) supply method `m` for the user type `key`?
+    // only when the type has no method of that name and implements every user trait the impl's parameter is bounded by
+    fn blanket_ok(&self, key: &str, m: &str) -> bool {
+        if key == "FlIter" {
+            return true;
+        }
+        let name = format!("__any::{}", m);
+        let Some(f) = self.g.funcs.get(&name) else { return false };
+        let Some(Ty::Param(p)) = f.self_ty.as_ref().map(|t| match t { Ty::Ref(i, _) => (**i).clone(), t => t.clone() }) else { return false };
+        let bs: Vec<&String> = self.g.bounds.get(&name).map(|v| v.iter().filter(|(q, t)| *q == p && self.g.traits.contains(t)).map(|(_, t)| t).collect()).unwrap_or_default();
+        !bs.is_empty() && bs.iter().all(|t| self.g.impls.contains(&(key.to_string(), (*t).clone())))
+    }
+
     // call a user function (or method, with `recv` already evaluated) with these type arguments
     fn call_fn(&mut self, name: &str, gargs: Vec<Ty>, recv: Option<(String, Ty, bool)>, args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
         let g = self.g;
@@ -328,6 +341,24 @@ impl<'a> Fx<'a> {
 
     fn adapt_receiver(&mut self, mut c: String, t: Ty, lv: bool, sk: SelfKind, owner: &Ty) -> R<String> {
         let mut t = self.resolve(&t);
+        // an impl for [T] called on an array or Vec: pass a slice of it
+        if let (Ty::Slice(oe), SelfKind::Ref | SelfKind::RefMut) = (self.resolve(owner), sk) {
+            let (dc, dt) = self.deref_code(&c, &t);
+            let st = Ty::Ref(Box::new(Ty::Slice(oe.clone())), sk == SelfKind::RefMut);
+            match self.resolve(&dt) {
+                Ty::Array(e, n) => {
+                    self.unify(&oe, &e, "method receiver")?;
+                    self.use_ty(&st);
+                    return Ok(format!("(({}){{ ({}).a, {} }})", cty(&st), dc, n));
+                }
+                Ty::Vec(e) => {
+                    self.unify(&oe, &e, "method receiver")?;
+                    self.use_ty(&st);
+                    return Ok(format!("({{ __typeof__({0}) __sv = {0}; ({1}){{ __sv.p, __sv.len }}; }})", dc, cty(&st)));
+                }
+                _ => {}
+            }
+        }
         let box_owner = matches!(self.resolve(owner), Ty::Boxed(_));
         if sk == SelfKind::Value {
             // impls for reference types (`impl Tr for &[T]` / `for &S`) take the reference itself as self
@@ -554,7 +585,7 @@ impl<'a> Fx<'a> {
                 }
             }
             // a trait method called through the trait: Shape::area(&c)
-            if !self.g.funcs.contains_key(&name) && self.g.traits.contains(tn) && !args.is_empty() {
+            if !self.g.funcs.contains_key(&name) && self.g.traits.contains(tn) && !args.is_empty() && !self.g.trait_sigs.get(tn).map_or(false, |sigs| sigs.iter().any(|f| f.name.rsplit("::").next() == Some(m) && f.self_kind.is_none())) {
                 return self.method(&args[0], m, &[], &args[1..], expect);
             }
         }
@@ -690,8 +721,21 @@ impl<'a> Fx<'a> {
         }
         // a trait method called through the trait (user or std trait): Add::add(a, b), ToString::to_string(&x)
         const STD_TRAITS: &[&str] = &["Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not", "BitAnd", "BitOr", "BitXor", "Shl", "Shr", "AddAssign", "SubAssign", "MulAssign", "PartialEq", "PartialOrd", "Ord", "Eq", "Clone", "ToString", "Iterator", "IntoIterator", "DoubleEndedIterator", "Default", "Hash", "Debug", "Display", "Deref", "DerefMut", "AsRef", "AsMut", "Borrow", "BorrowMut", "Fn", "FnMut", "FnOnce", "Drop", "From", "Into", "TryFrom", "TryInto", "Extend", "FromIterator", "ToOwned", "Index", "IndexMut"];
+        // a static trait function (no self) called through the trait: Self comes from the expected type
+        let static_fn = self.g.trait_sigs.get(seg).map_or(false, |sigs| sigs.iter().any(|f| f.name.rsplit("::").next() == Some(m) && f.self_kind.is_none()));
+        if static_fn {
+            if let Some(want) = expect.map(|t| self.resolve(t)) {
+                if !matches!(want, Ty::Var(_)) {
+                    let key = crate::syntax::type_key(&self.deep(&want));
+                    let full = format!("{}::{}", key, m);
+                    if self.g.funcs.contains_key(&full) {
+                        return self.call(&full, targs, args, expect).map(Some);
+                    }
+                }
+            }
+        }
         if self.g.traits.contains(seg) || STD_TRAITS.contains(&seg) {
-            if !args.is_empty() {
+            if !args.is_empty() && !static_fn {
                 if matches!(seg, "From" | "Into") && args.len() == 1 {
                     if let Some(want) = expect.map(|t| self.resolve(t)) {
                         if !matches!(want, Ty::Var(_)) {
@@ -949,6 +993,16 @@ impl<'a> Fx<'a> {
                 }
                 (format!("((uint64_t){}ULL)", h), Ty::Int("u64"))
             }
+            ("panic::catch_unwind" | "catch_unwind", 1) if !self.g.funcs.contains_key(name) => {
+                // panics abort here, so a call that returns did not unwind
+                let f = self.callable(&args[0])?;
+                let (c, t) = self.invoke(&f, vec![])?;
+                let rt = Ty::Res(Box::new(t.clone()), Box::new(Ty::Unit));
+                self.use_ty(&rt);
+                let v = if matches!(self.resolve(&t), Ty::Unit) { format!("({}, 0)", c) } else { c };
+                (format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), v), rt)
+            }
+            ("panic::AssertUnwindSafe" | "AssertUnwindSafe", 1) if !self.g.structs.contains_key("AssertUnwindSafe") => self.expr(&args[0], expect)?,
             ("thread::yield_now", 0) => ("sched_yield()".into(), Ty::Unit),
             ("hint::unreachable_unchecked", 0) => ("__builtin_unreachable()".into(), Ty::Never),
             ("ptr::eq", 2) => {
@@ -1872,6 +1926,10 @@ impl<'a> Fx<'a> {
                 return Ok(r);
             }
         }
+        // an iterator chain used as a value (stored, passed, returned): materialise it
+        if ADAPTERS.contains(&m) && is_chain(recv) {
+            return self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec()));
+        }
         // f.debug_struct("Name").field("a", &a).finish() and friends
         if m == "finish" && args.is_empty() {
             if let Some(r) = self.debug_builder(recv)? {
@@ -2033,6 +2091,13 @@ impl<'a> Fx<'a> {
                 return self.map_method(&bc, &bt, lv || bc.starts_with("(*"), m, args, expect);
             }
         }
+        if let Ty::App(an, aa) = &bt {
+            if an == "FlIter" {
+                if let Some(r) = self.fliter_method(recv, &bc, &bt, aa[0].clone(), lv || bc.starts_with("(*"), m, &targs, args, expect)? {
+                    return Ok(r);
+                }
+            }
+        }
         if let Ty::Named(_) | Ty::App(..) = &bt {
             if let Some((name0, _)) = self.resolve_method(&bt, m)? {
                 let name = if self.g.overloads.contains_key(&name0) {
@@ -2085,8 +2150,80 @@ impl<'a> Fx<'a> {
                 }
             }
         }
+        // a user type that derefs to another: look the method up on the target
+        if let Ty::Named(n) | Ty::App(n, _) = &bt {
+            if m != "deref" && self.g.impls.contains(&(n.clone(), "Deref".into())) && self.resolve_method(&bt, "deref")?.is_some() {
+                let d = Expr::MCall(Box::new(recv.clone()), "deref".into(), vec![], vec![]);
+                let target = self.peek_ty(&d).map(|t| self.deref_code("", &t).1);
+                if target.map_or(false, |t| self.resolve(&t) != bt) {
+                    return self.method(&d, m, &targs, args, expect);
+                }
+            }
+        }
         let blv = lv || bc.starts_with("(*");
-        self.builtin_method(&bc, &bt, blv, m, &targs, args, expect, recv)
+        let r = self.builtin_method(&bc, &bt, blv, m, &targs, args, expect, recv);
+        match r {
+            Err(e) if SOURCES.contains(&m) => self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec())).map_err(|_| e),
+            r => r,
+        }
+    }
+
+    // is `e` an iterator object (a stored / passed iterator)?
+    pub fn iter_obj(&mut self, e: &Expr) -> bool {
+        if is_chain(e) {
+            return false;
+        }
+        match self.peek_ty(e) {
+            Some(t) => {
+                let (_, t) = self.deref_code("", &t);
+                matches!(self.resolve(&t), Ty::App(ref n, _) if n == "FlIter")
+            }
+            None => false,
+        }
+    }
+
+    // collect an iterator chain into an iterator object
+    pub fn materialize(&mut self, e: &Expr) -> R<(String, Ty)> {
+        let want = Ty::Vec(Box::new(self.new_var()));
+        let (vc, vt) = self.pipeline(e, Terminal::Method("collect".into(), vec![], vec![want]), None)?;
+        let el = match self.resolve(&vt) {
+            Ty::Vec(el) => *el,
+            other => return Err(format!("cannot store an iterator of {}", show(&other))),
+        };
+        let it = Ty::App("FlIter".into(), vec![el.clone()]);
+        self.use_ty(&vt);
+        self.use_ty(&it);
+        Ok((format!("({{ {0} __mv = {1}; ({2}){{ .m_v = __mv, .m_lo = 0, .m_hi = __mv.len }}; }})", cty(&vt), vc, cty(&it)), it))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fliter_method(&mut self, recv: &Expr, bc: &str, bt: &Ty, el: Ty, place: bool, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
+        let bind = if place { format!("{}* __it = &{};", cty(bt), bc) } else { format!("{0} __itv = {1}; {0}* __it = &__itv;", cty(bt), bc) };
+        Ok(Some(match (m, args.len()) {
+            ("next" | "next_back", 0) => {
+                let ot = Ty::Opt(Box::new(el.clone()));
+                self.use_ty(&ot);
+                let take = if m == "next" { "__it->m_v.p[__it->m_lo++]" } else { "__it->m_v.p[--__it->m_hi]" };
+                let v = if matches!(self.resolve(&el), Ty::Unit) { format!("({}, 0)", take) } else { take.to_string() };
+                (format!("({{ {} __it->m_lo < __it->m_hi ? ({}){{ .tag = 1, .val = {} }} : ({}){{ .tag = 0 }}; }})", bind, cty(&ot), v, cty(&ot)), ot)
+            }
+            ("len", 0) => (format!("({{ {} __it->m_hi - __it->m_lo; }})", bind), Ty::Int("usize")),
+            ("size_hint", 0) => {
+                let t = Ty::Tuple(vec![Ty::Int("usize"), Ty::Opt(Box::new(Ty::Int("usize")))]);
+                self.use_ty(&t);
+                self.use_ty(&Ty::Opt(Box::new(Ty::Int("usize"))));
+                (format!("({{ {} uint64_t __n = __it->m_hi - __it->m_lo; ({}){{ .m_0 = __n, .m_1 = {{ .tag = 1, .val = __n }} }}; }})", bind, cty(&t)), t)
+            }
+            ("by_ref", 0) if place => (format!("(&{})", bc), Ty::Ref(Box::new(bt.clone()), true)),
+            _ if TERMINALS.contains(&m) => self.pipeline(recv, Terminal::Method(m.to_string(), args.to_vec(), targs.to_vec()), expect)?,
+            _ if ADAPTERS.contains(&m) || m == "into_iter" || m == "iter" => {
+                if (m == "into_iter" || m == "iter") && args.is_empty() {
+                    return Ok(Some((bc.to_string(), bt.clone())));
+                }
+                self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.to_vec(), args.to_vec()))?
+            }
+            _ => return Ok(None),
+        }))
     }
 
     // a BinaryHeap receiver: its sorted Vec (max last)
@@ -3185,7 +3322,7 @@ impl<'a> Fx<'a> {
         let mut cur = chain.clone();
         loop {
             match cur {
-                Expr::MCall(r, m, _, a) if ADAPTERS.contains(&m.as_str()) && (is_chain(&r) || self.user_iter(&r)) => {
+                Expr::MCall(r, m, _, a) if ADAPTERS.contains(&m.as_str()) && (is_chain(&r) || self.user_iter(&r) || self.iter_obj(&r)) => {
                     stages.push((m, a));
                     cur = *r;
                 }
@@ -3219,8 +3356,41 @@ impl<'a> Fx<'a> {
         let mut ety = src.elem_ty;
         // the loop body for user code runs inside the loop context; adapters below jump to cont/brk directly
         self.scopes.push(vec![]);
+        let mut closers = String::new();
         for (m, a) in &rest {
             match (m.as_str(), a.len()) {
+                ("flat_map", 1) | ("flatten", 0) => {
+                    // an inner loop over each element's items; earlier stages skip to the next outer element
+                    let (c, t) = if m == "flat_map" {
+                        let f = self.callable(&a[0])?;
+                        self.invoke(&f, vec![(elem.clone(), ety.clone())])?
+                    } else {
+                        (elem.clone(), ety.clone())
+                    };
+                    let t = self.resolve(&t);
+                    let (dc, dt) = match &t {
+                        Ty::Ref(..) => self.deref_code(&c, &t),
+                        _ => (c.clone(), t.clone()),
+                    };
+                    let by_ref = matches!(t, Ty::Ref(..));
+                    let holder = self.fresh("fh");
+                    let k2 = self.fresh("fk");
+                    let x = self.fresh("fx");
+                    let (decl, head, it) = match self.resolve(&dt) {
+                        Ty::Opt(e) => (format!("{} {} = {}; ", cty(&dt), holder, dc), format!("for (int {k2} = 0; {k2} < (int){holder}.tag; {k2}++)"), if by_ref { (Ty::Ref(e.clone(), false), format!("(&{}.val)", holder)) } else { ((*e).clone(), format!("{}.val", holder)) }),
+                        Ty::Vec(e) => (format!("{} {} = {}; ", cty(&dt), holder, dc), format!("for (uint64_t {k2} = 0; {k2} < {holder}.len; {k2}++)"), if by_ref { (Ty::Ref(e.clone(), false), format!("(&{}.p[{}])", holder, k2)) } else { ((*e).clone(), format!("{}.p[{}]", holder, k2)) }),
+                        Ty::Array(e, n) => (format!("{} {} = {}; ", cty(&dt), holder, dc), format!("for (uint64_t {k2} = 0; {k2} < {n}; {k2}++)"), if by_ref { (Ty::Ref(e.clone(), false), format!("(&{}.a[{}])", holder, k2)) } else { ((*e).clone(), format!("{}.a[{}]", holder, k2)) }),
+                        Ty::App(n, e) if n == "FlIter" => (format!("{} {} = {}; ", cty(&dt), holder, dc), format!("for (; {holder}.m_lo < {holder}.m_hi; )"), (e[0].clone(), format!("{}.m_v.p[{}.m_lo++]", holder, holder))),
+                        other => return Err(format!(".{}() over {} is not supported yet", m, show(&self.deep(&other)))),
+                    };
+                    let outer = self.fresh("fo");
+                    body = body.replace(&format!("goto {};", cont), &format!("goto {};", outer));
+                    self.use_ty(&it.0);
+                    body.push_str(&format!("{}{} {{ {} {} = {}; ", decl, head, cty(&it.0), x, it.1));
+                    closers = format!("}} {}: ; {}", outer, closers);
+                    elem = x;
+                    ety = it.0;
+                }
                 ("map", 1) => {
                     let f = self.callable(&a[0])?;
                     let (c, t) = self.invoke(&f, vec![(elem.clone(), ety.clone())])?;
@@ -3324,7 +3494,7 @@ impl<'a> Fx<'a> {
         let (pre_loop, per_elem, after, result_ty) = self.terminal(&term, &elem, &ety, &cont, &brk, expect)?;
         self.scopes.pop();
         let _ = self.pop_loop(k);
-        let code = format!("({{ {}{}{} {{ {}{} {}: ; }} {}: ; {} }})", setup, pre_loop, src.head, body, per_elem, cont, brk, after);
+        let code = format!("({{ {}{}{} {{ {}{} {}: ; {}}} {}: ; {} }})", setup, pre_loop, src.head, body, per_elem, cont, closers, brk, after);
         Ok((code, result_ty))
     }
 
@@ -3353,6 +3523,39 @@ impl<'a> Fx<'a> {
             let o = self.fresh("nx");
             self.use_ty(&ot);
             return Ok(Source { setup: format!("{} {} = {}; ", cty(&t), it, c), head: "for (;;)".into(), init: format!("{} {} = {}; if (!{}.tag) goto {}; {} {} = {}.val; ", cty(&ot), o, call, o, brk, cty(&el), i, o), elem: i, elem_ty: el });
+        }
+        // an iterator object: take its remaining items
+        let maybe_obj = match e {
+            Expr::MCall(_, m, _, _) => !SOURCES.contains(&m.as_str()) && !ADAPTERS.contains(&m.as_str()),
+            Expr::Range(..) => false,
+            _ => !is_chain(e),
+        };
+        if maybe_obj {
+            if let Some(pt) = self.peek_ty(e) {
+                let (_, pt) = self.deref_code("", &pt);
+                if let Ty::App(n, a) = self.resolve(&pt) {
+                    if n == "FlIter" {
+                        let (c, t) = self.expr(e, None)?;
+                        let (c, t) = self.deref_code(&c, &t);
+                        let t = self.resolve(&t);
+                        let el = a[0].clone();
+                        let it = self.fresh("fi");
+                        let setup = if is_lvalue(e) || c.starts_with("(*") { format!("{}* {} = &{}; ", cty(&t), it, c) } else { format!("{0} {1}_v = {2}; {0}* {1} = &{1}_v; ", cty(&t), it, c) };
+                        let take = if rev { format!("{}->m_v.p[--{}->m_hi]", it, it) } else { format!("{}->m_v.p[{}->m_lo++]", it, it) };
+                        return Ok(Source { setup, head: format!("for (; {0}->m_lo < {0}->m_hi; )", it), init: format!("{} {} = {}; ", cty(&el), i, take), elem: i, elem_ty: el });
+                    }
+                }
+            }
+        }
+        if let Expr::MCall(r, m, _, a) = e {
+            if matches!(m.as_str(), "iter" | "into_iter" | "iter_mut") && a.is_empty() && !is_chain(r) {
+                if let Some(pt) = self.peek_ty(r) {
+                    let (_, pt) = self.deref_code("", &pt);
+                    if matches!(self.resolve(&pt), Ty::App(ref n, _) if n == "FlIter") {
+                        return self.source(r, rev, _rest);
+                    }
+                }
+            }
         }
         if let Expr::MCall(r, m, ta, a) = e {
             if matches!(m.as_str(), "iter" | "into_iter" | "drain" | "iter_mut") {
