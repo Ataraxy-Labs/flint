@@ -2639,6 +2639,7 @@ impl<'a> Parser<'a> {
                             break;
                         }
                         Tok::P(">>") => depth -= 2,
+                        Tok::P(">=") if depth > 0 => depth -= 1, // `Item<'a>=&'a T`
                         Tok::P(",") if depth == 0 => break,
                         Tok::P("(") => depth += 1,
                         Tok::P(")") => depth -= 1,
