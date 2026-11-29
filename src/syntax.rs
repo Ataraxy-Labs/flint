@@ -32,6 +32,9 @@ thread_local! {
     static PAT_TARGS: std::cell::RefCell<Option<(String, Vec<Ty>)>> = const { std::cell::RefCell::new(None) };
 }
 
+// trait methods taking `self: Box<Self>` (their copies into impls are methods of Box<Target>)
+pub static BOX_SELF: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
 // types with #[derive(Clone)] or #[derive(Copy)]
 pub static CLONE_DERIVES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
@@ -69,9 +72,28 @@ pub fn dyn_base(n: &str) -> String {
     DYN_SPECS.lock().unwrap().iter().find(|s| s.0 == n).map_or_else(|| n.to_string(), |s| s.1.clone())
 }
 
-// `dyn Foo<A>` written in generic code stays `dyn Foo`: it is the same object type as any `dyn Foo<X>` specialisation
+// the type arguments of a `dyn Foo<A>` specialisation
+pub fn dyn_args(n: &str) -> Option<(String, Vec<Ty>)> {
+    if !n.contains("__dyn") {
+        return None;
+    }
+    DYN_SPECS.lock().unwrap().iter().find(|s| s.0 == n).map(|s| (s.1.clone(), s.2.clone()))
+}
+
+fn has_param(t: &Ty) -> bool {
+    format!("{:?}", t).contains("Param(")
+}
+
+// `dyn Foo` and `dyn Foo<A>` written in generic code are the same object type as any `dyn Foo<X>` specialisation
 pub fn dyn_same(a: &str, b: &str) -> bool {
-    a == b || (a.contains("__dyn") != b.contains("__dyn") && dyn_base(a) == dyn_base(b))
+    if a == b {
+        return true;
+    }
+    if dyn_base(a) != dyn_base(b) {
+        return false;
+    }
+    let generic = |n: &str| !n.contains("__dyn") || dyn_args(n).map_or(false, |(_, xs)| xs.iter().any(has_param));
+    generic(a) || generic(b)
 }
 
 pub fn reprs_of(name: &str) -> Vec<String> {
@@ -963,7 +985,11 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     p.expand_at(false)?;
                     continue;
                 }
+                p.self_box = false;
                 let (f, has_body) = p.func_sig_or_def(Some("Self".into()), outer, Some(Ty::Param("Self".into())))?;
+                if std::mem::take(&mut p.self_box) {
+                    BOX_SELF.lock().unwrap().insert(f.name.clone());
+                }
                 tr.sigs.push(f.clone());
                 if has_body {
                     tr.defaults.push(f);
@@ -1662,7 +1688,9 @@ impl<'a> Parser<'a> {
             // a user type that shadows a std name
             if self.is("<") {
                 let a = self.type_args()?;
-                return Ok(Ty::App(short, a));
+                if !a.is_empty() {
+                    return Ok(Ty::App(short, a));
+                }
             }
             return Ok(Ty::Named(short));
         }
@@ -2254,7 +2282,7 @@ impl<'a> Parser<'a> {
         // `dyn Foo<isize>`: a copy of Foo specialised to these type arguments (built in globals)
         // `dyn Foo<A = Bar>`: the associated types the object fixes are part of the specialisation
         let binds: Vec<(String, Ty)> = binds.into_iter().filter(|(b, t)| !b.is_empty() && !matches!(t, Ty::Param(_) | Ty::Var(_))).collect();
-        if (!targs.is_empty() || !binds.is_empty()) && !targs.iter().any(|t| matches!(t, Ty::Param(_) | Ty::Var(_))) && self.declares_trait(&n) {
+        if (!targs.is_empty() || !binds.is_empty()) && !targs.iter().any(|t| matches!(t, Ty::Var(_))) && self.declares_trait(&n) {
             let key = format!("{:?}{:?}", targs, binds);
             let mut specs = DYN_SPECS.lock().unwrap();
             let mut all_binds = DYN_BINDS.lock().unwrap();
@@ -2841,6 +2869,22 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     Tok::P("+") if depth == 0 && param.is_some() => want = true,
+                    // `for<'a> ..` and `&'a T: Tr`: the bound still constrains T (a reference to it implements Tr)
+                    Tok::Ident(k) if depth == 0 && at_start && k == "for" && matches!(self.peek_at(1), Tok::P("<")) => {
+                        self.i += 2;
+                        while !matches!(self.peek(), Tok::P(">") | Tok::Eof) {
+                            self.i += 1;
+                        }
+                        self.i += 1;
+                        continue;
+                    }
+                    Tok::P("&") if depth == 0 && at_start => {
+                        self.i += 1;
+                        while matches!(self.peek(), Tok::Lifetime(_)) || self.is_kw("mut") {
+                            self.i += 1;
+                        }
+                        continue;
+                    }
                     Tok::Ident(n) if depth == 0 && at_start && matches!(self.peek_at(1), Tok::P(":")) => {
                         param = Some(n);
                         want = true;
