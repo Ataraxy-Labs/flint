@@ -1,0 +1,57 @@
+  0/2263
+  200/2263
+  400/2263
+  600/2263
+  800/2263
+  1000/2263
+  1200/2263
+  1400/2263
+  1600/2263
+  1800/2263
+  2000/2263
+  2200/2263
+
+== 2263 tests, 72 skipped (rustc itself rejects them as written)
+== flint passes 1831 / 2191 = 83.6%   compile errors 293  C-backend errors 21  wrong output 46  timeouts 0
+
+== top failure causes:
+    21  flint: internal error, the C backend rejected generated code:
+    21  error:  unknown function `_`
+     5  error: macro offset_of! is not supported yet
+     5  error: array length must be a constant expression
+     5  error:  unknown variable `_`
+     4  error:  no method `_` with N argument(s) on iN (not supported yet)
+     4  error:  type mismatch in assert_eq: expected dyn Baz, found iN
+     4  error:  type mismatch in assert_eq: expected #N, found N
+     3  error:  type mismatch in value: expected [uN], found [iN; N]
+     3  error:  cannot borrow `_` as immutable because it is also borrowed as mutable by `_`, which is used later (err
+     3  error:  use of moved value: `_` (it was moved earlier; clone it or borrow it instead)
+     2  error: expected an expression
+     2  error:  type mismatch in value: expected [uN], found [uN; N]
+     2  error:  type mismatch in value: expected bool, found ()
+     2  error:  cannot compare _
+     2  error:  type mismatch in value: expected fN, found fN
+     2  error: :<iN>: no method `_` with N argument(s) on iN (not supported yet)
+     2  ?
+     2  error:  type mismatch in value: expected dyn Write, found Stdout
+     2  error:  no variant THE_CONST in Eek
+     2  error:  no method `_` with N argument(s) on [isize] (not supported yet)
+     2  error:  cannot dereference Arr
+     2  error: Weak is not supported yet
+     2  error:  `_` pattern against a non-reference &str
+     2  error:  type mismatch in value: expected dyn Send, found iN
+     2  error:  type mismatch in value: expected uN, found uN
+     2  error: expected ')'
+     2  error:  type annotations needed before calling .into()
+     2  error: :<RangeInclusive<iN>, closure>: type mismatch in collect: expected uN, found iN
+     2  error:  cannot infer the type of Default::default() here
+     2  error:  refutable pattern in `_` (use `_` or `_`)
+     2  error:  type mismatch in value: expected str, found String
+     2  error:  type mismatch in value: expected dyn Trait, found iN
+     2  error:  type mismatch in value: expected <<_>::AsN>::AsN, found iN
+     1  error: :<()>: type mismatch in value: expected (), found &str
+     1  error:  type mismatch in value: expected <_>::Collection, found Vec<_>
+     1  error: expected '{'
+     1  error:  type mismatch in assert_eq: expected T, found iN
+     1  error:  type mismatch in value: expected <Box<uN>>::Target, found iN
+     1  error:  type mismatch in assert_eq: expected uN, found <uN>::Output
