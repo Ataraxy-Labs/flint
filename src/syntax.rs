@@ -4673,6 +4673,18 @@ fn scan_dup_items(t: &[Tok]) -> std::collections::HashSet<String> {
     dup
 }
 
+thread_local! {
+    // the generic arguments of the const fns being evaluated (innermost last)
+    static CONST_TYS: std::cell::RefCell<Vec<HashMap<String, Ty>>> = Default::default();
+}
+
+fn const_ty_subst(t: &Ty) -> Ty {
+    CONST_TYS.with(|c| match c.borrow().last() {
+        Some(m) => subst_params(t, m),
+        None => t.clone(),
+    })
+}
+
 // item-level type aliases (not associated types inside impl / trait blocks): name -> tokens `type .. ;`
 fn scan_aliases(t: &[Tok]) -> HashMap<String, Vec<Tok>> {
     let mut m: HashMap<String, Vec<Tok>> = HashMap::new();
@@ -4847,6 +4859,7 @@ impl<'a> Parser<'a> {
 
     // the size of a type whose layout we know without the type checker
     fn const_size(&self, t: &Ty) -> Option<(i128, i128)> {
+        let t = &const_ty_subst(t);
         Some(match t {
             Ty::Int(k) => {
                 let b = int_bits(k)?.0 as i128 / 8;
@@ -4883,6 +4896,17 @@ impl<'a> Parser<'a> {
 
     // a constant's value as an expression: an integer when it evaluates to one, else its resolved form
     fn const_bind_value(&self, e: &Expr, d: usize) -> Option<Expr> {
+        fn boolish(e: &Expr) -> bool {
+            match e {
+                Expr::Bool(_) => true,
+                Expr::Bin(op, ..) => matches!(*op, "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||"),
+                Expr::Un("!", x) => boolish(x),
+                _ => false,
+            }
+        }
+        if boolish(e) {
+            return Some(Expr::Bool(self.const_eval_d(e, d + 1)? != 0));
+        }
         if let Some(v) = self.const_eval_d(e, d + 1) {
             return Some(if v < 0 { Expr::Un("-", Box::new(Expr::Int((-v).to_string()))) } else { Expr::Int(v.to_string()) });
         }
@@ -4913,7 +4937,10 @@ impl<'a> Parser<'a> {
     // a call of a `const fn`: its body evaluated with the arguments bound
     fn const_call(&self, e: &Expr, d: usize) -> Option<Expr> {
         let f = self.const_fn_of(e)?;
-        let Expr::Call(_, _, args) = e else { return None };
+        let Expr::Call(_, targs, args) = e else { return None };
+        // generic arguments: the callee's type parameters, for size_of::<T>() in its body
+        let tmap: HashMap<String, Ty> = f.generics.iter().cloned().zip(targs.iter().map(|t| const_ty_subst(t))).collect();
+        // the arguments are evaluated in the caller's context
         let mut env = HashMap::new();
         for ((p, _), a) in f.params.iter().zip(args) {
             match p {
@@ -4923,9 +4950,11 @@ impl<'a> Parser<'a> {
                 _ => return None,
             }
         }
+        CONST_TYS.with(|c| c.borrow_mut().push(tmap));
         self.const_env.borrow_mut().push(env);
         let r = self.const_block_value(&f.body, d + 1);
         self.const_env.borrow_mut().pop();
+        CONST_TYS.with(|c| c.borrow_mut().pop());
         r
     }
 
