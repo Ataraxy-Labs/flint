@@ -993,6 +993,25 @@ impl<'a> Fx<'a> {
 
     fn std_call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
         let n = name.trim_start_matches("self::").trim_start_matches("crate::").trim_start_matches("::").trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("alloc::").trim_start_matches("collections::").trim_start_matches("rc::").trim_start_matches("cell::");
+        if n == "__qpath" && !targs.is_empty() && !args.is_empty() {
+            let owner = self.deep(&self.src_ty(&targs[0]));
+            let Expr::Var(m) = &args[0] else { return Err("bad qualified path".into()) };
+            if matches!(owner, Ty::Assoc(..) | Ty::Var(_) | Ty::Param(_)) {
+                return Err(format!("cannot resolve {}::{} yet", show(&owner), m));
+            }
+            let full = format!("{}::{}", type_key(&owner), m);
+            return self.call(&full, &targs[1..], &args[1..], expect).map(Some);
+        }
+        if n == "__assoc_const" && targs.len() == 1 && args.len() == 1 {
+            // <S<A>>::CONST
+            let owner = self.src_ty(&targs[0]);
+            let Expr::Var(cn) = &args[0] else { return Err("bad associated const".into()) };
+            let full = format!("{}::{}", type_key(&self.deep(&owner)), cn.rsplit("::").next().unwrap_or(cn));
+            if let Some(r) = self.inline_const(&full, Some(owner)) {
+                return r.map(Some);
+            }
+            return self.var(&full, expect).map(Some);
+        }
         // <[T]>::into_vec(boxed array): the items in a Vec
         if n == "slice::into_vec" && args.len() == 1 {
             let (c, t) = self.expr(&args[0], None)?;
@@ -1026,6 +1045,19 @@ impl<'a> Fx<'a> {
             ("cmp::max" | "cmp::min" | "max" | "min", 2) if !self.g.funcs.contains_key(name) => {
                 let m = if n.ends_with("max") { "max" } else { "min" };
                 return self.method(&args[0], m, &[], &args[1..], expect).map(Some);
+            }
+            // `From::from(x)` with the target type known from the context
+            ("From::from", 1) if !self.g.funcs.contains_key(name) && exp.as_ref().map_or(false, |t| !matches!(self.resolve(t), Ty::Var(_))) => {
+                let want = exp.clone().unwrap();
+                let (c, t) = self.expr(&args[0], None)?;
+                if self.fits(&want, &t) {
+                    self.unify(&want, &t, "From")?;
+                    return Ok(Some((c, want)));
+                }
+                if let Some(cc) = self.convert_into(&c, &t, &want)? {
+                    return Ok(Some((cc, want)));
+                }
+                return Err(format!("no From<{}> for {}", show(&self.deep(&t)), show(&self.deep(&want))));
             }
             ("String::new", 0) => ("fl_str_new()".into(), Ty::String),
             ("String::with_capacity", 1) => {
@@ -1560,6 +1592,7 @@ impl<'a> Fx<'a> {
                     Ty::Named(k) if k.starts_with('#') => k[1..].parse::<usize>().ok(),
                     _ => match &args[1] { Expr::Int(t) => t.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok(), _ => None },
                 };
+                let n = n.or_else(|| self.const_int(&args[1]).filter(|k| *k >= 0).map(|k| k as usize));
                 let n = match n {
                     Some(n) => n,
                     None => match exp.clone() {
@@ -1966,6 +1999,44 @@ impl<'a> Fx<'a> {
             inits.push("._u = 0".into());
         }
         Ok(format!("(({}){{ .env = ({{ {env}* __e; if (_Alignof({env}) > 16) {{ void* __al = 0; posix_memalign(&__al, _Alignof({env}), sizeof *__e); __e = __al; }} else __e = malloc(sizeof *__e); *__e = ({env}){{ {} }}; (void*)__e; }}), .f = {} }})", cty(want), inits.join(", "), fname_, env = env_t))
+    }
+
+    // a closure a generic function received (environment pointer `env`) used where a closure value is wanted:
+    // a thunk expands its body; the environment (pointers to the captured variables) moves to the heap
+    pub fn global_closure_box(&mut self, gid: usize, env: &str, want: &Ty) -> R<String> {
+        let Ty::FnBox(pts, rt) = want else { unreachable!() };
+        let (pts, rt) = (pts.clone(), (**rt).clone());
+        let k = {
+            let mut defs = self.g.closure_defs.borrow_mut();
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![] });
+            defs.len() - 1
+        };
+        let env_t = format!("T_env_{}", gid);
+        let mut cparams = vec!["void* __envp".to_string()];
+        let mut args = Vec::new();
+        for (i, pt) in pts.iter().enumerate() {
+            cparams.push(format!("{} __ca{}", cty(pt), i));
+            args.push((format!("__ca{}", i), pt.clone()));
+        }
+        let saved_loops = std::mem::take(&mut self.loops);
+        let saved_ret = std::mem::replace(&mut self.ret, rt.clone());
+        let saved_rl = self.ret_label.take();
+        let saved_rb = std::mem::replace(&mut self.ret_base, self.scopes.len());
+        let r = self.apply_global(gid, &format!("(({}*)__envp)", env_t), args);
+        self.ret_label = saved_rl;
+        self.ret_base = saved_rb;
+        self.ret = saved_ret;
+        self.loops = saved_loops;
+        let (bc, bt) = r?;
+        if !matches!(self.resolve(&rt), Ty::Unit | Ty::Never) {
+            self.unify(&rt, &bt, "closure result")?;
+        }
+        let fname_ = format!("fl_gcb_{}", k);
+        let ret_c = cty(&rt);
+        let set = if matches!(self.resolve(&rt), Ty::Unit | Ty::Never) { format!("{}; ", bc) } else { format!("return {}; ", bc) };
+        self.helper_protos.push(format!("static {} {}({});\n", ret_c, fname_, cparams.join(", ")));
+        self.helper_bodies.push(format!("static {} {}({}) {{ {}}}\n", ret_c, fname_, cparams.join(", "), set));
+        Ok(format!("(({}){{ .env = ({{ {env}* __e = malloc(sizeof *__e); *__e = *({}); (void*)__e; }}), .f = {} }})", cty(want), env, fname_, env = env_t))
     }
 
     // a fn pointer used where a closure value is wanted: wrap it with a thunk that ignores the environment
@@ -2672,6 +2743,11 @@ impl<'a> Fx<'a> {
                             (format!("({{ fl_dyn __ad = {0}; {1} ? ({2}){{ .tag = 1, .val = ({3}*)__ad.d }} : ({2}){{ .tag = 0 }}; }})", bc, test, cty(&rt), cty(&want)), rt)
                         }
                     });
+                }
+                // an inherent method of the trait object type (`impl dyn Trait { fn m(&self) }`)
+                let inherent = format!("dyn_{}::{}", crate::syntax::dyn_base(tr), m);
+                if self.g.funcs.contains_key(&inherent) && !self.g.trait_sigs.get(tr.as_str()).map_or(false, |v| v.iter().any(|f| f.name.rsplit("::").next() == Some(m))) {
+                    return self.call_fn(&inherent, vec![], Some((bc.clone(), bt.clone(), lv)), args, expect);
                 }
                 return self.dyn_call(&bc, tr, m, args);
             }
@@ -5525,6 +5601,15 @@ pub fn match_ty(pat: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
         (Ty::Res(p, q), Ty::Res(a, b)) | (Ty::Map(p, q, _), Ty::Map(a, b, _)) => {
             match_ty(p, a, map);
             match_ty(q, b, map);
+        }
+        // [T; N] against a concrete array: N is its length
+        (Ty::ArrayN(p, n), Ty::Array(a, k)) => {
+            match_ty(p, a, map);
+            match_ty(n, &Ty::Named(format!("#{}", k)), map);
+        }
+        (Ty::ArrayN(p, n), Ty::ArrayN(a, k)) => {
+            match_ty(p, a, map);
+            match_ty(n, k, map);
         }
         _ => {}
     }

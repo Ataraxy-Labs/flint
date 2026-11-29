@@ -27,6 +27,28 @@ pub static REPRS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<Strin
 // trait objects of generic traits: (specialised trait name, trait, type arguments)
 pub static DYN_SPECS: std::sync::LazyLock<std::sync::Mutex<Vec<(String, String, Vec<Ty>)>>> = std::sync::LazyLock::new(Default::default);
 
+// array lengths written as constant expressions the parser cannot evaluate (`[T; <S<Z>>::N]`, `[T; N + 1]`):
+// the type keeps `__cexpr<k>` as its length, evaluated where the type is used
+pub static CONST_EXPRS: std::sync::LazyLock<std::sync::Mutex<Vec<Expr>>> = std::sync::LazyLock::new(Default::default);
+
+pub fn const_expr_of(name: &str) -> Option<Expr> {
+    let k: usize = name.strip_prefix("__cexpr")?.parse().ok()?;
+    CONST_EXPRS.lock().unwrap().get(k).cloned()
+}
+
+// the trait a `dyn Foo<A>` specialisation was made from (the name itself for any other trait)
+pub fn dyn_base(n: &str) -> String {
+    if !n.contains("__dyn") {
+        return n.to_string();
+    }
+    DYN_SPECS.lock().unwrap().iter().find(|s| s.0 == n).map_or_else(|| n.to_string(), |s| s.1.clone())
+}
+
+// `dyn Foo<A>` written in generic code stays `dyn Foo`: it is the same object type as any `dyn Foo<X>` specialisation
+pub fn dyn_same(a: &str, b: &str) -> bool {
+    a == b || (a.contains("__dyn") != b.contains("__dyn") && dyn_base(a) == dyn_base(b))
+}
+
 pub fn reprs_of(name: &str) -> Vec<String> {
     REPRS.lock().unwrap().get(name).cloned().unwrap_or_default()
 }
@@ -1241,6 +1263,10 @@ impl<'a> Parser<'a> {
             if pushed {
             } else if let Tok::Lifetime(_) = self.peek() {
                 self.i += 1;
+            } else if let Some(k) = self.named_const_arg() {
+                // a named constant as a const-generic argument (`f::<FOUR>()`)
+                self.i += 1;
+                v.push(Ty::Named(format!("#{}", k)));
             } else if self.eat_kw("_") {
                 v.push(Ty::Var(u32::MAX)); // "infer this"
             } else if let Tok::Int(k) = self.peek().clone() {
@@ -1454,6 +1480,13 @@ impl<'a> Parser<'a> {
             let len = len?;
             let n = match self.const_eval(&len) {
                 Some(n) if n >= 0 => n as usize,
+                _ if self.is("]") && (matches!(len, Expr::Call(ref c, ..) if c == "__assoc_const") || matches!(len, Expr::Bin(..))) => {
+                    // evaluated at the use, once the generics are known
+                    self.i += 1;
+                    let mut ce = CONST_EXPRS.lock().unwrap();
+                    ce.push(len);
+                    return Ok(Ty::ArrayN(Box::new(t), Box::new(Ty::Named(format!("__cexpr{}", ce.len() - 1)))));
+                }
                 _ => {
                     self.i = at;
                     return Err(self.err("array length must be a constant expression"));
@@ -4150,9 +4183,19 @@ impl<'a> Parser<'a> {
                 }
                 let owner = type_key(&t);
                 let name = format!("{}::{}", owner, m);
+                if self.is("(") && matches!(t, Ty::Assoc(..)) {
+                    // <T as Tr>::A::f(..): the function of the type the projection names, found once it is known
+                    let a = self.args()?;
+                    return Ok(Expr::Call("__qpath".into(), std::iter::once(t).chain(targs).collect(), std::iter::once(Expr::Var(m)).chain(a).collect()));
+                }
                 if self.is("(") {
                     let a = self.args()?;
                     return Ok(Expr::Call(name, targs, a));
+                }
+                let const_like = m.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+                if const_like && via_trait.is_none() && matches!(t, Ty::App(..) | Ty::Array(..) | Ty::ArrayN(..) | Ty::Tuple(_) | Ty::Ref(..) | Ty::Slice(_)) {
+                    // <S<A, B>>::CONST: the owner's type arguments bind the impl's generics
+                    return Ok(Expr::Call("__assoc_const".into(), vec![t], vec![Expr::Var(name)]));
                 }
                 if let (Some(tr), true) = (via_trait, m.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')) {
                     // <T as Tr>::CONST: the trait impl's constant (falls back to T::CONST)
@@ -4937,6 +4980,23 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // the value of a named constant standing alone as a generic argument (`::<FOUR>`, `::<N>` with a local const N)
+    fn named_const_arg(&self) -> Option<i128> {
+        let Tok::Ident(n) = self.peek() else { return None };
+        if !matches!(self.peek_at(1), Tok::P(",") | Tok::P(">") | Tok::P(">>")) || self.gparams.contains(n) || self.struct_names.contains(n) {
+            return None;
+        }
+        // a local constant renamed for its block (`N__l3`) is declared under its own name
+        let base = match n.rsplit_once("__l") {
+            Some((b, k)) if !b.is_empty() && !k.is_empty() && k.bytes().all(|c| c.is_ascii_digit()) => b,
+            _ => n.as_str(),
+        };
+        if !matches!(self.const_toks.get(base), Some(Some(_))) || self.aliases.contains_key(base) {
+            return None;
+        }
+        self.const_eval(&Expr::Var(base.to_string())).filter(|k| *k >= 0)
+    }
+
     // a parser over a token slice that shares this one's macros, constants and aliases
     fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
         let mut t = toks.to_vec();
@@ -5117,6 +5177,8 @@ impl<'a> Parser<'a> {
                     self.const_env.borrow_mut().last_mut()?.insert(n.clone(), v);
                 }
                 Stmt::Expr(Expr::Closure(..)) => {} // no effect
+                // `return x;` as the last statement: its value
+                Stmt::Expr(Expr::Return(Some(e))) => return self.const_bind_value(e, d + 1),
                 _ => return None,
             }
         }
@@ -5724,7 +5786,7 @@ pub fn type_key(t: &Ty) -> String {
         Ty::Opt(_) => "Option".into(),
         Ty::Res(..) => "Result".into(),
         Ty::Tuple(ts) => format!("tuple{}", ts.len()),
-        Ty::Array(..) => "array".into(),
+        Ty::Array(..) | Ty::ArrayN(..) => "array".into(),
         Ty::Slice(_) => "slice".into(),
         Ty::Boxed(i) => format!("Box_{}", type_key(i)),
         Ty::Ref(i, _) | Ty::Rc(i) => type_key(i),
@@ -5733,6 +5795,7 @@ pub fn type_key(t: &Ty) -> String {
         Ty::Set(..) => "HashSet".into(),
         Ty::Param(_) => "__any".into(),
         Ty::FnPtr(..) => "fnptr".into(),
+        Ty::Dyn(n) => format!("dyn_{}", dyn_base(n)),
         _ => "__other".into(),
     }
 }

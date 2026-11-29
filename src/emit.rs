@@ -88,6 +88,7 @@ pub struct Globals {
     pub const_args: HashMap<String, Vec<(String, Ty)>>, // trait generics bound in a copied default method (const generics read as values) // assoc consts evaluated at each use: (type, value, impl generics, impl target)
     // functions that const and static initializers call (lowered like any other request)
     pub init_reqs: RefCell<Vec<(String, Vec<Ty>)>>,
+    pub const_exprs: HashMap<String, Expr>, // every const's initializer (for constant evaluation at a use)
 }
 
 // a closure passed to a generic function: its body is expanded inside the callee, reaching captured variables
@@ -417,7 +418,7 @@ pub fn globals(p: &Program) -> R<Globals> {
             _ => None,
         })
         .collect();
-    Ok(Globals { blanket, structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), const_args, init_reqs: RefCell::new(vec![]) })
+    Ok(Globals { blanket, structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), const_args, init_reqs: RefCell::new(vec![]), const_exprs: p.consts.iter().map(|(n, _, e)| (n.clone(), e.clone())).collect() })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -2111,7 +2112,14 @@ impl<'a> Fx<'a> {
                 if matches!(r, Ty::Assoc(..) | Ty::ArrayN(..)) {
                     match r {
                         Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.norm_ty(&b)), n),
-                        Ty::ArrayN(e, n) => Ty::ArrayN(Box::new(self.norm_ty(&e)), n),
+                        Ty::ArrayN(e, n) => match &*n {
+                            // a length written as a constant expression: evaluated once the generics are known
+                            Ty::Named(k) if k.starts_with("__cexpr") => match crate::syntax::const_expr_of(k).and_then(|x| self.const_int(&x)) {
+                                Some(v) if v >= 0 => Ty::Array(Box::new(self.norm_ty(&e)), v as usize),
+                                _ => Ty::ArrayN(Box::new(self.norm_ty(&e)), n),
+                            },
+                            _ => Ty::ArrayN(Box::new(self.norm_ty(&e)), n),
+                        },
                         _ => unreachable!(),
                     }
                 } else {
@@ -2486,6 +2494,7 @@ impl<'a> Fx<'a> {
                 }
                 self.unify(r, q, what)
             }
+            (Ty::Dyn(a), Ty::Dyn(b)) if crate::syntax::dyn_same(a, b) => Ok(()),
             _ => Err(format!("type mismatch in {}: expected {}, found {}", what, show(&self.deep(&want)), show(&self.deep(&got)))),
         }
     }
@@ -2506,6 +2515,7 @@ impl<'a> Fx<'a> {
             (Ty::Res(a, b), Ty::Res(c, d)) | (Ty::Map(a, b, _), Ty::Map(c, d, _)) => self.fits(a, c) && self.fits(b, d),
             (Ty::Set(a, _), Ty::Set(b, _)) => self.fits(a, b),
             (Ty::FnPtr(a, r), Ty::FnPtr(b, q)) | (Ty::FnBox(a, r), Ty::FnBox(b, q)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.fits(x, y)) && self.fits(r, q),
+            (Ty::Dyn(a), Ty::Dyn(b)) => crate::syntax::dyn_same(a, b),
             _ => false,
         }
     }
@@ -2517,7 +2527,7 @@ impl<'a> Fx<'a> {
         if let (Ty::Ref(a, _), Ty::Ref(b, _)) = (&from, &to) {
             if let (Ty::Boxed(ai), Ty::Dyn(tb)) = (self.resolve(a), self.resolve(b)) {
                 if let Ty::Dyn(ta) = self.resolve(&ai) {
-                    if ta == tb {
+                    if crate::syntax::dyn_same(&ta, &tb) {
                         return Some(format!("(*{})", code));
                     }
                 }
@@ -2526,9 +2536,14 @@ impl<'a> Fx<'a> {
         // &dyn Sub -> &dyn Super (Box too): the sub-trait's vtable holds its supertraits' vtables after its methods
         if let (Ty::Boxed(a) | Ty::Ref(a, _), Ty::Boxed(b) | Ty::Ref(b, _)) = (&from, &to) {
             if let (Ty::Dyn(ta), Ty::Dyn(tb)) = (self.resolve(a), self.resolve(b)) {
+                if crate::syntax::dyn_same(&ta, &tb) {
+                    return Some(code.to_string());
+                }
                 if ta != tb {
                     let base = self.g.trait_sigs.get(&ta).map_or(0, |v| v.len());
-                    let k = self.g.trait_supers.get(&ta)?.iter().position(|x| *x == tb)?;
+                    let sups = self.g.trait_supers.get(&ta)?;
+                    // `dyn Sub` -> `dyn Super<X>`: the supertrait entry for Super
+                    let k = sups.iter().position(|x| *x == tb).or_else(|| sups.iter().position(|x| crate::syntax::dyn_base(x) == crate::syntax::dyn_base(&tb)))?;
                     return Some(format!("({{ fl_dyn __up = {}; (fl_dyn){{ __up.d, (const void**)__up.vt[{}] }}; }})", code, base + k));
                 }
             }
@@ -2738,6 +2753,21 @@ impl<'a> Fx<'a> {
             self.unify(&Ty::FnPtr(ps.clone(), r.clone()), &Ty::FnPtr(qs.clone(), q.clone()), "function value")?;
             let w = self.resolve(want);
             return Ok((self.fnptr_box(&c, &Ty::FnPtr(ps, r), &w)?, w));
+        }
+        // a closure a generic function received, boxed as a closure value
+        if let (Ty::Closure(id), Ty::FnBox(..)) = (self.resolve(&t), self.resolve(want)) {
+            if id >= GLOBAL_CLOSURE {
+                let w = self.resolve(want);
+                return Ok((self.global_closure_box(id - GLOBAL_CLOSURE, &c, &w)?, w));
+            }
+        }
+        // &fn_item where &dyn Fn is expected: the function value itself
+        if let (Ty::Ref(inner, _), Ty::FnBox(qs, q)) = (self.resolve(&t), self.resolve(want)) {
+            if let Ty::FnPtr(ps, r) = self.resolve(&inner) {
+                self.unify(&Ty::FnPtr(ps.clone(), r.clone()), &Ty::FnPtr(qs.clone(), q.clone()), "function value")?;
+                let w = self.resolve(want);
+                return Ok((self.fnptr_box(&format!("(*{})", c), &Ty::FnPtr(ps, r), &w)?, w));
+            }
         }
         // &closure / &mut closure passed for a generic parameter: export it, pass a pointer to its environment pointer
         if let (Ty::Ref(inner, m), Ty::Var(_) | Ty::Ref(..)) = (self.resolve(&t), self.resolve(want)) {
@@ -3809,7 +3839,14 @@ impl<'a> Fx<'a> {
                     Some(Ty::Array(el, _)) => Some(*el),
                     _ => None,
                 };
-                let (c, t0) = self.expr(x, hint.as_ref())?;
+                let (c, t0) = match &hint {
+                    // a known element type: the element coerces to it (`[r; 2]` as `[&dyn Tr; 2]`)
+                    Some(h) if !has_var(&self.deep(h)) => {
+                        let (c, _) = self.expr_coerce(x, h)?;
+                        (c, h.clone())
+                    }
+                    _ => self.expr(x, hint.as_ref())?,
+                };
                 let t = Ty::Array(Box::new(t0.clone()), *n);
                 self.use_ty(&t);
                 let v = self.fresh("rep");
@@ -4604,6 +4641,88 @@ impl<'a> Fx<'a> {
         self.const_depth -= 1;
         self.sub = saved;
         Some(r.map_err(|m| format!("in const {}: {}", full, m)))
+    }
+
+    // an integer constant expression evaluated here (array lengths that depend on generics and associated consts)
+    pub fn const_int(&self, e: &Expr) -> Option<i128> {
+        self.const_int_env(e, &self.sub, 0)
+    }
+
+    fn const_int_env(&self, e: &Expr, env: &HashMap<String, Ty>, d: usize) -> Option<i128> {
+        if d > 24 {
+            return None;
+        }
+        let ev = |x: &Expr| self.const_int_env(x, env, d + 1);
+        match e {
+            Expr::Int(t) => t.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok(),
+            Expr::Bool(b) => Some(*b as i128),
+            Expr::Cast(x, _) => ev(x),
+            Expr::Block(b) if b.stmts.is_empty() && b.tail.is_some() => ev(b.tail.as_ref().unwrap()),
+            Expr::Bin(op, l, r) => {
+                let (a, b) = (ev(l)?, ev(r)?);
+                Some(match *op {
+                    "+" => a.checked_add(b)?,
+                    "-" => a.checked_sub(b)?,
+                    "*" => a.checked_mul(b)?,
+                    "/" if b != 0 => a / b,
+                    "%" if b != 0 => a % b,
+                    "<<" => a.checked_shl(b as u32)?,
+                    ">>" => a.checked_shr(b as u32)?,
+                    "&" => a & b,
+                    "|" => a | b,
+                    "^" => a ^ b,
+                    _ => return None,
+                })
+            }
+            Expr::Call(n, targs, args) if n == "__assoc_const" && targs.len() == 1 && args.len() == 1 => {
+                let owner = self.deep(&subst(&targs[0], env));
+                let Expr::Var(name) = &args[0] else { return None };
+                self.assoc_const_int(&owner, name.rsplit("::").next()?, d)
+            }
+            Expr::Var(n) => {
+                if let Some(Ty::Named(k)) = env.get(n).map(|t| self.resolve(t)) {
+                    if let Some(v) = k.strip_prefix('#') {
+                        return v.parse().ok();
+                    }
+                }
+                if let Some((o, m)) = n.rsplit_once("::") {
+                    if let Some(owner) = env.get(o) {
+                        let owner = self.deep(owner);
+                        return self.assoc_const_int(&owner, m, d);
+                    }
+                }
+                let normed = self.norm(n);
+                if let Some(e) = self.g.const_exprs.get(&normed) {
+                    return self.const_int_env(e, &HashMap::new(), d + 1);
+                }
+                if let Some((o, m)) = normed.rsplit_once("::") {
+                    if self.g.structs.contains_key(o) || self.g.enums.contains_key(o) {
+                        return self.assoc_const_int(&Ty::Named(o.to_string()), m, d);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    // `<owner>::NAME` as an integer: the impl's constant with its generics bound from the owner
+    fn assoc_const_int(&self, owner: &Ty, m: &str, d: usize) -> Option<i128> {
+        let full = format!("{}::{}", crate::syntax::type_key(owner), m);
+        if let Some((_, e, ig, target)) = self.g.inline_consts.get(&full) {
+            let mut map: HashMap<String, Ty> = HashMap::new();
+            crate::ext::match_ty(target, owner, &mut map);
+            let mut env: HashMap<String, Ty> = HashMap::new();
+            for g in ig {
+                if let Some(v) = map.get(g) {
+                    env.insert(g.clone(), v.clone());
+                }
+            }
+            env.insert("Self".into(), owner.clone());
+            return self.const_int_env(e, &env, d + 1);
+        }
+        let e = self.g.const_exprs.get(&full)?;
+        self.const_int_env(e, &HashMap::new(), d + 1)
     }
 
     pub fn var(&mut self, n: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
@@ -6192,6 +6311,10 @@ impl<'a> Fx<'a> {
                 if matches!(tr.as_str(), "Debug" | "Display") && !self.g.trait_sigs.contains_key(tr.as_str()) {
                     return Ok(format!("{{ fl_dyn __dd = {}; ((void (*)(const void*, FILE*))__dd.vt[0])(__dd.d, {}); }}", c, stream));
                 }
+                // dyn Any's Debug hides the value
+                if tr == "Any" && sp.debug && !self.g.trait_sigs.contains_key("Any") {
+                    return Ok(format!("fputs(\"Any {{ .. }}\", {});", stream));
+                }
             }
         }
         let w = sp.width_expr.clone().unwrap_or_else(|| sp.width.map_or(0, |w| w as i64).to_string());
@@ -6286,6 +6409,7 @@ impl<'a> Fx<'a> {
                 self.seq_debug(c, e, stream)?
             }
             Ty::Ptr(..) => self.display_code(c, &t, &sp, stream)?,
+            Ty::Ref(i, _) | Ty::Boxed(i) if matches!(&**i, Ty::Dyn(d) if matches!(d.as_str(), "Any" | "Debug") && !self.g.trait_sigs.contains_key(d.as_str())) => self.display_code(c, &t, &sp, stream)?,
             Ty::Ref(i, _) | Ty::Boxed(i) => self.debug_code(&format!("(*{})", c), i, stream)?,
             Ty::App(n, a) if n == "PhantomData" && a.len() == 1 => lit(&format!("PhantomData<{}>", rust_type_name_plain(&a[0]))),
             Ty::Vec(e) => self.seq_debug(c, e, stream)?,
