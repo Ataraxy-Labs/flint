@@ -463,6 +463,7 @@ pub fn mangle(t: &Ty) -> String {
 pub fn cty(t: &Ty) -> String {
     match t {
         Ty::Rc(i) if matches!(**i, Ty::Dyn(_)) => "fl_dyn".into(), // Rc<dyn Trait>: (box pointer, vtable)
+        Ty::Rc(i) if unsized_elem(i).is_some() => format!("T_dst_{}", mangle(i)),
         Ty::Rc(i) => format!("{}*", cty(i)),
         Ty::Int(n) if n.starts_with('?') => format!("__FLEX{}__", &n[1..]),
         Ty::Int(n) => ity(n).into(),
@@ -3579,7 +3580,7 @@ impl<'a> Fx<'a> {
                     return Ok((c, rt));
                 }
                 let unsize = match self.resolve(&t) {
-                    Ty::Boxed(i) | Ty::Ref(i, _) | Ty::Rc(i) => matches!(self.resolve(&i), Ty::Dyn(_) | Ty::Slice(_)),
+                    Ty::Boxed(i) | Ty::Ref(i, _) | Ty::Rc(i) => matches!(self.resolve(&i), Ty::Dyn(_) | Ty::Slice(_)) || unsized_elem(&self.deep(&i)).is_some(),
                     Ty::FnPtr(..) | Ty::FnBox(..) | Ty::Vec(_) | Ty::Var(_) => true,
                     Ty::Named(_) | Ty::App(..) | Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::String => true,
                     _ => false,
@@ -4690,12 +4691,14 @@ impl<'a> Fx<'a> {
         let mut binds = Vec::new();
         if let Pat::RefBind(n, m) = p {
             // `ref x` / `ref mut x`: a reference to the matched place (in by-reference mode the same as a plain binding)
-            binds.push((n.clone(), Ty::Ref(Box::new(ty.clone()), *m), format!("(&{})", code)));
+            // an unsized value is already its fat pointer
+            let unsized_v = matches!(self.resolve(&ty), Ty::Slice(_)) || unsized_elem(&self.deep(&ty)).is_some();
+            binds.push((n.clone(), Ty::Ref(Box::new(ty.clone()), *m), if unsized_v { code.to_string() } else { format!("(&{})", code) }));
             return Ok((conds, binds));
         }
         if let Ty::Ref(inner, _) | Ty::Boxed(inner) = &ty {
             let boxed = matches!(ty, Ty::Boxed(_));
-            let slice = matches!(**inner, Ty::Slice(_));
+            let slice = matches!(**inner, Ty::Slice(_)) || unsized_elem(&self.deep(inner)).is_some();
             match p {
                 Pat::Bind(n) => {
                     binds.push((n.clone(), if by_ref { Ty::Ref(Box::new(ty.clone()), false) } else { ty.clone() }, if by_ref { format!("(&{})", code) } else { code.to_string() }));

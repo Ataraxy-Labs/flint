@@ -459,7 +459,10 @@ impl<'a> Fx<'a> {
             }
             match t.clone() {
                 Ty::Ref(i, _) | Ty::Boxed(i) if matches!(self.resolve(&i), Ty::Ref(..) | Ty::Boxed(_)) || sk == SelfKind::Value => {
-                    c = format!("(*{})", c);
+                    // an unsized struct's pointer is its value representation
+                    if crate::emit::unsized_elem(&self.deep(&i)).is_none() {
+                        c = format!("(*{})", c);
+                    }
                     t = self.resolve(&i);
                 }
                 Ty::Boxed(i) => t = Ty::Ref(i, true),
@@ -1211,7 +1214,7 @@ impl<'a> Fx<'a> {
             }
             ("Rc::new" | "Arc::new" | "sync::Arc::new" | "rc::Rc::new", 1) => {
                 let hint = match &exp {
-                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) => Some((**i).clone()),
+                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) && crate::emit::unsized_elem(&self.deep(i)).is_none() => Some((**i).clone()),
                     _ => None,
                 };
                 let (c, t) = match &hint {
@@ -4555,6 +4558,11 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                             Ty::Boxed(inner) => {
                                 c = format!("(*{})", c);
                                 t = self.resolve(&inner);
+                            }
+                            // an unsized [T] value (slice tail) iterates like &[T]
+                            Ty::Slice(e) => {
+                                t = Ty::Ref(Box::new(Ty::Slice(e)), true);
+                                break;
                             }
                             _ => break,
                         }
