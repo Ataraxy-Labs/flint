@@ -1499,6 +1499,7 @@ pub struct LoopCtx {
 
 pub struct Fx<'a> {
     pub g: &'a Globals,
+    pub want_mut: bool, // evaluating a place that will be written or mutably borrowed (picks DerefMut / IndexMut)
     pub scopes: Vec<Vec<(String, Ty, String)>>,
     pub n: usize,
     pub ret: Ty,
@@ -1540,6 +1541,7 @@ impl<'a> Fx<'a> {
     pub fn new(g: &'a Globals, ret: Ty, sub: HashMap<String, Ty>) -> Self {
         Fx {
             g,
+            want_mut: false,
             scopes: vec![vec![]],
             n: 0,
             ret,
@@ -2974,8 +2976,20 @@ impl<'a> Fx<'a> {
                 ("0".into(), Ty::Closure(self.closures.len() - 1))
             }
             Expr::Field(x, f) => {
+                let wm = self.want_mut;
                 let (c, t) = self.expr(x, None)?;
                 let (c, t) = self.deref_code(&c, &t);
+                if let Ty::Named(n) | Ty::App(n, _) = &t {
+                    // a field the type does not have, through its Deref target (x.f is (*x).f)
+                    let has = struct_fields(self.g, &t).map_or(false, |(fs, _)| fs.iter().any(|(k, _)| k == f));
+                    if !has && self.g.impls.contains(&(n.clone(), "Deref".into())) {
+                        self.want_mut = wm;
+                        let e = Expr::Field(Box::new(Expr::Deref(x.clone())), f.clone());
+                        let r = self.expr(&e, expect);
+                        self.want_mut = false;
+                        return r;
+                    }
+                }
                 let ft = match &t {
                     Ty::Named(_) | Ty::App(..) => {
                         let (fs, _) = struct_fields(self.g, &t).ok_or_else(|| format!("no field {} on {}", f, show(&t)))?;
@@ -3126,7 +3140,10 @@ impl<'a> Fx<'a> {
                         }
                     }
                 }
-                let (lc, lt) = self.expr(l, None)?;
+                self.want_mut = true;
+                let lr = self.expr(l, None);
+                self.want_mut = false;
+                let (lc, lt) = lr?;
                 if *op == "=" {
                     let (rc, rt) = self.expr_coerce(r, &lt)?;
                     self.consume(r, &rt);
@@ -3324,6 +3341,17 @@ impl<'a> Fx<'a> {
                 if let Expr::Deref(y) = &**x {
                     // &*p reborrows; &*string / &*vec / &**ref_string reach the unsized str / [T]
                     let (c, t) = self.expr(y, None)?;
+                    if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
+                        if self.g.impls.contains(&(n.clone(), "Deref".into())) {
+                            // &*x / &mut *x through a user Deref / DerefMut
+                            let meth = if *m && self.resolve_method(&self.resolve(&t), "deref_mut")?.is_some() { "deref_mut" } else { "deref" };
+                            let call = Expr::MCall(y.clone(), meth.into(), vec![], vec![]);
+                            let (dc, dt) = self.expr(&call, None)?;
+                            if let Ty::Ref(i, _) = self.resolve(&dt) {
+                                return Ok((dc, Ty::Ref(i, *m)));
+                            }
+                        }
+                    }
                     return Ok(match self.resolve(&t) {
                         Ty::String => (format!("({}).p", c), Ty::Str),
                         Ty::Str => (c, Ty::Str),
@@ -3349,7 +3377,10 @@ impl<'a> Fx<'a> {
                     },
                     _ => None,
                 };
-                let (c, t) = self.expr(x, inner.as_ref())?;
+                self.want_mut = *m;
+                let r = self.expr(x, inner.as_ref());
+                self.want_mut = false;
+                let (c, t) = r?;
                 if self.resolve(&t) == Ty::Str && !m {
                     // &"lit" and &&str: keep a &&str
                     let code = if is_lvalue(x) { format!("(&{})", c) } else { format!("(&((const char*[1]){{ {} }})[0])", c) };
@@ -3383,7 +3414,22 @@ impl<'a> Fx<'a> {
                 (code, Ty::Ref(Box::new(t), *m))
             }
             Expr::Deref(x) => {
+                let wm = std::mem::replace(&mut self.want_mut, false);
                 let (c, t) = self.expr(x, None)?;
+                if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
+                    // a user Deref / DerefMut impl: *x is *x.deref() (or *x.deref_mut() where the place is written)
+                    if self.g.impls.contains(&(n.clone(), "Deref".into())) {
+                        let m = if wm && self.resolve_method(&self.resolve(&t), "deref_mut")?.is_some() { "deref_mut" } else { "deref" };
+                        let call = Expr::MCall(x.clone(), m.into(), vec![], vec![]);
+                        let (dc, dt) = self.expr(&call, None)?;
+                        if let Ty::Ref(i, _) = self.resolve(&dt) {
+                            if matches!(self.resolve(&i), Ty::Slice(_)) {
+                                return Ok((dc, *i)); // [T] shares the representation of &[T]
+                            }
+                            return Ok((format!("(*{})", dc), *i));
+                        }
+                    }
+                }
                 match self.resolve(&t) {
                     // `[T]` shares the fat representation of `&[T]`
                     Ty::Ref(i, _) if matches!(self.resolve(&i), Ty::Slice(_)) => (c, *i),

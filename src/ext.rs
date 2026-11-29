@@ -2061,8 +2061,18 @@ impl<'a> Fx<'a> {
             // `v[a..b].method()`: Rust auto-references the unsized slice; model it as &[T]
             return self.slice(a, i, false);
         }
+        let wm = self.want_mut;
         let (c, t) = self.expr(a, None)?;
         let (c, t) = self.deref_code(&c, &t);
+        if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
+            // no Index impl but a Deref one: index the target (v[i] is (*v)[i])
+            if self.g.impls.contains(&(n.clone(), "Deref".into())) && !self.g.impls.contains(&(n.clone(), "Index".into())) {
+                self.want_mut = wm;
+                let r = self.index(&Expr::Deref(Box::new(a.clone())), i);
+                self.want_mut = false;
+                return r;
+            }
+        }
         let lv = is_lvalue(a) || c.starts_with("(*");
         if let Ty::Map(..) = self.resolve(&t) {
             if !lv {
