@@ -2176,7 +2176,7 @@ impl<'a> Fx<'a> {
         if out.contains("__FLEX") || out.contains("__TV") {
             return self.settle(out);
         }
-        Ok(out)
+        Ok(void_vars(out))
     }
 
     pub fn lookup(&self, n: &str) -> Option<(Ty, String)> {
@@ -3897,6 +3897,8 @@ impl<'a> Fx<'a> {
                         let am = match bop { "+" => "add_assign", "-" => "sub_assign", "*" => "mul_assign", "/" => "div_assign", "%" => "rem_assign", "&" => "bitand_assign", "|" => "bitor_assign", "^" => "bitxor_assign", "<<" => "shl_assign", ">>" => "shr_assign", _ => "" };
                         let rl = self.resolve(&lt2);
                         if let Some((name, gargs)) = self.resolve_method(&rl, am)? {
+                            // several impls (`ShlAssign<u8>` and `ShlAssign<u16>`): a method call picks the one the argument fits
+                            let name = if self.g.overloads.contains_key(&name) { self.pick_overload(&name, Some(&rt)) } else { name };
                             let (c, _) = self.call_with_codes(&name, gargs, (format!("(&{})", lc2), Ty::Ref(Box::new(rl.clone()), true), false), vec![(rc, rt)])?;
                             return Ok((c, Ty::Unit));
                         }
@@ -7155,4 +7157,66 @@ pub fn plain_chain(e: &Expr) -> bool {
         Expr::Var(_) | Expr::Int(_) | Expr::Str(_) | Expr::Bool(_) => true,
         _ => false,
     }
+}
+
+// `void v_x = E;` (a `()` value bound to a variable once its type settled): C has no void variables, so the
+// expression runs for its effects and the variable becomes a char placeholder: `char v_x = ({ E; (char)0; });`
+pub fn void_vars(text: String) -> String {
+    if !text.contains("void v_") {
+        return text;
+    }
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut i = 0;
+    while let Some(off) = text[i..].find("void v_") {
+        let p = i + off;
+        // only a declaration: preceded by a statement boundary, then `void NAME = `
+        let prev = text[..p].trim_end().chars().last();
+        let name_end = text[p + 5..].find(|c: char| !(c.is_alphanumeric() || c == '_')).map(|k| p + 5 + k);
+        let ok = matches!(prev, Some(';') | Some('{') | Some('}') | None);
+        match name_end {
+            Some(ne) if ok && text[ne..].starts_with(" = ") => {
+                // find the `;` ending the initializer at nesting depth 0 (skipping strings and chars)
+                let mut j = ne + 3;
+                let mut depth = 0i32;
+                let mut end = None;
+                while j < b.len() {
+                    match b[j] {
+                        b'"' | b'\'' => {
+                            let q = b[j];
+                            j += 1;
+                            while j < b.len() && b[j] != q {
+                                if b[j] == b'\\' {
+                                    j += 1;
+                                }
+                                j += 1;
+                            }
+                        }
+                        b'(' | b'{' | b'[' => depth += 1,
+                        b')' | b'}' | b']' => depth -= 1,
+                        b';' if depth == 0 => {
+                            end = Some(j);
+                            break;
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if let Some(e) = end {
+                    out.push_str(&text[i..p]);
+                    out.push_str(&format!("char {} = ({{ {}; (char)0; }});", &text[p + 5..ne], &text[ne + 3..e]));
+                    i = e + 1;
+                    continue;
+                }
+                out.push_str(&text[i..p + 7]);
+                i = p + 7;
+            }
+            _ => {
+                out.push_str(&text[i..p + 7]);
+                i = p + 7;
+            }
+        }
+    }
+    out.push_str(&text[i..]);
+    out
 }
