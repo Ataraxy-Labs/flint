@@ -264,9 +264,6 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
                 }
             }
             let mut t = src[s..i].replace('_', "");
-            if t.ends_with('.') {
-                t.push('0');
-            }
             if (float && !hex) || t.ends_with("f64") || t.ends_with("f32") {
                 toks.push(Tok::Float(t));
             } else {
@@ -4147,6 +4144,26 @@ impl<'a> Parser<'a> {
                         return self.primary();
                     }
                     self.i += 1;
+                }
+                if self.is("!") && s == "offset_of" && !self.macros.contains_key("offset_of") {
+                    // offset_of!(Type, a.b.0): the byte offset of a (nested) field
+                    self.i += 1;
+                    let close = if self.eat("(") { ")" } else { self.expect("[")?; "]" };
+                    let t = self.ty()?;
+                    self.expect(",")?;
+                    let mut path = Vec::new();
+                    while !self.is(close) && !self.is(",") {
+                        match self.peek().clone() {
+                            Tok::Ident(f) | Tok::Int(f) => path.push(f),
+                            Tok::Float(f) => path.extend(f.split('.').filter(|x| !x.is_empty()).map(|x| x.to_string())),
+                            Tok::P(".") => {}
+                            _ => return Err(self.err("unexpected token in offset_of!")),
+                        }
+                        self.i += 1;
+                    }
+                    self.eat(",");
+                    self.expect(close)?;
+                    return Ok(Expr::Call("__offset_of".into(), vec![t], vec![Expr::Str(path.join("."))]));
                 }
                 if self.is("!") && (s == "addr_of" || s == "addr_of_mut") {
                     // raw pointers are modelled as references

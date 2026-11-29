@@ -1408,6 +1408,13 @@ impl<'a> Fx<'a> {
                 Some(e) => self.expr_coerce(&args[0], &e.clone())?,
                 None => self.expr(&args[0], None)?,
             })),
+            ("__offset_of", 1) => {
+                let t = self.src_ty(&targs[0]);
+                self.use_ty(&t);
+                let Expr::Str(path) = &args[0] else { return Err("offset_of! needs a field path".into()) };
+                let fields: Vec<String> = path.split('.').map(|f| format!("m_{}", f)).collect();
+                (format!("((uint64_t)__builtin_offsetof({}, {}))", cty(&t), fields.join(".")), Ty::Int("usize"))
+            }
             ("__repeat_array", 2) => {
                 let (xc, xt) = self.expr(&args[0], None)?;
                 let (nc, _) = self.expr_coerce(&args[1], &Ty::Int("usize"))?;
