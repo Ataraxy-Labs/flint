@@ -456,6 +456,15 @@ fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
 }
 
 // C definitions for composite types, dependencies first, guarded so a chunk can carry a definition several times
+// an element reached through a pointer: a forward declaration is enough, except for typedefs (fn pointers)
+fn elem_def(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut HashSet<String>) {
+    if let Ty::FnPtr(..) | Ty::FnBox(..) = t {
+        composite_defs(t, g, out, seen);
+    } else {
+        fwd_def(t, out, seen);
+    }
+}
+
 pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut HashSet<String>) {
     if let Ty::Rc(i) = t {
         return composite_defs(&Ty::Ref(i.clone(), true), g, out, seen);
@@ -463,7 +472,7 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
     match t {
         Ty::Ref(i, _) | Ty::Boxed(i) => {
             if let Ty::Slice(e) = &**i {
-                fwd_def(e, out, seen);
+                elem_def(e, g, out, seen);
                 let n = cty(&Ty::Ref(i.clone(), false));
                 if seen.insert(n.clone()) {
                     out.push(format!("#ifndef D_{0}\n#define D_{0}\ntypedef struct {0} {{ {1}* p; uint64_t len; }} {0};\n#endif\n", n, fty(e)));
@@ -505,7 +514,7 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 let def = g.closure_defs.borrow()[gid].clone();
                 let mut fields = String::new();
                 for (cn, ct) in &def.caps {
-                    fwd_def(ct, out, seen);
+                    elem_def(ct, g, out, seen);
                     fields.push_str(&format!(" {}* m_{};", fty(ct), cn));
                 }
                 out.push(format!("#ifndef D_{0}\n#define D_{0}\ntypedef struct {0} {{{1} char _u; }} {0};\n#endif\n", n, fields));
@@ -513,8 +522,8 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
             return;
         }
         Ty::Map(k, v, _) => {
-            fwd_def(k, out, seen);
-            fwd_def(v, out, seen);
+            elem_def(k, g, out, seen);
+            elem_def(v, g, out, seen);
             fwd_def(t, out, seen);
             let n = cty(t);
             if seen.insert(n.clone()) {
@@ -523,7 +532,7 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
             return;
         }
         Ty::Set(k, _) => {
-            fwd_def(k, out, seen);
+            elem_def(k, g, out, seen);
             fwd_def(t, out, seen);
             let n = cty(t);
             if seen.insert(n.clone()) {
@@ -532,7 +541,7 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
             return;
         }
         Ty::Vec(e) => {
-            fwd_def(e, out, seen);
+            elem_def(e, g, out, seen);
             fwd_def(t, out, seen);
             let n = cty(t);
             if seen.insert(n.clone()) {
@@ -1172,6 +1181,26 @@ impl<'a> Fx<'a> {
         let key = mangle(t);
         let name = format!("fl_{}_{}", kind, key);
         if self.helper_done.insert(name.clone()) {
+            // the helper looks inside the type (and inside the anonymous types its fields reach): their full
+            // definitions must be in this unit
+            self.use_ty(t);
+            let mut fts: Vec<Ty> = struct_fields(self.g, t).map(|f| f.0.into_iter().map(|x| x.1).collect()).unwrap_or_default();
+            fts.extend(enum_variants(self.g, t).unwrap_or_default().into_iter().flat_map(|v| v.1.into_iter().map(|x| x.1)));
+            while let Some(ft) = fts.pop() {
+                match self.resolve(&ft) {
+                    Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) => fts.push(*i),
+                    x @ (Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..)) => {
+                        self.use_ty(&x);
+                        match &x {
+                            Ty::Tuple(ts) => fts.extend(ts.iter().cloned()),
+                            Ty::Array(i, _) | Ty::Opt(i) => fts.push((**i).clone()),
+                            Ty::Res(a, b) => fts.extend([(**a).clone(), (**b).clone()]),
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
             let ct = cty(t);
             let proto = match kind {
                 "dbg" => format!("static void {}(FILE* __st, {}* v)", name, ct),
