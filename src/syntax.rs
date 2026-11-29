@@ -32,6 +32,9 @@ thread_local! {
     static PAT_TARGS: std::cell::RefCell<Option<(String, Vec<Ty>)>> = const { std::cell::RefCell::new(None) };
 }
 
+// trait default methods copied into an impl that did not write them (impl type::method names)
+pub static COPIED_DEFAULTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
 // trait methods taking `self: Box<Self>` (their copies into impls are methods of Box<Target>)
 pub static BOX_SELF: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
@@ -2477,7 +2480,40 @@ impl<'a> Parser<'a> {
         }
         let r = self.strukt_body(name, generics);
         self.self_ty = self_was;
-        r
+        // `F: FnOnce() -> T` on the struct: `F::Output` in a field is T
+        let mut st = r?;
+        let mut outs: Vec<(String, Ty)> = Vec::new();
+        let saved_gp = std::mem::replace(&mut self.gparams, st.generics.clone());
+        for (n, pos) in std::mem::take(&mut self.fn_bound_pos) {
+            let save = self.i;
+            self.i = pos;
+            if let Ok(Ty::FnBox(_, ret)) = self.fn_sig_ty(true) {
+                outs.push((n, *ret));
+            }
+            self.i = save;
+        }
+        self.gparams = saved_gp;
+        if !outs.is_empty() {
+            fn fix(t: &Ty, outs: &[(String, Ty)]) -> Ty {
+                match t {
+                    Ty::Assoc(b, a) if a == "Output" => match &**b {
+                        Ty::Param(p) => outs.iter().find(|o| &o.0 == p).map_or_else(|| t.clone(), |o| o.1.clone()),
+                        _ => t.clone(),
+                    },
+                    Ty::App(n, xs) => Ty::App(n.clone(), xs.iter().map(|x| fix(x, outs)).collect()),
+                    Ty::Tuple(xs) => Ty::Tuple(xs.iter().map(|x| fix(x, outs)).collect()),
+                    Ty::Opt(x) => Ty::Opt(Box::new(fix(x, outs))),
+                    Ty::Vec(x) => Ty::Vec(Box::new(fix(x, outs))),
+                    Ty::Boxed(x) => Ty::Boxed(Box::new(fix(x, outs))),
+                    Ty::Ref(x, m) => Ty::Ref(Box::new(fix(x, outs)), *m),
+                    t => t.clone(),
+                }
+            }
+            for f in st.fields.iter_mut() {
+                f.1 = fix(&f.1, &outs);
+            }
+        }
+        Ok(st)
     }
 
     fn strukt_body(&mut self, name: String, generics: Vec<String>) -> R<Struct> {
@@ -3456,14 +3492,25 @@ impl<'a> Parser<'a> {
         if name == "Self" {
             name = self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))?;
         }
+        let mut alias_of = None;
         if self.is("{") || self.is("::") || self.is("(") {
             if let Some(n) = self.alias_head(&name) {
+                alias_of = Some(name.clone());
                 name = n;
             }
         }
         while self.eat("::") {
             if self.is("<") {
-                let ta = self.type_args()?;
+                let mut ta = self.type_args()?;
+                // through `type Alias<U> = S<U, char>`: the alias's arguments in S's places
+                if let Some(an) = &alias_of {
+                    if let (Some(Ty::App(sn, aargs)), Some(ap)) = (self.aliases.get(an).cloned(), self.alias_params.get(an).cloned()) {
+                        if sn == name {
+                            let m: HashMap<String, Ty> = ap.iter().cloned().enumerate().map(|(k, p)| (p, ta.get(k).cloned().unwrap_or(Ty::Var(u32::MAX)))).collect();
+                            ta = aargs.iter().map(|a| subst_params(a, &m)).collect();
+                        }
+                    }
+                }
                 PAT_TARGS.with(|p| *p.borrow_mut() = Some((name.clone(), ta)));
                 continue;
             }
@@ -4464,11 +4511,16 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 let mut t = self.ty()?;
                 let mut via_trait = None;
+                let mut trait_args: Option<(String, Vec<Ty>)> = None;
                 if self.eat_kw("as") {
                     if self.gt {
                         return Err(self.err("expected a trait after `as`"));
                     }
-                    via_trait = match self.ty()? {
+                    let tt = self.ty()?;
+                    if let Ty::App(tn, ta) = &tt {
+                        trait_args = Some((tn.rsplit("::").next().unwrap_or(tn).to_string(), ta.clone()));
+                    }
+                    via_trait = match tt {
                         Ty::Named(n) | Ty::App(n, _) => Some(n.rsplit("::").next().unwrap_or(&n).to_string()),
                         _ => None,
                     };
@@ -4493,6 +4545,14 @@ impl<'a> Parser<'a> {
                 }
                 let owner = type_key(&t);
                 let name = format!("{}::{}", owner, m);
+                if self.is("(") && trait_args.is_some() && !matches!(t, Ty::Assoc(..)) {
+                    // <S as Tr<A>>::f(..): the trait's arguments pick the impl and bind its generics
+                    let (tn, ta) = trait_args.clone().unwrap();
+                    let a = self.args()?;
+                    let mut tys = vec![t.clone(), Ty::App(tn, ta)];
+                    tys.extend(targs);
+                    return Ok(Expr::Call("__qtrait".into(), tys, std::iter::once(Expr::Var(m)).chain(a).collect()));
+                }
                 if self.is("(") && matches!(t, Ty::Assoc(..)) {
                     // <T as Tr>::A::f(..): the function of the type the projection names, found once it is known
                     let a = self.args()?;
@@ -4598,13 +4658,21 @@ impl<'a> Parser<'a> {
                     // `async || ..` / `async move |x| ..`: async runs synchronously, so a plain closure
                     "async" if self.is("|") || self.is("||") || (self.is_kw("move") && matches!(self.peek_at(1), Tok::P("|") | Tok::P("||"))) => return self.closure(),
                     "match" => {
-                        let scrut = self.cond()?;
+                        let mut scrut = self.cond()?;
                         self.expect("{")?;
                         let mut arms = Vec::new();
+                        let mut ascribe: Option<Ty> = None;
                         while !self.eat("}") {
                             self.skip_attrs()?;
                             let arm_off = std::mem::take(&mut self.cfg_off);
+                            PAT_TARGS.with(|p| *p.borrow_mut() = None);
                             let p = self.pat()?;
+                            // `S::<A> { .. } =>`: the pattern's type arguments type the scrutinee
+                            if let (Some((pn, ta)), Pat::Variant(n, _) | Pat::Struct(n, _, _)) = (PAT_TARGS.with(|x| x.borrow_mut().take()), &p) {
+                                if ascribe.is_none() && pn == *n && self.struct_names.contains(n) && ta.iter().any(|x| !matches!(x, Ty::Var(_))) {
+                                    ascribe = Some(Ty::App(pn, ta));
+                                }
+                            }
                             let guard = if self.eat_kw("if") { Some(self.guard()?) } else { None };
                             self.expect("=>")?;
                             let body = if self.block_like_start() { self.block_like_expr()? } else { self.expr()? };
@@ -4615,6 +4683,9 @@ impl<'a> Parser<'a> {
                             if !self.eat(",") && !blocky && !self.is("}") {
                                 return Err(self.err("expected ',' after match arm"));
                             }
+                        }
+                        if let Some(t) = ascribe {
+                            scrut = Expr::Cast(Box::new(scrut), t);
                         }
                         return Ok(Expr::Match(Box::new(scrut), arms));
                     }
@@ -4810,10 +4881,11 @@ impl<'a> Parser<'a> {
                     });
                 }
                 let was_self = s == "Self";
-                let was_self = s == "Self";
                 let mut name = if s == "Self" { self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))? } else { s };
+                let mut alias_of = None;
                 if self.is("{") || self.is("::") || self.is("(") {
                     if let Some(n) = self.alias_head(&name) {
+                        alias_of = Some(name.clone());
                         name = n; // `Alias { .. }` / `Alias::Variant` / `Alias(..)` name the aliased type
                     }
                 }
@@ -4886,6 +4958,15 @@ impl<'a> Parser<'a> {
                         }
                     }
                     let lit = Expr::StructLit(name.clone(), fs);
+                    // `Alias::<A> { .. }` for `type Alias<U> = S<U, char>`: the alias's arguments in S's places
+                    if let Some(an) = &alias_of {
+                        if let (Some(Ty::App(sn, aargs)), Some(ap)) = (self.aliases.get(an).cloned(), self.alias_params.get(an).cloned()) {
+                            if sn == name && !ap.is_empty() {
+                                let m: HashMap<String, Ty> = ap.iter().cloned().enumerate().map(|(k, p)| (p, targs.get(k).cloned().unwrap_or(Ty::Var(u32::MAX)))).collect();
+                                targs = aargs.iter().map(|a| subst_params(a, &m)).collect();
+                            }
+                        }
+                    }
                     // `Self { .. }` in a generic impl: the impl's own type arguments
                     if was_self && targs.is_empty() {
                         if let Some(Ty::App(sn, sa)) = &self.self_ty {
@@ -4895,7 +4976,7 @@ impl<'a> Parser<'a> {
                         }
                     }
                     let real: Vec<Ty> = targs.iter().filter(|t| !matches!(t, Ty::Var(u32::MAX))).cloned().collect();
-                    if !real.is_empty() && real.len() == targs.len() && !name.contains("::") {
+                    if !real.is_empty() && (real.len() == targs.len() || alias_of.is_some()) && !name.contains("::") {
                         // `S::<A> { .. }`: the type arguments are kept as the literal's declared type
                         let tn = format!("__sl{}", self.i);
                         return Ok(Expr::Block(Block { stmts: vec![Stmt::Let(Pat::Bind(tn.clone()), Some(Ty::App(name, targs)), Some(lit))], tail: Some(Box::new(Expr::Var(tn))) }));
