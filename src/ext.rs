@@ -1554,12 +1554,15 @@ impl<'a> Fx<'a> {
             defs.len() - 1
         };
         let env_t = format!("struct fl_cenv_{}", k);
+        // a non-move closure that mutates a captured variable borrows it: capture a pointer to the variable
+        let mv = crate::emit::is_move_body(&body);
+        let by_ref: Vec<bool> = caps.iter().map(|(n, _, c)| !mv && crate::emit::mutates(&body, n).is_some() && !c.starts_with('(')).collect();
         let mut fields = String::new();
-        for (n, t, _) in &caps {
+        for ((n, t, _), r) in caps.iter().zip(&by_ref) {
             self.use_ty(t);
-            fields.push_str(&format!(" {} m_{};", fty(t), n));
+            fields.push_str(&format!(" {}{} m_{};", fty(t), if *r { "*" } else { "" }, n));
         }
-        let scope: Vec<(String, Ty, String)> = caps.iter().map(|(n, t, _)| (n.clone(), t.clone(), format!("((({}*)__envp)->m_{})", env_t, n))).collect();
+        let scope: Vec<(String, Ty, String)> = caps.iter().zip(&by_ref).map(|((n, t, _), r)| (n.clone(), t.clone(), if *r { format!("(*((({}*)__envp)->m_{}))", env_t, n) } else { format!("((({}*)__envp)->m_{})", env_t, n) })).collect();
         let mut pre = String::new();
         let mut cparams: Vec<String> = if boxed { vec!["void* __envp".into()] } else { vec![] };
         self.scopes.push(scope);
@@ -1598,7 +1601,7 @@ impl<'a> Fx<'a> {
         if !boxed {
             return Ok(fname_);
         }
-        let mut inits: Vec<String> = caps.iter().map(|(n, _, c)| format!(".m_{} = {}", n, c)).collect();
+        let mut inits: Vec<String> = caps.iter().zip(&by_ref).map(|((n, _, c), r)| if *r { format!(".m_{} = &{}", n, c) } else { format!(".m_{} = {}", n, c) }).collect();
         if inits.is_empty() {
             inits.push("._u = 0".into());
         }

@@ -1305,6 +1305,7 @@ pub fn pat_has_ref(p: &Pat) -> bool {
 pub fn is_addressable(e: &Expr) -> bool {
     match e {
         Expr::Index(_, ix) if matches!(**ix, Expr::Range(..)) => false,
+        Expr::Deref(x) if matches!(**x, Expr::Str(_)) => false, // *"literal": a str place without an address
         Expr::Field(b, _) => is_addressable(b),
         _ => is_lvalue(e),
     }
@@ -4163,6 +4164,15 @@ impl<'a> Fx<'a> {
         let mut binds = Vec::new();
         if let Pat::RefBind(n, m) = p {
             // `ref x` / `ref mut x`: a reference to the matched place (in by-reference mode the same as a plain binding)
+            if ty == Ty::Str {
+                // a reference to an unsized str place is the &str itself
+                binds.push((n.clone(), Ty::Str, code.to_string()));
+                return Ok((conds, binds));
+            }
+            if let (Ty::Slice(_), Some(fat)) = (&ty, code.strip_prefix("(*").and_then(|c| c.strip_suffix(')'))) {
+                binds.push((n.clone(), Ty::Ref(Box::new(ty.clone()), *m), fat.to_string()));
+                return Ok((conds, binds));
+            }
             binds.push((n.clone(), Ty::Ref(Box::new(ty.clone()), *m), format!("(&{})", code)));
             return Ok((conds, binds));
         }
@@ -5425,7 +5435,7 @@ fn borrow_of(init: &Expr) -> Option<(String, bool)> {
 }
 
 // does this code mutate `x` (a mutating method on it, an assignment into it, or a &mut borrow of it)?
-fn mutates(e: &Expr, x: &str) -> Option<&'static str> {
+pub fn mutates(e: &Expr, x: &str) -> Option<&'static str> {
     const MUTATING: &[&str] = &["push", "push_str", "insert", "remove", "clear", "sort", "sort_by", "sort_by_key", "sort_unstable", "sort_unstable_by", "sort_unstable_by_key", "dedup", "retain", "truncate", "pop", "extend", "extend_from_slice", "append", "drain", "swap", "reverse", "fill", "iter_mut", "get_mut", "entry", "swap_remove", "first_mut", "last_mut", "values_mut", "as_mut"];
     let mut found = None;
     walk(e, &mut |n| {
