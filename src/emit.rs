@@ -3232,7 +3232,7 @@ impl<'a> Fx<'a> {
                     parts.push(format!(".m_{} = {}.m_{}", f, tmp, f));
                 }
             }
-        } else if fs.len() != fields.len() {
+        } else if fs.len() != fields.len() && !(fs.len() == 1 && self.g.structs.get(n).map_or(false, |d| d.union)) {
             return Err(format!("{} literal needs all {} fields", n, fields.len()));
         }
         if let Some((k, _)) = &target {
@@ -3560,7 +3560,8 @@ impl<'a> Fx<'a> {
                     return Err(format!("unknown struct pattern {}", name));
                 };
                 conds.extend(cond);
-                if !rest && fs.len() != fields.len() {
+                let is_union = matches!(&ty, Ty::Named(x) | Ty::App(x, _) if self.g.structs.get(x).map_or(false, |d| d.union));
+                if !rest && fs.len() != fields.len() && !(is_union && fs.len() == 1) {
                     return Err(format!("pattern {} must list every field or end with `..`", name));
                 }
                 for (f, q) in fs {
