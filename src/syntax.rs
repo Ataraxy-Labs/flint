@@ -2632,6 +2632,11 @@ impl<'a> Parser<'a> {
         if name == "Self" {
             name = self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))?;
         }
+        if self.is("{") || self.is("::") || self.is("(") {
+            if let Some(n) = self.alias_head(&name) {
+                name = n;
+            }
+        }
         while self.eat("::") {
             if self.is("<") {
                 self.type_args()?;
@@ -3647,6 +3652,11 @@ impl<'a> Parser<'a> {
                     });
                 }
                 let mut name = if s == "Self" { self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))? } else { s };
+                if self.is("{") || self.is("::") || self.is("(") {
+                    if let Some(n) = self.alias_head(&name) {
+                        name = n; // `Alias { .. }` / `Alias::Variant` / `Alias(..)` name the aliased type
+                    }
+                }
                 let mut targs = Vec::new();
                 if self.is("<") && name.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && matches!(self.peek_at(2), Tok::P(">") | Tok::P(",")) && matches!(self.peek_at(3), Tok::P("::")) {
                     // Type<T>::f (no turbofish needed in expression position for some forms)
@@ -4003,6 +4013,30 @@ fn wrap_int(v: i128, k: &str) -> i128 {
 }
 
 impl<'a> Parser<'a> {
+    // `type A = S<..>;`: the struct / enum name an alias stands for (None when n is not an alias of one)
+    fn alias_head(&mut self, n: &str) -> Option<String> {
+        if self.struct_names.contains(n) || self.gparams.iter().any(|g| g == n) {
+            return None;
+        }
+        if !self.aliases.contains_key(n) {
+            let toks = self.alias_src.get(n).cloned()?;
+            let mut sp = self.sub_parser(&toks);
+            sp.gparams.clear();
+            sp.i = 2;
+            let ap = sp.generics().ok()?;
+            sp.gparams = ap.clone();
+            sp.where_clause().ok()?;
+            sp.expect("=").ok()?;
+            let t = sp.ty().ok()?;
+            self.aliases.insert(n.to_string(), t);
+            self.alias_params.insert(n.to_string(), ap);
+        }
+        match self.aliases.get(n)? {
+            Ty::Named(m) | Ty::App(m, _) if m != n => Some(m.clone()),
+            _ => None,
+        }
+    }
+
     // a parser over a token slice that shares this one's macros, constants and aliases
     fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
         let mut t = toks.to_vec();
