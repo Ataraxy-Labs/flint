@@ -3823,8 +3823,11 @@ impl<'a> Fx<'a> {
                 if !is_lvalue(l) && !through_call {
                     return Err("can only assign to a variable, field, index or *reference".into());
                 }
+                // does the place hold a live value that this assignment must drop first?
+                let mut holds_value = true;
                 if let (Expr::Var(n), "=") = (&**l, *op) {
                     if let Some((_, c)) = self.lookup(n) {
+                        holds_value = !self.moved.contains_key(&c) && !self.moved_fields.contains_key(&c);
                         self.moved.remove(&c);
                         self.moved_fields.remove(&c);
                     }
@@ -3841,6 +3844,9 @@ impl<'a> Fx<'a> {
                         if let Some((_, c)) = self.lookup(n) {
                             path.reverse();
                             if let Some(v) = self.moved_fields.get_mut(&c) {
+                                if v.iter().any(|p| p.len() <= path.len() && path[..p.len()] == p[..]) {
+                                    holds_value = false; // the field was moved out: nothing to drop
+                                }
                                 v.retain(|p| *p != path);
                             }
                         }
@@ -3869,6 +3875,12 @@ impl<'a> Fx<'a> {
                                 return Ok((format!("({{ __auto_type {} = {}; {} if (df_{c}) {{ {}}} {c} = {}; df_{c} = 1; }})", tmp, rc, cl.join(" "), glue, tmp, c = c), Ty::Unit));
                             }
                         }
+                    }
+                    // the place's old value drops after the new value is computed, before it is stored
+                    let pt = self.deep(&lt);
+                    if holds_value && !has_var(&pt) && needs_drop_glue(self.g, &pt, 0) {
+                        let glue = self.drop_glue("(*__pp)", &pt)?;
+                        return Ok((format!("({{ {0} __nv = {1}; {0}* __pp = &({2}); {3} *__pp = __nv; }})", fty(&pt), rc, lc, glue), Ty::Unit));
                     }
                     (format!("({} = {})", lc, rc), Ty::Unit)
                 } else if *op == "+=" && matches!(self.resolve(&lt), Ty::String) {
