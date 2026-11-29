@@ -283,6 +283,24 @@ impl<'a> Fx<'a> {
         } else {
             return Ok(None);
         };
+        // an inherent method and a trait method on a reference type (`impl Tr for &&Foo`): autoderef reaches the
+        // receiver's own type first
+        let name = {
+            let depth = |t: &Ty| {
+                let mut d = 0;
+                let mut t = t.clone();
+                while let Ty::Ref(i, _) = t {
+                    d += 1;
+                    t = *i;
+                }
+                d
+            };
+            let tr = format!("{}__trait", name);
+            match (self.g.funcs.get(&tr).and_then(|f| f.self_ty.clone()), self.g.funcs[&name].self_ty.clone()) {
+                (Some(ts), Some(is)) if depth(&ts) > 0 && depth(&ts) == depth(&self.deep(&raw_t)) && depth(&is) != depth(&ts) => tr,
+                _ => name,
+            }
+        };
         let f = &self.g.funcs[&name];
         let mut map: HashMap<String, Ty> = HashMap::new();
         if let Some(st) = &f.self_ty {
@@ -384,6 +402,16 @@ impl<'a> Fx<'a> {
             };
             let typed = bound.clone().and_then(|bt| self.closure_against_bound(a, &bt));
             let a = typed.as_ref().unwrap_or(a);
+            // a float literal for a parameter bounded by user traits takes the float type implementing them
+            if let (Expr::Float(lit), Ty::Param(pn), Ty::Var(_)) = (a, &f.params[k].1, self.resolve(p)) {
+                if !lit.ends_with("f32") && !lit.ends_with("f64") {
+                    let trs: Vec<String> = self.g.bounds.get(name).map(|bs| bs.iter().filter(|(q, t)| q == pn && self.g.traits.contains(t)).map(|(_, t)| t.clone()).collect()).unwrap_or_default();
+                    let has = |k: &str| !trs.is_empty() && trs.iter().all(|t| self.g.impls.contains(&(k.to_string(), t.clone())));
+                    if has("f32") && !has("f64") {
+                        self.unify(&Ty::Float("f32"), p, "trait bound")?;
+                    }
+                }
+            }
             let (c, ct) = self.expr_coerce(a, p)?;
             // an iterator for an `Iterator<Item = X>`-bounded parameter: the bound settles its item type
             if let Some(Ty::App(bn, ba)) = bound.as_ref().map(|b| self.resolve(b)) {
@@ -1069,15 +1097,17 @@ impl<'a> Fx<'a> {
             ("block_on" | "executor::block_on" | "futures::executor::block_on", 1) => return Ok(Some(self.expr(&args[0], expect)?)),
             ("ptr::null" | "ptr::null_mut", 0) => {
                 let t = match &exp {
-                    Some(t @ Ty::Ref(..)) => t.clone(),
-                    _ => Ty::Ref(Box::new(Ty::Unit), n.ends_with("mut")),
+                    Some(t @ Ty::Ptr(..)) => t.clone(),
+                    Some(Ty::Ref(i, m)) => Ty::Ptr(i.clone(), *m),
+                    _ => Ty::Ptr(Box::new(self.new_var()), n.ends_with("mut")),
                 };
-                (format!("(({})0)", cty(&t)), t)
+                self.use_ty(&t);
+                (format!("(({})0)", cty(&self.deep(&t))), t)
             }
             ("ptr::write" | "ptr::write_volatile" | "ptr::write_unaligned" | "write_volatile", 2) => {
                 let (a, at) = self.expr(&args[0], None)?;
                 let inner = match self.resolve(&at) {
-                    Ty::Ref(i, _) => *i,
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => *i,
                     other => return Err(format!("ptr::write needs a pointer, found {}", show(&other))),
                 };
                 let (v, _) = self.expr_coerce(&args[1], &inner)?;
@@ -1092,7 +1122,7 @@ impl<'a> Fx<'a> {
             ("ptr::read" | "ptr::read_volatile" | "ptr::read_unaligned" | "read_volatile", 1) => {
                 let (a, at) = self.expr(&args[0], None)?;
                 let inner = match self.resolve(&at) {
-                    Ty::Ref(i, _) => *i,
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => *i,
                     other => return Err(format!("ptr::read needs a pointer, found {}", show(&other))),
                 };
                 (format!("(*({}))", a), inner)
@@ -1101,7 +1131,7 @@ impl<'a> Fx<'a> {
                 let (a, at) = self.expr(&args[0], None)?;
                 let (b, _) = self.expr_coerce(&args[1], &at)?;
                 let inner = match self.resolve(&at) {
-                    Ty::Ref(i, _) => *i,
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => *i,
                     other => return Err(format!("ptr::swap needs pointers, found {}", show(&other))),
                 };
                 (format!("({{ {0}* __pa = {1}; {0}* __pb = {2}; {0} __pt = *__pa; *__pa = *__pb; *__pb = __pt; }})", cty(&inner), a, b), Ty::Unit)
@@ -1186,10 +1216,10 @@ impl<'a> Fx<'a> {
             ("NonNull::dangling" | "ptr::NonNull::dangling", 0) => {
                 let el = match (targs.first(), &exp) {
                     (Some(t), _) => t.clone(),
-                    (None, Some(Ty::Ref(i, _))) => (**i).clone(),
+                    (None, Some(Ty::Ref(i, _) | Ty::Ptr(i, _))) => (**i).clone(),
                     _ => self.new_var(),
                 };
-                let t = Ty::Ref(Box::new(el.clone()), true);
+                let t = Ty::Ptr(Box::new(el.clone()), true);
                 self.use_ty(&t);
                 match self.resolve(&el) {
                     Ty::Slice(_) => (format!("(({}){{ (void*)8, 0 }})", cty(&t)), t),
@@ -1199,14 +1229,14 @@ impl<'a> Fx<'a> {
             ("NonNull::from" | "NonNull::new_unchecked" | "ptr::NonNull::from", 1) => {
                 let (c, t) = self.expr(&args[0], exp.as_ref())?;
                 match self.resolve(&t) {
-                    Ty::Ref(i, _) => (c, Ty::Ref(i, true)),
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => (c, Ty::Ptr(i, true)),
                     other => return Err(format!("NonNull::from needs a reference, found {}", show(&other))),
                 }
             }
             ("NonNull::new" | "ptr::NonNull::new", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
                 let t = match self.resolve(&t) {
-                    Ty::Ref(i, _) => Ty::Ref(i, true),
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => Ty::Ptr(i, true),
                     other => return Err(format!("NonNull::new needs a pointer, found {}", show(&other))),
                 };
                 let ot = Ty::Opt(Box::new(t.clone()));
@@ -1239,6 +1269,7 @@ impl<'a> Fx<'a> {
             ("Box::into_raw" | "Box::leak", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
                 match self.resolve(&t) {
+                    Ty::Boxed(i) if n.ends_with("into_raw") => (c, Ty::Ptr(i, true)),
                     Ty::Boxed(i) => (c, Ty::Ref(i, true)),
                     other => return Err(format!("Box::into_raw needs a Box, found {}", show(&other))),
                 }
@@ -1246,7 +1277,7 @@ impl<'a> Fx<'a> {
             ("Box::from_raw", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
                 match self.resolve(&t) {
-                    Ty::Ref(i, _) => (c, Ty::Boxed(i)),
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => (c, Ty::Boxed(i)),
                     other => return Err(format!("Box::from_raw needs a pointer, found {}", show(&other))),
                 }
             }
@@ -1262,6 +1293,16 @@ impl<'a> Fx<'a> {
             }
             ("io::stdin" | "stdin", 0) => ("((S_Stdin){ 0 })".into(), Ty::Named("Stdin".into())),
             ("io::stdout" | "stdout", 0) => ("((S_Stdout){ 0 })".into(), Ty::Named("Stdout".into())),
+            ("env::vars" | "env::vars_os" | "vars" | "vars_os", 0) if !self.g.funcs.contains_key(name) => {
+                // the environment, as an iterator object of (name, value)
+                let tt = Ty::Tuple(vec![Ty::String, Ty::String]);
+                let vt = Ty::Vec(Box::new(tt.clone()));
+                let it = Ty::App("FlIter".into(), vec![tt.clone()]);
+                self.use_ty(&tt);
+                self.use_ty(&vt);
+                self.use_ty(&it);
+                (format!("({{ extern char** environ; {0} __v = {{ 0 }}; for (char** __e = environ; *__e; __e++) {{ const char* __q = strchr(*__e, '='); if (!__q) continue; __v.p = fl_grow(__v.p, &__v.cap, __v.len + 1, sizeof *__v.p); __v.p[__v.len++] = ({1}){{ .m_0 = fl_str_from(*__e, __q - *__e), .m_1 = fl_str_from(__q + 1, strlen(__q + 1)) }}; }} ({2}){{ .m_v = __v, .m_lo = 0, .m_hi = __v.len }}; }})", cty(&vt), cty(&tt), cty(&it)), it)
+            }
             ("env::var", 1) => {
                 let k = self.str_arg(Some(&args[0]))?;
                 let rt = Ty::Res(Box::new(Ty::String), Box::new(Ty::Named("VarError".into())));
@@ -1416,6 +1457,13 @@ impl<'a> Fx<'a> {
                 Some(e) => self.expr_coerce(&args[0], &e.clone())?,
                 None => self.expr(&args[0], None)?,
             })),
+            ("__offset_of", 1) => {
+                let t = self.src_ty(&targs[0]);
+                self.use_ty(&t);
+                let Expr::Str(path) = &args[0] else { return Err("offset_of! needs a field path".into()) };
+                let fields: Vec<String> = path.split('.').map(|f| format!("m_{}", f)).collect();
+                (format!("((uint64_t)__builtin_offsetof({}, {}))", cty(&t), fields.join(".")), Ty::Int("usize"))
+            }
             ("__repeat_array", 2) => {
                 let (xc, xt) = self.expr(&args[0], None)?;
                 let (nc, _) = self.expr_coerce(&args[1], &Ty::Int("usize"))?;
@@ -2034,6 +2082,60 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // methods of raw pointers: arithmetic, null checks, reads and writes, casts
+    fn raw_ptr_method(&mut self, rc: &str, inner: &Ty, pm: bool, m: &str, targs: &[Ty], args: &[Expr]) -> R<Option<(String, Ty)>> {
+        let pt = Ty::Ptr(Box::new(inner.clone()), pm);
+        let byte = m.starts_with("byte_") || m.starts_with("wrapping_byte_");
+        let base = m.trim_start_matches("wrapping_byte_").trim_start_matches("byte_").trim_start_matches("wrapping_");
+        Ok(Some(match (m, args.len()) {
+            ("is_null", 0) => (format!("((void*)({}) == 0)", rc), Ty::Bool),
+            ("read" | "read_volatile" | "read_unaligned", 0) => (format!("(*({}))", rc), inner.clone()),
+            ("write" | "write_volatile" | "write_unaligned", 1) => {
+                let (v, _) = self.expr_coerce(&args[0], inner)?;
+                self.consume(&args[0], inner);
+                (format!("((void)(*({}) = {}))", rc, v), Ty::Unit)
+            }
+            ("replace", 1) => {
+                let (v, _) = self.expr_coerce(&args[0], inner)?;
+                (format!("({{ {0}* __rp = {1}; {0} __old = *__rp; *__rp = {2}; __old; }})", cty(inner), rc, v), inner.clone())
+            }
+            ("swap", 1) => {
+                let (o, _) = self.expr_coerce(&args[0], &pt)?;
+                (format!("({{ {0}* __pa = {1}; {0}* __pb = {2}; {0} __pt = *__pa; *__pa = *__pb; *__pb = __pt; }})", cty(inner), rc, o), Ty::Unit)
+            }
+            ("cast", 0) => {
+                let to = targs.first().cloned().map(|t| self.src_ty(&t)).unwrap_or_else(|| self.new_var());
+                let t = Ty::Ptr(Box::new(to), pm);
+                self.use_ty(&t);
+                (format!("(({})({}))", cty(&self.deep(&t)), rc), t)
+            }
+            ("cast_mut", 0) => (rc.to_string(), Ty::Ptr(Box::new(inner.clone()), true)),
+            ("cast_const", 0) => (rc.to_string(), Ty::Ptr(Box::new(inner.clone()), false)),
+            ("addr" | "expose_provenance" | "expose_addr", 0) => (format!("((uint64_t)(uintptr_t)({}))", rc), Ty::Int("usize")),
+            ("as_ref", 0) | ("as_mut", 0) => {
+                let ot = Ty::Opt(Box::new(Ty::Ref(Box::new(inner.clone()), m == "as_mut")));
+                self.use_ty(&ot);
+                (format!("({{ __auto_type __p = {}; (({}){{ .tag = __p != 0, .val = __p }}); }})", rc, cty(&self.deep(&ot))), ot)
+            }
+            ("as_ptr", 0) => (rc.to_string(), Ty::Ptr(Box::new(inner.clone()), true)),
+            ("is_aligned", 0) => (format!("(((uintptr_t)({}) % _Alignof({})) == 0)", rc, cty(&self.deep(inner))), Ty::Bool),
+            ("offset_from", 1) => {
+                let (o, _) = self.expr(&args[0], None)?;
+                (format!("((int64_t)(({}) - ({})))", rc, o), Ty::Int("isize"))
+            }
+            (_, 1) if matches!(base, "add" | "offset" | "sub") => {
+                let (k, _) = self.expr(&args[0], Some(&Ty::Int(if base == "offset" { "isize" } else { "usize" })))?;
+                let op = if base == "sub" { "-" } else { "+" };
+                if byte {
+                    (format!("(({})((char*)({}) {} ({})))", cty(&self.deep(&pt)), rc, op, k), pt)
+                } else {
+                    (format!("(({}) {} ({}))", rc, op, k), pt)
+                }
+            }
+            _ => return Ok(None),
+        }))
+    }
+
     // for layout questions: a local closure is the tuple of what it captures (by reference, or by value if `move`)
     pub fn closure_as_captures(&self, t: &Ty) -> Ty {
         match self.resolve(t) {
@@ -2316,6 +2418,11 @@ impl<'a> Fx<'a> {
         };
         // raw-pointer arithmetic and access (references and raw pointers share a representation)
         // a raw pointer's as_ptr / as_mut_ptr (NonNull): the pointer itself
+        if let Ty::Ptr(inner, pm) = self.resolve(&rt) {
+            if let Some(r) = self.raw_ptr_method(&rc, &inner, pm, m, &targs, args)? {
+                return Ok(r);
+            }
+        }
         if matches!(m, "as_ptr") && args.is_empty() {
             if let Ty::Ref(inner, _) = self.resolve(&rt) {
                 if matches!(self.resolve(&inner), Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Named(_) | Ty::Unit | Ty::Tuple(_)) && !matches!(recv, Expr::Ref(..)) && self.resolve_method(&self.resolve(&inner), m)?.is_none() {
@@ -2524,6 +2631,24 @@ impl<'a> Fx<'a> {
         }
         if let Ty::Named(_) | Ty::App(..) = &bt {
             if let Some((name0, _)) = self.resolve_method(&bt, m)? {
+                // `impl Tr for &&Foo` next to an inherent Foo method: the receiver's own reference depth decides
+                let name0 = {
+                    let depth = |t: &Ty| {
+                        let mut d = 0;
+                        let mut t = t.clone();
+                        while let Ty::Ref(i, _) = t {
+                            d += 1;
+                            t = *i;
+                        }
+                        d
+                    };
+                    let tr = format!("{}__trait", name0);
+                    let rd = depth(&self.deep(&rt));
+                    match (self.g.funcs.get(&tr).and_then(|f| f.self_ty.clone()), self.g.funcs.get(&name0).and_then(|f| f.self_ty.clone())) {
+                        (Some(ts), Some(is)) if depth(&ts) > 0 && depth(&ts) == rd && depth(&is) != rd => tr,
+                        _ => name0,
+                    }
+                };
                 let name = if self.g.overloads.contains_key(&name0) {
                     if args.is_empty() {
                         // no arguments to go by: choose by the type the caller expects back
@@ -2564,7 +2689,7 @@ impl<'a> Fx<'a> {
             if let Some((name, gargs)) = self.resolve_method(&bt, m)? {
                 // an inherent std method (slice.iter(), v.len()) wins over a user trait method of the same name
                 let inherent = matches!(bt, Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) | Ty::Str | Ty::String | Ty::Opt(_)) || matches!(&bt, Ty::Ref(i, _) if matches!(**i, Ty::Slice(_)));
-                let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next") || matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains"));
+                let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next") || (matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains") && !matches!(bt, Ty::Opt(_))));
                 if !shadowed {
                     let (name, gargs) = self.overload_by_self(&name, gargs, &bt);
                     self.apply_targs(&name, &gargs, &targs)?;
@@ -3817,7 +3942,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             ("len", 0) => (if is_string { format!("({}).len", c) } else { format!("((uint64_t)strlen({}))", s) }, Ty::Int("usize")),
             ("is_empty", 0) => (format!("({}[0] == 0)", s), Ty::Bool),
             ("as_str" | "as_ref" | "trim_matches_none" | "to_string_lossy", 0) => (s, Ty::Str),
-            ("as_ptr", 0) => (format!("((int8_t*)({}))", s), Ty::Ref(Box::new(Ty::Int("i8")), false)),
+            ("as_ptr", 0) => (format!("((uint8_t*)({}))", s), Ty::Ptr(Box::new(Ty::Int("u8")), false)),
             ("to_str", 0) => {
                 let rt = Ty::Res(Box::new(Ty::Str), Box::new(Ty::Unit));
                 self.use_ty(&rt);
@@ -4206,7 +4331,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 (wrap(format!("{0}* __x = {1}; uint64_t __lo = 0, __hi = {2}; int __found = 0; while (__lo < __hi) {{ uint64_t __m = __lo + (__hi - __lo) / 2; int __c = {3}; if (__c == 0) {{ __lo = __m; __found = 1; break; }} if (__c < 0) __lo = __m + 1; else __hi = __m; }} __found ? ({4}){{ .tag = 0, .u.ok = __lo }} : ({4}){{ .tag = 1, .u.err = __lo }};", fty(&el), x, len, cmp, cty(&rt))), rt)
             }
             ("iter" | "iter_mut" | "into_iter", 0) => return Err(format!("store or return of an iterator is not supported yet; consume it with a for loop or .collect()")),
-            ("as_ptr" | "as_mut_ptr", 0) => (wrap(format!("{};", p)), Ty::Ref(Box::new(el.clone()), m == "as_mut_ptr")),
+            ("as_ptr" | "as_mut_ptr", 0) => (wrap(format!("{};", p)), Ty::Ptr(Box::new(el.clone()), m == "as_mut_ptr")),
             ("as_slice" | "as_mut_slice" | "to_bytes_with_nul", 0) => {
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice");
                 self.use_ty(&st);
@@ -5239,7 +5364,7 @@ pub fn match_ty(pat: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
                 match_ty(p, x, map);
             }
         }
-        (Ty::Vec(p), Ty::Vec(a)) | (Ty::Opt(p), Ty::Opt(a)) | (Ty::Boxed(p), Ty::Boxed(a)) | (Ty::Slice(p), Ty::Slice(a)) | (Ty::Array(p, _), Ty::Array(a, _)) | (Ty::Ref(p, _), Ty::Ref(a, _)) => match_ty(p, a, map),
+        (Ty::Vec(p), Ty::Vec(a)) | (Ty::Opt(p), Ty::Opt(a)) | (Ty::Boxed(p), Ty::Boxed(a)) | (Ty::Slice(p), Ty::Slice(a)) | (Ty::Array(p, _), Ty::Array(a, _)) | (Ty::Ref(p, _), Ty::Ref(a, _)) | (Ty::Ptr(p, _), Ty::Ptr(a, _)) => match_ty(p, a, map),
         (Ty::Res(p, q), Ty::Res(a, b)) | (Ty::Map(p, q, _), Ty::Map(a, b, _)) => {
             match_ty(p, a, map);
             match_ty(q, b, map);
