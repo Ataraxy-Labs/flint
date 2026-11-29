@@ -1903,6 +1903,16 @@ impl<'a> Fx<'a> {
             return None;
         }
         let key = crate::syntax::type_key(&b);
+        if !self.g.assoc.contains_key(&(key.clone(), n.to_string())) {
+            // std's own associated types: arithmetic Output of numbers, Deref Target of boxes and references
+            match (&b, n) {
+                (Ty::Int(_) | Ty::Float(_) | Ty::Bool, "Output") => return Some(b.clone()),
+                (Ty::Boxed(i) | Ty::Rc(i) | Ty::Ref(i, _), "Target") => return Some((**i).clone()),
+                (Ty::String, "Target") => return Some(Ty::Str),
+                (Ty::Vec(e), "Target") => return Some(Ty::Slice(e.clone())),
+                _ => {}
+            }
+        }
         if !self.g.assoc.contains_key(&(key.clone(), n.to_string())) && matches!(n, "IntoIter" | "Item") {
             // std collections: IntoIterator::IntoIter / Item
             let item = match &b {
