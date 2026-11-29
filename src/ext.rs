@@ -1160,13 +1160,13 @@ impl<'a> Fx<'a> {
                 (format!("((uint64_t){}ULL)", h), Ty::Int("u64"))
             }
             ("panic::catch_unwind" | "catch_unwind", 1) if !self.g.funcs.contains_key(name) => {
-                // panics abort here, so a call that returns did not unwind
+                // a landing pad: a panic inside the call longjmps back here and yields Err
                 let f = self.callable(&args[0])?;
                 let (c, t) = self.invoke(&f, vec![])?;
                 let rt = Ty::Res(Box::new(t.clone()), Box::new(Ty::Unit));
                 self.use_ty(&rt);
                 let v = if matches!(self.resolve(&t), Ty::Unit) { format!("({}, 0)", c) } else { c };
-                (format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), v), rt)
+                (format!("({{ {0} __cu; int __cd = fl_catch_depth++; if (setjmp(fl_catch_bufs[__cd]) == 0) {{ __cu = ({0}){{ .tag = 0, .u.ok = {1} }}; fl_catch_depth = __cd; }} else {{ fl_catch_depth = __cd; __cu = ({0}){{ .tag = 1 }}; }} __cu; }})", cty(&rt), v), rt)
             }
             ("panic::AssertUnwindSafe" | "AssertUnwindSafe", 1) if !self.g.structs.contains_key("AssertUnwindSafe") => self.expr(&args[0], expect)?,
             ("Duration::new" | "time::Duration::new", 2) => {
@@ -1769,12 +1769,15 @@ impl<'a> Fx<'a> {
             defs.len() - 1
         };
         let env_t = format!("struct fl_cenv_{}", k);
+        // a non-move closure that mutates a captured variable borrows it: capture a pointer to the variable
+        let mv = crate::emit::is_move_body(&body);
+        let by_ref: Vec<bool> = caps.iter().map(|(n, _, c)| !mv && crate::emit::mutates(&body, n).is_some() && !c.starts_with('(')).collect();
         let mut fields = String::new();
-        for (n, t, _) in &caps {
+        for ((n, t, _), r) in caps.iter().zip(&by_ref) {
             self.use_ty(t);
-            fields.push_str(&format!(" {} m_{};", fty(t), n));
+            fields.push_str(&format!(" {}{} m_{};", fty(t), if *r { "*" } else { "" }, n));
         }
-        let scope: Vec<(String, Ty, String)> = caps.iter().map(|(n, t, _)| (n.clone(), t.clone(), format!("((({}*)__envp)->m_{})", env_t, n))).collect();
+        let scope: Vec<(String, Ty, String)> = caps.iter().zip(&by_ref).map(|((n, t, _), r)| (n.clone(), t.clone(), if *r { format!("(*((({}*)__envp)->m_{}))", env_t, n) } else { format!("((({}*)__envp)->m_{})", env_t, n) })).collect();
         let mut pre = String::new();
         let mut cparams: Vec<String> = if boxed { vec!["void* __envp".into()] } else { vec![] };
         self.scopes.push(scope);
@@ -1813,7 +1816,7 @@ impl<'a> Fx<'a> {
         if !boxed {
             return Ok(fname_);
         }
-        let mut inits: Vec<String> = caps.iter().map(|(n, _, c)| format!(".m_{} = {}", n, c)).collect();
+        let mut inits: Vec<String> = caps.iter().zip(&by_ref).map(|((n, _, c), r)| if *r { format!(".m_{} = &{}", n, c) } else { format!(".m_{} = {}", n, c) }).collect();
         if inits.is_empty() {
             inits.push("._u = 0".into());
         }
