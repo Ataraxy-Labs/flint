@@ -381,6 +381,16 @@ impl<'a> Fx<'a> {
             };
             let typed = bound.clone().and_then(|bt| self.closure_against_bound(a, &bt));
             let a = typed.as_ref().unwrap_or(a);
+            // a float literal for a parameter bounded by user traits takes the float type implementing them
+            if let (Expr::Float(lit), Ty::Param(pn), Ty::Var(_)) = (a, &f.params[k].1, self.resolve(p)) {
+                if !lit.ends_with("f32") && !lit.ends_with("f64") {
+                    let trs: Vec<String> = self.g.bounds.get(name).map(|bs| bs.iter().filter(|(q, t)| q == pn && self.g.traits.contains(t)).map(|(_, t)| t.clone()).collect()).unwrap_or_default();
+                    let has = |k: &str| !trs.is_empty() && trs.iter().all(|t| self.g.impls.contains(&(k.to_string(), t.clone())));
+                    if has("f32") && !has("f64") {
+                        self.unify(&Ty::Float("f32"), p, "trait bound")?;
+                    }
+                }
+            }
             let (c, ct) = self.expr_coerce(a, p)?;
             // an iterator for an `Iterator<Item = X>`-bounded parameter: the bound settles its item type
             if let Some(Ty::App(bn, ba)) = bound.as_ref().map(|b| self.resolve(b)) {
