@@ -736,8 +736,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     p.i += 1;
                     let an = p.ident()?;
                     let saved_g = p.gparams.clone();
+                    let mut own_g: Vec<String> = vec![];
                     if p.is("<") {
                         let own = p.generics()?;
+                        own_g = own.clone();
                         p.gparams.extend(own); // a generic associated type's own parameters
                     }
                     p.where_clause()?;
@@ -745,7 +747,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                         let at = p.ty();
                         p.gparams = saved_g.clone();
                         let at = at?;
-                        prog.assoc.push((owner.clone(), an, at, ig.clone(), target.clone()));
+                        // the GAT's own parameters ride along in the generics list, marked with '@'
+                        let mut ig2 = ig.clone();
+                        ig2.extend(own_g.iter().map(|g| format!("@{}", g)));
+                        prog.assoc.push((owner.clone(), an, at, ig2, target.clone()));
                     }
                     p.gparams = saved_g;
                     while !p.eat(";") {
@@ -1179,6 +1184,37 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 let d: String = k.chars().take_while(|c| c.is_ascii_digit()).collect();
                 v.push(Ty::Named(format!("#{}", d)));
+            } else if self.is("{") && matches!(self.peek_at(1), Tok::Ident(n) if self.gparams.contains(n)) && matches!(self.peek_at(2), Tok::P("}")) {
+                // `{N}`: a const generic parameter
+                if let Tok::Ident(n) = self.peek_at(1).clone() {
+                    v.push(Ty::Param(n));
+                }
+                self.i += 3;
+            } else if self.is("{") && {
+                // `{ const expr }`: evaluated now
+                let st = self.i;
+                let mut j = st + 1;
+                let mut depth = 1;
+                while j < self.t.len() && depth > 0 {
+                    match &self.t[j] {
+                        Tok::P("{") => depth += 1,
+                        Tok::P("}") => depth -= 1,
+                        Tok::Eof => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                let toks = self.t[st + 1..j.saturating_sub(1)].to_vec();
+                let mut sp = self.sub_parser(&toks);
+                match sp.expr().ok().and_then(|e| if sp.peek() == &Tok::Eof { self.const_eval(&e) } else { None }) {
+                    Some(k) if k >= 0 => {
+                        v.push(Ty::Named(format!("#{}", k)));
+                        self.i = j;
+                        true
+                    }
+                    _ => false,
+                }
+            } {
             } else if self.is("{") {
                 self.i += 1;
                 let mut depth = 1;
@@ -1280,10 +1316,13 @@ impl<'a> Parser<'a> {
             }
             self.expect("::")?;
             let mut an = self.ident()?;
-            if self.is("<") {
-                self.type_args()?;
-            }
             let mut base = base;
+            if self.is("<") {
+                let a = self.type_args()?;
+                if !a.is_empty() {
+                    base = Ty::App("__gat".into(), std::iter::once(base).chain(a).collect());
+                }
+            }
             while self.is("::") && matches!(self.peek_at(1), Tok::Ident(_)) {
                 self.i += 1;
                 base = Ty::Assoc(Box::new(base), an);
@@ -1464,9 +1503,13 @@ impl<'a> Parser<'a> {
         // Self::Item / T::Item : an associated type of Self or of a generic parameter
         if let Some((first, rest)) = n.split_once("::") {
             if !rest.contains("::") && (first == "Self" || self.gparams.iter().any(|g| g == first)) {
-                let base = if first == "Self" { self.self_ty.clone().unwrap_or(Ty::Param("Self".into())) } else { Ty::Param(first.to_string()) };
+                let mut base = if first == "Self" { self.self_ty.clone().unwrap_or(Ty::Param("Self".into())) } else { Ty::Param(first.to_string()) };
                 if self.is("<") {
-                    self.type_args()?;
+                    // a generic associated type's arguments: kept next to the base (`__gat<base, args..>`)
+                    let a = self.type_args()?;
+                    if !a.is_empty() {
+                        base = Ty::App("__gat".into(), std::iter::once(base).chain(a).collect());
+                    }
                 }
                 return Ok(Ty::Assoc(Box::new(base), rest.to_string()));
             }
@@ -4374,7 +4417,14 @@ impl<'a> Parser<'a> {
                             break;
                         }
                     }
-                    return Ok(Expr::StructLit(name, fs));
+                    let lit = Expr::StructLit(name.clone(), fs);
+                    let real: Vec<Ty> = targs.iter().filter(|t| !matches!(t, Ty::Var(u32::MAX))).cloned().collect();
+                    if !real.is_empty() && real.len() == targs.len() && !name.contains("::") {
+                        // `S::<A> { .. }`: the type arguments are kept as the literal's declared type
+                        let tn = format!("__sl{}", self.i);
+                        return Ok(Expr::Block(Block { stmts: vec![Stmt::Let(Pat::Bind(tn.clone()), Some(Ty::App(name, targs)), Some(lit))], tail: Some(Box::new(Expr::Var(tn))) }));
+                    }
+                    return Ok(lit);
                 }
                 if !targs.is_empty() {
                     // `None::<T>` / `E::V::<T>` / `f::<T>` as a value: keep the type arguments as a marker cast
@@ -5348,6 +5398,43 @@ fn hygiene(body: &[Tok], k: usize) -> Vec<Tok> {
         i += 1;
     }
     let _ = id;
+    // identifiers this body writes inside a nested macro call's arguments (`m!(.., (x, y), ..)`) may become bindings
+    // in that macro's expansion: they belong to this expansion too, so separate expansions never collide (an unbound
+    // marked name means the plain one, see unhygiene)
+    const KW: &[&str] = &["as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await", "dyn", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "bool", "char", "str", "box"];
+    let mut j = 0;
+    while j + 2 < body.len() {
+        let is_call = matches!(&body[j], Tok::Ident(_)) && body[j + 1] == Tok::P("!") && matches!(body[j + 2], Tok::P("(") | Tok::P("[") | Tok::P("{")) && !(j > 0 && body[j - 1] == Tok::P("$"));
+        let is_builtin = matches!(&body[j], Tok::Ident(m) if matches!(m.as_str(), "println" | "print" | "eprintln" | "eprint" | "format" | "write" | "writeln" | "panic" | "assert" | "assert_eq" | "assert_ne" | "debug_assert" | "debug_assert_eq" | "debug_assert_ne" | "vec" | "matches" | "unreachable" | "todo" | "unimplemented" | "stringify" | "concat" | "macro_rules" | "format_args" | "dbg" | "cfg" | "include_str" | "env" | "line" | "file" | "column"));
+        if !is_call || is_builtin {
+            j += 1;
+            continue;
+        }
+        let mut depth = 0i32;
+        let mut q = j + 2;
+        while q < body.len() {
+            match &body[q] {
+                Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
+                Tok::P(")") | Tok::P("]") | Tok::P("}") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Tok::Ident(x) if ok_name(x) && !KW.contains(&x.as_str()) => {
+                    let prev = &body[q - 1];
+                    let next = body.get(q + 1);
+                    let fragment_kind = q >= 2 && *prev == Tok::P(":") && body.get(q.wrapping_sub(3)) == Some(&Tok::P("$"));
+                    if !matches!(prev, Tok::P("$") | Tok::P(".") | Tok::P("::")) && !matches!(next, Some(Tok::P("(")) | Some(Tok::P("!")) | Some(Tok::P("::"))) && !fragment_kind {
+                        vars.insert(x.clone());
+                    }
+                }
+                _ => {}
+            }
+            q += 1;
+        }
+        j = q.max(j + 1);
+    }
     if vars.is_empty() && labels.is_empty() {
         return body.to_vec();
     }
@@ -5690,6 +5777,65 @@ impl fmt::Debug for RangeFull {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "..") }
 }
 "#;
+
+// ManuallyDrop<T>: a one-field union, so its value is never dropped implicitly
+const MANUALLY_DROP_PRELUDE: &str = r#"
+pub union ManuallyDrop<T> { value: T }
+impl<T> ManuallyDrop<T> {
+    pub fn new(value: T) -> ManuallyDrop<T> { ManuallyDrop { value: value } }
+    pub fn into_inner(slot: ManuallyDrop<T>) -> T { unsafe { slot.value } }
+    pub unsafe fn take(slot: &mut ManuallyDrop<T>) -> T { std::ptr::read(&slot.value) }
+    pub unsafe fn drop(slot: &mut ManuallyDrop<T>) { std::mem::drop(std::ptr::read(&slot.value)) }
+}
+impl<T> std::ops::Deref for ManuallyDrop<T> {
+    type Target = T;
+    fn deref(&self) -> &T { unsafe { &self.value } }
+}
+impl<T> std::ops::DerefMut for ManuallyDrop<T> {
+    fn deref_mut(&mut self) -> &mut T { unsafe { &mut self.value } }
+}
+"#;
+
+// MaybeUninit<T>: a union of the value and nothing (same size and layout as T); uninit is zeroed memory
+const MAYBE_UNINIT_PRELUDE: &str = r#"
+pub union MaybeUninit<T> { value: T, empty: () }
+impl<T> MaybeUninit<T> {
+    pub fn new(val: T) -> MaybeUninit<T> { MaybeUninit { value: val } }
+    pub fn uninit() -> MaybeUninit<T> { unsafe { std::mem::zeroed() } }
+    pub fn zeroed() -> MaybeUninit<T> { unsafe { std::mem::zeroed() } }
+    pub unsafe fn assume_init(self) -> T { self.value }
+    pub unsafe fn assume_init_read(&self) -> T { std::ptr::read(&self.value) }
+    pub unsafe fn assume_init_ref(&self) -> &T { &self.value }
+    pub unsafe fn assume_init_mut(&mut self) -> &mut T { &mut self.value }
+    pub fn write(&mut self, val: T) -> &mut T { unsafe { self.value = val; &mut self.value } }
+    pub fn as_ptr(&self) -> *const T { unsafe { &self.value as *const T } }
+    pub fn as_mut_ptr(&mut self) -> *mut T { unsafe { &mut self.value as *mut T } }
+}
+"#;
+
+pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
+    if src.contains("MaybeUninit") && !prog.structs.iter().any(|s| s.name == "MaybeUninit") {
+        if let Ok(lx) = lex(MAYBE_UNINIT_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
+    }
+    if !src.contains("ManuallyDrop") || prog.structs.iter().any(|s| s.name == "ManuallyDrop") {
+        return;
+    }
+    let Ok(lx) = lex(MANUALLY_DROP_PRELUDE) else { return };
+    let Ok(p) = parse(&lx) else { return };
+    prog.funcs.extend(p.funcs);
+    prog.structs.extend(p.structs);
+    prog.impls.extend(p.impls);
+    prog.impl_targs.extend(p.impl_targs);
+    prog.assoc.extend(p.assoc);
+}
 
 // add the range types unless the program defines types of the same names itself
 pub fn add_range_prelude(prog: &mut Program) {
