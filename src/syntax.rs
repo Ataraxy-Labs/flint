@@ -1670,6 +1670,11 @@ impl<'a> Parser<'a> {
                     return Ok(Ty::ArrayN(Box::new(t), Box::new(Ty::Param(cn))));
                 }
             }
+            if self.is_kw("_") && matches!(self.peek_at(1), Tok::P("]")) {
+                // `[T; _]`: the length is inferred
+                self.i += 2;
+                return Ok(Ty::ArrayN(Box::new(t), Box::new(Ty::Var(u32::MAX))));
+            }
             if self.is("{") {
                 let at = self.i;
                 if let Ok(e) = self.expr() {
