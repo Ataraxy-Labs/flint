@@ -1725,7 +1725,7 @@ impl<'a> Parser<'a> {
         // rest of the enclosing block
         if let (Tok::Ident(k), Tok::Ident(n)) = (self.peek().clone(), self.peek_at(1).clone()) {
             let n = if n == "mut" { match self.peek_at(2) { Tok::Ident(x) => x.clone(), _ => n } } else { n };
-            if (k == "static" || k == "const") && n != "_" {
+            if (k == "static" || k == "const") && n != "_" && n != "fn" && n != "unsafe" && n != "extern" {
                 let decls = self.t.windows(3).filter(|w| matches!(&w[0], Tok::Ident(x) if x == "static" || x == "const") && (w[1] == Tok::Ident(n.clone()) || (w[1] == Tok::Ident("mut".into()) && w[2] == Tok::Ident(n.clone())))).count();
                 if decls > 1 {
                     self.impl_n += 1;
@@ -1750,7 +1750,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        let semi_only = matches!(self.peek(), Tok::Ident(s) if s == "const" || s == "static" || s == "type");
+        let semi_only = matches!(self.peek(), Tok::Ident(s) if s == "const" || s == "static" || s == "type") && !self.fn_qualifiers_then_fn();
         let mut j = start;
         let mut depth = 0i32;
         loop {
