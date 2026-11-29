@@ -52,6 +52,11 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
     }
     let f = if tn.starts_with("f32") { "f32" } else { "f64" };
     let v = match (tn, k) {
+        ("f32", "MAX") => "3.40282347e+38f",
+        ("f32", "MIN") => "-3.40282347e+38f",
+        ("f32", "EPSILON") => "1.1920929e-7f",
+        ("f32", "MIN_POSITIVE") => "1.17549435e-38f",
+        ("f64", "MIN_POSITIVE") => "2.2250738585072014e-308",
         ("f64" | "f32", "MAX") => "1.7976931348623157e308",
         ("f64" | "f32", "MIN") => "-1.7976931348623157e308",
         ("f64" | "f32", "INFINITY") => "(1.0/0.0)",
@@ -207,10 +212,20 @@ impl<'a> Fx<'a> {
             }
         }
         let mut cs = Vec::new();
+        // a temporary receiver borrowed by the method with a destructor: it dies right after the call
+        let mut temp_drop: Option<(String, String)> = None;
         match (recv, f.self_kind) {
             (Some((rc, rt, lv)), Some(sk)) => {
                 let owner = subst(f.self_ty.as_ref().unwrap(), &map);
-                cs.push(self.adapt_receiver(rc, rt, lv, sk, &owner)?);
+                let drt = self.deep(&rt);
+                if !lv && sk != SelfKind::Value && !has_var(&drt) && !matches!(drt, Ty::Ref(..)) && crate::emit::needs_drop_glue(self.g, &drt, 0) {
+                    let tmp = self.fresh("rtmp");
+                    let glue = self.drop_glue(&tmp, &drt)?;
+                    temp_drop = Some((format!("{} {} = {}; ", cty(&drt), tmp, rc), glue));
+                    cs.push(self.adapt_receiver(tmp, rt, true, sk, &owner)?);
+                } else {
+                    cs.push(self.adapt_receiver(rc, rt, lv, sk, &owner)?);
+                }
             }
             (Some(_), None) => return Err(format!("{} is an associated function, call it as {}(..)", name, name)),
             (None, Some(_)) => return Err(format!("{} is a method", name)),
@@ -232,6 +247,15 @@ impl<'a> Fx<'a> {
             cs.push(self.slot(c, p));
         }
         let cname = self.request(name, &gargs);
+        let ret = self.norm_ty(&ret);
+        if let Some((pre, glue)) = temp_drop {
+            let call = format!("{}({})", cname, cs.join(", "));
+            return Ok((if matches!(self.resolve(&ret), Ty::Unit | Ty::Never) {
+                format!("({{ {}{}; {}}})", pre, call, glue)
+            } else {
+                format!("({{ {}{} __mr = {}; {}__mr; }})", pre, cty(&ret), call, glue)
+            }, ret));
+        }
         Ok((format!("{}({})", cname, cs.join(", ")), ret))
     }
 
@@ -586,15 +610,7 @@ impl<'a> Fx<'a> {
             ("drop" | "mem::drop", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
                 self.consume(&args[0], &t);
-                let mut call = String::new();
-                if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
-                    if self.g.impls.contains(&(n.clone(), "Drop".into())) {
-                        if let Some((name, gargs)) = self.resolve_method(&self.resolve(&t), "drop")? {
-                            let cname = self.request(&name, &gargs);
-                            call = format!("{}(&__dv); ", cname);
-                        }
-                    }
-                }
+                let call = self.drop_glue("__dv", &t)?;
                 (format!("({{ {} __dv = {}; {}}})", cty(&t), c, call), Ty::Unit)
             }
             ("block_on" | "executor::block_on" | "futures::executor::block_on", 1) => return Ok(Some(self.expr(&args[0], expect)?)),
@@ -743,6 +759,9 @@ impl<'a> Fx<'a> {
                 let t = self.resolve(&t);
                 self.use_ty(&t);
                 let k = if n.ends_with("align_of") { "_Alignof" } else { "sizeof" };
+                if let Some((sz, al, _)) = rust_layout(&t, self.g) {
+                    return Ok(Some((format!("((uint64_t){})", if k == "sizeof" { sz } else { al }), Ty::Int("usize"))));
+                }
                 (if matches!(t, Ty::Unit | Ty::Never) { "((uint64_t)0)".to_string() } else { format!("((uint64_t){}({}))", k, cty(&t)) }, Ty::Int("usize"))
             }
             ("mem::size_of_val" | "size_of_val" | "mem::align_of_val", 1) if !self.g.funcs.contains_key(name) => {
@@ -752,6 +771,9 @@ impl<'a> Fx<'a> {
                     t => t,
                 };
                 let t = self.resolve(&t);
+                if let Some((sz, al, _)) = rust_layout(&t, self.g) {
+                    return Ok(Some((format!("((uint64_t){})", if n.ends_with("align_of_val") { al } else { sz }), Ty::Int("usize"))));
+                }
                 (if matches!(t, Ty::Unit) { "((uint64_t)0)".into() } else { format!("((uint64_t)sizeof({}))", cty(&t)) }, Ty::Int("usize"))
             }
             ("mem::transmute" | "transmute", 1) => {
@@ -1018,6 +1040,13 @@ impl<'a> Fx<'a> {
 
     // a closure becoming a value: a C function, plus (for Box<dyn Fn> / impl Fn) a heap copy of what it captures
     pub fn closure_value(&mut self, id: usize, want: &Ty) -> R<String> {
+        self.scopes.push(self.closure_scope(id).unwrap_or_default());
+        let r = self.closure_value_in(id, want);
+        self.scopes.pop();
+        r
+    }
+
+    fn closure_value_in(&mut self, id: usize, want: &Ty) -> R<String> {
         let (ps, body) = self.closures[id].clone();
         let (pts, rt, boxed) = match want {
             Ty::FnPtr(a, r) => (a.clone(), (**r).clone(), false),
@@ -1079,7 +1108,11 @@ impl<'a> Fx<'a> {
         }
         let saved_loops = std::mem::take(&mut self.loops);
         let saved_ret = std::mem::replace(&mut self.ret, rt.clone());
+        let saved_rl = self.ret_label.take();
+        let saved_rb = std::mem::replace(&mut self.ret_base, self.scopes.len());
         let r = self.expr_coerce(&body, &rt);
+        self.ret_label = saved_rl;
+        self.ret_base = saved_rb;
         self.ret = saved_ret;
         self.loops = saved_loops;
         self.scopes.pop();
@@ -1099,7 +1132,7 @@ impl<'a> Fx<'a> {
         if inits.is_empty() {
             inits.push("._u = 0".into());
         }
-        Ok(format!("(({}){{ .env = ({{ {env}* __e = malloc(sizeof *__e); *__e = ({env}){{ {} }}; (void*)__e; }}), .f = {} }})", cty(want), inits.join(", "), fname_, env = env_t))
+        Ok(format!("(({}){{ .env = ({{ {env}* __e; if (_Alignof({env}) > 16) {{ void* __al = 0; posix_memalign(&__al, _Alignof({env}), sizeof *__e); __e = __al; }} else __e = malloc(sizeof *__e); *__e = ({env}){{ {} }}; (void*)__e; }}), .f = {} }})", cty(want), inits.join(", "), fname_, env = env_t))
     }
 
     // a fn pointer used where a closure value is wanted: wrap it with a thunk that ignores the environment
@@ -1120,6 +1153,15 @@ impl<'a> Fx<'a> {
 
     // turn a local closure into one a generic callee can expand: capture the variables it uses by pointer
     pub fn export_closure(&mut self, id: usize) -> R<(String, Ty)> {
+        let cs = self.closure_scope(id);
+        let mv = cs.is_none() && crate::emit::is_move_body(&self.closures[id].1);
+        self.scopes.push(cs.unwrap_or_default());
+        let r = self.export_closure_in(id, mv);
+        self.scopes.pop();
+        r
+    }
+
+    fn export_closure_in(&mut self, id: usize, mv: bool) -> R<(String, Ty)> {
         let (ps, body) = self.closures[id].clone();
         let mut names = Vec::new();
         free_vars(&body, &mut names);
@@ -1138,7 +1180,14 @@ impl<'a> Fx<'a> {
                     }
                     continue;
                 }
-                inits.push(format!(".m_{} = &{}", n, code));
+                if mv {
+                    // a `move` closure handed straight to a function works on its own copy
+                    inits.push(format!(".m_{} = &(({}[1]){{ {} }})[0]", n, cty(&t), code));
+                    let var = Expr::Var(n.clone());
+                    self.consume(&var, &t);
+                } else {
+                    inits.push(format!(".m_{} = &{}", n, code));
+                }
                 caps.push((n, t));
             }
         }
@@ -1296,7 +1345,7 @@ impl<'a> Fx<'a> {
         if ps.len() != args.len() {
             return Err(format!("closure takes {} arguments, given {}", ps.len(), args.len()));
         }
-        self.scopes.push(vec![]);
+        self.scopes.push(self.closure_scope(id).unwrap_or_default());
         let mut pre = String::new();
         for ((p, ann), (code, t)) in ps.iter().zip(args) {
             if let Some(a) = ann {
@@ -1312,7 +1361,20 @@ impl<'a> Fx<'a> {
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
         }
-        let r = self.expr(&body, None);
+        let mut has_ret = false;
+        crate::emit::walk(&body, &mut |x| has_ret |= matches!(x, Expr::Return(_)));
+        let r = if has_ret {
+            // `return` leaves only the closure: the body becomes a labeled block
+            self.n += 1;
+            let l = format!("__cret{}", self.n);
+            let saved = self.ret_label.replace(l.clone());
+            let b = match &body { Expr::Block(b) => b.clone(), e => Block { stmts: vec![], tail: Some(Box::new(e.clone())) } };
+            let r = self.labeled_block(&l, &b, None);
+            self.ret_label = saved;
+            r
+        } else {
+            self.expr(&body, None)
+        };
         self.scopes.pop();
         let (c, t) = r?;
         Ok((format!("({{ {}{}; }})", pre, c), t))
@@ -1447,6 +1509,21 @@ impl<'a> Fx<'a> {
 
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        let r = self.method_inner(recv, m, targs, args, expect)?;
+        // a variable passed by value to a method is moved into it
+        for a in args {
+            if let Expr::Var(n) = a {
+                if let Some((t, _)) = self.lookup(n) {
+                    if !matches!(self.resolve(&t), Ty::Closure(_)) {
+                        self.consume(a, &t);
+                    }
+                }
+            }
+        }
+        Ok(r)
+    }
+
+    fn method_inner(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
         let targs: Vec<Ty> = targs.iter().map(|t| self.src_ty(t)).collect();
         if TERMINALS.contains(&m) && (is_chain(recv) || (m != "next" && self.user_iter(recv))) {
             return self.pipeline(recv, Terminal::Method(m.to_string(), args.to_vec(), targs), expect);
@@ -1667,7 +1744,7 @@ impl<'a> Fx<'a> {
                 let field = if signed(&t) { "i" } else { "u" };
                 (format!("({{ const char* __ps = {}; fl_parsed __p = {}; ({{RES}}){{ .tag = !__p.ok, .u.ok = ({})__p.{} }}; }})", cs, call, cty(&t), field), "ParseIntError")
             }
-            Ty::Float(_) => (format!("({{ const char* __ps = {}; fl_parsed __p = fl_parse_float(__ps); ({{RES}}){{ .tag = !__p.ok, .u.ok = ({})__p.f }}; }})", cs, cty(&target)), "ParseFloatError"),
+            Ty::Float(fk) => (format!("({{ const char* __ps = {}; fl_parsed __p = fl_parse_float{}(__ps); ({{RES}}){{ .tag = !__p.ok, .u.ok = ({})__p.f }}; }})", cs, if *fk == "f32" { "32" } else { "" }, cty(&target)), "ParseFloatError"),
             Ty::Int(_) => {
                 self.unify(&Ty::Int("i32"), &target, "parse")?;
                 return self.parse_call(s, Some(Ty::Int("i32")));
@@ -1728,7 +1805,7 @@ impl<'a> Fx<'a> {
                 if m == "partial_cmp" {
                     let ot = Ty::Opt(Box::new(Ty::Named("Ordering".into())));
                     self.use_ty(&ot);
-                    return Ok((format!("(({}){{ .tag = 1, .val = {} }})", cty(&ot), ord), ot));
+                    return Ok((format!("({{ {0} {1} = {2}; {0} {3} = {4}; int __pc = ({5}); (({6}){{ .tag = __pc != 99, .val = (S_Ordering){{ .tag = (uint32_t)(__pc + 1) }} }}); }})", cty(&t), a, c, b, o, cmp, cty(&ot)), ot));
                 }
                 return Ok((ord, Ty::Named("Ordering".into())));
             }
@@ -2488,8 +2565,33 @@ impl<'a> Fx<'a> {
     }
 
     pub fn for_loop(&mut self, label: Option<String>, p: &Pat, it: &Expr, b: &Block) -> R<(String, Ty)> {
+        // `for x in &temp`: the temporary lives through the loop and drops after it
+        if let Expr::Ref(m, inner) = it {
+            if let Some((decl, var)) = self.hoist_temp(inner)? {
+                let (code, t) = self.for_loop(label, p, &Expr::Ref(*m, Box::new(var.clone())), b)?;
+                let Expr::Var(vn) = &var else { unreachable!() };
+                let (vt, cn) = self.lookup(vn).unwrap();
+                let glue = self.drop_glue(&cn, &vt)?;
+                self.moved.insert(cn, vn.clone());
+                return Ok((format!("({{ {}{}; {}}})", decl, code, glue), t));
+            }
+        }
         let chain = if is_chain(it) || self.user_iter(it) { it.clone() } else { Expr::MCall(Box::new(it.clone()), "into_iter".into(), vec![], vec![]) };
-        self.pipeline(&chain, Terminal::For(label, p.clone(), b.clone()), None)
+        let r = self.pipeline(&chain, Terminal::For(label, p.clone(), b.clone()), None)?;
+        // `for x in v` moves v (its elements now belong to the loop)
+        let root = match it {
+            Expr::Var(_) => Some(it),
+            Expr::MCall(r, m, _, a) if m == "into_iter" && a.is_empty() && matches!(**r, Expr::Var(_)) => Some(&**r),
+            _ => None,
+        };
+        if let Some(v @ Expr::Var(n)) = root {
+            if let Some((t, _)) = self.lookup(n) {
+                if matches!(self.resolve(&t), Ty::Vec(_) | Ty::Array(..) | Ty::Map(..) | Ty::Set(..) | Ty::Opt(_)) {
+                    self.consume(v, &t);
+                }
+            }
+        }
+        Ok(r)
     }
 
     fn pipeline(&mut self, chain: &Expr, term: Terminal, expect: Option<&Ty>) -> R<(String, Ty)> {
@@ -2546,7 +2648,8 @@ impl<'a> Fx<'a> {
                 ("filter", 1) => {
                     let f = self.callable(&a[0])?;
                     let (c, _) = self.invoke(&f, vec![(format!("(&{})", elem), Ty::Ref(Box::new(ety.clone()), false))])?;
-                    body.push_str(&format!("if (!({})) goto {}; ", c, cont));
+                    let glue = self.drop_glue(&elem, &ety)?;
+                    body.push_str(&format!("if (!({})) {{ {}goto {}; }} ", c, glue, cont));
                 }
                 ("filter_map", 1) => {
                     let f = self.callable(&a[0])?;
@@ -2591,12 +2694,14 @@ impl<'a> Fx<'a> {
                 ("take_while" | "skip_while", 1) => {
                     let f = self.callable(&a[0])?;
                     let (c, _) = self.invoke(&f, vec![(format!("(&{})", elem), Ty::Ref(Box::new(ety.clone()), false))])?;
+                    // an owned element the adapter discards is dropped
+                    let glue = self.drop_glue(&elem, &ety)?;
                     if m == "take_while" {
-                        body.push_str(&format!("if (!({})) goto {}; ", c, brk));
+                        body.push_str(&format!("if (!({})) {{ {}goto {}; }} ", c, glue, brk));
                     } else {
                         let s = self.fresh("sw");
                         setup.push_str(&format!("bool {} = 1; ", s));
-                        body.push_str(&format!("if ({0} && ({1})) goto {2}; {0} = 0; ", s, c, cont));
+                        body.push_str(&format!("if ({0} && ({1})) {{ {3}goto {2}; }} {0} = 0; ", s, c, cont, glue));
                     }
                 }
                 ("inspect", 1) => {
@@ -2990,10 +3095,23 @@ impl<'a> Fx<'a> {
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
                     pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &code)));
+                    self.decl_depth.insert(cn.clone(), self.loop_depth);
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 let (bc, _) = self.block(b, None)?;
-                Ok((String::new(), format!("{}{};", pre, bc), String::new(), Ty::Unit))
+                // the element's destructors run at the end of each iteration (unless the body moved it)
+                let mut drops = String::new();
+                if matches!(p, Pat::Wild) {
+                    drops = self.drop_glue(elem, ety)?;
+                } else {
+                    let scope = self.scopes.last().cloned().unwrap_or_default();
+                    for (_, bt, cn) in scope.iter().rev() {
+                        if !self.moved.contains_key(cn) {
+                            drops.push_str(&self.drop_glue(cn, bt)?);
+                        }
+                    }
+                }
+                Ok((String::new(), format!("{}{}; {}", pre, bc, drops), String::new(), Ty::Unit))
             }
             Terminal::Extend(target, el) => {
                 self.unify(el, ety, "extend")?;
