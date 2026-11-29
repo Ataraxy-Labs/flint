@@ -2492,6 +2492,8 @@ impl<'a> Fx<'a> {
                 }
                 // a function item is not a place: `&f` points at a temporary fn pointer
                 let fn_item = matches!(&**x, Expr::Var(n) if self.lookup(n).is_none()) && matches!(self.resolve(&t), Ty::FnPtr(..));
+                // constants (and const generic parameters) are values, not places; statics are places
+                let fn_item = fn_item || (matches!(&**x, Expr::Var(n) if self.lookup(n).is_none()) && !c.starts_with("g_") && !c.starts_with("(g_") && !c.starts_with("(*"));
                 let code = if is_lvalue(x) && !fn_item {
                     format!("(&{})", c)
                 } else if self.promote {
