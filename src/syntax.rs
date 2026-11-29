@@ -1539,6 +1539,11 @@ impl<'a> Parser<'a> {
             }
             "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
             "ExitCode" if !self.struct_names.contains(&short) => Ty::Int("u8"),
+            // NonNull<T> is a raw pointer
+            "NonNull" if self.is("<") && !self.struct_names.contains(&short) => {
+                let t = self.type_args()?.remove(0);
+                Ty::Ref(Box::new(t), true)
+            }
             "DefaultHasher" | "SipHasher" | "SipHasher13" if !self.struct_names.contains(&short) => Ty::Named("FlHasher".into()),
             // std::io::Error
             "Error" if (n == "fmt::Error" || n == "std::fmt::Error") => Ty::Named("FmtError".into()),
