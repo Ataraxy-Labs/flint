@@ -4814,6 +4814,13 @@ impl<'a> Fx<'a> {
     }
 
     pub fn arith(&mut self, op: &'static str, lc: &str, lt: &Ty, rc: &str, rt: &Ty) -> R<String> {
+        if matches!(self.resolve(rt), Ty::Never) || matches!(self.resolve(lt), Ty::Never) {
+            // one side diverges (`n + { return n }`): evaluate the left, then the right, which never returns;
+            // the value is never used, so a zero of the other side's type stands in for it
+            let other = if matches!(self.resolve(lt), Ty::Never) { self.resolve(rt) } else { self.resolve(lt) };
+            let zero = if matches!(other, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool) { format!("({})0", cty(&other)) } else { "0".to_string() };
+            return Ok(format!("({{ (void)({}); {}; {}; }})", lc, rc, zero));
+        }
         let shift = matches!(op, "<<" | ">>");
         if !shift {
             self.unify(lt, rt, op)?;
@@ -5060,6 +5067,7 @@ impl<'a> Fx<'a> {
             Ty::Str => format!("(strcmp({}, {}) == 0)", a, b),
             Ty::String => format!("({0}.len == {1}.len && memcmp({0}.p, {1}.p, {0}.len) == 0)", a, b),
             Ty::Unit => "1".into(),
+            Ty::Never => "1".into(), // never evaluated: the operand diverged
             Ty::Ref(i, _) if matches!(**i, Ty::Slice(_)) => {
                 let Ty::Slice(e) = &**i else { unreachable!() };
                 self.seq_eq(a, b, e)?
@@ -6434,6 +6442,10 @@ impl<'a> Fx<'a> {
             "unreachable" => (format!("({{ {} }})", self.panic_with(args, "internal error: entered unreachable code")?), Ty::Never),
             "todo" => (format!("({{ {} }})", self.panic_with(args, "not yet implemented")?), Ty::Never),
             "unimplemented" => (format!("({{ {} }})", self.panic_with(args, "not implemented")?), Ty::Never),
+            "dbg" if args.is_empty() => {
+                // `dbg!()` prints the location and gives back ()
+                (format!("({{ fprintf(stderr, \"[%s:%d:%d]\\n\", \"{}\", 0, 0); }})", "src/main.rs"), Ty::Unit)
+            }
             "dbg" => {
                 let a = args.first().ok_or("dbg! needs a value")?;
                 let (c, t) = self.expr(a, None)?;
