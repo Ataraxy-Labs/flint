@@ -1185,6 +1185,7 @@ impl<'a> Fx<'a> {
                     t => t,
                 };
                 let t = self.resolve(&t);
+                let t = self.closure_as_captures(&t);
                 if let Some((sz, al, _)) = rust_layout(&t, self.g) {
                     return Ok(Some((format!("((uint64_t){})", if n.ends_with("align_of_val") { al } else { sz }), Ty::Int("usize"))));
                 }
@@ -1824,6 +1825,37 @@ impl<'a> Fx<'a> {
                 None
             }
             None => Some(Expr::Closure(ps2, Box::new(body))),
+        }
+    }
+
+    // for layout questions: a local closure is the tuple of what it captures (by reference, or by value if `move`)
+    pub fn closure_as_captures(&self, t: &Ty) -> Ty {
+        match self.resolve(t) {
+            Ty::Opt(i) => Ty::Opt(Box::new(self.closure_as_captures(&i))),
+            Ty::Closure(id) if id < GLOBAL_CLOSURE && id < self.closures.len() => {
+                let (ps, body) = self.closures[id].clone();
+                let mv = crate::emit::is_move_body(&body);
+                let mut names = Vec::new();
+                free_vars(&body, &mut names);
+                let bound: Vec<String> = ps.iter().flat_map(|(p, _)| pat_names(p)).collect();
+                let mut seen = Vec::new();
+                let mut caps = Vec::new();
+                for n in names {
+                    if bound.contains(&n) || seen.contains(&n) {
+                        continue;
+                    }
+                    if let Some((ct, _)) = self.lookup(&n) {
+                        let ct = self.deep(&ct);
+                        if matches!(ct, Ty::Closure(_)) {
+                            continue;
+                        }
+                        seen.push(n);
+                        caps.push(if mv { ct } else { Ty::Ref(Box::new(ct), false) });
+                    }
+                }
+                Ty::Tuple(caps)
+            }
+            t => t,
         }
     }
 
