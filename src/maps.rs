@@ -159,8 +159,8 @@ impl<'a> Fx<'a> {
                 format!("({{ uint64_t __h = 17; for (uint64_t __k = 0; __k < ({}).len; __k++) __h = __h * 31 + {}; __h; }})", c, inner)
             }
             Ty::Opt(i) => {
-                let inner = self.hash_code(&format!("({}).val", c), i)?;
-                format!("(({0}).tag ? {1} + 1 : 0)", c, inner)
+                let inner = self.hash_code(&crate::emit::opt_val(&cty(&t), c), i)?;
+                format!("({0} ? {1} + 1 : 0)", crate::emit::opt_is(&cty(&t), c), inner)
             }
             Ty::Named(_) | Ty::App(..) => {
                 let h = self.helper("hash", &t)?;
@@ -277,7 +277,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 let vc = self.slot(vc, &v);
                 let ot = Ty::Opt(Box::new(v.clone()));
                 self.use_ty(&ot);
-                (format!("({{ {b} {kt} __k = {kc}; {vt} __v = {vc}; int64_t __e = {p}_find(__m, &__k); {ot} __o = {{ 0 }}; if (__e >= 0) {{ __o.tag = 1; __o.val = __m->v[__e]; __m->v[__e] = __v; }} else {{ int __x; {p}_put(__m, __k, __v, &__x); }} __o; }})", b = bind, kt = fty(&k), vt = fty(&v), ot = cty(&ot)), ot)
+                (format!("({{ {b} {kt} __k = {kc}; {vt} __v = {vc}; int64_t __e = {p}_find(__m, &__k); {ot} __o = {{ 0 }}; if (__e >= 0) {{ __o = OJ_{ot}((__m->v[__e])); __m->v[__e] = __v; }} else {{ int __x; {p}_put(__m, __k, __v, &__x); }} __o; }})", b = bind, kt = fty(&k), vt = fty(&v), ot = cty(&ot)), ot)
             }
             ("insert", 1) if is_set => {
                 let (kc, _) = self.expr_coerce(&args[0], &k)?;
@@ -287,13 +287,13 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 let (setup, key) = self.key_arg(&args[0], &k)?;
                 let ot = Ty::Opt(Box::new(Ty::Ref(Box::new(v.clone()), m == "get_mut")));
                 self.use_ty(&ot);
-                (format!("({{ {} {}int64_t __e = {}_find(__m, &{}); __e >= 0 ? ({}){{ .tag = 1, .val = &__m->v[__e] }} : ({}){{ .tag = 0 }}; }})", bind, setup, p, key, cty(&ot), cty(&ot)), ot)
+                (format!("({{ {} {}int64_t __e = {}_find(__m, &{}); __e >= 0 ? OJ_{}((&__m->v[__e])) : ON_{}; }})", bind, setup, p, key, cty(&ot), cty(&ot)), ot)
             }
             ("get", 1) if is_set => {
                 let (setup, key) = self.key_arg(&args[0], &k)?;
                 let ot = Ty::Opt(Box::new(Ty::Ref(Box::new(k.clone()), false)));
                 self.use_ty(&ot);
-                (format!("({{ {} {}int64_t __e = {}_find(__m, &{}); __e >= 0 ? ({}){{ .tag = 1, .val = &__m->k[__e] }} : ({}){{ .tag = 0 }}; }})", bind, setup, p, key, cty(&ot), cty(&ot)), ot)
+                (format!("({{ {} {}int64_t __e = {}_find(__m, &{}); __e >= 0 ? OJ_{}((&__m->k[__e])) : ON_{}; }})", bind, setup, p, key, cty(&ot), cty(&ot)), ot)
             }
             ("contains_key" | "contains", 1) => {
                 let (setup, key) = self.key_arg(&args[0], &k)?;
@@ -306,7 +306,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 } else {
                     let ot = Ty::Opt(Box::new(v.clone()));
                     self.use_ty(&ot);
-                    (format!("({{ {} {}{} __o = {{ 0 }}; __o.tag = {}_del(__m, &{}, &__o.val); __o; }})", bind, setup, cty(&ot), p, key), ot)
+                    (format!("({{ {} {}{} __dv; memset(&__dv, 0, sizeof __dv); bool __dt = {}_del(__m, &{}, &__dv); {}; }})", bind, setup, fty(&v), p, key, crate::emit::opt_of(&cty(&ot), "__dt", "__dv")), ot)
                 }
             }
             ("clone", 0) => (self.clone_code(c, &t)?, t.clone()),

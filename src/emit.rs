@@ -644,6 +644,27 @@ pub fn mangle(t: &Ty) -> String {
     }
 }
 
+// Option<T> in C. Every read and write of an Option goes through these: each is a macro its C type defines next to
+// its typedef, so the form follows the type even where the type is settled after the code was written.
+// `tc` is the Option's C type name (cty of the Option type).
+pub fn opt_is(tc: &str, c: &str) -> String {
+    format!("OS_{}(({}))", tc, c)
+}
+// the payload of a Some (a place when `c` is one)
+pub fn opt_val(tc: &str, c: &str) -> String {
+    format!("OV_{}(({}))", tc, c)
+}
+pub fn opt_some(tc: &str, v: &str) -> String {
+    format!("OJ_{}(({}))", tc, v)
+}
+pub fn opt_none(tc: &str) -> String {
+    format!("ON_{}", tc)
+}
+// Some(v) when `cond` holds, else None
+pub fn opt_of(tc: &str, cond: &str, v: &str) -> String {
+    format!("OO_{}(({}), ({}))", tc, cond, v)
+}
+
 pub fn cty(t: &Ty) -> String {
     match t {
         Ty::Rc(i) if matches!(**i, Ty::Dyn(_)) => "fl_dyn".into(), // Rc<dyn Trait>: (box pointer, vtable)
@@ -1352,7 +1373,12 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
         _ => unreachable!(),
     };
     fwd_def(t, out, seen);
-    out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{ {1} }};\n#endif\n", name, body));
+    let macros = if let Ty::Opt(_) = t {
+        format!("#define OS_{0}(c) ((c).tag)\n#define OV_{0}(c) ((c).val)\n#define OJ_{0}(v) (({0}){{ .tag = 1, .val = v }})\n#define ON_{0} (({0}){{ .tag = 0 }})\n#define OO_{0}(t, v) (({0}){{ .tag = t, .val = v }})\n", name)
+    } else {
+        String::new()
+    };
+    out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{ {1} }};\n{2}#endif\n", name, body, macros));
 }
 
 pub const RUNTIME: &str = include_str!("runtime.h");
@@ -3902,7 +3928,7 @@ impl<'a> Fx<'a> {
                 format!("{{ fl_dyn __dg = {}; void (*__df)(void*) = (void (*)(void*))__dg.vt[{}]; if (__df) __df(__dg.d); }} ", c, k)
             }
             Ty::Boxed(i) => self.drop_glue(&format!("(*{})", c), i)?,
-            Ty::Opt(i) => format!("if (({}).tag) {{ {}}} ", c, self.drop_glue(&format!("({}).val", c), i)?),
+            Ty::Opt(i) => format!("if ({}) {{ {}}} ", opt_is(&cty(&t), c), self.drop_glue(&opt_val(&cty(&t), c), i)?),
             Ty::Res(a, b) => {
                 let x = self.drop_glue(&format!("({}).u.ok", c), a)?;
                 let y = self.drop_glue(&format!("({}).u.err", c), b)?;
@@ -3998,8 +4024,8 @@ impl<'a> Fx<'a> {
                 s
             }
             Ty::Opt(i) => {
-                let inner = self.free_code(&format!("({}).val", c), i)?;
-                format!("if (({}).tag) {{ {}}} ", c, inner)
+                let inner = self.free_code(&opt_val(&cty(&t), c), i)?;
+                format!("if ({}) {{ {}}} ", opt_is(&cty(&t), c), inner)
             }
             Ty::Named(_) | Ty::App(..) => {
                 let h = self.helper("free", &t)?;
@@ -4631,7 +4657,7 @@ impl<'a> Fx<'a> {
                 let ret = self.resolve(&self.ret.clone());
                 let tmp = self.fresh("try");
                 match (&t, &ret) {
-                    (Ty::Opt(i), Ty::Opt(_)) => (format!("({{ {} {} = {}; if (!{}.tag) return (({}){{ .tag = 0 }}); {}.val; }})", cty(&t), tmp, c, tmp, cty(&ret), tmp), (**i).clone()),
+                    (Ty::Opt(i), Ty::Opt(_)) => (format!("({{ {} {} = {}; if (!{}) return {}; {}; }})", cty(&t), tmp, c, opt_is(&cty(&t), &tmp), opt_none(&cty(&ret)), opt_val(&cty(&t), &tmp)), (**i).clone()),
                     (Ty::Res(ok, err), Ty::Res(_, rerr)) if !self.fits(rerr, err) => {
                         let conv = self.convert_into(&format!("{}.u.err", tmp), err, rerr)?.ok_or_else(|| format!("`?` cannot convert {} into {} (no From impl)", show(&self.deep(err)), show(&self.deep(rerr))))?;
                         (format!("({{ {} {} = {}; if ({}.tag) return (({}){{ .tag = 1, .u.err = {} }}); {}.u.ok; }})", cty(&t), tmp, c, tmp, cty(&ret), conv, tmp), (**ok).clone())
@@ -5445,7 +5471,7 @@ impl<'a> Fx<'a> {
                 _ => Ty::Opt(Box::new(self.new_var())),
             };
             self.use_ty(&t);
-            return Ok((format!("(({}){{ .tag = 0 }})", cty(&t)), t));
+            return Ok((opt_none(&cty(&t)), t));
         }
         if let Some((ety, k, fs)) = self.variant(n, expect) {
             if !fs.is_empty() {
@@ -5472,12 +5498,12 @@ impl<'a> Fx<'a> {
             let (pt, rt, init) = match n.rsplit("::").next().unwrap() {
                 "Some" => {
                     let a = match expect.map(|e| self.resolve(e)) { Some(Ty::FnPtr(ps, _)) if ps.len() == 1 => ps[0].clone(), _ => self.new_var() };
-                    (a.clone(), Ty::Opt(Box::new(a)), ".tag = 1, .val = a0".to_string())
+                    (a.clone(), Ty::Opt(Box::new(a.clone())), opt_some(&cty(&Ty::Opt(Box::new(a))), "a0"))
                 }
                 k => {
                     let (o, e) = match expect.map(|e| self.resolve(e)) { Some(Ty::FnPtr(_, r)) => match self.resolve(&r) { Ty::Res(o, e) => (*o, *e), _ => (self.new_var(), self.new_var()) }, _ => (self.new_var(), self.new_var()) };
                     let ok = k == "Ok";
-                    (if ok { o.clone() } else { e.clone() }, Ty::Res(Box::new(o), Box::new(e)), if ok { ".tag = 0, .u.ok = a0".into() } else { ".tag = 1, .u.err = a0".into() })
+                    (if ok { o.clone() } else { e.clone() }, Ty::Res(Box::new(o.clone()), Box::new(e.clone())), format!("({}){{ {} }}", cty(&Ty::Res(Box::new(o), Box::new(e))), if ok { ".tag = 0, .u.ok = a0" } else { ".tag = 1, .u.err = a0" }))
                 }
             };
             let t = Ty::FnPtr(vec![pt.clone()], Box::new(rt.clone()));
@@ -5485,7 +5511,7 @@ impl<'a> Fx<'a> {
             self.use_ty(&rt);
             let name = format!("fl_ctor_{}_{}", n.rsplit("::").next().unwrap(), mangle(&t));
             if self.helper_done.insert(name.clone()) {
-                self.helper_bodies.push(format!("#ifndef HC_{0}\n#define HC_{0}\nstatic {1} {0}({2} a0) {{ return ({1}){{ {3} }}; }}\n#endif\n", name, cty(&rt), fty(&pt), init));
+                self.helper_bodies.push(format!("#ifndef HC_{0}\n#define HC_{0}\nstatic {1} {0}({2} a0) {{ return {3}; }}\n#endif\n", name, cty(&rt), fty(&pt), init));
             }
             return Ok((name, t));
         }
@@ -5792,7 +5818,7 @@ impl<'a> Fx<'a> {
                         "!=" => (format!("(!{})", c), Ty::Bool),
                         _ => {
                             let test = match op { "<" => "== 0", "<=" => "!= 2", ">" => "== 2", _ => "!= 0" };
-                            (format!("({{ __typeof__({0}) __po = {0}; __po.tag && __po.val.tag {1}; }})", c, test), Ty::Bool)
+                            (format!("({{ __typeof__({0}) __po = {0}; {2} && {3}.tag {1}; }})", c, test, opt_is("T_o_NOrdering", "__po"), opt_val("T_o_NOrdering", "__po")), Ty::Bool)
                         }
                     });
                 }
@@ -5899,8 +5925,8 @@ impl<'a> Fx<'a> {
                 format!("({{ bool __eq = 1; for (uint64_t {0} = 0; {0} < {1} && __eq; {0}++) __eq = {2}; __eq; }})", k, n, inner)
             }
             Ty::Opt(i) => {
-                let inner = self.eq_code(&format!("{}.val", a), &format!("{}.val", b), i)?;
-                format!("({0}.tag == {1}.tag && (!{0}.tag || {2}))", a, b, inner)
+                let inner = self.eq_code(&opt_val(&cty(&t), a), &opt_val(&cty(&t), b), i)?;
+                format!("({0} == {1} && (!{0} || {2}))", opt_is(&cty(&t), a), opt_is(&cty(&t), b), inner)
             }
             Ty::Res(o, e) => {
                 let io = self.eq_code(&format!("{}.u.ok", a), &format!("{}.u.ok", b), o)?;
@@ -6022,8 +6048,8 @@ impl<'a> Fx<'a> {
                 format!("({{ int __c = 0; for (uint64_t {0} = 0; {0} < {1} && !__c; {0}++) __c = {2}; __c; }})", k, n, inner)
             }
             Ty::Opt(i) => {
-                let inner = self.cmp_code(&format!("{}.val", a), &format!("{}.val", b), i)?;
-                format!("({0}.tag != {1}.tag ? ({0}.tag ? 1 : -1) : ({0}.tag ? {2} : 0))", a, b, inner)
+                let inner = self.cmp_code(&opt_val(&cty(&t), a), &opt_val(&cty(&t), b), i)?;
+                format!("({0} != {1} ? ({0} ? 1 : -1) : ({0} ? {2} : 0))", opt_is(&cty(&t), a), opt_is(&cty(&t), b), inner)
             }
             Ty::App(n, targs) if n == "Reverse" => self.cmp_code(&format!("{}.m_0", b), &format!("{}.m_0", a), &targs[0])?,
             Ty::Named(_) | Ty::App(..) if !self.expand_here(&t) => {
@@ -6115,8 +6141,8 @@ impl<'a> Fx<'a> {
             }
             Ty::Opt(i) => {
                 let src = self.fresh("co");
-                let inner = self.clone_code(&format!("{}.val", src), i)?;
-                format!("({{ {0} {3} = {1}; if ({3}.tag) {3}.val = {2}; {3}; }})", cty(&t), c, inner, src)
+                let inner = self.clone_code(&opt_val(&cty(&t), &src), i)?;
+                format!("({{ {0} {3} = {1}; if ({4}) {5} = {2}; {3}; }})", cty(&t), c, inner, src, opt_is(&cty(&t), &src), opt_val(&cty(&t), &src))
             }
             Ty::Res(o, e) => {
                 let src = self.fresh("cr");
@@ -6560,11 +6586,11 @@ impl<'a> Fx<'a> {
                 match &ty {
                     Ty::Opt(i) if matches!(last, "Some" | "None") => {
                         if last == "None" {
-                            conds.push(format!("(!{}.tag)", code));
+                            conds.push(format!("(!{})", opt_is(&cty(&self.deep(&ty)), code)));
                         } else {
-                            conds.push(format!("({}.tag)", code));
+                            conds.push(format!("({})", opt_is(&cty(&self.deep(&ty)), code)));
                             let q = ps.first().ok_or("Some(..) pattern needs one part")?;
-                            let (c, b) = self.pat_test(q, &format!("{}.val", code), i, by_ref, false)?;
+                            let (c, b) = self.pat_test(q, &opt_val(&cty(&self.deep(&ty)), code), i, by_ref, false)?;
                             conds.extend(c);
                             binds.extend(b);
                         }
@@ -7161,8 +7187,8 @@ impl<'a> Fx<'a> {
                 format!("fl_open({s}, \"[\", \"[\", {n} > 0); for (uint64_t {k} = 0; {k} < {n}; {k}++) {{ if ({k}) fl_sep({s}); {inner} }} fl_close({s}, \"]\", \"]\", {n} > 0);", s = stream)
             }
             Ty::Opt(i) => {
-                let inner = self.debug_code(&format!("{}.val", c), i, stream)?;
-                format!("if ({}.tag) {{ {} fl_open({s}, \"(\", \"(\", 1); {} fl_close({s}, \")\", \")\", 1); }} else {{ {} }}", c, lit("Some"), inner, lit("None"), s = stream)
+                let inner = self.debug_code(&opt_val(&cty(&t), c), i, stream)?;
+                format!("if ({}) {{ {} fl_open({s}, \"(\", \"(\", 1); {} fl_close({s}, \")\", \")\", 1); }} else {{ {} }}", opt_is(&cty(&t), c), lit("Some"), inner, lit("None"), s = stream)
             }
             Ty::Res(o, e) => {
                 let io = self.debug_code(&format!("{}.u.ok", c), o, stream)?;
