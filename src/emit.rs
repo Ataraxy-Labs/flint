@@ -2812,7 +2812,7 @@ impl<'a> Fx<'a> {
                     if self.g.impls.contains(&(n.clone(), "Deref".into())) {
                         let meth = if *m2 && self.resolve_method(&self.resolve(&inner), "deref_mut").ok()?.is_some() { "deref_mut" } else { "deref" };
                         let (name, gargs) = self.resolve_method(&self.resolve(&inner), meth).ok()??;
-                        let (dc, dt) = self.call_with_codes(&name, gargs, (format!("(&{})", c), Ty::Ref(Box::new(self.resolve(&inner)), *m2), false), vec![]).ok()?;
+                        let (dc, dt) = self.call_with_codes(&name, gargs, (if unsized_app(&self.deep(&inner)) { c.clone() } else { format!("(&{})", c) }, Ty::Ref(Box::new(self.resolve(&inner)), *m2), false), vec![]).ok()?;
                         if let Ty::Ref(di, _) = self.resolve(&dt) {
                             if self.fits(s, &di) {
                                 self.unify(s, &di, "deref").ok()?;
