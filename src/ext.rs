@@ -345,6 +345,16 @@ impl<'a> Fx<'a> {
             let typed = bound.clone().and_then(|bt| self.closure_against_bound(a, &bt));
             let a = typed.as_ref().unwrap_or(a);
             let (c, ct) = self.expr_coerce(a, p)?;
+            // an iterator for an `Iterator<Item = X>`-bounded parameter: the bound settles its item type
+            if let Some(Ty::App(bn, ba)) = bound.as_ref().map(|b| self.resolve(b)) {
+                if bn == "FlIter" {
+                    if let Ty::App(an, aa) = self.resolve(&ct) {
+                        if an == "FlIter" {
+                            let _ = self.unify(&ba[0], &aa[0], "iterator item");
+                        }
+                    }
+                }
+            }
             // a function value for an Fn-bounded parameter: the bound settles its signature
             if let (Some(Ty::FnPtr(bp, br) | Ty::FnBox(bp, br)), Ty::FnPtr(..)) = (bound.as_ref().map(|b| self.resolve(b)), self.resolve(&ct)) {
                 let _ = self.unify(&Ty::FnPtr(bp, br), &ct, "function argument");

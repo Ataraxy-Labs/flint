@@ -1100,6 +1100,14 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    // at `Iterator<Item = ..>` (or a sibling iterator trait with an Item binding)?
+    fn iter_bound_here(&self) -> bool {
+        matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator" | "IntoIterator"))
+            && matches!(self.peek_at(1), Tok::P("<"))
+            && matches!(self.peek_at(2), Tok::Ident(k) if k == "Item")
+            && matches!(self.peek_at(3), Tok::P("="))
+    }
+
     // `Foo<A>` for `struct Foo<T, U = T>`: append the defaults of the missing arguments
     fn fill_defaults(&self, name: &str, mut a: Vec<Ty>) -> Vec<Ty> {
         let Some(gs) = self.gen_defaults.get(name) else { return a };
@@ -2417,6 +2425,11 @@ impl<'a> Parser<'a> {
                             self.fn_bound_pos.push((n.clone(), self.i));
                         }
                     }
+                    if depth == 0 && self.iter_bound_here() {
+                        if let Some(n) = v.last() {
+                            self.fn_bound_pos.push((n.clone(), self.i));
+                        }
+                    }
                     if depth == 0 {
                         match self.peek().clone() {
                             Tok::P("+") => want = is_bound,
@@ -2503,6 +2516,11 @@ impl<'a> Parser<'a> {
                         self.i += 2;
                         at_start = false;
                         continue;
+                    }
+                    Tok::Ident(_) if depth == 0 && self.iter_bound_here() => {
+                        if let Some(n) = &param {
+                            self.fn_bound_pos.push((n.clone(), self.i));
+                        }
                     }
                     Tok::Ident(k) if depth == 0 && (k == "Fn" || k == "FnMut" || k == "FnOnce") && matches!(self.peek_at(1), Tok::P("(")) => {
                         if let Some(n) = &param {
@@ -2625,7 +2643,16 @@ impl<'a> Parser<'a> {
         for (n, pos) in std::mem::take(&mut self.fn_bound_pos) {
             let save = self.i;
             self.i = pos;
-            if let Ok(t) = self.fn_sig_ty(true) {
+            if self.iter_bound_here() {
+                // `Iterator<Item = X>`: recorded as an iterator object of X
+                self.i += 4;
+                if let Ok(t) = self.ty() {
+                    if self.is(">") || self.is(">>") || self.gt {
+                        fn_bounds.push((n, Ty::App("FlIter".into(), vec![t])));
+                    }
+                }
+                self.gt = false;
+            } else if let Ok(t) = self.fn_sig_ty(true) {
                 fn_bounds.push((n, t));
             }
             self.i = save;
