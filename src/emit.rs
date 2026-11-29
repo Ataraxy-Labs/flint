@@ -732,11 +732,11 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         if LIBC.contains(&f.name.as_str()) {
             continue;
         }
-        let mut ps: Vec<String> = f.params.iter().map(|(_, t)| if *t == Ty::Never { "...".to_string() } else { cty(t) }).collect();
+        let mut ps: Vec<String> = f.params.iter().map(|(_, t)| if *t == Ty::Never { "...".to_string() } else { cty(&norm_assoc(g, t)) }).collect();
         if ps.is_empty() {
             ps.push("void".into());
         }
-        h.push_str(&format!("{} {}({});\n", cty(&f.ret), f.name, ps.join(", ")));
+        h.push_str(&format!("{} {}({});\n", cty(&norm_assoc(g, &f.ret)), f.name, ps.join(", ")));
     }
     // statics: `extern` declarations here, definitions in the entry unit (see static_defs)
     for (n, t, _) in &p.statics {
@@ -3204,6 +3204,8 @@ impl<'a> Fx<'a> {
     }
 
     pub fn clone_code(&mut self, c: &str, t: &Ty) -> R<String> {
+        // C type names keep not-yet-defaulted integer literals as placeholders (settled at the end)
+        let tn = cty(&self.resolve(t));
         let t = self.deep(t);
         if !needs_deep_clone(self.g, &t, 0) {
             return Ok(c.to_string());
@@ -3215,7 +3217,7 @@ impl<'a> Fx<'a> {
                 let k = self.fresh("k");
                 let src = self.fresh("cs");
                 let inner = self.clone_code(&format!("{}.p[{}]", src, k), e)?;
-                format!("({{ {0} {4} = {1}; {0} __d = {{ malloc(({4}.len ? {4}.len : 1) * sizeof *{4}.p), {4}.len, {4}.len }}; for (uint64_t {2} = 0; {2} < {4}.len; {2}++) __d.p[{2}] = {3}; __d; }})", cty(&t), c, k, inner, src)
+                format!("({{ {0} {4} = {1}; {0} __d = {{ malloc(({4}.len ? {4}.len : 1) * sizeof *{4}.p), {4}.len, {4}.len }}; for (uint64_t {2} = 0; {2} < {4}.len; {2}++) __d.p[{2}] = {3}; __d; }})", tn, c, k, inner, src)
             }
             Ty::Boxed(i) => {
                 let src = self.fresh("cb");
@@ -4154,6 +4156,10 @@ impl<'a> Fx<'a> {
                     _ => (a, at, b, bt),
                 };
                 let (x, y) = (self.fresh("l"), self.fresh("r"));
+                // same shape (e.g. Vec<{integer}> and Vec<usize>): settle the literals' type before comparing
+                if self.fits(&at, &bt) {
+                    self.unify(&at, &bt, name)?;
+                }
                 let (eq, t, t2) = if let Some(eq) = self.mixed_seq_eq(&x, &at, &y, &bt)? {
                     (eq, self.deep(&at), self.deep(&bt))
                 } else {

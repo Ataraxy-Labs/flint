@@ -1290,7 +1290,9 @@ impl<'a> Fx<'a> {
     }
 
     pub fn apply_closure(&mut self, id: usize, args: Vec<(String, Ty)>) -> R<(String, Ty)> {
-        let (ps, body) = self.closures[id].clone();
+        let Some((ps, body)) = self.closures.get(id).cloned() else {
+            return Err("this use of a closure value (through a trait object or generic impl) is not supported yet".into());
+        };
         if ps.len() != args.len() {
             return Err(format!("closure takes {} arguments, given {}", ps.len(), args.len()));
         }
