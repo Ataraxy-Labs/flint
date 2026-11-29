@@ -51,6 +51,13 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
         };
         return Some((v, t));
     }
+    if tn == "ExitCode" || tn == "process::ExitCode" {
+        return match k {
+            "SUCCESS" => Some(("((uint8_t)0)".into(), Ty::Int("u8"))),
+            "FAILURE" => Some(("((uint8_t)1)".into(), Ty::Int("u8"))),
+            _ => None,
+        };
+    }
     let f = if tn.starts_with("f32") { "f32" } else { "f64" };
     let w = f == "f32";
     let iv = match (tn, k) {
@@ -1022,6 +1029,10 @@ impl<'a> Fx<'a> {
                 (format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), v), rt)
             }
             ("panic::AssertUnwindSafe" | "AssertUnwindSafe", 1) if !self.g.structs.contains_key("AssertUnwindSafe") => self.expr(&args[0], expect)?,
+            ("ExitCode::from" | "process::ExitCode::from", 1) => {
+                let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
+                (c, Ty::Int("u8"))
+            }
             ("thread::yield_now", 0) => ("sched_yield()".into(), Ty::Unit),
             ("hint::unreachable_unchecked", 0) => ("__builtin_unreachable()".into(), Ty::Never),
             ("ptr::eq", 2) => {
