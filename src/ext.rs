@@ -1017,6 +1017,13 @@ impl<'a> Fx<'a> {
 
     // a closure becoming a value: a C function, plus (for Box<dyn Fn> / impl Fn) a heap copy of what it captures
     pub fn closure_value(&mut self, id: usize, want: &Ty) -> R<String> {
+        self.scopes.push(self.closure_scope(id).unwrap_or_default());
+        let r = self.closure_value_in(id, want);
+        self.scopes.pop();
+        r
+    }
+
+    fn closure_value_in(&mut self, id: usize, want: &Ty) -> R<String> {
         let (ps, body) = self.closures[id].clone();
         let (pts, rt, boxed) = match want {
             Ty::FnPtr(a, r) => (a.clone(), (**r).clone(), false),
@@ -1123,6 +1130,15 @@ impl<'a> Fx<'a> {
 
     // turn a local closure into one a generic callee can expand: capture the variables it uses by pointer
     pub fn export_closure(&mut self, id: usize) -> R<(String, Ty)> {
+        let cs = self.closure_scope(id);
+        let mv = cs.is_none() && crate::emit::is_move_body(&self.closures[id].1);
+        self.scopes.push(cs.unwrap_or_default());
+        let r = self.export_closure_in(id, mv);
+        self.scopes.pop();
+        r
+    }
+
+    fn export_closure_in(&mut self, id: usize, mv: bool) -> R<(String, Ty)> {
         let (ps, body) = self.closures[id].clone();
         let mut names = Vec::new();
         free_vars(&body, &mut names);
@@ -1141,7 +1157,12 @@ impl<'a> Fx<'a> {
                     }
                     continue;
                 }
-                inits.push(format!(".m_{} = &{}", n, code));
+                if mv {
+                    // a `move` closure handed straight to a function works on its own copy
+                    inits.push(format!(".m_{} = &(({}[1]){{ {} }})[0]", n, cty(&t), code));
+                } else {
+                    inits.push(format!(".m_{} = &{}", n, code));
+                }
                 caps.push((n, t));
             }
         }
@@ -1297,7 +1318,7 @@ impl<'a> Fx<'a> {
         if ps.len() != args.len() {
             return Err(format!("closure takes {} arguments, given {}", ps.len(), args.len()));
         }
-        self.scopes.push(vec![]);
+        self.scopes.push(self.closure_scope(id).unwrap_or_default());
         let mut pre = String::new();
         for ((p, ann), (code, t)) in ps.iter().zip(args) {
             if let Some(a) = ann {

@@ -27,7 +27,7 @@
  "tests/ui/cast/cast-region-to-uint.rs": {
   "status": "diff",
   "msg": "exit 0 vs 0",
-  "detail": "&x=3\n"
+  "detail": "&x=16dd8e4a0\n"
  },
  "tests/ui/cast/supported-cast.rs": {
   "status": "diff",
@@ -43,9 +43,7 @@
   "detail": "30 dropped\n20 dropped\n10 dropped\n10 dropped\n20 dropped\n30 dropped\n20 dropped\n10 dropped\n10 dropped\n20 dropped\n10 dropped\n20 dropped\nFoo(10) dropped\n10 dropped\n"
  },
  "tests/ui/codegen/correctly-monomorphize-generic-drop-impl.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-cast-ptr-int.rs": {
   "status": "diff",
@@ -82,14 +80,10 @@
   "status": "pass"
  },
  "tests/ui/drop/destructor-run-for-expression-4734.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/drop/destructor-run-for-let-ignore-6892.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/drop/drop-count-assertion-16151.rs": {
   "status": "diff",
@@ -97,9 +91,7 @@
   "detail": ""
  },
  "tests/ui/drop/dropflag-reinit-in-loop.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/drop/for-expr-temporary-drop-scope.rs": {
   "status": "diff",
@@ -154,9 +146,7 @@
   "detail": ""
  },
  "tests/ui/functions-closures/return-from-closure.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/generics/issue-32498.rs": {
   "status": "pass"
@@ -179,19 +169,13 @@
   "status": "pass"
  },
  "tests/ui/lexer/crlf-in-byte-string-literal.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/lexer/underscores-in-unicode-escapes.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/lint/overflowing-literals-valid.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/macro-lifetime-used-with-labels.rs": {
   "status": "pass"
@@ -207,32 +191,24 @@
   "detail": ""
  },
  "tests/ui/mir/reset-discriminant-drop-flag-on-partial-move.rs": {
-  "status": "pass"
+  "status": "diff",
+  "msg": "exit 0 vs 0",
+  "detail": "dropping Good(123)\ndropping Good(123)\n"
  },
  "tests/ui/numbers-arithmetic/f32-literal-rounding-32805.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/or-patterns/issue-70413-no-unreachable-pat-and-guard.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/or-patterns/search-via-bindings.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/overloaded/overloaded-index-autoderef.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/overloaded/overloaded-index.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/packed/packed-c-style-struct.rs": {
   "status": "pass"
@@ -281,9 +257,7 @@
   "status": "pass"
  },
  "tests/ui/structs/struct-order-of-eval-4.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/supertrait-shadowing/trivially-false-subtrait.rs": {
   "status": "diff",

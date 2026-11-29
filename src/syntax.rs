@@ -2790,7 +2790,7 @@ impl<'a> Parser<'a> {
     }
 
     fn closure(&mut self) -> R<Expr> {
-        self.eat_kw("move");
+        let is_move = self.eat_kw("move") || (self.i > 0 && self.t[self.i - 1] == Tok::Ident("move".into()));
         let mut params = Vec::new();
         if !self.eat("||") {
             self.expect("|")?;
@@ -2820,6 +2820,8 @@ impl<'a> Parser<'a> {
             self.no_struct = saved;
             e
         };
+        // a `move` closure: its body starts with the marker statement `__move!()` (it owns copies of what it captures)
+        let body = if is_move { Expr::Block(Block { stmts: vec![Stmt::Expr(Expr::Macro("__move".into(), vec![]))], tail: Some(Box::new(body)) }) } else { body };
         Ok(Expr::Closure(params, Box::new(body)))
     }
 
