@@ -385,6 +385,25 @@ pub fn globals(p: &Program) -> R<Globals> {
         }
         trait_supers.insert(t.name.clone(), out);
     }
+    // `dyn Foo<A>`: Foo's methods with its parameters replaced, implemented by every type with `impl Foo<A>`
+    let mut traits: HashSet<String> = traits;
+    for (spec, base, args) in crate::syntax::DYN_SPECS.lock().unwrap().iter() {
+        let Some(t) = p.traits.iter().find(|t| &t.name == base) else { continue };
+        let m: HashMap<String, Ty> = t.generics.iter().cloned().zip(args.iter().cloned()).collect();
+        let sigs: Vec<Func> = trait_sigs.get(base).cloned().unwrap_or_default().into_iter().map(|mut f| {
+            f.params = f.params.iter().map(|(q, ty)| (q.clone(), subst(ty, &m))).collect();
+            f.ret = subst(&f.ret, &m);
+            f
+        }).collect();
+        trait_sigs.insert(spec.clone(), sigs);
+        trait_supers.insert(spec.clone(), trait_supers.get(base).cloned().unwrap_or_default());
+        traits.insert(spec.clone());
+        for (ii, (tr, target, _)) in p.impls.iter().enumerate() {
+            if tr.as_deref() == Some(base.as_str()) && p.impl_targs.get(ii).map_or(false, |ta| ta == args) {
+                impls.insert((crate::syntax::type_key(target), spec.clone()));
+            }
+        }
+    }
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
     let mut assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)> = p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect();
     assoc.entry(("FlIter".into(), "Item".into())).or_insert((Ty::Param("T".into()), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
