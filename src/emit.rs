@@ -2323,7 +2323,21 @@ impl<'a> Fx<'a> {
                     }
                     (Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char, Ty::Int(_) | Ty::Float(_)) => (format!("(({})({}))", cty(&t), c), t.clone()),
                     (Ty::Int("u8"), Ty::Char) => (format!("((uint32_t)({}))", c), Ty::Char),
-                    (Ty::Ref(..) | Ty::Str | Ty::Int(_), Ty::Ref(..)) => (format!("(({})({}))", cty(&t), c), t.clone()),
+                    (Ty::FnPtr(..), Ty::FnPtr(..)) => {
+                        self.unify(&t, &from, "cast")?;
+                        (c, t.clone())
+                    }
+                    (Ty::FnPtr(..), Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
+                    (Ty::Ref(..) | Ty::Str | Ty::Int(_), Ty::Ref(..)) => {
+                        // `as *const _`: the pointee comes from the source pointer
+                        if let (Ty::Ref(fi, _), Ty::Ref(ti, _)) = (&from, &t) {
+                            if matches!(self.resolve(ti), Ty::Var(_)) {
+                                self.unify(ti, fi, "cast")?;
+                            }
+                        }
+                        let t = self.resolve(&t);
+                        (format!("(({})({}))", cty(&t), c), t)
+                    }
                     (Ty::Ref(..) | Ty::Str, Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
                     (Ty::Named(n), Ty::Int(_)) if self.g.enums.get(n).map_or(false, |v| v.variants.iter().all(|x| x.1.is_empty())) => {
                         let d = &self.g.enums[n].discrs;
@@ -2534,21 +2548,27 @@ impl<'a> Fx<'a> {
             }
         }
         if let Some(f) = self.g.funcs.get(n) {
-            if !f.generics.is_empty() {
-                return Err(format!("generic function `{}` used as a value is not supported yet", n));
-            }
+            // a generic function becomes the instance its uses decide (fresh type variables, settled later)
+            let gargs: Vec<Ty> = f.generics.iter().map(|_| self.new_var()).collect();
+            let map: HashMap<String, Ty> = f.generics.iter().cloned().zip(gargs.iter().cloned()).collect();
             let mut ps: Vec<Ty> = Vec::new();
             if let (Some(sk), Some(st)) = (f.self_kind, &f.self_ty) {
+                let st = subst(st, &map);
                 ps.push(match sk {
-                    SelfKind::Value => st.clone(),
-                    SelfKind::Ref => Ty::Ref(Box::new(st.clone()), false),
-                    SelfKind::RefMut => Ty::Ref(Box::new(st.clone()), true),
+                    SelfKind::Value => st,
+                    SelfKind::Ref => Ty::Ref(Box::new(st), false),
+                    SelfKind::RefMut => Ty::Ref(Box::new(st), true),
                 });
             }
-            ps.extend(f.params.iter().map(|p| p.1.clone()));
-            let t = Ty::FnPtr(ps, Box::new(f.ret.clone()));
+            ps.extend(f.params.iter().map(|p| self.norm_ty(&subst(&p.1, &map))));
+            let t = Ty::FnPtr(ps, Box::new(self.norm_ty(&subst(&f.ret, &map))));
+            if let Some(e) = expect {
+                if matches!(self.resolve(e), Ty::FnPtr(..)) {
+                    let _ = self.unify(e, &t, "function value");
+                }
+            }
             self.use_ty(&t);
-            let cname = self.request(n, &[]);
+            let cname = self.request(n, &gargs);
             return Ok((cname, t));
         }
         Err(format!("unknown variable `{}`", n))
