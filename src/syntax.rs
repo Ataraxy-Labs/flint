@@ -1539,6 +1539,7 @@ impl<'a> Parser<'a> {
             }
             "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
             "ExitCode" if !self.struct_names.contains(&short) => Ty::Int("u8"),
+            "DefaultHasher" | "SipHasher" | "SipHasher13" if !self.struct_names.contains(&short) => Ty::Named("FlHasher".into()),
             // std::io::Error
             "Error" if (n == "fmt::Error" || n == "std::fmt::Error") => Ty::Named("FmtError".into()),
             "Error" if !self.struct_names.contains(&short) && !n.contains("fmt::") && !self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if (k == "enum" || k == "trait" || k == "type") && x == "Error")) && self.t.iter().any(|t| matches!(t, Tok::Ident(x) if x == "io")) => Ty::Named("IoError".into()),
