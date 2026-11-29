@@ -1528,7 +1528,11 @@ impl<'a> Fx<'a> {
                 (format!("({{ union {{ {} a; {} b; }} __u; __u.a = {}; __u.b; }})", fty(&self.resolve(&from)), fty(&to), self.slot(c, &from)), to)
             }
             ("mem::zeroed" | "zeroed" | "mem::uninitialized", 0) => {
-                let t = targs.first().cloned().or_else(|| exp.clone()).ok_or("mem::zeroed needs a type")?;
+                // no type to go by (`unsafe { mem::zeroed() }` as a statement): it is () there
+                let t = targs.first().cloned().or_else(|| exp.clone()).unwrap_or(Ty::Unit);
+                if matches!(self.resolve(&t), Ty::Unit) {
+                    return Ok(Some(("((void)0)".to_string(), Ty::Unit)));
+                }
                 let t = self.resolve(&t);
                 self.use_ty(&t);
                 (format!("({{ {0} __z; memset(&__z, 0, sizeof __z); __z; }})", fty(&t)), t)
