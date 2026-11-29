@@ -549,6 +549,18 @@ impl<'a> Fx<'a> {
             }
             (t, c)
         });
+        // a function pointer in a const (`Self::ID(x)`)
+        if self.lookup(name).is_none() && !self.g.funcs.contains_key(name) {
+            let is_fn_const = self.g.inline_consts.get(name).map(|c| matches!(c.0, Ty::FnPtr(..) | Ty::FnBox(..))).unwrap_or(false) || matches!(self.g.consts.get(name), Some(Ty::FnPtr(..) | Ty::FnBox(..)));
+            if is_fn_const {
+                let (c, t) = self.var(name, None)?;
+                let t = self.resolve(&t);
+                self.use_ty(&t);
+                let tmp = self.fresh("cf");
+                let (r, rt) = self.call_value(&tmp, &t, args)?;
+                return Ok((format!("({{ {} {} = {}; {}; }})", cty(&self.resolve(&t)), tmp, c, r), rt));
+            }
+        }
         // a function pointer or boxed closure in a static
         if self.lookup(name).is_none() {
             if let Some(st) = self.g.statics.get(name).cloned() {

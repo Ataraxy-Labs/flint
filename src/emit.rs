@@ -82,6 +82,7 @@ pub struct Globals {
     pub assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)>,
     pub uses: Vec<(String, String)>,
     pub bounds: HashMap<String, Vec<(String, String)>>, // function -> (generic parameter, trait)
+    pub inline_consts: HashMap<String, (Ty, Expr, Vec<String>, Ty)>, // assoc consts evaluated at each use: (type, value, impl generics, impl target)
     // functions that const and static initializers call (lowered like any other request)
     pub init_reqs: RefCell<Vec<(String, Vec<Ty>)>>,
 }
@@ -293,7 +294,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
     let mut assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)> = p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect();
     assoc.entry(("FlIter".into(), "Item".into())).or_insert((Ty::Param("T".into()), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, init_reqs: RefCell::new(vec![]) })
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), init_reqs: RefCell::new(vec![]) })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -1078,7 +1079,10 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
             composite_defs(t, g, &mut defs, &mut seen);
         }
     }
-    for (_, t, _) in p.consts.iter().chain(p.statics.iter()) {
+    for (n, t, _) in p.consts.iter().chain(p.statics.iter()) {
+        if g.inline_consts.contains_key(n) {
+            continue;
+        }
         composite_defs(t, g, &mut defs, &mut seen);
     }
     h.push_str(&out);
@@ -1111,6 +1115,9 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         }
     }
     for (n, t, e) in &all_consts {
+        if g.inline_consts.contains_key(n) {
+            continue;
+        }
         let mut x = Fx::new(g, Ty::Unit, HashMap::new());
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in const {}: {}", n, m))?;
         let c = x.settle(c)?;
@@ -1118,6 +1125,28 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         h.push_str(&format!("#define c_{} ({})\n", n.replace("::", "__"), c));
     }
     Ok(h)
+}
+
+// associated consts that depend on the impl's generics or on Self (trait defaults): evaluated per use
+pub fn inline_consts_of(p: &Program) -> HashMap<String, (Ty, Expr, Vec<String>, Ty)> {
+    let mut m = HashMap::new();
+    for (n, ig, target) in &p.generic_consts {
+        if let Some((_, t, e)) = p.consts.iter().find(|c| &c.0 == n) {
+            m.insert(n.clone(), (t.clone(), e.clone(), ig.clone(), target.clone()));
+        }
+    }
+    for (tr, target, ig) in &p.impls {
+        let Some(tr) = tr else { continue };
+        if let Some(t) = p.traits.iter().find(|t| &t.name == tr) {
+            for (cn, ct, e) in &t.const_defaults {
+                let full = format!("{}::{}", crate::syntax::type_key(target), cn);
+                if !p.consts.iter().any(|c| c.0 == full) {
+                    m.insert(full, (ct.clone(), e.clone(), ig.clone(), target.clone()));
+                }
+            }
+        }
+    }
+    m
 }
 
 // what a const or static initializer needs besides its value: type definitions, helpers, the functions it calls
@@ -1515,6 +1544,7 @@ pub struct Fx<'a> {
     pub tv_n: RefCell<u32>,
     pub used: Vec<Ty>,
     pub sub: HashMap<String, Ty>,
+    pub const_depth: usize,
     pub closures: Vec<(Vec<(Pat, Option<Ty>)>, Expr)>,
     pub loops: Vec<LoopCtx>,
     pub reqs: Vec<(String, Vec<Ty>)>,
@@ -1557,6 +1587,7 @@ impl<'a> Fx<'a> {
             tv_n: RefCell::new(0),
             used: vec![],
             sub,
+            const_depth: 0,
             closures: vec![],
             loops: vec![],
             reqs: vec![],
@@ -3829,6 +3860,32 @@ impl<'a> Fx<'a> {
         })
     }
 
+    // an associated const evaluated here, with Self and the impl's generics bound from the owner type
+    pub fn inline_const(&mut self, full: &str, owner: Option<Ty>) -> Option<R<(String, Ty)>> {
+        let (ct, e, ig, target) = self.g.inline_consts.get(full)?.clone();
+        if self.const_depth > 16 {
+            return Some(Err(format!("associated const {} refers to itself", full)));
+        }
+        let owner = owner.unwrap_or_else(|| {
+            let seg = full.split("::").next().unwrap_or("");
+            self.path_type(seg, &[], None).unwrap_or_else(|| target.clone())
+        });
+        let mut map: HashMap<String, Ty> = HashMap::new();
+        crate::ext::match_ty(&target, &owner, &mut map);
+        let saved = self.sub.clone();
+        for g in &ig {
+            let v = map.get(g).cloned().unwrap_or_else(|| self.new_var());
+            self.sub.insert(g.clone(), v);
+        }
+        self.sub.insert("Self".into(), owner.clone());
+        self.const_depth += 1;
+        let ct = subst(&ct, &self.sub);
+        let r = self.expr_coerce(&e, &ct);
+        self.const_depth -= 1;
+        self.sub = saved;
+        Some(r.map_err(|m| format!("in const {}: {}", full, m)))
+    }
+
     pub fn var(&mut self, n: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
         if let Some((t, c)) = self.lookup(n) {
             if self.moved.contains_key(&c) {
@@ -3838,6 +3895,9 @@ impl<'a> Fx<'a> {
         }
         let normed = self.norm(n);
         let n = normed.as_str();
+        if let Some(r) = self.inline_const(n, None) {
+            return r;
+        }
         if let Some(t) = self.g.consts.get(n) {
             return Ok((format!("c_{}", n.replace("::", "__")), t.clone()));
         }
@@ -3853,6 +3913,12 @@ impl<'a> Fx<'a> {
             if let Some(t) = self.sub.get(tn).cloned() {
                 let key = crate::syntax::type_key(&self.deep(&t));
                 let full = format!("{}::{}", key, cn);
+                if let Some(r) = self.inline_const(&full, Some(self.resolve(&t))) {
+                    return r;
+                }
+                if self.g.funcs.contains_key(&full) && !self.g.consts.contains_key(&full) {
+                    return self.var(&full, expect);
+                }
                 if let Some(ct) = self.g.consts.get(&full) {
                     return Ok((format!("c_{}", full.replace("::", "__")), ct.clone()));
                 }
