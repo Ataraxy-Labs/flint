@@ -1964,6 +1964,13 @@ impl<'a> Fx<'a> {
         let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el))), m);
         self.use_ty(&st);
         // the base must stay addressable: take its address when it is a place
+        let rv_array = matches!(t, Ty::Array(..)) && !(is_lvalue(base) || c.starts_with("(*"));
+        if rv_array {
+            // a temporary array: the slice outlives this expression, so the array lives on the heap
+            let bind = format!("{0}* {1}__p = malloc(sizeof({0})); *{1}__p = {2};", cty(&t), tmp, c);
+            let ptr = format!("{}__p->a", tmp);
+            return Ok((format!("({{ {} uint64_t __a = {}, __b = {}; fl_range_check(__a, __b, {}); ({}){{ {} + __a, __b - __a }}; }})", bind, lo_c, hi, len, cty(&st), ptr), st));
+        }
         let bind = if is_lvalue(base) || c.starts_with("(*") { format!("{0}* {1}__p = &{2}; {0} {1} = *{1}__p;", cty(&t), tmp, c) } else { format!("{} {} = {};", cty(&t), tmp, c) };
         let ptr = if is_lvalue(base) || c.starts_with("(*") { ptr.replacen(&tmp, &format!("{}__p->", tmp), 1).replace("->.", "->") } else { ptr };
         Ok((format!("({{ {} uint64_t __a = {}, __b = {}; fl_range_check(__a, __b, {}); ({}){{ {} + __a, __b - __a }}; }})", bind, lo_c, hi, len, cty(&st), ptr), st))
@@ -2292,6 +2299,11 @@ impl<'a> Fx<'a> {
         }
         let blv = lv || bc.starts_with("(*");
         let r = self.builtin_method(&bc, &bt, blv, m, &targs, args, expect, recv);
+        // the integer helpers widen through 64 bits: 128-bit integers widen through 128
+        let r = match (r, &bt) {
+            (Ok((code, rt)), Ty::Int(k)) if k.ends_with("128") => Ok((code.replace("(uint64_t)", "(unsigned __int128)").replace("~0ULL", "~(unsigned __int128)0").replace("0ULL - ", "(unsigned __int128)0 - "), rt)),
+            (r, _) => r,
+        };
         match r {
             Err(e) if SOURCES.contains(&m) => self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec())).map_err(|_| e),
             r => r,
