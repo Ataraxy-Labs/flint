@@ -1386,6 +1386,13 @@ impl<'a> Fx<'a> {
                 self.use_ty(&rt);
                 (format!("({{ const char* __v = getenv({}); __v ? ({1}){{ .tag = 0, .u.ok = fl_str_from(__v, strlen(__v)) }} : ({1}){{ .tag = 1 }}; }})", k, cty(&rt)), rt)
             }
+            ("env::var_os" | "var_os", 1) if !self.g.funcs.contains_key(name) => {
+                // OsString is a String in flint
+                let k = self.str_arg(Some(&args[0]))?;
+                let rt = Ty::Opt(Box::new(Ty::String));
+                self.use_ty(&rt);
+                (format!("({{ const char* __v = getenv({}); __v ? ({1}){{ .tag = 1, .val = fl_str_from(__v, strlen(__v)) }} : ({1}){{ .tag = 0 }}; }})", k, cty(&rt)), rt)
+            }
             ("fs::read_to_string", 1) => {
                 let path = self.str_arg(Some(&args[0]))?;
                 let rt = Ty::Res(Box::new(Ty::String), Box::new(Ty::Named("IoError".into())));
