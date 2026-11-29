@@ -1544,6 +1544,16 @@ impl<'a> Parser<'a> {
                 Ty::App("FlIter".into(), vec![Ty::Char])
             }
             "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
+            "ExitCode" if !self.struct_names.contains(&short) => Ty::Int("u8"),
+            // NonNull<T> is a raw pointer
+            "NonNull" if self.is("<") && !self.struct_names.contains(&short) => {
+                let t = self.type_args()?.remove(0);
+                Ty::Ref(Box::new(t), true)
+            }
+            "DefaultHasher" | "SipHasher" | "SipHasher13" if !self.struct_names.contains(&short) => Ty::Named("FlHasher".into()),
+            // std::io::Error
+            "Error" if (n == "fmt::Error" || n == "std::fmt::Error") => Ty::Named("FmtError".into()),
+            "Error" if !self.struct_names.contains(&short) && !n.contains("fmt::") && !self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if (k == "enum" || k == "trait" || k == "type") && x == "Error")) && self.t.iter().any(|t| matches!(t, Tok::Ident(x) if x == "io")) => Ty::Named("IoError".into()),
             "Option" => Ty::Opt(Box::new(self.type_args()?.remove(0))),
             "Vec" => Ty::Vec(Box::new(self.type_args()?.remove(0))),
             "Box" => match self.type_args()?.remove(0) {
@@ -1664,7 +1674,13 @@ impl<'a> Parser<'a> {
                     } else {
                         n.clone()
                     };
+                    let full = if n == "self" && !path.is_empty() { path.clone() } else { full };
                     if local != "_" && local != "self" {
+                        // a renamed type (`use a::Foo as Bar`) is known to type parsing under its new name
+                        let last = full.rsplit("::").next().unwrap_or("").to_string();
+                        if local != last && local.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && last.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && !self.aliases.contains_key(&local) && !self.struct_names.contains(&local) && (self.struct_names.contains(&last) || self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if k == "enum" && *x == last))) {
+                            self.aliases.insert(local.clone(), Ty::Named(last));
+                        }
                         out.push((local, full));
                     } else if n == "self" && !path.is_empty() {
                         let last = path.rsplit("::").next().unwrap_or("").to_string();
@@ -5265,6 +5281,8 @@ pub fn cfg_true(t: &[Tok]) -> bool {
             *i += 1;
             return match name.as_str() {
                 "target_os" => v == "macos",
+                "target_arch" => v == std::env::consts::ARCH,
+                "target_vendor" => v == "apple",
                 "target_family" => v == "unix",
                 "target_pointer_width" => v == "64",
                 "target_endian" => v == "little",
