@@ -2496,12 +2496,15 @@ impl<'a> Parser<'a> {
                 let parsed = self.ty();
                 self.gparams.truncate(gp);
                 match parsed {
-                    Ok(t) if self.is(",") || self.is(">") => {
+                    Ok(t) if self.is(",") || self.is(">") || self.gt => {
                         if let Some(l) = self.last_gen.last_mut() {
                             l.1 = Some(t);
                         }
                     }
-                    _ => self.i = st - 1,
+                    _ => {
+                        self.i = st - 1;
+                        self.gt = false;
+                    }
                 }
             }
             let is_bound = self.is(":");
