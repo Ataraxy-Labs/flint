@@ -1756,6 +1756,30 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
             *hb = hb.replace(&ph, &cname);
         }
     }
+    // equality on types a later use decided (may itself defer further: loop until none are left)
+    let mut rounds = 0;
+    while !(x.pending_eqs.is_empty() && x.pending_dbgs.is_empty()) && rounds < 8 {
+        rounds += 1;
+        for (ph, c, stream, t) in std::mem::take(&mut x.pending_dbgs) {
+            let t = x.deep(&t);
+            let code = x.debug_code(&c, &t, &stream)?;
+            body = body.replace(&ph, &code);
+            for hb in x.helper_bodies.iter_mut() {
+                *hb = hb.replace(&ph, &code);
+            }
+        }
+        for (ph, a, b, t) in std::mem::take(&mut x.pending_eqs) {
+            let t = x.deep(&t);
+            if has_var(&t) {
+                return Err("type annotations needed: a compared value's type could not be inferred".into());
+            }
+            let code = x.eq_code(&a, &b, &t)?;
+            body = body.replace(&ph, &code);
+            for hb in x.helper_bodies.iter_mut() {
+                *hb = hb.replace(&ph, &code);
+            }
+        }
+    }
     // `Trait::f()` calls whose Self a later use decided
     for (ph, t, m) in std::mem::take(&mut x.pending_statics) {
         let t = x.deep(&t);
@@ -2045,6 +2069,9 @@ pub struct Fx<'a> {
     pub pending_defaults: Vec<(String, Ty)>, // `Default::default()` before its type is known: placeholder, type
     pub pending_statics: Vec<(String, Ty, String)>, // `Trait::f()` before Self is known: placeholder, Self, f
     pub pending_overloads: Vec<(String, Vec<String>, Ty)>, // a method of several impls before the receiver is known
+    pub iter_hint: Option<Ty>, // the item type an iterator object being built must have
+    pub pending_eqs: Vec<(String, String, String, Ty)>, // `==` on a type not known yet: placeholder, a, b, type
+    pub pending_dbgs: Vec<(String, String, String, Ty)>, // `{:?}` of a type not known yet: placeholder, value, stream, type
 }
 
 pub fn is_flex(t: &Ty) -> bool {
@@ -2081,7 +2108,7 @@ impl<'a> Fx<'a> {
             scope_unlocks: HashMap::new(),
             freeable: HashSet::new(),
             promote: false,
-            defer_temps: None, cast_defaults: vec![], pending_defaults: vec![], pending_statics: vec![], pending_overloads: vec![],
+            defer_temps: None, cast_defaults: vec![], pending_defaults: vec![], pending_statics: vec![], pending_overloads: vec![], iter_hint: None, pending_eqs: vec![], pending_dbgs: vec![],
             flags: HashSet::new(),
             moved_fields: HashMap::new(),
             pending_clears: vec![],
@@ -2635,7 +2662,11 @@ impl<'a> Fx<'a> {
             Ty::Res(a, b) => Ty::Res(Box::new(self.deep(&a)), Box::new(self.deep(&b))),
             Ty::App(n, a) => Ty::App(n, a.iter().map(|x| self.deep(x)).collect()),
             Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.deep(&b)), n),
-            Ty::ArrayN(e, n) => Ty::ArrayN(Box::new(self.deep(&e)), Box::new(self.deep(&n))),
+            Ty::ArrayN(e, n) => match self.deep(&n) {
+                // a length a later use decided
+                Ty::Named(k) if k.starts_with('#') => Ty::Array(Box::new(self.deep(&e)), k[1..].parse().unwrap_or(0)),
+                n2 => Ty::ArrayN(Box::new(self.deep(&e)), Box::new(n2)),
+            },
             Ty::Vec(i) => Ty::Vec(Box::new(self.deep(&i))),
             Ty::Boxed(i) => Ty::Boxed(Box::new(self.deep(&i))),
             Ty::Ptr(i, m) => Ty::Ptr(Box::new(self.deep(&i)), m),
@@ -2722,6 +2753,10 @@ impl<'a> Fx<'a> {
             (Ty::Array(a, n), Ty::ArrayN(b, l)) | (Ty::ArrayN(b, l), Ty::Array(a, n)) => {
                 self.unify(a, b, what)?;
                 self.unify(&Ty::Named(format!("#{}", n)), l, what)
+            }
+            (Ty::ArrayN(a, n), Ty::ArrayN(b, l)) => {
+                self.unify(a, b, what)?;
+                self.unify(n, l, what)
             }
             (Ty::Opt(a), Ty::Opt(b)) | (Ty::Vec(a), Ty::Vec(b)) | (Ty::Boxed(a), Ty::Boxed(b)) | (Ty::Slice(a), Ty::Slice(b)) => self.unify(a, b, what),
             (Ty::Res(a, b), Ty::Res(c, d)) | (Ty::Map(a, b, _), Ty::Map(c, d, _)) => {
@@ -2994,6 +3029,22 @@ impl<'a> Fx<'a> {
     }
 
     pub fn expr_coerce(&mut self, e: &Expr, want: &Ty) -> R<(String, Ty)> {
+        // an iterator chain where an iterator object is wanted (`Box<dyn Iterator<Item = usize>>`): materialised,
+        // its item type the wanted one
+        if let Ty::App(wn, wa) = self.resolve(want) {
+            if wn == "FlIter" && crate::ext::is_chain(e) {
+                self.iter_hint = Some(wa[0].clone());
+                let r = self.materialize(e);
+                self.iter_hint = None;
+                let (c, t) = r?;
+                if let Ty::App(tn, ta) = self.resolve(&t) {
+                    if tn == "FlIter" {
+                        self.unify(&wa[0], &ta[0], "iterator item")?;
+                        return Ok((c, t));
+                    }
+                }
+            }
+        }
         let (c, t) = self.expr(e, Some(want))?;
         // &closure where &dyn Fn is expected
         if let (Ty::Ref(inner, _), Ty::FnBox(..)) = (self.resolve(&t), self.resolve(want)) {
@@ -5788,6 +5839,13 @@ impl<'a> Fx<'a> {
                     format!("({}.tag == {}.tag && {})", a, b, arms)
                 }
             }
+            // a type a later line decides (`assert_eq!(list.front(), None)` before the first push): settled at the end
+            Ty::Var(_) => {
+                self.n += 1;
+                let ph = format!("__FLEQ{}__", self.n);
+                self.pending_eqs.push((ph.clone(), a.to_string(), b.to_string(), t.clone()));
+                ph
+            }
             _ => return Err(format!("cannot compare {}", show(&t))),
         })
     }
@@ -7031,6 +7089,13 @@ impl<'a> Fx<'a> {
             Ty::Never => String::new(),
             // a function pointer prints its address
             Ty::FnPtr(..) => format!("{{ char __b[48]; snprintf(__b, sizeof __b, \"%p\", (void*)(uintptr_t)({})); fl_out({}, __b, 0, 0, ' ', 1); }}", c, stream),
+            // a type a later line decides: printed once it is known
+            Ty::Var(_) => {
+                self.n += 1;
+                let ph = format!("__FLDBG{}__", self.n);
+                self.pending_dbgs.push((ph.clone(), c.to_string(), stream.to_string(), t.clone()));
+                ph
+            }
             _ => return Err(format!("{} cannot be printed with {{:?}} yet", show(&t))),
         })
     }
