@@ -1054,7 +1054,7 @@ impl<'a> Fx<'a> {
                         // Rc<T>::default(): a fresh shared T
                         let d = self.default_code(&inner)?;
                         let it = self.resolve(&inner);
-                        return Ok(Some((format!("({{ {0}* __rc = malloc(sizeof({0}) ? sizeof({0}) : 1); *__rc = {1}; __rc; }})", fty(&it), d), self.raw(expect.unwrap()))));
+                        return Ok(Some((format!("({{ {0}* __rc = fl_rc_alloc(sizeof({0}) ? sizeof({0}) : 1, _Alignof({0})); *__rc = {1}; __rc; }})", fty(&it), d), self.raw(expect.unwrap()))));
                     }
                     let code = self.default_code(&want)?;
                     return Ok(Some((code, want)));
@@ -1406,10 +1406,19 @@ impl<'a> Fx<'a> {
                 let t = Ty::Tuple(vec![q.clone(), q.clone()]);
                 self.use_ty(&t);
                 self.use_ty(&Ty::Vec(Box::new(self.resolve(&match &q { Ty::Rc(v) => (**v).clone(), _ => unreachable!() }))));
-                (format!("({{ void* __q = calloc(1, 64); ({}){{ .m_0 = __q, .m_1 = __q }}; }})", cty(&t)), t)
+                (format!("({{ void* __q = fl_rc_alloc(64, 16); memset(__q, 0, 64); ({}){{ .m_0 = __q, .m_1 = __q }}; }})", cty(&t)), t)
             }
             ("drop" | "mem::drop", 1) => {
+                self.rc_fresh = false;
                 let (c, t) = self.expr(&args[0], None)?;
+                // dropping an Rc this function made (a local still owning its count, or a fresh one): one owner less
+                let made = std::mem::take(&mut self.rc_fresh) && Self::rc_producer(&args[0]);
+                let owner = matches!(&args[0], Expr::Var(v) if self.lookup(v).map_or(false, |(_, cn)| self.rc_made.contains(&cn)));
+                if (made || owner) && matches!(self.raw(&t), Ty::Rc(_)) {
+                    self.consume(&args[0], &t);
+                    let glue = self.rc_drop_code("__dv", &t)?;
+                    return Ok(Some((format!("({{ {} __dv = {}; {}}})", self.cty_late(&t), c, glue), Ty::Unit)));
+                }
                 self.consume(&args[0], &t);
                 let call = self.drop_glue("__dv", &t)?;
                 (format!("({{ {} __dv = {}; {}}})", cty(&t), c, call), Ty::Unit)
@@ -1730,10 +1739,22 @@ impl<'a> Fx<'a> {
                     None => self.expr(&args[0], None)?,
                 };
                 self.use_ty(&t);
-                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), Ty::Rc(Box::new(t)))
+                self.rc_fresh = true;
+                (format!("({{ {0}* __b = fl_rc_alloc(sizeof({0}) ? sizeof({0}) : 1, _Alignof({0})); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), Ty::Rc(Box::new(t)))
             }
             ("Rc::clone" | "Arc::clone", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
+                // a new owner of the same box: the count goes up
+                if let Ty::Ref(i, _) = self.raw(&t) {
+                    if let Ty::Rc(_) = self.raw(&i) {
+                        let rt = self.raw(&i);
+                        return Ok(Some((self.rc_clone_code(&format!("(*{})", c), &rt), rt)));
+                    }
+                }
+                if let Ty::Rc(_) = self.raw(&t) {
+                    let rt = self.raw(&t);
+                    return Ok(Some((self.rc_clone_code(&c, &rt), rt)));
+                }
                 match self.resolve(&t) {
                     Ty::Ref(i, _) if matches!(self.resolve(&i), Ty::Ref(..)) => (format!("(*{})", c), self.resolve(&i)),
                     other => (c, other),
@@ -2544,6 +2565,50 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // the address of an Rc's box, from its pointer (thin, or the data half of a fat one)
+    pub fn rc_box_ptr(&self, c: &str, t: &Ty) -> String {
+        let Ty::Rc(i) = self.raw(t) else { return c.to_string() };
+        let di = self.deep(&i);
+        match &di {
+            Ty::Dyn(_) => format!("({}).d", c),
+            Ty::Slice(_) => format!("({}).p", c),
+            _ if crate::emit::unsized_app(&di) => format!("({}).p", c),
+            _ => c.to_string(),
+        }
+    }
+
+    // Rc::clone: the same pointer, one more owner
+    pub fn rc_clone_code(&mut self, c: &str, t: &Ty) -> String {
+        self.rc_fresh = true;
+        format!("({{ __auto_type __rcc = {}; fl_rc_inc({}); __rcc; }})", c, self.rc_box_ptr("__rcc", t))
+    }
+
+    // an Rc owner goes away: one count less, and the contents are dropped when it was the last
+    pub fn rc_drop_code(&mut self, c: &str, t: &Ty) -> R<String> {
+        let Ty::Rc(i) = self.raw(t) else { return Ok(String::new()) };
+        let di = self.deep(&i);
+        let ptr = self.rc_box_ptr("__rd", t);
+        let inner = match &di {
+            Ty::Dyn(tr) => {
+                let k = self.dyn_drop_index(tr);
+                format!("void (*__df)(void*) = (void (*)(void*))__rd.vt[{}]; if (__df) __df(__rd.d); ", k)
+            }
+            Ty::Slice(_) | Ty::Str => String::new(),
+            _ if crate::emit::unsized_app(&di) || has_var(&di) => String::new(),
+            _ => self.drop_glue("(*__rd)", &di)?,
+        };
+        Ok(format!("{{ __auto_type __rd = {}; if (fl_rc_dec({})) {{ {}}} }} ", c, ptr, inner))
+    }
+
+    // whether `e` makes a new Rc owner: Rc::new / Arc::new, or a clone of an Rc
+    pub fn rc_producer(e: &Expr) -> bool {
+        match e {
+            Expr::Call(n, _, a) => a.len() == 1 && matches!(n.trim_start_matches("std::").trim_start_matches("rc::").trim_start_matches("sync::"), "Rc::new" | "Arc::new" | "Rc::clone" | "Arc::clone"),
+            Expr::MCall(_, m, _, a) => m == "clone" && a.is_empty(),
+            _ => false,
+        }
+    }
+
     // size and alignment (as C expressions) of the unsized struct value behind the fat pointer `c`
     pub fn unsized_size_align(&mut self, c: &str, t: &Ty) -> R<(String, String)> {
         // the chain of structs down to the unsized tail, and the field path to it
@@ -2598,6 +2663,11 @@ impl<'a> Fx<'a> {
         let byte = m.starts_with("byte_") || m.starts_with("wrapping_byte_");
         let base = m.trim_start_matches("wrapping_byte_").trim_start_matches("byte_").trim_start_matches("wrapping_");
         Ok(Some(match (m, args.len()) {
+            // a raw slice pointer carries its length; a fat pointer is null when its data address is
+            ("len", 0) if matches!(self.resolve(inner), Ty::Slice(_)) => (format!("((uint64_t)({}).len)", rc), Ty::Int("usize")),
+            ("is_empty", 0) if matches!(self.resolve(inner), Ty::Slice(_)) => (format!("(({}).len == 0)", rc), Ty::Bool),
+            ("is_null", 0) if matches!(self.resolve(inner), Ty::Slice(_)) => (format!("((void*)({}).p == 0)", rc), Ty::Bool),
+            ("is_null", 0) if matches!(self.resolve(inner), Ty::Dyn(_)) => (format!("((void*)({}).d == 0)", rc), Ty::Bool),
             ("is_null", 0) => (format!("((void*)({}) == 0)", rc), Ty::Bool),
             ("read" | "read_volatile" | "read_unaligned", 0) => (format!("(*({}))", rc), inner.clone()),
             ("write" | "write_volatile" | "write_unaligned", 1) => {
@@ -3029,7 +3099,8 @@ impl<'a> Fx<'a> {
         }
         // Rc::clone: copy the pointer
         if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
-            return Ok((rc, rt));
+            let t = self.raw(&rt);
+            return Ok((self.rc_clone_code(&rc, &t), rt));
         }
         // Weak::upgrade: the pointer if there is one
         if m == "upgrade" && args.is_empty() {
@@ -3086,7 +3157,7 @@ impl<'a> Fx<'a> {
                 t0 = self.raw(&i);
             }
             if let Ty::Rc(_) = t0 {
-                return Ok((c0, t0));
+                return Ok((self.rc_clone_code(&c0, &t0), t0));
             }
         }
         if m == "clone" && args.is_empty() {

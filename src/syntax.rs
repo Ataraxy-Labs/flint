@@ -721,7 +721,144 @@ fn tts_to_string(t: &[Tok], pos: &[usize]) -> String {
 
 type R<T> = Result<T, String>;
 
+// `struct S(.., [T]);` / `struct S { .., tail: dyn Tr }`: a struct whose last field is unsized without being generic.
+// It is the generic unsized struct at that tail: `struct S__dst<__Tail: ?Sized>(.., __Tail); type S = S__dst<[T]>;`
+fn desugar_unsized_structs(lx: &Lexed) -> Lexed {
+    let t = &lx.toks;
+    let closer = |open: usize| -> Option<usize> {
+        let mut d = 0i32;
+        for (k, x) in t.iter().enumerate().skip(open) {
+            match x {
+                Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                Tok::P(")") | Tok::P("]") | Tok::P("}") => {
+                    d -= 1;
+                    if d == 0 {
+                        return Some(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    // (struct keyword index, tail type range, end of the item)
+    let mut found: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i + 3 < t.len() {
+        let is_struct = matches!((&t[i], &t[i + 1], &t[i + 2]), (Tok::Ident(k), Tok::Ident(_), Tok::P("(") | Tok::P("{")) if k == "struct");
+        if !is_struct || (i > 0 && matches!(&t[i - 1], Tok::P(".") | Tok::P("::") | Tok::P("$"))) {
+            i += 1;
+            continue;
+        }
+        let tuple = t[i + 2] == Tok::P("(");
+        let Some(close) = closer(i + 2) else { break };
+        // the last field: after the last top-level comma (a trailing comma aside)
+        let mut end = close;
+        if end > i + 3 && t[end - 1] == Tok::P(",") {
+            end -= 1;
+        }
+        let (mut start, mut d, mut angle) = (i + 3, 0i32, 0i32);
+        for k in i + 3..end {
+            match &t[k] {
+                Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                Tok::P(")") | Tok::P("]") | Tok::P("}") => d -= 1,
+                Tok::P("<") => angle += 1,
+                Tok::P(">") => angle -= 1,
+                Tok::P(">>") => angle -= 2,
+                Tok::P(",") if d == 0 && angle <= 0 => start = k + 1,
+                _ => {}
+            }
+        }
+        // skip attributes, visibility and (in a record struct) the field name
+        loop {
+            if start + 1 < end && t[start] == Tok::P("#") && t[start + 1] == Tok::P("[") {
+                match closer(start + 1) {
+                    Some(c) if c < end => start = c + 1,
+                    _ => break,
+                }
+            } else if start < end && matches!(&t[start], Tok::Ident(k) if k == "pub") {
+                start += 1;
+                if start < end && t[start] == Tok::P("(") {
+                    match closer(start) {
+                        Some(c) if c < end => start = c + 1,
+                        _ => break,
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+        if !tuple && start + 1 < end && matches!(&t[start], Tok::Ident(_)) && t[start + 1] == Tok::P(":") {
+            start += 2;
+        }
+        let slice = start < end && t[start] == Tok::P("[") && closer(start) == Some(end - 1) && {
+            let mut d = 0i32;
+            !t[start..end].iter().any(|x| {
+                match x {
+                    Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                    Tok::P(")") | Tok::P("]") | Tok::P("}") => d -= 1,
+                    _ => {}
+                }
+                d == 1 && *x == Tok::P(";")
+            })
+        };
+        let object = start < end && matches!(&t[start], Tok::Ident(k) if k == "dyn");
+        let item_end = if tuple { close + 1 } else { close };
+        if (slice || object) && (!tuple || t.get(close + 1) == Some(&Tok::P(";"))) {
+            found.push((i, start, end, item_end));
+        }
+        i = close + 1;
+    }
+    if found.is_empty() {
+        return Lexed { toks: lx.toks.clone(), pos: lx.pos.clone() };
+    }
+    let mut toks = Vec::with_capacity(t.len() + 16 * found.len());
+    let mut pos = Vec::with_capacity(t.len() + 16 * found.len());
+    let mut next = found.iter().peekable();
+    let mut k = 0;
+    while k < t.len() {
+        let at = lx.pos.get(k).copied().unwrap_or(0);
+        let mut push = |x: Tok| {
+            toks.push(x);
+            pos.push(at);
+        };
+        match next.peek() {
+            Some(&&(si, ts, te, ie)) if k == si + 1 => {
+                let Tok::Ident(name) = &t[k] else { unreachable!() };
+                push(Tok::Ident(format!("{}__dst", name)));
+                for x in [Tok::P("<"), Tok::Ident("__Tail".into()), Tok::P(":"), Tok::P("?"), Tok::Ident("Sized".into()), Tok::P(">")] {
+                    push(x);
+                }
+                for x in &t[k + 1..ts] {
+                    push(x.clone());
+                }
+                push(Tok::Ident("__Tail".into()));
+                for x in &t[te..=ie] {
+                    push(x.clone());
+                }
+                for x in [Tok::Ident("type".into()), Tok::Ident(name.clone()), Tok::P("="), Tok::Ident(format!("{}__dst", name)), Tok::P("<")] {
+                    push(x);
+                }
+                for x in &t[ts..te] {
+                    push(x.clone());
+                }
+                push(Tok::P(">"));
+                push(Tok::P(";"));
+                k = ie + 1;
+                next.next();
+            }
+            _ => {
+                push(t[k].clone());
+                k += 1;
+            }
+        }
+    }
+    Lexed { toks, pos }
+}
+
 pub fn parse(lx: &Lexed) -> R<Program> {
+    let desugared = desugar_unsized_structs(lx);
+    let lx = &desugared;
     // pre-scan `const NAME: T = INT;` so array lengths can name them
     let mut consts = HashMap::new();
     for w in lx.toks.windows(6) {
