@@ -4735,11 +4735,29 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             _ => None,
         };
         if let Some(o) = obj {
+            let z = self.fresh("zo");
+            // a borrowed iterator object (or a place) is stepped in place: the caller sees it advance
+            if self.iter_obj(&o) {
+                let (c, t) = self.expr(&o, None)?;
+                let (pc, el) = match self.resolve(&t) {
+                    Ty::Ref(i, _) => match self.resolve(&i) {
+                        Ty::App(n, a) if n == "FlIter" => (c.clone(), a[0].clone()),
+                        _ => (String::new(), Ty::Unit),
+                    },
+                    Ty::App(n, a) if n == "FlIter" && (is_lvalue(&o) || c.starts_with("(*")) => (format!("(&{})", c), a[0].clone()),
+                    _ => (String::new(), Ty::Unit),
+                };
+                if !pc.is_empty() {
+                    let (nx, _) = self.iter_helpers(&el)?;
+                    let it = Ty::App("FlIter".into(), vec![el.clone()]);
+                    let ot = Ty::Opt(Box::new(el.clone()));
+                    return Ok((format!("{}* {z} = {}; {} {z}_o; ", cty(&it), pc, cty(&ot)), format!("({z}_o = {nx}({z})).tag"), format!("{z}_o.val"), el));
+                }
+            }
             let (c, el) = self.iter_value(&o)?;
             let (nx, _) = self.iter_helpers(&el)?;
             let it = Ty::App("FlIter".into(), vec![el.clone()]);
             let ot = Ty::Opt(Box::new(el.clone()));
-            let z = self.fresh("zo");
             return Ok((format!("{} {z} = {}; {} {z}_o; ", cty(&it), c, cty(&ot)), format!("({z}_o = {nx}(&{z})).tag"), format!("{z}_o.val"), el));
         }
         let src = self.source(e, false, rest)?;

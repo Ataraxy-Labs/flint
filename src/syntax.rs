@@ -5578,7 +5578,35 @@ impl<T> std::ops::DerefMut for ManuallyDrop<T> {
 }
 "#;
 
+// MaybeUninit<T>: a union of the value and nothing (same size and layout as T); uninit is zeroed memory
+const MAYBE_UNINIT_PRELUDE: &str = r#"
+pub union MaybeUninit<T> { value: T, empty: () }
+impl<T> MaybeUninit<T> {
+    pub fn new(val: T) -> MaybeUninit<T> { MaybeUninit { value: val } }
+    pub fn uninit() -> MaybeUninit<T> { unsafe { std::mem::zeroed() } }
+    pub fn zeroed() -> MaybeUninit<T> { unsafe { std::mem::zeroed() } }
+    pub unsafe fn assume_init(self) -> T { self.value }
+    pub unsafe fn assume_init_read(&self) -> T { std::ptr::read(&self.value) }
+    pub unsafe fn assume_init_ref(&self) -> &T { &self.value }
+    pub unsafe fn assume_init_mut(&mut self) -> &mut T { &mut self.value }
+    pub fn write(&mut self, val: T) -> &mut T { unsafe { self.value = val; &mut self.value } }
+    pub fn as_ptr(&self) -> *const T { unsafe { &self.value as *const T } }
+    pub fn as_mut_ptr(&mut self) -> *mut T { unsafe { &mut self.value as *mut T } }
+}
+"#;
+
 pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
+    if src.contains("MaybeUninit") && !prog.structs.iter().any(|s| s.name == "MaybeUninit") {
+        if let Ok(lx) = lex(MAYBE_UNINIT_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
+    }
     if !src.contains("ManuallyDrop") || prog.structs.iter().any(|s| s.name == "ManuallyDrop") {
         return;
     }

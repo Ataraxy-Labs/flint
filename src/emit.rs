@@ -1979,6 +1979,27 @@ impl<'a> Fx<'a> {
         Some(out)
     }
 
+    // the C type of a value whose type may still be settled later (an array length or associated type decided by
+    // a later statement): a placeholder the end of the function resolves
+    pub fn cty_late(&self, t: &Ty) -> String {
+        let n = self.norm_ty(&self.deep_open(t));
+        fn open(t: &Ty) -> bool {
+            match t {
+                Ty::ArrayN(..) | Ty::Assoc(..) => true,
+                Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Vec(i) | Ty::Boxed(i) | Ty::Slice(i) | Ty::Rc(i) => open(i),
+                Ty::Tuple(ts) | Ty::App(_, ts) => ts.iter().any(open),
+                Ty::Res(a, b) => open(a) || open(b),
+                _ => false,
+            }
+        }
+        if open(&n) {
+            let v = self.new_var();
+            let _ = self.unify(&v, &n, "value");
+            return cty(&v);
+        }
+        cty(&n)
+    }
+
     // like deep, but an integer literal's type stays undecided
     pub fn deep_open(&self, t: &Ty) -> Ty {
         match self.resolve(t) {
@@ -2496,7 +2517,7 @@ impl<'a> Fx<'a> {
                 }
                 if let Pat::Bind(n) = p {
                     let cn = self.fresh(n);
-                    let mut line = format!("{} {} = {};", cty(&ty), cn, c);
+                    let mut line = format!("{} {} = {};", self.cty_late(&ty), cn, c);
                     let dt = self.deep(&ty);
                     if !has_var(&dt) && needs_drop_glue(self.g, &dt, 0) {
                         // a drop flag: the value is dropped at scope end only if no path moved it
