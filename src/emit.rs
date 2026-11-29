@@ -561,6 +561,21 @@ pub fn gat_split(b: &Ty) -> (Ty, Vec<Ty>) {
     }
 }
 
+// bind an impl's generics from the queried base: `__tr<B, trait args..>` on either side carries trait arguments
+pub fn assoc_match(target: &Ty, b: &Ty, map: &mut HashMap<String, Ty>) {
+    let (tb, ta) = match target { Ty::App(n, a) if n == "__tr" && !a.is_empty() => (a[0].clone(), a[1..].to_vec()), t => (t.clone(), vec![]) };
+    let (bb, ba) = match b { Ty::App(n, a) if n == "__tr" && !a.is_empty() => (a[0].clone(), a[1..].to_vec()), t => (t.clone(), vec![]) };
+    crate::ext::match_ty(&tb, &bb, map);
+    for (p, a) in ta.iter().zip(&ba) {
+        crate::ext::match_ty(p, a, map);
+    }
+}
+
+// the type an associated-type lookup is keyed by (without trait arguments)
+pub fn assoc_base(b: &Ty) -> Ty {
+    match b { Ty::App(n, a) if n == "__tr" && !a.is_empty() => a[0].clone(), t => t.clone() }
+}
+
 // bind a GAT's own parameters (marked '@' in the impl generics list) to its arguments
 pub fn gat_bind(ig: &[String], args: &[Ty], map: &mut HashMap<String, Ty>) {
     for (p, a) in ig.iter().filter_map(|g| g.strip_prefix('@')).zip(args) {
@@ -576,10 +591,10 @@ pub fn norm_assoc(g: &Globals, t: &Ty) -> Ty {
             let b0 = r(b);
             let (b, gat_args) = gat_split(&b0);
             if !has_var(&b) && !gat_args.iter().any(has_var) {
-                let key = crate::syntax::type_key(&b);
+                let key = crate::syntax::type_key(&assoc_base(&b));
                 if let Some((at, ig, target)) = g.assoc.get(&(key, n.clone())).or_else(|| g.assoc.get(&("__any".to_string(), n.clone()))) {
                     let mut map: HashMap<String, Ty> = HashMap::new();
-                    crate::ext::match_ty(target, &b, &mut map);
+                    assoc_match(target, &b, &mut map);
                     gat_bind(ig, &gat_args, &mut map);
                     let out = subst(at, &map);
                     if &out != t {
@@ -1950,7 +1965,7 @@ impl<'a> Fx<'a> {
         if has_var(&b) || gat_args.iter().any(has_var) {
             return None;
         }
-        let key = crate::syntax::type_key(&b);
+        let key = crate::syntax::type_key(&assoc_base(&b));
         if !self.g.assoc.contains_key(&(key.clone(), n.to_string())) && matches!(n, "IntoIter" | "Item") {
             // std collections: IntoIterator::IntoIter / Item
             let item = match &b {
@@ -1968,7 +1983,7 @@ impl<'a> Fx<'a> {
         }
         let (at, ig, target) = self.g.assoc.get(&(key.clone(), n.to_string())).or_else(|| self.g.assoc.get(&("__any".to_string(), n.to_string())))?.clone();
         let mut map: HashMap<String, Ty> = HashMap::new();
-        crate::ext::match_ty(&target, &b, &mut map);
+        assoc_match(&target, &b, &mut map);
         gat_bind(&ig, &gat_args, &mut map);
         Some(subst(&at, &map))
     }
@@ -1980,10 +1995,10 @@ impl<'a> Fx<'a> {
         if matches!(b, Ty::Var(_) | Ty::Param(_)) {
             return None;
         }
-        let key = crate::syntax::type_key(&b);
+        let key = crate::syntax::type_key(&assoc_base(&b));
         let (at, ig, target) = self.g.assoc.get(&(key, n.to_string()))?.clone();
         let mut map: HashMap<String, Ty> = HashMap::new();
-        crate::ext::match_ty(&target, &b, &mut map);
+        assoc_match(&target, &b, &mut map);
         gat_bind(&ig, &gat_args, &mut map);
         let out = subst(&at, &map);
         if matches!(out, Ty::Param(_)) || out == Ty::Assoc(Box::new(base.clone()), n.to_string()) {

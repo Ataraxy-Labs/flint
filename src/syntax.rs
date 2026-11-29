@@ -752,7 +752,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                         // the GAT's own parameters ride along in the generics list, marked with '@'
                         let mut ig2 = ig.clone();
                         ig2.extend(own_g.iter().map(|g| format!("@{}", g)));
-                        prog.assoc.push((owner.clone(), an, at, ig2, target.clone()));
+                        // the impl's trait arguments ride along in the target (`__tr<target, trait args..>`)
+                        let ta = prog.impl_targs.last().cloned().unwrap_or_default();
+                        let tgt = if ta.is_empty() { target.clone() } else { Ty::App("__tr".into(), std::iter::once(target.clone()).chain(ta).collect()) };
+                        prog.assoc.push((owner.clone(), an, at, ig2, tgt));
                     }
                     p.gparams = saved_g;
                     while !p.eat(";") {
@@ -1308,8 +1311,12 @@ impl<'a> Parser<'a> {
         }
         if self.eat("<") {
             let base = self.ty()?;
+            let mut tr_args: Vec<Ty> = vec![];
             if self.eat_kw("as") {
-                let _ = self.ty()?;
+                // `<B as Tr<A..>>::N`: the trait's arguments can decide N (`impl<X> Tr<X> for B { type N = X; }`)
+                if let Ok(Ty::App(_, a)) = self.ty() {
+                    tr_args = a;
+                }
             }
             if self.gt {
                 self.gt = false;
@@ -1319,6 +1326,9 @@ impl<'a> Parser<'a> {
             self.expect("::")?;
             let mut an = self.ident()?;
             let mut base = base;
+            if !tr_args.is_empty() {
+                base = Ty::App("__tr".into(), std::iter::once(base).chain(tr_args).collect());
+            }
             if self.is("<") {
                 let a = self.type_args()?;
                 if !a.is_empty() {
