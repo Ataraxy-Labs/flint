@@ -89,6 +89,7 @@ pub struct Globals {
     // functions that const and static initializers call (lowered like any other request)
     pub init_reqs: RefCell<Vec<(String, Vec<Ty>)>>,
     pub const_exprs: HashMap<String, Expr>, // every const's initializer (for constant evaluation at a use)
+    pub trait_impls: Vec<(String, Ty, Vec<String>, Vec<Ty>)>, // (trait, target, impl generics, trait arguments)
 }
 
 // a closure passed to a generic function: its body is expanded inside the callee, reaching captured variables
@@ -386,16 +387,22 @@ pub fn globals(p: &Program) -> R<Globals> {
         }
         trait_supers.insert(t.name.clone(), out);
     }
+    let mut assoc_extra: Vec<(String, String, Ty, Ty)> = Vec::new();
     // `dyn Foo<A>`: Foo's methods with its parameters replaced, implemented by every type with `impl Foo<A>`
     let mut traits: HashSet<String> = traits;
     for (spec, base, args) in crate::syntax::DYN_SPECS.lock().unwrap().iter() {
         let Some(t) = p.traits.iter().find(|t| &t.name == base) else { continue };
         let m: HashMap<String, Ty> = t.generics.iter().cloned().zip(args.iter().cloned()).collect();
+        let binds = crate::syntax::DYN_BINDS.lock().unwrap().get(spec).cloned().unwrap_or_default();
+        let fix = |ty: &Ty| replace_self_assoc(&subst(ty, &m), &binds);
         let sigs: Vec<Func> = trait_sigs.get(base).cloned().unwrap_or_default().into_iter().map(|mut f| {
-            f.params = f.params.iter().map(|(q, ty)| (q.clone(), subst(ty, &m))).collect();
-            f.ret = subst(&f.ret, &m);
+            f.params = f.params.iter().map(|(q, ty)| (q.clone(), fix(ty))).collect();
+            f.ret = fix(&f.ret);
             f
         }).collect();
+        for (an, at) in &binds {
+            assoc_extra.push((format!("dyn_{}", spec), an.clone(), at.clone(), Ty::Dyn(spec.clone())));
+        }
         trait_sigs.insert(spec.clone(), sigs);
         trait_supers.insert(spec.clone(), trait_supers.get(base).cloned().unwrap_or_default());
         traits.insert(spec.clone());
@@ -407,6 +414,9 @@ pub fn globals(p: &Program) -> R<Globals> {
     }
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
     let mut assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)> = p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect();
+    for (k, n, t, target) in assoc_extra {
+        assoc.entry((k, n)).or_insert((t, vec![], target));
+    }
     assoc.entry(("FlIter".into(), "Item".into())).or_insert((Ty::Param("T".into()), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
     // blanket impls: `impl<T: A + B> Tr for T`
     let blanket: Vec<(String, Vec<String>)> = p
@@ -418,7 +428,7 @@ pub fn globals(p: &Program) -> R<Globals> {
             _ => None,
         })
         .collect();
-    Ok(Globals { blanket, structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), const_args, init_reqs: RefCell::new(vec![]), const_exprs: p.consts.iter().map(|(n, _, e)| (n.clone(), e.clone())).collect() })
+    Ok(Globals { blanket, structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), const_args, init_reqs: RefCell::new(vec![]), const_exprs: p.consts.iter().map(|(n, _, e)| (n.clone(), e.clone())).collect(), trait_impls: p.impls.iter().zip(&p.impl_targs).filter_map(|((tr, t, ig), ta)| tr.as_ref().map(|tr| (tr.clone(), t.clone(), ig.clone(), ta.clone()))).collect() })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -634,6 +644,29 @@ pub fn int_bits(t: &Ty) -> u32 {
             _ => 32,
         },
         _ => 64,
+    }
+}
+
+// `Self::A` / `<Self as Tr>::A` replaced by the type a trait object fixes for A
+fn replace_self_assoc(t: &Ty, binds: &[(String, Ty)]) -> Ty {
+    if binds.is_empty() {
+        return t.clone();
+    }
+    let r = |x: &Ty| replace_self_assoc(x, binds);
+    match t {
+        Ty::Assoc(b, n) if matches!(&**b, Ty::Param(p) if p == "Self") || matches!(&**b, Ty::App(tr, a) if tr == "__tr" && matches!(a.first(), Some(Ty::Param(p)) if p == "Self")) => {
+            binds.iter().find(|(bn, _)| bn == n).map_or_else(|| t.clone(), |(_, bt)| bt.clone())
+        }
+        Ty::Ref(i, mu) => Ty::Ref(Box::new(r(i)), *mu),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(r).collect()),
+        Ty::Opt(i) => Ty::Opt(Box::new(r(i))),
+        Ty::Res(a, b) => Ty::Res(Box::new(r(a)), Box::new(r(b))),
+        Ty::App(n, a) => Ty::App(n.clone(), a.iter().map(r).collect()),
+        Ty::Vec(i) => Ty::Vec(Box::new(r(i))),
+        Ty::Boxed(i) => Ty::Boxed(Box::new(r(i))),
+        Ty::Slice(i) => Ty::Slice(Box::new(r(i))),
+        Ty::Array(i, n) => Ty::Array(Box::new(r(i)), *n),
+        _ => t.clone(),
     }
 }
 
@@ -1484,6 +1517,34 @@ fn fgen_map(name: &str, g: &Globals, args: &[Ty]) -> HashMap<String, Ty> {
     g.funcs.get(name).map(|f| f.generics.iter().cloned().zip(args.iter().cloned()).collect()).unwrap_or_default()
 }
 
+// where explicit type arguments start among a function's generics: after its owner's, before the anonymous
+// parameters `impl Trait` introduced (which a turbofish never names)
+pub fn targ_offset(f: &Func, n: usize) -> usize {
+    let anon = f.generics.iter().rev().take_while(|g| g.starts_with("__impl")).count();
+    f.generics.len().saturating_sub(anon).saturating_sub(n)
+}
+
+thread_local! {
+    static RPIT_PROBE: RefCell<Option<Ty>> = const { RefCell::new(None) };
+    static RPIT_CACHE: RefCell<HashMap<String, Option<Ty>>> = RefCell::new(HashMap::new());
+}
+
+// the concrete type behind a function's return-position `impl Trait` parameters (given as Var(u32::MAX) in
+// `args`): the function's body is type-checked once and its result read back
+pub fn rpit_type(f: &Func, g: &Globals, args: &[Ty]) -> Option<Ty> {
+    let key = format!("{}{:?}", f.name, args);
+    if let Some(r) = RPIT_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return r;
+    }
+    RPIT_CACHE.with(|c| c.borrow_mut().insert(key.clone(), None)); // a recursive use finds nothing
+    let outer = RPIT_PROBE.with(|p| p.borrow_mut().replace(Ty::Unit));
+    let _ = emit_unit(f, g, args);
+    let got = RPIT_PROBE.with(|p| std::mem::replace(&mut *p.borrow_mut(), outer));
+    let r = got.filter(|t| *t != Ty::Unit || f.body.tail.is_none()).filter(|t| !has_var(t));
+    RPIT_CACHE.with(|c| c.borrow_mut().insert(key, r.clone()));
+    r
+}
+
 pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     if args.len() != f.generics.len() {
         return Err(format!("{} needs {} type arguments", f.name, f.generics.len()));
@@ -1608,6 +1669,12 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
         body.push_str(&format!("  {}\n", x.drop_calls(&scope)?));
     } else if ret != Ty::Unit && ret != Ty::Never && !diverges_block(&f.body) {
         return Err(format!("missing return value of type {}", show(&ret)));
+    }
+    // probing for a return-position `impl Trait`: the type the body produced is all that is wanted
+    if RPIT_PROBE.with(|p| p.borrow().is_some()) {
+        let t = x.deep(&ret);
+        RPIT_PROBE.with(|p| *p.borrow_mut() = Some(t));
+        return Err("rpit probe".into());
     }
     // `as *const _` casts no later use decided: the operand's pointee
     for (t, f) in std::mem::take(&mut x.cast_defaults) {
@@ -2292,6 +2359,8 @@ impl<'a> Fx<'a> {
             // std's own associated types: arithmetic Output of numbers, Deref Target of boxes and references
             match (&b, n) {
                 (Ty::Int(_) | Ty::Float(_) | Ty::Bool, "Output") => return Some(b.clone()),
+                // `<i32 as Add<i32>>::Output`
+                (Ty::App(tr, a), "Output") if tr == "__tr" && !a.is_empty() && matches!(a[0], Ty::Int(_) | Ty::Float(_) | Ty::Bool) && !self.g.assoc.contains_key(&(crate::syntax::type_key(&a[0]), n.to_string())) => return Some(a[0].clone()),
                 (Ty::Boxed(i) | Ty::Rc(i) | Ty::Ref(i, _), "Target") => return Some((**i).clone()),
                 (Ty::String, "Target") => return Some(Ty::Str),
                 (Ty::Vec(e), "Target") => return Some(Ty::Slice(e.clone())),
@@ -2672,6 +2741,12 @@ impl<'a> Fx<'a> {
                             self.unify(&e, &e2, "slice").ok()?;
                             self.use_ty(&st);
                             return Some(format!("(({}){{ ({}).a, {} }})", cty(&st), c, n));
+                        }
+                        // &&[T] -> &[T]
+                        Ty::Ref(x, xm) if ok_mut && (xm || !m2) && matches!(self.resolve(&x), Ty::Slice(ref e2) if self.fits(&e, e2)) => {
+                            let Ty::Slice(e2) = self.resolve(&x) else { unreachable!() };
+                            self.unify(&e, &e2, "slice").ok()?;
+                            return Some(c);
                         }
                         _ => {}
                     }
@@ -4279,7 +4354,7 @@ impl<'a> Fx<'a> {
                         let (c, t) = self.var(&nn, expect)?;
                         let _ = c;
                         let f = &self.g.funcs[&nn];
-                        let own = f.generics.len().saturating_sub(targs.len());
+                        let own = targ_offset(f, targs.len());
                         let gargs: Vec<Ty> = f.generics.iter().map(|_| self.new_var()).collect();
                         for (k, ta) in targs.iter().enumerate() {
                             let ta = self.src_ty(ta);
@@ -4750,6 +4825,10 @@ impl<'a> Fx<'a> {
                 // a const generic bound to a named constant
                 return self.var(&k, expect);
             }
+            if k == "true" || k == "false" {
+                // a bool const generic
+                return Ok(((if k == "true" { "1" } else { "0" }).to_string(), Ty::Bool));
+            }
             if let Some(v) = k.strip_prefix('#') {
                 // the parameter's declared type is not tracked: the value behaves like an integer literal
                 let v = v.to_string();
@@ -4926,6 +5005,12 @@ impl<'a> Fx<'a> {
             _ => {}
         }
         let normed = self.norm(name);
+        // a generic unit struct as a value (`PhantomData::<T>`)
+        if let Some(d) = self.g.structs.get(&normed) {
+            if d.fields.is_empty() && d.generics.len() == targs.len() {
+                return Some(Ty::App(normed.clone(), targs));
+            }
+        }
         let (en, _) = normed.rsplit_once("::")?;
         let d = self.g.enums.get(en)?;
         if d.generics.len() != targs.len() || self.variant(&normed, None).is_none() {
@@ -5494,6 +5579,10 @@ impl<'a> Fx<'a> {
                 }
             };
             (struct_fields(self.g, &ty).unwrap().0, None, ty)
+        } else if let Some(at) = n.split_once("::").filter(|(p, a)| self.sub.contains_key(*p) && !a.contains("::")).map(|(p, a)| self.resolve(&Ty::Assoc(Box::new(self.sub[p].clone()), a.to_string()))).filter(|t| matches!(t, Ty::Named(_) | Ty::App(..))) {
+            // `T::A { .. }`: the struct the associated type names
+            let sn = crate::syntax::type_key(&at);
+            return self.struct_lit(&sn, fs, Some(&at));
         } else {
             return Err(format!("unknown struct {}", n));
         };
