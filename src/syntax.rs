@@ -366,6 +366,7 @@ pub enum Ty {
     ArrayN(Box<Ty>, Box<Ty>),    // [T; N] with a const-generic length (Param N / Var / Named("#k"))
     FnPtr(Vec<Ty>, Box<Ty>),     // fn(A) -> R
     FnBox(Vec<Ty>, Box<Ty>),     // Box<dyn Fn(A) -> R> / &dyn Fn / impl Fn returned: code + environment
+    Ptr(Box<Ty>, bool),          // raw pointer *const T / *mut T (same C representation as a reference)
 }
 
 impl Ty {
@@ -1371,7 +1372,7 @@ impl<'a> Parser<'a> {
             }
             return Ok(match self.ty()? {
                 t @ Ty::FnBox(..) => t,
-                t => Ty::Ref(Box::new(t), m),
+                t => Ty::Ptr(Box::new(t), m),
             });
         }
         if self.is_kw("for") && matches!(self.peek_at(1), Tok::P("<")) {
@@ -1590,7 +1591,7 @@ impl<'a> Parser<'a> {
             // NonNull<T> is a raw pointer
             "NonNull" if self.is("<") && !self.struct_names.contains(&short) => {
                 let t = self.type_args()?.remove(0);
-                Ty::Ref(Box::new(t), true)
+                Ty::Ptr(Box::new(t), true)
             }
             "DefaultHasher" | "SipHasher" | "SipHasher13" if !self.struct_names.contains(&short) => Ty::Named("FlHasher".into()),
             // std::io::Error
@@ -3696,7 +3697,9 @@ impl<'a> Parser<'a> {
             return Ok(Expr::Deref(Box::new(self.unary()?)));
         }
         if self.eat("&") {
-            if self.is_kw("raw") && matches!(self.peek_at(1), Tok::Ident(k) if k == "const" || k == "mut") {
+            // `&raw const x` / `&raw mut x`: a raw pointer to the place, no borrow
+            let raw = self.is_kw("raw") && matches!(self.peek_at(1), Tok::Ident(k) if k == "const" || k == "mut");
+            if raw {
                 self.i += 1;
             }
             let m = self.eat_kw("mut");
@@ -3706,7 +3709,11 @@ impl<'a> Parser<'a> {
             if self.is("..") || self.is("..=") {
                 return Ok(Expr::Ref(m, Box::new(self.range()?)));
             }
-            return Ok(Expr::Ref(m, Box::new(self.unary()?)));
+            let e = Expr::Ref(m, Box::new(self.unary()?));
+            if raw {
+                return Ok(Expr::Cast(Box::new(e), Ty::Ptr(Box::new(Ty::Var(u32::MAX)), m)));
+            }
+            return Ok(e);
         }
         if self.eat("&&") {
             let m = self.eat_kw("mut");
@@ -4155,7 +4162,8 @@ impl<'a> Parser<'a> {
                     let e = self.expr()?;
                     self.eat(",");
                     self.expect(close)?;
-                    return Ok(Expr::Ref(s == "addr_of_mut", Box::new(e)));
+                    let m = s == "addr_of_mut";
+                    return Ok(Expr::Cast(Box::new(Expr::Ref(m, Box::new(e))), Ty::Ptr(Box::new(Ty::Var(u32::MAX)), m)));
                 }
                 if self.is("!") && (s == "assert_matches" || s == "debug_assert_matches") {
                     // assert_matches!(e, pat) is assert!(matches!(e, pat))
@@ -5436,6 +5444,7 @@ pub fn type_key(t: &Ty) -> String {
         Ty::Slice(_) => "slice".into(),
         Ty::Boxed(i) => format!("Box_{}", type_key(i)),
         Ty::Ref(i, _) | Ty::Rc(i) => type_key(i),
+        Ty::Ptr(..) => "ptr".into(),
         Ty::Map(..) => "HashMap".into(),
         Ty::Set(..) => "HashSet".into(),
         Ty::Param(_) => "__any".into(),
@@ -5524,6 +5533,7 @@ pub fn subst_params(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
         Ty::App(n, a) => Ty::App(n.clone(), a.iter().map(r).collect()),
         Ty::Vec(i) => Ty::Vec(Box::new(r(i))),
         Ty::Boxed(i) => Ty::Boxed(Box::new(r(i))),
+        Ty::Ptr(i, mu) => Ty::Ptr(Box::new(r(i)), *mu),
         Ty::Slice(i) => Ty::Slice(Box::new(r(i))),
         Ty::Rc(i) => Ty::Rc(Box::new(r(i))),
         Ty::Map(a, b, so) => Ty::Map(Box::new(r(a)), Box::new(r(b)), *so),
