@@ -1501,6 +1501,21 @@ impl<'a> Fx<'a> {
 
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        let r = self.method_inner(recv, m, targs, args, expect)?;
+        // a variable passed by value to a method is moved into it
+        for a in args {
+            if let Expr::Var(n) = a {
+                if let Some((t, _)) = self.lookup(n) {
+                    if !matches!(self.resolve(&t), Ty::Closure(_)) {
+                        self.consume(a, &t);
+                    }
+                }
+            }
+        }
+        Ok(r)
+    }
+
+    fn method_inner(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
         let targs: Vec<Ty> = targs.iter().map(|t| self.src_ty(t)).collect();
         if TERMINALS.contains(&m) && (is_chain(recv) || (m != "next" && self.user_iter(recv))) {
             return self.pipeline(recv, Terminal::Method(m.to_string(), args.to_vec(), targs), expect);
@@ -2537,7 +2552,21 @@ impl<'a> Fx<'a> {
 
     pub fn for_loop(&mut self, label: Option<String>, p: &Pat, it: &Expr, b: &Block) -> R<(String, Ty)> {
         let chain = if is_chain(it) || self.user_iter(it) { it.clone() } else { Expr::MCall(Box::new(it.clone()), "into_iter".into(), vec![], vec![]) };
-        self.pipeline(&chain, Terminal::For(label, p.clone(), b.clone()), None)
+        let r = self.pipeline(&chain, Terminal::For(label, p.clone(), b.clone()), None)?;
+        // `for x in v` moves v (its elements now belong to the loop)
+        let root = match it {
+            Expr::Var(_) => Some(it),
+            Expr::MCall(r, m, _, a) if m == "into_iter" && a.is_empty() && matches!(**r, Expr::Var(_)) => Some(&**r),
+            _ => None,
+        };
+        if let Some(v @ Expr::Var(n)) = root {
+            if let Some((t, _)) = self.lookup(n) {
+                if matches!(self.resolve(&t), Ty::Vec(_) | Ty::Array(..) | Ty::Map(..) | Ty::Set(..) | Ty::Opt(_)) {
+                    self.consume(v, &t);
+                }
+            }
+        }
+        Ok(r)
     }
 
     fn pipeline(&mut self, chain: &Expr, term: Terminal, expect: Option<&Ty>) -> R<(String, Ty)> {
@@ -3014,10 +3043,23 @@ impl<'a> Fx<'a> {
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
                     pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, code));
+                    self.decl_depth.insert(cn.clone(), self.loop_depth);
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 let (bc, _) = self.block(b, None)?;
-                Ok((String::new(), format!("{}{};", pre, bc), String::new(), Ty::Unit))
+                // the element's destructors run at the end of each iteration (unless the body moved it)
+                let mut drops = String::new();
+                if matches!(p, Pat::Wild) {
+                    drops = self.drop_glue(elem, ety)?;
+                } else {
+                    let scope = self.scopes.last().cloned().unwrap_or_default();
+                    for (_, bt, cn) in scope.iter().rev() {
+                        if !self.moved.contains_key(cn) {
+                            drops.push_str(&self.drop_glue(cn, bt)?);
+                        }
+                    }
+                }
+                Ok((String::new(), format!("{}{}; {}", pre, bc, drops), String::new(), Ty::Unit))
             }
             Terminal::Extend(target, el) => {
                 self.unify(el, ety, "extend")?;
