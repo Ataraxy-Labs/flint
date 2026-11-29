@@ -5545,6 +5545,11 @@ impl<'a> Fx<'a> {
                     binds.push((n.clone(), ty.clone(), code.to_string()));
                 }
             }
+            // `&p` against a `&str` (flint's str is already the reference): `&ref s` binds the same &str
+            Pat::Ref(q) if matches!(self.resolve(&ty), Ty::Str) => match &**q {
+                Pat::RefBind(n, _) => binds.push((n.clone(), Ty::Str, code.to_string())),
+                q => return self.pat_test(q, code, &ty, false, irrefutable),
+            },
             Pat::Ref(_) => return Err(format!("`&` pattern against a non-reference {}", show(&self.deep(&ty)))),
             Pat::Lit(e) => {
                 let (c, t) = self.expr(e, Some(&ty))?;
