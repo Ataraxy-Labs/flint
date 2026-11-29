@@ -2158,7 +2158,23 @@ impl<'a> Fx<'a> {
                 let cl = self.clone_code(&format!("{}__x", v), &t0)?;
                 (format!("({{ {0} {1}; {2} {1}__x = {3}; for (uint64_t {4} = 0; {4} < {5}; {4}++) {1}.a[{4}] = {6}; {1}; }})", cty(&t), v, fty(&t0), c, k, n, cl), t)
             }
-            Expr::Range(..) => return Err("ranges can only be used in `for` loops, iterator chains, slicing and patterns for now".into()),
+            Expr::Range(lo, hi, incl) => {
+                // a range value: one of the std::ops range structs
+                let open = |x: &Expr| matches!(x, Expr::Var(v) if v == "..");
+                let f = |n: &str, e: &Expr| (n.to_string(), e.clone());
+                let lit = match (open(lo), open(hi), *incl) {
+                    (false, false, false) => Expr::StructLit("Range".into(), vec![f("start", lo), f("end", hi)]),
+                    (false, false, true) => Expr::StructLit("RangeInclusive".into(), vec![f("start", lo), f("end", hi), f("exhausted", &Expr::Bool(false))]),
+                    (false, true, _) => Expr::StructLit("RangeFrom".into(), vec![f("start", lo)]),
+                    (true, false, false) => Expr::StructLit("RangeTo".into(), vec![f("end", hi)]),
+                    (true, false, true) => Expr::StructLit("RangeToInclusive".into(), vec![f("end", hi)]),
+                    (true, true, _) => Expr::Var("RangeFull".into()),
+                };
+                if !self.g.structs.contains_key("Range") {
+                    return Err("ranges can only be used in `for` loops, iterator chains, slicing and patterns for now".into());
+                }
+                return self.expr(&lit, expect);
+            }
             Expr::Assign(op, l, r) => {
                 // a field or index of a method result is a place too (`cell.borrow_mut().x = 1`)
                 let through_call = matches!(&**l, Expr::Field(..) | Expr::Index(..));
