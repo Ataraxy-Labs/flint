@@ -120,8 +120,25 @@ fn expand_mods(src: &str, dir: &Path, depth: usize) -> Result<String, String> {
         return Err("modules nested too deeply".into());
     }
     let mut out = String::with_capacity(src.len());
+    // inline `mod name {` blocks: a `mod x;` inside one is looked up under name/
+    let mut inline: Vec<(String, i32)> = Vec::new();
+    let mut bdepth = 0i32;
     for line in src.lines() {
         let t = line.trim();
+        let before = bdepth;
+        bdepth += t.matches('{').count() as i32 - t.matches('}').count() as i32;
+        while inline.last().map_or(false, |(_, d)| bdepth <= *d) {
+            inline.pop();
+        }
+        if let Some(rest) = t.strip_prefix("pub ").unwrap_or(t).strip_prefix("mod ") {
+            if let Some(name) = rest.trim_end().strip_suffix('{') {
+                if bdepth > before {
+                    inline.push((name.trim().to_string(), before));
+                }
+            }
+        }
+        let sub_dir: PathBuf = inline.iter().fold(dir.to_path_buf(), |p, (n, _)| p.join(n));
+        let dir = sub_dir.as_path();
         let t2 = t.strip_prefix("pub ").unwrap_or(t).strip_prefix("pub(crate) ").unwrap_or(t.strip_prefix("pub ").unwrap_or(t));
         if let Some(rest) = t2.strip_prefix("mod ") {
             if let Some(name) = rest.strip_suffix(';') {

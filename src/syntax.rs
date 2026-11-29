@@ -686,14 +686,19 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     // `type Item = T;` : recorded so Self::Item / <X as Trait>::Item resolve
                     p.i += 1;
                     let an = p.ident()?;
+                    let saved_g = p.gparams.clone();
                     if p.is("<") {
-                        p.generics()?;
+                        let own = p.generics()?;
+                        p.gparams.extend(own); // a generic associated type's own parameters
                     }
                     p.where_clause()?;
                     if p.eat("=") {
-                        let at = p.ty()?;
+                        let at = p.ty();
+                        p.gparams = saved_g.clone();
+                        let at = at?;
                         prog.assoc.push((owner.clone(), an, at, ig.clone(), target.clone()));
                     }
+                    p.gparams = saved_g;
                     while !p.eat(";") {
                         p.i += 1;
                     }
@@ -891,6 +896,13 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         }
     }
     prog.uses.extend(std::mem::take(&mut p.local_uses));
+    if !prog.funcs.iter().any(|f| f.name == "main") {
+        // `use path::to::f as main;`
+        if let Some((_, full)) = prog.uses.iter().find(|(l, _)| l == "main").cloned() {
+            let extra = parse(&lex(&format!("fn main() {{ {}(); }}", full))?)?;
+            prog.funcs.extend(extra.funcs);
+        }
+    }
     Ok(prog)
 }
 
@@ -1257,10 +1269,11 @@ impl<'a> Parser<'a> {
             // `impl Trait` in an argument: an anonymous generic parameter of the function
             self.i += 1;
             let mut depth = 0i32;
-            while !(depth == 0 && matches!(self.peek(), Tok::P(",") | Tok::P(")") | Tok::P("]") | Tok::P(">") | Tok::P("{") | Tok::P(";") | Tok::P("=") | Tok::Eof)) {
+            while !(depth == 0 && matches!(self.peek(), Tok::P(",") | Tok::P(")") | Tok::P("]") | Tok::P(">") | Tok::P("{") | Tok::P(";") | Tok::P("=") | Tok::P(">>"))) && self.peek() != &Tok::Eof {
                 match self.peek() {
-                    Tok::P("<") | Tok::P("(") => depth += 1,
-                    Tok::P(">") | Tok::P(")") => depth -= 1,
+                    Tok::P("<") | Tok::P("(") | Tok::P("[") => depth += 1,
+                    Tok::P(">") | Tok::P(")") | Tok::P("]") => depth -= 1,
+                    Tok::P(">>") => depth -= 2,
                     _ => {}
                 }
                 self.i += 1;
@@ -3560,7 +3573,7 @@ fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
             }
         }
         if let (Tok::Ident(k), Tok::Ident(n), Tok::P(":")) = (&t[i], &t[i + 1], &t[i + 2]) {
-            if k == "const" && n != "fn" {
+            if k == "const" && n != "fn" && !(i > 0 && matches!(t[i - 1], Tok::P("<") | Tok::P(","))) {
                 // the type, up to `=` at depth 0
                 let mut j = i + 3;
                 let mut depth = 0i32;
@@ -3649,6 +3662,11 @@ fn chain_if(items: Vec<(Option<Pat>, Expr)>, t: Block, el: Option<Box<Expr>>) ->
     out.unwrap()
 }
 
+// is the keyword at i at the start of an item (not `impl Trait` in a type)?
+fn item_pos(t: &[Tok], i: usize) -> bool {
+    i == 0 || matches!(&t[i - 1], Tok::P("}") | Tok::P(";") | Tok::P("{") | Tok::P("]") | Tok::P(")")) || matches!(&t[i - 1], Tok::Ident(k) if k == "unsafe" || k == "pub" || k == "default" || k == "auto")
+}
+
 // names declared by more than one item (fn, struct, enum, union, trait, type, static, const), not counting
 // impl / trait members
 fn scan_dup_items(t: &[Tok]) -> std::collections::HashSet<String> {
@@ -3658,7 +3676,7 @@ fn scan_dup_items(t: &[Tok]) -> std::collections::HashSet<String> {
     let mut last_kw_assoc = false;
     for i in 0..t.len() {
         match &t[i] {
-            Tok::Ident(k) if k == "impl" || k == "trait" => last_kw_assoc = true,
+            Tok::Ident(k) if (k == "impl" || k == "trait") && item_pos(t, i) => last_kw_assoc = true,
             Tok::Ident(k) if k == "fn" || k == "mod" || k == "struct" || k == "enum" || k == "union" => last_kw_assoc = false,
             Tok::P("{") => {
                 stack.push(last_kw_assoc);
@@ -3697,7 +3715,7 @@ fn scan_aliases(t: &[Tok]) -> HashMap<String, Vec<Tok>> {
     let mut i = 0;
     while i < t.len() {
         match &t[i] {
-            Tok::Ident(k) if k == "impl" || k == "trait" => last_kw_assoc = true,
+            Tok::Ident(k) if (k == "impl" || k == "trait") && item_pos(t, i) => last_kw_assoc = true,
             Tok::Ident(k) if k == "fn" || k == "mod" || k == "struct" || k == "enum" || k == "union" => last_kw_assoc = false,
             Tok::P("{") => {
                 stack.push(last_kw_assoc);
@@ -3772,6 +3790,15 @@ impl<'a> Parser<'a> {
         Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], thread_locals: self.thread_locals.clone(), dup_items: self.dup_items.clone(), renames: 0, macro_block: false }
     }
 
+    fn const_value_of(&self, toks: &[Tok], d: usize) -> Option<Expr> {
+        let mut sp = self.sub_parser(toks);
+        let v = sp.expr().ok()?;
+        if sp.peek() != &Tok::Eof {
+            return None;
+        }
+        self.const_value(&v, d + 1)
+    }
+
     // resolve named constants, tuple fields and array indexing down to a literal-ish expression
     fn const_value(&self, e: &Expr, d: usize) -> Option<Expr> {
         if d > 64 {
@@ -3786,12 +3813,14 @@ impl<'a> Parser<'a> {
                 let last = n.rsplit("::").next().unwrap_or(n);
                 match self.const_toks.get(n.as_str()).or_else(|| self.const_toks.get(last)) {
                     Some(Some(toks)) => {
-                        let mut sp = self.sub_parser(toks);
-                        let v = sp.expr().ok()?;
-                        if sp.peek() != &Tok::Eof {
-                            return None;
+                        thread_local!(static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+                        if DEPTH.with(|x| x.get()) > 32 {
+                            return None; // a constant defined in terms of itself
                         }
-                        self.const_value(&v, d + 1)
+                        DEPTH.with(|x| x.set(x.get() + 1));
+                        let r = self.const_value_of(toks, d);
+                        DEPTH.with(|x| x.set(x.get() - 1));
+                        r
                     }
                     Some(None) => None,
                     None => Some(e.clone()),
@@ -4345,6 +4374,9 @@ pub fn cfg_true(t: &[Tok]) -> bool {
                 "target_family" => v == "unix",
                 "target_pointer_width" => v == "64",
                 "target_endian" => v == "little",
+                "target_arch" => v == std::env::consts::ARCH || (v == "aarch64" && std::env::consts::ARCH == "aarch64"),
+                "target_vendor" => v == "apple",
+                "target_has_atomic" => matches!(v.as_str(), "8" | "16" | "32" | "64" | "ptr"),
                 "panic" => v == "unwind",
                 _ => false,
             };
