@@ -179,7 +179,7 @@ impl<'a> Fx<'a> {
         } else if let Some(vs) = enum_variants(self.g, t) {
             s.push_str(&format!("__h = {}.tag; ", c));
             for (k, (vn, fs, _)) in vs.iter().enumerate() {
-                s.push_str(&format!("if ({}.tag == {}) {{ ", c, k));
+                s.push_str(&format!("if ({}.tag == {}) {{ ", c, crate::emit::enum_tag(self.g, t, k)));
                 for (f, ft) in fs {
                     s.push_str(&format!("__h = __h * 31 + {}; ", self.hash_code(&format!("{}.u.v_{}.m_{}", c, vn, f), ft)?));
                 }

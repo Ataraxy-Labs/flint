@@ -849,7 +849,7 @@ impl<'a> Fx<'a> {
                 return Err(format!("{} takes {} values, given {}", name, fs.len(), args.len()));
             }
             let vn = name.rsplit("::").next().unwrap();
-            let mut parts = vec![format!(".tag = {}", k)];
+            let mut parts = vec![crate::emit::enum_tag_init(self.g, &self.deep(&ety), &crate::emit::enum_tag(self.g, &self.deep(&ety), k), vn)];
             for ((f, ft), a) in fs.iter().zip(args) {
                 let (c, _) = self.expr_coerce(a, ft)?;
                 let c = self.slot(c, ft);

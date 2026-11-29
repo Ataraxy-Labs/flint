@@ -162,6 +162,86 @@ pub fn unsized_app(t: &Ty) -> bool {
     unsized_elem(t).is_some() || unsized_dyn(t).is_some()
 }
 
+// a fieldless enum is stored as its discriminant, in its repr integer (or the smallest integer that fits, as rustc
+// lays it out): the C type of that integer. Enums with data (and the built-in Ordering) keep a variant-index tag.
+pub fn enum_int_tag(g: &Globals, n: &str) -> Option<&'static str> {
+    let d = g.enums.get(n)?;
+    if n == "Ordering" || d.variants.is_empty() || d.discrs.len() != d.variants.len() || !d.variants.iter().all(|v| v.1.is_empty()) {
+        return None;
+    }
+    for r in reprs_of(n) {
+        let c = match r.as_str() {
+            "i8" => "int8_t", "i16" => "int16_t", "i32" => "int32_t", "i64" | "isize" => "int64_t",
+            "u8" => "uint8_t", "u16" => "uint16_t", "u32" => "uint32_t", "u64" | "usize" => "uint64_t",
+            _ => continue,
+        };
+        return Some(c);
+    }
+    let (lo, hi) = (*d.discrs.iter().min()?, *d.discrs.iter().max()?);
+    Some(if lo >= 0 {
+        if hi <= 0xff { "uint8_t" } else if hi <= 0xffff { "uint16_t" } else if hi <= 0xffff_ffff { "uint32_t" } else { "uint64_t" }
+    } else if lo >= -128 && hi <= 127 {
+        "int8_t"
+    } else if lo >= -32768 && hi <= 32767 {
+        "int16_t"
+    } else if lo >= -(1i64 << 31) && hi < (1i64 << 31) {
+        "int32_t"
+    } else {
+        "int64_t"
+    })
+}
+
+// an enum with data and `#[repr(u8)]` (any integer): rustc defines its layout as a union of structs that each start
+// with the tag, in that integer. The C type of the tag.
+pub fn enum_repr_tag(g: &Globals, n: &str) -> Option<&'static str> {
+    let d = g.enums.get(n)?;
+    if n == "Ordering" || d.variants.iter().all(|v| v.1.is_empty()) || reprs_of(n).iter().any(|r| r == "C") {
+        return None;
+    }
+    reprs_of(n).iter().find_map(|r| Some(match r.as_str() {
+        "i8" => "int8_t", "i16" => "int16_t", "i32" => "int32_t", "i64" | "isize" => "int64_t",
+        "u8" => "uint8_t", "u16" => "uint16_t", "u32" => "uint32_t", "u64" | "usize" => "uint64_t",
+        _ => return None,
+    }))
+}
+
+// the tag's C type in the tag-then-union layout: a fieldless enum's integer, the integer of `#[repr(C, u8)]`, else u32
+pub fn enum_plain_tag(g: &Globals, n: &str) -> &'static str {
+    if let Some(ct) = enum_int_tag(g, n) {
+        return ct;
+    }
+    let rs = reprs_of(n);
+    if n != "Ordering" && rs.iter().any(|r| r == "C") {
+        for r in &rs {
+            return match r.as_str() {
+                "i8" => "int8_t", "i16" => "int16_t", "i32" => "int32_t", "i64" | "isize" => "int64_t",
+                "u8" => "uint8_t", "u16" => "uint16_t", "u32" => "uint32_t", "u64" | "usize" => "uint64_t",
+                _ => continue,
+            };
+        }
+    }
+    "uint32_t"
+}
+
+// the tag initializer of a variant with data: in such an enum the tag lives at the start of the variant's struct
+pub fn enum_tag_init(g: &Globals, t: &Ty, k: &str, vn: &str) -> String {
+    match t {
+        Ty::Named(n) | Ty::App(n, _) if enum_repr_tag(g, n).is_some() => format!(".u.v_{}._t = {}", vn, k),
+        _ => format!(".tag = {}", k),
+    }
+}
+
+// what variant `k` of enum type `t` stores in its tag: the discriminant for a fieldless enum, else the index
+pub fn enum_tag(g: &Globals, t: &Ty, k: usize) -> String {
+    if let Ty::Named(n) | Ty::App(n, _) = t {
+        if let Some(ct) = enum_int_tag(g, n) {
+            let d = g.enums[n].discrs[k];
+            return if ct.starts_with('u') { format!("{}ULL", d as u64) } else if d == i64::MIN { "(-9223372036854775807LL - 1)".into() } else { format!("{}LL", d) };
+        }
+    }
+    k.to_string()
+}
+
 // #[repr(packed(n))] on an unsized struct: n
 pub fn unsized_pack(t: &Ty) -> Option<u64> {
     match t {
@@ -1228,10 +1308,16 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 b
             } else {
                 let vs = enum_variants(g, t).unwrap_or_default();
-                let mut b = String::from(" uint32_t tag; union {");
+                let rt = match t { Ty::Named(n) | Ty::App(n, _) => enum_repr_tag(g, n), _ => None };
+                let mut b = match rt {
+                    Some(ct) => format!(" union {{ {} tag; union {{", ct),
+                    None => format!(" {} tag; union {{", match t { Ty::Named(n) | Ty::App(n, _) => enum_plain_tag(g, n), _ => "uint32_t" }),
+                };
                 for (vn, fs, _) in &vs {
                     b.push_str(" struct {");
-                    if fs.is_empty() {
+                    if let Some(ct) = rt {
+                        b.push_str(&format!(" {} _t;", ct));
+                    } else if fs.is_empty() {
                         b.push_str(" char _e;");
                     }
                     for (f, ft) in fs {
@@ -1239,8 +1325,12 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                     }
                     b.push_str(&format!(" }} v_{};", vn));
                 }
-                b.push_str(" } u;");
-                b
+                b.push_str(if rt.is_some() { " } u; };" } else { " } u;" });
+                // a fieldless enum is just its tag
+                match t {
+                    Ty::Named(n) | Ty::App(n, _) if enum_int_tag(g, n).is_some() => format!(" {} tag;", enum_int_tag(g, n).unwrap()),
+                    _ => b,
+                }
             };
             let base = match t { Ty::App(b, _) => b.clone(), _ => String::new() };
             let (pre, attr, post) = repr_c(&base);
@@ -1346,10 +1436,23 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
             out.push_str(&format!("{};\n", attr));
         } else {
             let vs = enum_variants(g, &t).unwrap();
-            out.push_str(&format!("struct S_{} {{ uint32_t tag; union {{", n));
+            if let Some(ct) = enum_int_tag(g, &n) {
+                // a fieldless enum is just its tag
+                out.push_str(&format!("struct S_{} {{ {} tag; }}{};\n", n, ct, attr));
+                out.push_str(&post);
+                done.insert(n.into());
+                return Ok(());
+            }
+            let rt = enum_repr_tag(g, &n);
+            match rt {
+                Some(ct) => out.push_str(&format!("struct S_{} {{ union {{ {} tag; union {{", n, ct)),
+                None => out.push_str(&format!("struct S_{} {{ {} tag; union {{", n, enum_plain_tag(g, &n))),
+            }
             for (vn, fs, _) in &vs {
                 out.push_str(" struct {");
-                if fs.is_empty() {
+                if let Some(ct) = rt {
+                    out.push_str(&format!(" {} _t;", ct));
+                } else if fs.is_empty() {
                     out.push_str(" char _e;");
                 }
                 for (f, ft) in fs {
@@ -1357,7 +1460,7 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
                 }
                 out.push_str(&format!(" }} v_{};", vn));
             }
-            out.push_str(&format!(" }} u; }}{};\n", attr));
+            out.push_str(&format!(" }} u; {}}}{};\n", if rt.is_some() { "}; " } else { "" }, attr));
         }
         out.push_str(&post);
         done.insert(n.into());
@@ -4811,7 +4914,7 @@ impl<'a> Fx<'a> {
                     (Ty::Ref(..) | Ty::Str, Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
                     (Ty::Named(n), Ty::Int(_)) if self.g.enums.get(n).map_or(false, |v| v.variants.iter().all(|x| x.1.is_empty())) => {
                         let d = &self.g.enums[n].discrs;
-                        if d.iter().enumerate().all(|(k, v)| *v == k as i64) {
+                        if enum_int_tag(self.g, n).is_some() || d.iter().enumerate().all(|(k, v)| *v == k as i64) {
                             (format!("(({})({}).tag)", cty(&t), c), t.clone())
                         } else {
                             let tbl: Vec<String> = d.iter().map(|v| format!("{}LL", v)).collect();
@@ -5194,7 +5297,7 @@ impl<'a> Fx<'a> {
                 return Err(format!("variant {} needs arguments", n));
             }
             self.use_ty(&ety);
-            return Ok((format!("(({}){{ .tag = {} }})", cty(&ety), k), ety));
+            return Ok((format!("(({}){{ .tag = {} }})", cty(&ety), enum_tag(self.g, &self.deep(&ety), k)), ety));
         }
         if let Some(d) = self.g.structs.get(n) {
             if d.fields.is_empty() && d.generics.is_empty() {
@@ -5248,7 +5351,7 @@ impl<'a> Fx<'a> {
                     format!("return ({}){{ {} }};", cty(&rt), inits.join(", "))
                 } else {
                     let (k, vn) = var.split_once('|').unwrap();
-                    let mut inits = vec![format!(".tag = {}", k)];
+                    let mut inits = vec![enum_tag_init(self.g, &self.deep(&rt), k, vn)];
                     inits.extend((0..ps.len()).map(|i| format!(".u.v_{1}.m_{0} = a{0}", i, vn)));
                     format!("return ({}){{ {} }};", cty(&rt), inits.join(", "))
                 };
@@ -5679,7 +5782,7 @@ impl<'a> Fx<'a> {
                         for (f, ft) in fs {
                             v.push(self.eq_code(&format!("{}.u.v_{}.m_{}", a, vn, f), &format!("{}.u.v_{}.m_{}", b, vn, f), ft)?);
                         }
-                        arms = format!("({}.tag == {} ? ({}) : {})", a, k, v.join(" && "), arms);
+                        arms = format!("({}.tag == {} ? ({}) : {})", a, enum_tag(self.g, &t, k), v.join(" && "), arms);
                     }
                     format!("({}.tag == {}.tag && {})", a, b, arms)
                 }
@@ -5784,10 +5887,14 @@ impl<'a> Fx<'a> {
                             s.push_str(&format!("if (!__c) __c = {}; ", c));
                         }
                         s.push_str("__c; })");
-                        arms = format!("({}.tag == {} ? {} : {})", a, k, s, arms);
+                        arms = format!("({}.tag == {} ? {} : {})", a, enum_tag(self.g, &t, k), s, arms);
                     }
                     // variants order by discriminant value
                     let ds = match &t { Ty::Named(n) | Ty::App(n, _) => self.g.enums.get(n).map(|d| d.discrs.clone()).unwrap_or_default(), _ => vec![] };
+                    // a fieldless enum stores its discriminant: the tags themselves order (signed or unsigned by the tag's type)
+                    if matches!(&t, Ty::Named(n) | Ty::App(n, _) if enum_int_tag(self.g, n).is_some()) {
+                        return Ok(format!("(({0}.tag > {1}.tag) - ({0}.tag < {1}.tag))", a, b));
+                    }
                     if ds.iter().enumerate().any(|(k, d)| *d != k as i64) && ds.len() == vs.len() {
                         // an unsigned repr (u8 .. u64, usize) orders its discriminants as unsigned numbers
                         let en = match &t { Ty::Named(n) | Ty::App(n, _) => n.clone(), _ => String::new() };
@@ -5874,7 +5981,7 @@ impl<'a> Fx<'a> {
                     let vs = enum_variants(self.g, &t).ok_or("unknown type")?;
                     let mut s = format!("({{ {} {} = {}; ", cty(&t), tmp, c);
                     for (k, (vn, fs, _)) in vs.iter().enumerate() {
-                        s.push_str(&format!("if ({}.tag == {}) {{ ", tmp, k));
+                        s.push_str(&format!("if ({}.tag == {}) {{ ", tmp, enum_tag(self.g, &t, k)));
                         for (f, ft) in fs {
                             let p = format!("{}.u.v_{}.m_{}", tmp, vn, f);
                             let cc = self.clone_code(&p, ft)?;
@@ -5954,8 +6061,8 @@ impl<'a> Fx<'a> {
         } else if fs.len() != fields.len() && !(fs.len() == 1 && self.g.structs.get(n).map_or(false, |d| d.union)) {
             return Err(format!("{} literal needs all {} fields", n, fields.len()));
         }
-        if let Some((k, _)) = &target {
-            parts.insert(0, format!(".tag = {}", k));
+        if let Some((k, vn)) = &target {
+            parts.insert(0, enum_tag_init(self.g, &self.deep(&ty), &k.to_string(), vn));
         }
         if parts.is_empty() {
             parts.push("._unit = 0".into());
@@ -6332,7 +6439,7 @@ impl<'a> Fx<'a> {
                         }
                         let only = vs.len() == 1;
                         if !only {
-                            conds.push(format!("({}.tag == {})", code, k));
+                            conds.push(format!("({}.tag == {})", code, enum_tag(self.g, &self.deep(&ty), k)));
                         }
                         for (q, (f, ft)) in ps.iter().zip(fs) {
                             let (c, b) = self.pat_test(q, &format!("{}.u.v_{}.m_{}", code, vn, f), ft, by_ref, only && irrefutable)?;
@@ -6409,7 +6516,7 @@ impl<'a> Fx<'a> {
                     let vn = name.rsplit("::").next().unwrap();
                     let vf = enum_variants(self.g, &self.resolve(&ty)).map(|v| v[k].1.clone()).unwrap_or_default();
                     let only = enum_variants(self.g, &self.resolve(&ty)).map_or(false, |v| v.len() == 1);
-                    (vf, format!("{}.u.v_{}.", code, vn), if only { None } else { Some(format!("({}.tag == {})", code, k)) })
+                    (vf, format!("{}.u.v_{}.", code, vn), if only { None } else { Some(format!("({}.tag == {})", code, enum_tag(self.g, &self.deep(&ty), k))) })
                 } else if let Some((f, _)) = struct_fields(self.g, &ty) {
                     (f, format!("{}.", code), None)
                 } else {
@@ -6918,7 +7025,7 @@ impl<'a> Fx<'a> {
                     let mut s = String::new();
                     for (k, (vn, fs, is_struct)) in vs.iter().enumerate() {
                         let body = if fs.is_empty() { lit(vn) } else { self.debug_fields(vn, &format!("{}.u.v_{}.", c, vn), fs, !is_struct, stream)? };
-                        s.push_str(&format!("if ({}.tag == {}) {{ {} }} ", c, k, body));
+                        s.push_str(&format!("if ({}.tag == {}) {{ {} }} ", c, enum_tag(self.g, &t, k), body));
                     }
                     s
                 }
