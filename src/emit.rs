@@ -3876,6 +3876,11 @@ impl<'a> Fx<'a> {
     }
 
     fn debug_fields(&mut self, name: &str, prefix: &str, fs: &[(String, Ty)], tuple: bool, stream: &str) -> R<String> {
+        // items declared inside a function body carry a `__inN` suffix (see Parser::rename_block_items)
+        let name = match name.rfind("__in") {
+            Some(k) if name[k + 4..].chars().all(|c| c.is_ascii_digit()) && k + 4 < name.len() => &name[..k],
+            _ => name,
+        };
         let lit = |s: &str| format!("fputs(\"{}\", {});", esc_c(s), stream);
         if fs.is_empty() {
             return Ok(lit(name));

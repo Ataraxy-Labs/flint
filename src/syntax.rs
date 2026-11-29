@@ -529,6 +529,9 @@ pub struct Parser<'a> {
     mod_names: Vec<String>,                                     // the enclosing `mod` blocks, for module_path!
     fn_bound_pos: Vec<(String, usize)>, // (generic parameter, token index of its Fn(..) bound)
     thread_locals: std::collections::HashSet<String>, // statics declared by thread_local! (KEY.with(f) is f(&KEY))
+    dup_items: std::rc::Rc<std::collections::HashSet<String>>, // item names declared more than once (outside impls)
+    renames: usize,
+    macro_block: bool, // the block at i is a macro expansion: its items are renamed apart
 }
 
 thread_local! {
@@ -601,7 +604,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], thread_locals: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![] };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![] };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
@@ -2428,7 +2431,56 @@ impl<'a> Parser<'a> {
         Ok(Pat::Bind(name))
     }
 
+    // items declared directly in the block at i (a `{`) whose names are declared elsewhere too get a unique
+    // name within the block, so hoisting them to the top level does not clash
+    fn rename_block_items(&mut self) {
+        let all = self.macro_block;
+        if self.t.get(self.i + 1) != Some(&Tok::P("{")) {
+            self.macro_block = false; // `{ { items } }`: the flag carries to the inner block
+        }
+        if self.dup_items.is_empty() && !all {
+            return;
+        }
+        let open = self.i;
+        let close = open + tree_len(&self.t, open) - 1;
+        let mut names = Vec::new();
+        let mut depth = 0i32;
+        let mut k = open;
+        while k < close {
+            match &self.t[k] {
+                Tok::P("{") | Tok::P("(") | Tok::P("[") => depth += 1,
+                Tok::P("}") | Tok::P(")") | Tok::P("]") => depth -= 1,
+                Tok::Ident(kw) if depth == 1 && matches!(kw.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "static" | "const" | "type") => {
+                    if let Some(Tok::Ident(n)) = self.t.get(k + 1) {
+                        if (all || self.dup_items.contains(n)) && !names.contains(n) && self.t[k - 1] != Tok::P("$") && !(kw == "const" && n == "fn") {
+                            names.push(n.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        for n in names {
+            self.renames += 1;
+            let new = format!("{}__in{}", n, self.renames);
+            for k in open..close {
+                if self.t[k] == Tok::Ident(n.clone()) {
+                    let prev = &self.t[k - 1];
+                    let next = self.t.get(k + 1).cloned().unwrap_or(Tok::Eof);
+                    if matches!(prev, Tok::P(".") | Tok::P("::") | Tok::P("$")) || next == Tok::P("!") || (next == Tok::P(":") && !matches!(prev, Tok::Ident(kw) if kw == "static" || kw == "const")) {
+                        continue;
+                    }
+                    self.t[k] = Tok::Ident(new.clone());
+                }
+            }
+        }
+    }
+
     fn block(&mut self) -> R<Block> {
+        if self.is("{") {
+            self.rename_block_items();
+        }
         self.expect("{")?;
         let saved = self.no_struct;
         self.no_struct = false;
@@ -3153,6 +3205,7 @@ impl<'a> Parser<'a> {
                 if self.is("!") && self.macros.contains_key(&s) {
                     self.i -= 1;
                     self.expand_at(true)?;
+                    self.macro_block = true;
                     return self.primary();
                 }
                 if self.is("!") {
@@ -3503,6 +3556,38 @@ fn chain_if(items: Vec<(Option<Pat>, Expr)>, t: Block, el: Option<Box<Expr>>) ->
     out.unwrap()
 }
 
+// names declared by more than one item (fn, struct, enum, union, trait, type, static, const), not counting
+// impl / trait members
+fn scan_dup_items(t: &[Tok]) -> std::collections::HashSet<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut dup = std::collections::HashSet::new();
+    let mut stack: Vec<bool> = Vec::new();
+    let mut last_kw_assoc = false;
+    for i in 0..t.len() {
+        match &t[i] {
+            Tok::Ident(k) if k == "impl" || k == "trait" => last_kw_assoc = true,
+            Tok::Ident(k) if k == "fn" || k == "mod" || k == "struct" || k == "enum" || k == "union" => last_kw_assoc = false,
+            Tok::P("{") => {
+                stack.push(last_kw_assoc);
+                last_kw_assoc = false;
+            }
+            Tok::P("}") => {
+                stack.pop();
+            }
+            _ => {}
+        }
+        if let (Tok::Ident(k), Some(Tok::Ident(n))) = (&t[i], t.get(i + 1)) {
+            let item = matches!(k.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "type" | "static" | "const");
+            if item && !stack.last().copied().unwrap_or(false) && n != "fn" && n != "mut" && n != "_" && !(i > 0 && t[i - 1] == Tok::P("$")) {
+                if !seen.insert(n.clone()) {
+                    dup.insert(n.clone());
+                }
+            }
+        }
+    }
+    dup
+}
+
 // item-level type aliases (not associated types inside impl / trait blocks): name -> tokens `type .. ;`
 fn scan_aliases(t: &[Tok]) -> HashMap<String, Vec<Tok>> {
     let mut m: HashMap<String, Vec<Tok>> = HashMap::new();
@@ -3584,7 +3669,7 @@ impl<'a> Parser<'a> {
     fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
         let mut t = toks.to_vec();
         t.push(Tok::Eof);
-        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], thread_locals: self.thread_locals.clone() }
+        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], thread_locals: self.thread_locals.clone(), dup_items: self.dup_items.clone(), renames: 0, macro_block: false }
     }
 
     // resolve named constants, tuple fields and array indexing down to a literal-ish expression
