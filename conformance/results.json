@@ -1,8 +1,6 @@
 {
  "tests/ui/array-slice-vec/check-static-slice.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/array-slice-vec/nested-vec-2.rs": {
   "status": "pass"
@@ -27,7 +25,7 @@
  "tests/ui/cast/cast-region-to-uint.rs": {
   "status": "diff",
   "msg": "exit 0 vs 0",
-  "detail": "&x=16dd8e4a0\n"
+  "detail": "&x=16f48a4b0\n"
  },
  "tests/ui/cast/supported-cast.rs": {
   "status": "diff",
@@ -51,9 +49,7 @@
   "detail": ""
  },
  "tests/ui/consts/const-enum-ptr.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-eval/enum_discr.rs": {
   "status": "pass"
@@ -69,9 +65,7 @@
   "detail": ""
  },
  "tests/ui/consts/static-raw-pointer-interning.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/derives/eq-ord/derive-partial-ord-discriminant.rs": {
   "status": "pass"
@@ -136,9 +130,7 @@
   "detail": ""
  },
  "tests/ui/functions-closures/clone-closure.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": "Hello 6\nHello 7\n"
+  "status": "pass"
  },
  "tests/ui/functions-closures/nullable-pointer-opt-closures.rs": {
   "status": "diff",
@@ -243,9 +235,7 @@
   "status": "pass"
  },
  "tests/ui/structs-enums/codegen-tag-static-padding.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/structs-enums/enum-discrim-autosizing.rs": {
   "status": "pass"
@@ -270,9 +260,7 @@
   "detail": ""
  },
  "tests/ui/unboxed-closures/unboxed-closures-counter-not-moved.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/unboxed-closures/unboxed-closures-drop.rs": {
   "status": "diff",
@@ -280,9 +268,7 @@
   "detail": ""
  },
  "tests/ui/unboxed-closures/unboxed-closures-infer-fnmut-move.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/zero-sized/zero-size-type-destructors.rs": {
   "status": "pass"

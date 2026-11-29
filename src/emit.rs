@@ -4163,6 +4163,7 @@ impl<'a> Fx<'a> {
                 self.seq_debug(c, e, stream)?
             }
             Ty::Ref(i, _) | Ty::Boxed(i) => self.debug_code(&format!("(*{})", c), i, stream)?,
+            Ty::App(n, a) if n == "PhantomData" && a.len() == 1 => lit(&format!("PhantomData<{}>", rust_type_name(&a[0]))),
             Ty::Vec(e) => self.seq_debug(c, e, stream)?,
             Ty::Map(..) | Ty::Set(..) => self.map_debug(c, &t, stream)?,
             Ty::Tuple(ts) => {
@@ -4966,4 +4967,23 @@ fn or_alternatives(p: &Pat) -> Vec<Pat> {
 
 pub fn is_move_body(b: &Expr) -> bool {
     matches!(b, Expr::Block(bl) if matches!(bl.stmts.first(), Some(Stmt::Expr(Expr::Macro(m, _))) if m == "__move"))
+}
+
+// std::any::type_name spelling of a type
+pub fn rust_type_name(t: &Ty) -> String {
+    match t {
+        Ty::String => "alloc::string::String".into(),
+        Ty::Str => "&str".into(),
+        Ty::Vec(e) => format!("alloc::vec::Vec<{}>", rust_type_name(e)),
+        Ty::Boxed(e) => format!("alloc::boxed::Box<{}>", rust_type_name(e)),
+        Ty::Opt(e) => format!("core::option::Option<{}>", rust_type_name(e)),
+        Ty::Res(a, b) => format!("core::result::Result<{}, {}>", rust_type_name(a), rust_type_name(b)),
+        Ty::Ref(i, m) => format!("&{}{}", if *m { "mut " } else { "" }, rust_type_name(i)),
+        Ty::Tuple(ts) => format!("({}{})", ts.iter().map(rust_type_name).collect::<Vec<_>>().join(", "), if ts.len() == 1 { "," } else { "" }),
+        Ty::Array(e, n) => format!("[{}; {}]", rust_type_name(e), n),
+        Ty::Slice(e) => format!("[{}]", rust_type_name(e)),
+        Ty::Named(n) => n.clone(),
+        Ty::App(n, a) => format!("{}<{}>", n, a.iter().map(rust_type_name).collect::<Vec<_>>().join(", ")),
+        t => show(t),
+    }
 }

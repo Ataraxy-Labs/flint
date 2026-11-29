@@ -212,10 +212,20 @@ impl<'a> Fx<'a> {
             }
         }
         let mut cs = Vec::new();
+        // a temporary receiver borrowed by the method with a destructor: it dies right after the call
+        let mut temp_drop: Option<(String, String)> = None;
         match (recv, f.self_kind) {
             (Some((rc, rt, lv)), Some(sk)) => {
                 let owner = subst(f.self_ty.as_ref().unwrap(), &map);
-                cs.push(self.adapt_receiver(rc, rt, lv, sk, &owner)?);
+                let drt = self.deep(&rt);
+                if !lv && sk != SelfKind::Value && !has_var(&drt) && !matches!(drt, Ty::Ref(..)) && crate::emit::needs_drop_glue(self.g, &drt, 0) {
+                    let tmp = self.fresh("rtmp");
+                    let glue = self.drop_glue(&tmp, &drt)?;
+                    temp_drop = Some((format!("{} {} = {}; ", cty(&drt), tmp, rc), glue));
+                    cs.push(self.adapt_receiver(tmp, rt, true, sk, &owner)?);
+                } else {
+                    cs.push(self.adapt_receiver(rc, rt, lv, sk, &owner)?);
+                }
             }
             (Some(_), None) => return Err(format!("{} is an associated function, call it as {}(..)", name, name)),
             (None, Some(_)) => return Err(format!("{} is a method", name)),
@@ -237,7 +247,16 @@ impl<'a> Fx<'a> {
             cs.push(self.slot(c, p));
         }
         let cname = self.request(name, &gargs);
-        Ok((format!("{}({})", cname, cs.join(", ")), self.norm_ty(&ret)))
+        let ret = self.norm_ty(&ret);
+        if let Some((pre, glue)) = temp_drop {
+            let call = format!("{}({})", cname, cs.join(", "));
+            return Ok((if matches!(self.resolve(&ret), Ty::Unit | Ty::Never) {
+                format!("({{ {}{}; {}}})", pre, call, glue)
+            } else {
+                format!("({{ {}{} __mr = {}; {}__mr; }})", pre, cty(&ret), call, glue)
+            }, ret));
+        }
+        Ok((format!("{}({})", cname, cs.join(", ")), ret))
     }
 
     fn adapt_receiver(&mut self, mut c: String, t: Ty, lv: bool, sk: SelfKind, owner: &Ty) -> R<String> {
