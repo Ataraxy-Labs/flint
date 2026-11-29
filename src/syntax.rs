@@ -4618,6 +4618,21 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
                             let mut angle = 0i32; // inside `<..>` of a type or path
                             let typeish = frag == "ty" || frag == "path";
                             while k < t.len() {
+                                if !typeish && (frag == "expr" || frag == "stmt") {
+                                    // generic arguments in an expression: `<T as Tr>::f`, `f::<A, B>`
+                                    let was = angle;
+                                    match &t[k] {
+                                        Tok::P("<") if angle > 0 || k == j || t[k - 1] == Tok::P("::") => angle += 1,
+                                        Tok::P("<<") if k == j => angle += 2,
+                                        Tok::P(">") if angle > 0 => angle -= 1,
+                                        Tok::P(">>") if angle > 1 => angle -= 2,
+                                        _ => {}
+                                    }
+                                    if angle > 0 || was > 0 {
+                                        k += tree_len(t, k);
+                                        continue;
+                                    }
+                                }
                                 if typeish {
                                     let was = angle;
                                     match &t[k] {

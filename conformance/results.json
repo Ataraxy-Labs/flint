@@ -1,262 +1,1181 @@
 {
- "tests/ui/array-slice-vec/check-static-slice.rs": {
+ "tests/ui/array-slice-vec/array_const_index-2.rs": {
   "status": "pass"
  },
- "tests/ui/array-slice-vec/nested-vec-2.rs": {
+ "tests/ui/array-slice-vec/cast-in-array-size.rs": {
   "status": "pass"
  },
- "tests/ui/associated-consts/associated-const-resolution-order.rs": {
+ "tests/ui/array-slice-vec/huge-largest-array.rs": {
+  "status": "pass"
+ },
+ "tests/ui/array-slice-vec/subslice-patterns-const-eval-match.rs": {
+  "status": "compile",
+  "msg": "error: expected ':' at byte 1867 (found Ident(\"const_eval__in2\")) (line 76)",
+  "detail": ""
+ },
+ "tests/ui/array-slice-vec/subslice-patterns-const-eval.rs": {
+  "status": "compile",
+  "msg": "error: expected ':' at byte 1496 (found Ident(\"const_eval__in2\")) (line 67)",
+  "detail": ""
+ },
+ "tests/ui/array-slice-vec/vec-fixed-length.rs": {
+  "status": "pass"
+ },
+ "tests/ui/array-slice-vec/vec-matching-autoslice.rs": {
+  "status": "pass"
+ },
+ "tests/ui/array-slice-vec/vec-matching-fold.rs": {
+  "status": "pass"
+ },
+ "tests/ui/array-slice-vec/vec-matching-legal-tail-element-borrow.rs": {
+  "status": "pass"
+ },
+ "tests/ui/array-slice-vec/vec-matching.rs": {
+  "status": "pass"
+ },
+ "tests/ui/array-slice-vec/vec-repeat-with-cast.rs": {
+  "status": "pass"
+ },
+ "tests/ui/array-slice-vec/vec-tail-matching.rs": {
+  "status": "pass"
+ },
+ "tests/ui/associated-consts/assoc-const-in-array-size.rs": {
+  "status": "pass"
+ },
+ "tests/ui/associated-consts/assoc-const-in-static-array-size.rs": {
+  "status": "pass"
+ },
+ "tests/ui/associated-consts/associated-const-const-eval.rs": {
+  "status": "pass"
+ },
+ "tests/ui/associated-consts/associated-const-type-parameters.rs": {
+  "status": "compile",
+  "msg": "error: in const Proxy::X: unknown variable `T::X`",
+  "detail": ""
+ },
+ "tests/ui/associated-consts/defaults-cyclic-pass.rs": {
+  "status": "compile",
+  "msg": "error: in const unit::A: unknown variable `Self::B`",
+  "detail": ""
+ },
+ "tests/ui/associated-consts/defaults-not-assumed-pass.rs": {
+  "status": "compile",
+  "msg": "error: in const unit::B: unknown variable `Self::A`",
+  "detail": ""
+ },
+ "tests/ui/associated-type-bounds/enum-bounds.rs": {
+  "status": "pass"
+ },
+ "tests/ui/associated-type-bounds/rpit.rs": {
+  "status": "compile",
+  "msg": "error: in fn use_et1: type annotations needed before calling .mk()",
+  "detail": ""
+ },
+ "tests/ui/associated-type-bounds/struct-bounds.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in value: expected <<_>::As1>::As4, found i32",
+  "detail": ""
+ },
+ "tests/ui/associated-type-bounds/union-bounds.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in value: expected <<_>::As1>::As4, found i32",
+  "detail": ""
+ },
+ "tests/ui/associated-types/associated-item-long-paths.rs": {
+  "status": "compile",
+  "msg": "error: in fn foo::<MyFoo>: unknown function `__other::method`",
+  "detail": ""
+ },
+ "tests/ui/associated-types/associated-types-region-erasure-issue-20582.rs": {
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/49cb2d01540b9697.88540.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-6b6da660f5024d1b.h:270:39: error: unknown type name 'UNRESOLVED_ASNFoo_Item'\n  270 | struct T_o_ASNFoo_Item { uint8_t tag; UNRESOLVED_ASNFoo_Item "
+ },
+ "tests/ui/associated-types/issue-18655.rs": {
+  "status": "pass"
+ },
+ "tests/ui/associated-types/issue-55846.rs": {
+  "status": "pass"
+ },
+ "tests/ui/async-await/in-trait/async-default-fn-overridden.rs": {
+  "status": "compile",
+  "msg": "error: macro pin! is not supported yet at byte 686 (found P(\";\")) (line 38)",
+  "detail": ""
+ },
+ "tests/ui/attributes/inner-attrs-impl-cfg.rs": {
+  "status": "pass"
+ },
+ "tests/ui/binding/irrefutable-slice-patterns.rs": {
+  "status": "pass"
+ },
+ "tests/ui/binding/match-beginning-vert.rs": {
+  "status": "pass"
+ },
+ "tests/ui/binding/mut-in-ident-patterns.rs": {
+  "status": "pass"
+ },
+ "tests/ui/binding/optional_comma_in_match_arm.rs": {
+  "status": "pass"
+ },
+ "tests/ui/binding/pat-tuple-5.rs": {
+  "status": "pass"
+ },
+ "tests/ui/binding/zero_sized_subslice_match.rs": {
+  "status": "pass"
+ },
+ "tests/ui/borrowck/borrowck-closures-slice-patterns-ok.rs": {
+  "status": "compile",
+  "msg": "error: in fn arr_ref_by_mut: mem::swap needs two &mut",
+  "detail": ""
+ },
+ "tests/ui/borrowck/borrowck-scope-of-deref-issue-4666.rs": {
+  "status": "pass"
+ },
+ "tests/ui/borrowck/borrowck-slice-pattern-element-loan-rpass.rs": {
+  "status": "pass"
+ },
+ "tests/ui/borrowck/two-phase-multiple-activations.rs": {
+  "status": "pass"
+ },
+ "tests/ui/box/unit/basic-operations.rs": {
+  "status": "pass"
+ },
+ "tests/ui/box/unit/unique-ffi-symbols.rs": {
+  "status": "pass"
+ },
+ "tests/ui/box/unit/unique-kinds.rs": {
+  "status": "pass"
+ },
+ "tests/ui/cast/cast-rfc0401.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: cannot cast bool as bool",
+  "detail": ""
+ },
+ "tests/ui/cfg/cfg-match-arm.rs": {
+  "status": "pass"
+ },
+ "tests/ui/cfg/cfg_stmt_expr.rs": {
+  "status": "compile",
+  "msg": "error: expected an expression at byte 591 (found P(\"#\")) (line 35)",
+  "detail": ""
+ },
+ "tests/ui/cfg/conditional-compilation-struct-11085.rs": {
+  "status": "pass"
+ },
+ "tests/ui/cfg/conditional-compile-arch.rs": {
+  "status": "pass"
+ },
+ "tests/ui/cfg/conditional-compile.rs": {
+  "status": "pass"
+ },
+ "tests/ui/cfg/struct-field-empty.rs": {
+  "status": "pass"
+ },
+ "tests/ui/closures/2229_closure_analysis/issue-88118-2.rs": {
+  "status": "pass"
+ },
+ "tests/ui/closures/2229_closure_analysis/migrations/insignificant_drop.rs": {
+  "status": "compile",
+  "msg": "error: unknown type #5 in fn array_into_iter::test_for_type",
+  "detail": ""
+ },
+ "tests/ui/closures/2229_closure_analysis/run_pass/issue-88372.rs": {
+  "status": "pass"
+ },
+ "tests/ui/closures/2229_closure_analysis/run_pass/move_closure.rs": {
+  "status": "pass"
+ },
+ "tests/ui/closures/closure-with-fixed-size-array-param.rs": {
+  "status": "pass"
+ },
+ "tests/ui/closures/local-enums-in-closure-2074.rs": {
+  "status": "pass"
+ },
+ "tests/ui/codegen/llvm-miscompile-metadata-invalidation-36023.rs": {
+  "status": "compile",
+  "msg": "error: type VarError defined twice",
+  "detail": ""
+ },
+ "tests/ui/codegen/static-array-comparison-7012.rs": {
+  "status": "pass"
+ },
+ "tests/ui/codemap_tests/utf8-bom.rs": {
+  "status": "pass"
+ },
+ "tests/ui/const-generics/early/const-param-hygiene.rs": {
+  "status": "pass"
+ },
+ "tests/ui/const-generics/generic_arg_infer/array-repeat-expr.rs": {
+  "status": "compile",
+  "msg": "error: array length must be a constant expression at byte 101 (found Ident(\"_\")) (line 6)",
+  "detail": ""
+ },
+ "tests/ui/const-generics/issues/issue-62187-encountered-polymorphic-const.rs": {
+  "status": "compile",
+  "msg": "error: in const __other::BIT_LEN: unknown variable `L`",
+  "detail": ""
+ },
+ "tests/ui/const-generics/issues/issue-69654-run-pass.rs": {
+  "status": "pass"
+ },
+ "tests/ui/const-generics/min_const_generics/macro.rs": {
+  "status": "compile",
+  "msg": "error: macro gimme_a_const! is not supported yet at byte 771 (found P(\"]\")) (line 39)",
+  "detail": ""
+ },
+ "tests/ui/const-generics/type-dependent/issue-69816.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected #10, found N__l1",
+  "detail": ""
+ },
+ "tests/ui/const-generics/type_of_anon_const.rs": {
+  "status": "compile",
+  "msg": "error: in fn S::r::<(), true>: unknown variable `M`",
+  "detail": ""
+ },
+ "tests/ui/const_prop/dont-propagate-generic-instance-2.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in value: expected dyn Trait, found i32",
+  "detail": ""
+ },
+ "tests/ui/consts/arithmetic-expr-in-array-len.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/assoc-const.rs": {
+  "status": "compile",
+  "msg": "error: array length must be a constant expression at byte 287 (found P(\"<\")) (line 20)",
+  "detail": ""
+ },
+ "tests/ui/consts/bool-comparison-in-const-array-len.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/cast-discriminant-zst-enum.rs": {
+  "status": "compile",
+  "msg": "error: in const NEG_ONE_I128: type mismatch in value: expected i128, found Nums",
+  "detail": ""
+ },
+ "tests/ui/consts/const-bitshift-rhs-inference.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-block-non-item-statement-3.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-block-non-item-statement-rpass.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-blocks/fn-call-in-const.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-err-rpass.rs": {
+  "status": "compile",
+  "msg": "error: in const X: type mismatch in value: expected u8, found [_; 0]",
+  "detail": ""
+ },
+ "tests/ui/consts/const-eval/ptr_fragments.rs": {
+  "status": "compile",
+  "msg": "error: unknown type u128 in Pair",
+  "detail": ""
+ },
+ "tests/ui/consts/const-eval/strlen.rs": {
   "status": "diff",
   "msg": "exit 101 vs 0",
   "detail": ""
  },
- "tests/ui/binding/let-var-hygiene.rs": {
-  "status": "pass"
- },
- "tests/ui/binding/match-ref-binding-in-guard-3256.rs": {
+ "tests/ui/consts/const-expr-in-fixed-length-vec.rs": {
   "status": "timeout"
  },
- "tests/ui/binding/match-var-hygiene.rs": {
-  "status": "pass"
+ "tests/ui/consts/const-expr-in-vec-repeat.rs": {
+  "status": "timeout"
  },
- "tests/ui/cast/cast-enum-const.rs": {
-  "status": "pass"
+ "tests/ui/consts/const-extern-fn/const-extern-fn.rs": {
+  "status": "timeout"
  },
- "tests/ui/cast/cast-region-to-uint.rs": {
-  "status": "diff",
-  "msg": "exit 0 vs 0",
-  "detail": "&x=16bcd64a0\n"
+ "tests/ui/consts/const-fn-const-eval.rs": {
+  "status": "timeout"
  },
- "tests/ui/cast/supported-cast.rs": {
+ "tests/ui/consts/const-fn-method.rs": {
   "status": "compile",
-  "msg": "error: in fn main: unknown type",
+  "msg": "error: array length must be a constant expression at byte 218 (found Ident(\"Foo\")) (line 15)",
   "detail": ""
  },
- "tests/ui/closures/2229_closure_analysis/migrations/no_migrations.rs": {
+ "tests/ui/consts/const-fn-val.rs": {
   "status": "pass"
  },
- "tests/ui/closures/2229_closure_analysis/migrations/precise_no_migrations.rs": {
-  "status": "diff",
-  "msg": "exit 0 vs 0",
-  "detail": "30 dropped\n20 dropped\n10 dropped\n10 dropped\n20 dropped\n30 dropped\n20 dropped\n10 dropped\n10 dropped\n20 dropped\n10 dropped\n20 dropped\nFoo(10) dropped\n10 dropped\n"
- },
- "tests/ui/codegen/correctly-monomorphize-generic-drop-impl.rs": {
-  "status": "pass"
- },
- "tests/ui/consts/const-cast-ptr-int.rs": {
-  "status": "diff",
-  "msg": "exit -11 vs 0",
+ "tests/ui/consts/const-fn.rs": {
+  "status": "compile",
+  "msg": "error: array length must be a constant expression at byte 670 (found Ident(\"generic_arr\")) (line 37)",
   "detail": ""
  },
- "tests/ui/consts/const-enum-ptr.rs": {
+ "tests/ui/consts/const-index-feature-gate.rs": {
   "status": "pass"
  },
- "tests/ui/consts/const-eval/enum_discr.rs": {
+ "tests/ui/consts/const-int-arithmetic.rs": {
+  "status": "compile",
+  "msg": "error: in const C11: no method `checked_rem` with 1 argument(s) on i8 (not supported yet)",
+  "detail": ""
+ },
+ "tests/ui/consts/const-int-conversion-rpass.rs": {
+  "status": "compile",
+  "msg": "error: in const REVERSE: no method `reverse_bits` with 0 argument(s) on u32 (not supported yet)",
+  "detail": ""
+ },
+ "tests/ui/consts/const-int-overflowing-rpass.rs": {
+  "status": "compile",
+  "msg": "error: in const ADD_A: no method `overflowing_add` with 1 argument(s) on u32 (not supported yet)",
+  "detail": ""
+ },
+ "tests/ui/consts/const-int-rotate-rpass.rs": {
+  "status": "compile",
+  "msg": "error: in const LEFT: no method `rotate_left` with 1 argument(s) on u32 (not supported yet)",
+  "detail": ""
+ },
+ "tests/ui/consts/const-int-saturating-arith.rs": {
+  "status": "compile",
+  "msg": "error: in const INT_U128: unknown variable `u128::MAX`",
+  "detail": ""
+ },
+ "tests/ui/consts/const-int-wrapping-rpass.rs": {
+  "status": "compile",
+  "msg": "error: in const SHL_A: no method `wrapping_shl` with 1 argument(s) on u32 (not supported yet)",
+  "detail": ""
+ },
+ "tests/ui/consts/const-item-with-block-body/macro-codegen.rs": {
   "status": "pass"
  },
- "tests/ui/consts/const-repeated-values.rs": {
+ "tests/ui/consts/const-labeled-break.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-needs_drop.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-region-ptrs-noncopy.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-region-ptrs.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-size_of-align_of.rs": {
+  "status": "compile",
+  "msg": "error: array length must be a constant expression at byte 1047 (found Ident(\"union_size_of\")) (line 42)",
+  "detail": ""
+ },
+ "tests/ui/consts/const-typeid-of-rpass.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-unsafe-fn.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const_constructor/const-construct-call.rs": {
+  "status": "compile",
+  "msg": "error: in const CALL_EXTERNAL_CONSTRUCTORS_IN_LOCAL_VARS: unknown variable `Some`",
+  "detail": ""
+ },
+ "tests/ui/consts/const_constructor/const_constructor_qpath.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const_discriminant.rs": {
+  "status": "compile",
+  "msg": "error: in const TEST_A: type mismatch in value: expected Discriminant<Test>, found u64",
+  "detail": ""
+ },
+ "tests/ui/consts/const_in_pattern/issue-73431.rs": {
+  "status": "compile",
+  "msg": "error: in const Wrapper::ZERO: unknown variable `T::ZERO`",
+  "detail": ""
+ },
+ "tests/ui/consts/const_refs_to_static.rs": {
+  "status": "compile",
+  "msg": "error: expected ';' at byte 221 (found P(\"!\")) (line 12)",
+  "detail": ""
+ },
+ "tests/ui/consts/const_unsafe_unreachable.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/deref_in_pattern.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/issue-105536-const-val-roundtrip-ptr-eq.rs": {
+  "status": "compile",
+  "msg": "error: in const PTR_U8: unknown function `NonNull::dangling`",
+  "detail": ""
+ },
+ "tests/ui/consts/issue-17756.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/issue-19244.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/issue-23833.rs": {
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/ef1023bdc677923e.92933.c:33:55: error: cannot take the address of an rvalue of type 'T_a126_uint32_t' (aka 'struct T_a126_uint32_t')\n   33 |   f_foo__rsl_uint32_t(({ T_a126_uint32_t* v_sl_1__p = &c_A_I8_T; T_a126_uint32_t v_sl_1 = *v_sl_1__p; uint"
+ },
+ "tests/ui/consts/issue-44255.rs": {
+  "status": "compile",
+  "msg": "error: in const Multiply::VAL: unknown variable `N::VAL`",
+  "detail": ""
+ },
+ "tests/ui/consts/method-reference-in-const-dyn-fn.rs": {
+  "status": "compile",
+  "msg": "error: in const FUNC: type mismatch in value: expected Box<dyn Fn(&mut Foo) -> ()>, found &fn(&mut Foo) -> ()",
+  "detail": ""
+ },
+ "tests/ui/consts/mozjs-error.rs": {
+  "status": "compile",
+  "msg": "error: in const unit::vftable: unknown variable `Self::trace`",
+  "detail": ""
+ },
+ "tests/ui/consts/non-scalar-cast.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/offset.rs": {
+  "status": "compile",
+  "msg": "error: in const OFFSET_DANGLING: unknown function `NonNull::dangling`",
+  "detail": ""
+ },
+ "tests/ui/consts/offset_from.rs": {
+  "status": "compile",
+  "msg": "error: in const OFFSET: unknown function `std::mem::MaybeUninit::uninit`",
+  "detail": ""
+ },
+ "tests/ui/consts/oncecell-const-init-57781.rs": {
+  "status": "compile",
+  "msg": "error: in const OnceCell::INIT: type mismatch in value: expected UnsafeCell<Option<T>>, found Option<_>",
+  "detail": ""
+ },
+ "tests/ui/consts/static-mut-refs.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/std/iter.rs": {
+  "status": "compile",
+  "msg": "error: in const I: unknown function `std::iter::empty`",
+  "detail": ""
+ },
+ "tests/ui/consts/tuple-struct-constructors.rs": {
+  "status": "compile",
+  "msg": "error: in const FOO: unknown function `NonZero::new_unchecked`",
+  "detail": ""
+ },
+ "tests/ui/consts/write_to_mut_ref_dest.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/zst_no_llvm_alloc.rs": {
+  "status": "compile",
+  "msg": "error: in const A: no method `wrapping_byte_add` with 1 argument(s) on () (not supported yet)",
+  "detail": ""
+ },
+ "tests/ui/derives/deriving-associated-types.rs": {
+  "status": "pass"
+ },
+ "tests/ui/derives/deriving-hash.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: no method `hash` with 1 argument(s) on E__in1 (not supported yet)",
+  "detail": ""
+ },
+ "tests/ui/derives/eq-ord/derive-partial-ord-discriminant-64bit.rs": {
   "status": "diff",
   "msg": "exit 101 vs 0",
   "detail": ""
  },
- "tests/ui/consts/promoted_const_call4.rs": {
-  "status": "pass"
- },
- "tests/ui/consts/static-raw-pointer-interning.rs": {
-  "status": "pass"
- },
- "tests/ui/derives/eq-ord/derive-partial-ord-discriminant.rs": {
-  "status": "pass"
- },
- "tests/ui/derives/eq-ord/derive-partialord-correctness.rs": {
-  "status": "pass"
- },
- "tests/ui/drop/destructor-run-for-expression-4734.rs": {
-  "status": "pass"
- },
- "tests/ui/drop/destructor-run-for-let-ignore-6892.rs": {
-  "status": "pass"
- },
- "tests/ui/drop/drop-count-assertion-16151.rs": {
-  "status": "pass"
- },
- "tests/ui/drop/dropflag-reinit-in-loop.rs": {
-  "status": "pass"
- },
- "tests/ui/drop/for-expr-temporary-drop-scope.rs": {
-  "status": "pass"
- },
- "tests/ui/drop/same-alloca-reassigned-match-binding-16151.rs": {
-  "status": "pass"
- },
- "tests/ui/drop/struct-field-drop-order.rs": {
-  "status": "pass"
- },
- "tests/ui/dropck/issue-34053.rs": {
+ "tests/ui/destructuring-assignment/drop-order.rs": {
   "status": "diff",
   "msg": "exit 101 vs 0",
   "detail": ""
  },
- "tests/ui/enum-discriminant/enum-discriminant-const-eval-truncation-9837.rs": {
+ "tests/ui/destructuring-assignment/struct_destructure.rs": {
+  "status": "compile",
+  "msg": "error: expected an expression at byte 354 (found P(\"}\")) (line 16)",
+  "detail": ""
+ },
+ "tests/ui/drop/drop-order-comparisons-let-chains.rs": {
+  "status": "compile",
+  "msg": "error: in fn t_guard_if_let_chains_then: no method `as_ref` with 0 argument(s) on Result<LogDrop, LogDrop> (not supported yet)",
+  "detail": ""
+ },
+ "tests/ui/drop/dropck_legal_cycles.rs": {
+  "status": "compile",
+  "msg": "error: in fn ARCRW::mark: no method `unwrap` with 0 argument(s) on Mutex<ARCRWData> (not supported yet)",
+  "detail": ""
+ },
+ "tests/ui/drop/if-let-guards-2.rs": {
+  "status": "compile",
+  "msg": "error: in fn assert_drop_order::<RangeInclusive<i32>, closure>: type mismatch in collect: expected u64, found i32",
+  "detail": ""
+ },
+ "tests/ui/drop/issue-23338-ensure-param-drop-order.rs": {
+  "status": "timeout"
+ },
+ "tests/ui/drop/issue-23611-enum-swap-in-drop.rs": {
+  "status": "timeout"
+ },
+ "tests/ui/dst/dst-coerce-rc.rs": {
+  "status": "compile",
+  "msg": "error: Weak is not supported yet at byte 520 (found P(\"<\")) (line 29)",
+  "detail": ""
+ },
+ "tests/ui/entry-point/imported_main_from_inner_mod.rs": {
   "status": "pass"
  },
- "tests/ui/enum/enum-discrim-manual-sizing.rs": {
+ "tests/ui/enum-discriminant/const-implicit-enum-discriminant.rs": {
   "status": "pass"
  },
- "tests/ui/fmt/format-args-capture-macro-hygiene-pass.rs": {
+ "tests/ui/enum-discriminant/issue-50689.rs": {
   "status": "pass"
  },
- "tests/ui/fn/dyn-fn-alignment.rs": {
+ "tests/ui/enum-discriminant/issue-70509-partial_eq.rs": {
+  "status": "pass"
+ },
+ "tests/ui/enum-discriminant/niche.rs": {
+  "status": "pass"
+ },
+ "tests/ui/enum/enum-discrim-width-stuff.rs": {
+  "status": "pass"
+ },
+ "tests/ui/enum/issue-23304-1.rs": {
+  "status": "pass"
+ },
+ "tests/ui/enum/issue-23304-2.rs": {
+  "status": "pass"
+ },
+ "tests/ui/env-macro/option_env-not-defined.rs": {
+  "status": "pass"
+ },
+ "tests/ui/expr/if/attrs/gate-whole-expr.rs": {
+  "status": "compile",
+  "msg": "error: expected ';' or '}' at byte 101 (found Ident(\"if\")) (line 9)",
+  "detail": ""
+ },
+ "tests/ui/expr/if/if-ret.rs": {
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/e6596008fe3e7eaa.94635.c:17:6: error: statement requires expression of scalar type ('void' invalid)\n   17 |   ({ if (({ return; })) { ({ }); } else { ({ }); } });\n      |      ^   ~~~~~~~~~~~~~"
+ },
+ "tests/ui/extern/issue-10025.rs": {
+  "status": "pass"
+ },
+ "tests/ui/fn/expr-fn.rs": {
+  "status": "pass"
+ },
+ "tests/ui/fn/nested-function-names-issue-8587.rs": {
+  "status": "pass"
+ },
+ "tests/ui/for-loop-while/for-loop-macro.rs": {
+  "status": "pass"
+ },
+ "tests/ui/foreign/foreign-mod-unused-const.rs": {
+  "status": "pass"
+ },
+ "tests/ui/functions-closures/closure-returning-closure.rs": {
+  "status": "pass"
+ },
+ "tests/ui/functions-closures/closure-to-fn-coercion.rs": {
+  "status": "compile",
+  "msg": "error: in const BAR: type mismatch in value: expected closure, found closure",
+  "detail": ""
+ },
+ "tests/ui/generic-associated-types/const-generics-gat-in-trait-return-type-1.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected #3, found N",
+  "detail": ""
+ },
+ "tests/ui/generic-associated-types/const-generics-gat-in-trait-return-type-2.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected #10, found N",
+  "detail": ""
+ },
+ "tests/ui/generic-associated-types/const-generics-gat-in-trait-return-type-3.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected #3, found N",
+  "detail": ""
+ },
+ "tests/ui/generic-associated-types/streaming_iterator.rs": {
+  "status": "compile",
+  "msg": "error: expected '>' at byte 733 (found P(\"<\")) (line 19)",
+  "detail": ""
+ },
+ "tests/ui/generics/empty-generic-brackets-equiv.rs": {
+  "status": "compile",
+  "msg": "error: expected ';' at byte 593 (found P(\"<\")) (line 26)",
+  "detail": ""
+ },
+ "tests/ui/half-open-range-patterns/range_pat_interactions0.rs": {
+  "status": "pass"
+ },
+ "tests/ui/higher-ranked/trait-bounds/hrtb-opt-in-copy.rs": {
+  "status": "pass"
+ },
+ "tests/ui/hygiene/hygiene.rs": {
+  "status": "compile",
+  "msg": "error: function f defined twice",
+  "detail": ""
+ },
+ "tests/ui/hygiene/issue-15221.rs": {
+  "status": "pass"
+ },
+ "tests/ui/hygiene/issue-29746.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: zip over this source is not supported yet",
+  "detail": ""
+ },
+ "tests/ui/impl-header-lifetime-elision/bare_type.rs": {
+  "status": "pass"
+ },
+ "tests/ui/impl-trait/closure-in-impl-trait.rs": {
+  "status": "compile",
+  "msg": "error: in fn bug::<u32>: unknown function `std::iter::empty`",
+  "detail": ""
+ },
+ "tests/ui/imports/imports.rs": {
+  "status": "pass"
+ },
+ "tests/ui/imports/issue-4865-2.rs": {
+  "status": "pass"
+ },
+ "tests/ui/include-macros/normalization.rs": {
+  "status": "pass"
+ },
+ "tests/ui/inline-const/const-expr-basic.rs": {
+  "status": "pass"
+ },
+ "tests/ui/inline-const/const-expr-lifetime.rs": {
+  "status": "pass"
+ },
+ "tests/ui/inline-const/const-expr-macro.rs": {
+  "status": "pass"
+ },
+ "tests/ui/inline-const/const-expr-reference.rs": {
+  "status": "pass"
+ },
+ "tests/ui/keyword/raw-identifier-for-function-57198.rs": {
+  "status": "pass"
+ },
+ "tests/ui/layout/aggregate-lang/struct-align.rs": {
+  "status": "compile",
+  "msg": "error: unknown type u128 in ReprRustStruct",
+  "detail": ""
+ },
+ "tests/ui/layout/aggregate-lang/struct-offsets.rs": {
+  "status": "compile",
+  "msg": "error: expected ')' at byte 806 (found P(\"!\")) (line 40)",
+  "detail": ""
+ },
+ "tests/ui/layout/aggregate-lang/struct-size.rs": {
+  "status": "compile",
+  "msg": "error: expected ')' at byte 507 (found P(\"!\")) (line 24)",
+  "detail": ""
+ },
+ "tests/ui/layout/aggregate-lang/union-align.rs": {
+  "status": "compile",
+  "msg": "error: unknown type u128 in ReprRustUnion",
+  "detail": ""
+ },
+ "tests/ui/layout/aggregate-lang/union-offsets.rs": {
+  "status": "compile",
+  "msg": "error: expected ')' at byte 305 (found P(\"!\")) (line 19)",
+  "detail": ""
+ },
+ "tests/ui/layout/aggregate-lang/union-size.rs": {
+  "status": "compile",
+  "msg": "error: expected ')' at byte 587 (found P(\"!\")) (line 21)",
+  "detail": ""
+ },
+ "tests/ui/layout/big-type-no-err.rs": {
+  "status": "pass"
+ },
+ "tests/ui/layout/issue-112048-unsizing-niche.rs": {
+  "status": "compile",
+  "msg": "error: expected ')' at byte 408 (found P(\"!\")) (line 26)",
+  "detail": ""
+ },
+ "tests/ui/layout/null-pointer-optimization.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: fn() -> () cannot be printed with {:?} yet",
+  "detail": ""
+ },
+ "tests/ui/lexer/lexer-crlf-line-endings-string-literal-doc-comment.rs": {
+  "status": "pass"
+ },
+ "tests/ui/lexer/unicode-pattern-white-space.rs": {
+  "status": "pass"
+ },
+ "tests/ui/lint/issue-49588-non-shorthand-field-patterns-in-pattern-macro.rs": {
+  "status": "pass"
+ },
+ "tests/ui/lint/unused/no-unused-parens-return-block.rs": {
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/f2cd39c0ab031ea9.96818.c:17:6: error: statement requires expression of scalar type ('void' invalid)\n   17 |   ({ if (({ return; })) { ({ }); } else { ({ }); } });\n      |      ^   ~~~~~~~~~~~~~"
+ },
+ "tests/ui/liveness/var-defined-after-early-return.rs": {
+  "status": "compile",
+  "msg": "error: in fn bar: unknown function `Error::new`",
+  "detail": ""
+ },
+ "tests/ui/macros/cfg-expr.rs": {
+  "status": "compile",
+  "msg": "?",
+  "detail": ""
+ },
+ "tests/ui/macros/cfg_select-expr.rs": {
+  "status": "compile",
+  "msg": "error: expected an item (fn, struct, enum, impl, const) at byte 793 (found Ident(\"cfg_select\")) (line 36)",
+  "detail": ""
+ },
+ "tests/ui/macros/concat-rpass.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/html-literals.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/issue-26322.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/issue-37175.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/issue-5060.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/issue-8709.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/macro-as-fn-body.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/macro-deep_expansion.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/macro-doc-raw-str-hashes.rs": {
+  "status": "compile",
+  "msg": "error: no rule of macro homura! matches this invocation at byte 243 (line 11)",
+  "detail": ""
+ },
+ "tests/ui/macros/macro-first-set.rs": {
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/b2e0636075ba0c43.98049.c:40:44: error: use of undeclared identifier 'S_'\n   40 |   ({ uint64_t v_l_3 = ({ ((uint64_t)sizeof(S_#5)); }); uint64_t v_r_4 = ((uint64_t)5ULL); if (!((v_l_3 == v_r_4))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = ope"
+ },
+ "tests/ui/macros/macro-in-array-len-expr.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/macro-in-or-pattern.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/macro-include-items.rs": {
+  "status": "compile",
+  "msg": "error: expected an item (fn, struct, enum, impl, const) at byte 60 (found Ident(\"include\")) (line 7)",
+  "detail": ""
+ },
+ "tests/ui/macros/macro-method-issue-4621.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/macro-nested_definition_issue-31946.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/macro-pat.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/module-path-in-nested-modules.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/nested-macro-expansion.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/syntax-extension-source-utils.rs": {
+  "status": "compile",
+  "msg": "error: macro include! is not supported yet at byte 582 (found P(\".\")) (line 22)",
+  "detail": ""
+ },
+ "tests/ui/macros/type-macros-hlist.rs": {
+  "status": "compile",
+  "msg": "error: expected ')' at byte 2346 (found P(\"+\")) (line 74)",
+  "detail": ""
+ },
+ "tests/ui/match/aggregate-array-eq.rs": {
+  "status": "pass"
+ },
+ "tests/ui/match/issue-33498.rs": {
+  "status": "pass"
+ },
+ "tests/ui/match/issue-46920-byte-array-patterns.rs": {
+  "status": "pass"
+ },
+ "tests/ui/methods/inherent-methods-same-name.rs": {
+  "status": "compile",
+  "msg": "error: function Foo::bar defined twice",
+  "detail": ""
+ },
+ "tests/ui/mir/mir_codegen_array_2.rs": {
+  "status": "pass"
+ },
+ "tests/ui/mir/mir_misc_casts.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in value: expected f32, found f64",
+  "detail": ""
+ },
+ "tests/ui/modules/mod-same-item-names.rs": {
+  "status": "pass"
+ },
+ "tests/ui/modules/mod_dir_recursive.rs": {
+  "status": "pass"
+ },
+ "tests/ui/modules/mod_dir_simple.rs": {
+  "status": "pass"
+ },
+ "tests/ui/modules/nested-modules-basic.rs": {
+  "status": "pass"
+ },
+ "tests/ui/modules/use-statement-duplicate-check-7663.rs": {
+  "status": "pass"
+ },
+ "tests/ui/nll/issue-24535-allow-mutable-borrow-in-match-guard.rs": {
+  "status": "pass"
+ },
+ "tests/ui/nll/issue-45696-long-live-borrows-in-boxes.rs": {
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/0279095ae7355324.99880.c:92:6: error: unknown type name 'T_t3_uint32_t_int32_t_int32_t_e'; did you mean 'T_t3_uint32_t_uint32_t_uint32_t_e'?\n   92 |   ({ T_t3_uint32_t_int32_t_int32_t_e v_l_5 = ((T_t3_uint32_t_uint32_t_uint32_t_e){ .m_0 = v_x_1, ."
+ },
+ "tests/ui/numbers-arithmetic/float-int-invalid-const-cast.rs": {
+  "status": "compile",
+  "msg": "error: in const X__in2: type mismatch in value: expected u128, found f64",
+  "detail": ""
+ },
+ "tests/ui/numbers-arithmetic/float-nan.rs": {
+  "status": "pass"
+ },
+ "tests/ui/numbers-arithmetic/signed-shift-const-eval.rs": {
+  "status": "pass"
+ },
+ "tests/ui/offset-of/offset-of-tuple-nested.rs": {
+  "status": "compile",
+  "msg": "error: macro offset_of! is not supported yet at byte 314 (found P(\")\")) (line 10)",
+  "detail": ""
+ },
+ "tests/ui/packed/dyn-trait.rs": {
+  "status": "compile",
+  "msg": "error: macro addr_of! is not supported yet at byte 669 (found P(\".\")) (line 15)",
+  "detail": ""
+ },
+ "tests/ui/packed/packed-struct-generic-size.rs": {
+  "status": "pass"
+ },
+ "tests/ui/packed/packed-with-inference-vars-issue-61402.rs": {
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/567b025bfaf617a6.371.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-c9f1ed19cf45a057.h:245:29: error: unknown type name 'PARAM_X'\n  245 | struct S_PackedAssocSized { PARAM_X* m_pos; };"
+ },
+ "tests/ui/parallel-rustc/read-stolen-value-issue-111520.rs": {
+  "status": "pass"
+ },
+ "tests/ui/parser/generics-rangle-eq-15043.rs": {
+  "status": "pass"
+ },
+ "tests/ui/parser/macro/statement-boundaries.rs": {
+  "status": "compile",
+  "msg": "error: expected ',' after match arm at byte 2796 (found Ident(\"if\")) (line 87)",
+  "detail": ""
+ },
+ "tests/ui/parser/nested-block-comments.rs": {
+  "status": "timeout"
+ },
+ "tests/ui/parser/parser-unicode-whitespace.rs": {
+  "status": "timeout"
+ },
+ "tests/ui/parser/pattern-matching-with-double-references-61475.rs": {
+  "status": "pass"
+ },
+ "tests/ui/parser/ranges-precedence.rs": {
+  "status": "pass"
+ },
+ "tests/ui/parser/utf8_idents-rpass.rs": {
+  "status": "pass"
+ },
+ "tests/ui/pattern/issue-15080.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in match arms: expected &mut, found &",
+  "detail": ""
+ },
+ "tests/ui/pattern/issue-22546.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: cannot infer the type of Default::default() here",
+  "detail": ""
+ },
+ "tests/ui/pattern/issue-27320.rs": {
+  "status": "pass"
+ },
+ "tests/ui/pattern/move-ref-patterns/move-ref-patterns-dynamic-semantics.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: unknown function `__other::default`",
+  "detail": ""
+ },
+ "tests/ui/pattern/slice-pattern-recursion-15104.rs": {
+  "status": "pass"
+ },
+ "tests/ui/privacy/privacy-ns.rs": {
+  "status": "pass"
+ },
+ "tests/ui/privacy/required-pub-in-blocks.rs": {
+  "status": "pass"
+ },
+ "tests/ui/process/env-vars.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: unknown function `vars_os`",
+  "detail": ""
+ },
+ "tests/ui/reachable/diverging-expressions-unreachable-code.rs": {
+  "status": "compile",
+  "msg": "error: in fn _call_id: type mismatch in value: expected bool, found ()",
+  "detail": ""
+ },
+ "tests/ui/reachable/unreachable-code-diverging-expressions.rs": {
+  "status": "compile",
+  "msg": "error: in fn call_id: type mismatch in value: expected bool, found ()",
+  "detail": ""
+ },
+ "tests/ui/recursion/future-stream-buffer-unordered-40003.rs": {
+  "status": "compile",
+  "msg": "error: in fn new::<Chunks<FlattenStream<Map<FutureResult<Vec<usize>, u32>, closure>>>>: type annotations needed: a value's type could not be inferred",
+  "detail": ""
+ },
+ "tests/ui/regions/regions-early-bound-used-in-bound-method.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in method receiver: expected Box<>, found Box",
+  "detail": ""
+ },
+ "tests/ui/regions/regions-lifetime-nonfree-late-bound.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-1445-restrict-constants-in-patterns/allow-use-behind-cousin-variant.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: no variant THE_CONST in Eek",
+  "detail": ""
+ },
+ "tests/ui/rfcs/rfc-1623-static/rfc1623.rs": {
+  "status": "compile",
+  "msg": "error: in const CONST_BAR: unknown struct Bar",
+  "detail": ""
+ },
+ "tests/ui/rfcs/rfc-1937-termination-trait/termination-trait-for-exitcode.rs": {
+  "status": "compile",
+  "msg": "error: fn main must return () or a Result",
+  "detail": ""
+ },
+ "tests/ui/rfcs/rfc-1937-termination-trait/termination-trait-for-impl-termination.rs": {
+  "status": "compile",
+  "msg": "error: fn main must return () or a Result",
+  "detail": ""
+ },
+ "tests/ui/rfcs/rfc-2005-default-binding-mode/constref.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-2005-default-binding-mode/general.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-2005-default-binding-mode/slice-ok.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-2005-default-binding-mode/tuple.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-2091-track-caller/track-caller-ffi.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: unknown function `Location::caller`",
+  "detail": ""
+ },
+ "tests/ui/rfcs/rfc-2091-track-caller/tracked-trait-impls.rs": {
+  "status": "compile",
+  "msg": "error: in fn bool::blanket_tracked: unknown function `std::panic::Location::caller`",
+  "detail": ""
+ },
+ "tests/ui/rfcs/rfc-2091-track-caller/tracked-trait-obj.rs": {
+  "status": "compile",
+  "msg": "error: in const TRACKED: type mismatch in value: expected dyn Tracked, found ()",
+  "detail": ""
+ },
+ "tests/ui/rfcs/rfc-2151-raw-identifiers/basic.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-2151-raw-identifiers/items.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-2294-if-let-guard/run-pass.rs": {
+  "status": "compile",
+  "msg": "error: in fn qux: no method `rotate_left` with 1 argument(s) on u8 (not supported yet)",
+  "detail": ""
+ },
+ "tests/ui/rfcs/rfc-2497-if-let-chains/ast-lowering-does-not-wrap-let-chains.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-2497-if-let-chains/if_let_guard_indirect_let_chains.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-2497-if-let-chains/then-else-blocks.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-3348-c-string-literals/basic.rs": {
+  "status": "timeout"
+ },
+ "tests/ui/rfcs/rfc-3348-c-string-literals/non-ascii.rs": {
   "status": "diff",
   "msg": "exit 101 vs 0",
   "detail": ""
  },
- "tests/ui/for-loop-while/cleanup-rvalue-during-if-and-while.rs": {
+ "tests/ui/self/arbitrary_self_types_nested.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: unknown function `Box_Ty::default`",
+  "detail": ""
+ },
+ "tests/ui/statics/issue-17233.rs": {
   "status": "pass"
  },
- "tests/ui/for-loop-while/for-loop-lifetime-of-unbound-values.rs": {
+ "tests/ui/statics/issue-17718-static-unsafe-interior.rs": {
+  "status": "compile",
+  "msg": "error: in const CONST: type mismatch in value: expected UnsafeCell<isize>, found i32",
+  "detail": ""
+ },
+ "tests/ui/stdlib-unit-tests/matches2021.rs": {
+  "status": "compile",
+  "msg": "error: macro assert_matches! is not supported yet at byte 196 (found P(\";\")) (line 10)",
+  "detail": ""
+ },
+ "tests/ui/structs-enums/discrim-explicit-23030.rs": {
   "status": "pass"
  },
- "tests/ui/functions-closures/clone-closure.rs": {
+ "tests/ui/structs-enums/resource-in-struct.rs": {
   "status": "pass"
  },
- "tests/ui/functions-closures/nullable-pointer-opt-closures.rs": {
+ "tests/ui/structs-enums/small-enums-with-fields.rs": {
+  "status": "pass"
+ },
+ "tests/ui/structs-enums/tag-variant-disr-val.rs": {
   "status": "diff",
   "msg": "exit 101 vs 0",
   "detail": ""
  },
- "tests/ui/functions-closures/return-from-closure.rs": {
+ "tests/ui/thread-local/thread-local-with-attributes-30756.rs": {
   "status": "pass"
  },
- "tests/ui/generics/issue-32498.rs": {
-  "status": "pass"
- },
- "tests/ui/higher-ranked/trait-bounds/hrtb-closure-lifetime-infer.rs": {
-  "status": "pass"
- },
- "tests/ui/hygiene/hygienic-labels-in-let.rs": {
-  "status": "pass"
- },
- "tests/ui/hygiene/hygienic-labels.rs": {
-  "status": "pass"
- },
- "tests/ui/hygiene/lambda-var-hygiene.rs": {
-  "status": "pass"
- },
- "tests/ui/layout/null-pointer-optimization-sizes.rs": {
-  "status": "pass"
- },
- "tests/ui/lexer/crlf-in-byte-string-literal.rs": {
-  "status": "pass"
- },
- "tests/ui/lexer/underscores-in-unicode-escapes.rs": {
-  "status": "pass"
- },
- "tests/ui/lint/overflowing-literals-valid.rs": {
-  "status": "pass"
- },
- "tests/ui/macros/macro-lifetime-used-with-labels.rs": {
-  "status": "pass"
- },
- "tests/ui/match/match-float-zero-guard.rs": {
-  "status": "diff",
-  "msg": "exit 0 vs 101",
+ "tests/ui/threads-sendsync/std-sync-right-kind-impls.rs": {
+  "status": "compile",
+  "msg": "error: Weak is not supported yet at byte 303 (found P(\"<\")) (line 13)",
   "detail": ""
  },
- "tests/ui/methods/method-two-trait-defer-resolution-2.rs": {
+ "tests/ui/threads-sendsync/sync-send-iterators-in-libcore.rs": {
+  "status": "compile",
+  "msg": "error: expected '|' at byte 1544 (found P(\")\")) (line 73)",
+  "detail": ""
+ },
+ "tests/ui/threads-sendsync/thread-local-syntax.rs": {
+  "status": "pass"
+ },
+ "tests/ui/traits/default-method/skip-default-method-if-normalization-fails.rs": {
+  "status": "compile",
+  "msg": "error: in fn Counter::clone_first: type mismatch in value: expected <Token>::Target, found Token",
+  "detail": ""
+ },
+ "tests/ui/traits/dyn-trait.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in value: expected dyn Display, found u8",
+  "detail": ""
+ },
+ "tests/ui/traits/impl-inherent-prefer-over-trait.rs": {
+  "status": "pass"
+ },
+ "tests/ui/traits/inherent-method-order.rs": {
   "status": "diff",
   "msg": "exit 101 vs 0",
   "detail": ""
  },
- "tests/ui/mir/reset-discriminant-drop-flag-on-partial-move.rs": {
-  "status": "diff",
-  "msg": "exit 0 vs 0",
-  "detail": "dropping Good(123)\ndropping Good(123)\n"
- },
- "tests/ui/numbers-arithmetic/f32-literal-rounding-32805.rs": {
+ "tests/ui/traits/inheritance/subst.rs": {
   "status": "pass"
  },
- "tests/ui/or-patterns/issue-70413-no-unreachable-pat-and-guard.rs": {
+ "tests/ui/traits/inheritance/subst2.rs": {
   "status": "pass"
  },
- "tests/ui/or-patterns/search-via-bindings.rs": {
+ "tests/ui/traits/issue-22019.rs": {
   "status": "pass"
  },
- "tests/ui/overloaded/overloaded-index-autoderef.rs": {
+ "tests/ui/traits/issue-38033.rs": {
   "status": "pass"
  },
- "tests/ui/overloaded/overloaded-index.rs": {
+ "tests/ui/traits/issue-4107.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: unknown function `Matrix::identity`",
+  "detail": ""
+ },
+ "tests/ui/traits/item-inside-macro.rs": {
   "status": "pass"
  },
- "tests/ui/packed/packed-c-style-struct.rs": {
-  "status": "pass"
+ "tests/ui/traits/object/extern-c-trait-object-methods.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in value: expected dyn Foo, found Bar",
+  "detail": ""
  },
- "tests/ui/packed/packed-struct-generic-layout.rs": {
-  "status": "pass"
+ "tests/ui/traits/typeclasses-eq-example-static.rs": {
+  "status": "compile",
+  "msg": "error: in fn ColorTree::isEq: unknown function `Equal::isEq`",
+  "detail": ""
  },
- "tests/ui/packed/packed-struct-layout.rs": {
-  "status": "pass"
- },
- "tests/ui/packed/packed-struct-size.rs": {
-  "status": "pass"
- },
- "tests/ui/packed/packed-tuple-struct-layout.rs": {
-  "status": "pass"
- },
- "tests/ui/packed/packed-tuple-struct-size.rs": {
-  "status": "pass"
- },
- "tests/ui/resolve/resolve-issue-2428.rs": {
-  "status": "pass"
- },
- "tests/ui/rfcs/rfc-2151-raw-identifiers/attr.rs": {
-  "status": "pass"
- },
- "tests/ui/str/nul-char-equivalence.rs": {
+ "tests/ui/traits/typeclasses-eq-example.rs": {
   "status": "diff",
   "msg": "exit 101 vs 0",
   "detail": ""
  },
- "tests/ui/structs-enums/align-enum.rs": {
+ "tests/ui/try-trait/try-operator-various-contexts.rs": {
+  "status": "compile",
+  "msg": "error: type Error contains itself by value (use Box for recursive types)",
+  "detail": ""
+ },
+ "tests/ui/type-alias-enum-variants/type-alias-enum-variants-pass.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: unknown struct pattern FooAlias::Baz",
+  "detail": ""
+ },
+ "tests/ui/type/type-name-basic.rs": {
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/a663b85d6e6ad26d.4186.c:93:8: error: variable has incomplete type 'void'\n   93 |   void v_a_75 = f_Wrap__get__u((&((S_Wrap__ru[1]){ ((S_Wrap__ru){ .m_0 = ({ ({ }); (void*)&fl_unit; }) }) })[0]));\n      |        ^"
+ },
+ "tests/ui/ufcs/ufcs-polymorphic-paths.rs": {
+  "status": "compile",
+  "msg": "error: no rule of macro tests! matches this invocation at byte 1543 (line 70)",
+  "detail": ""
+ },
+ "tests/ui/uniform-paths/basic.rs": {
   "status": "pass"
  },
- "tests/ui/structs-enums/codegen-tag-static-padding.rs": {
+ "tests/ui/uniform-paths/macros.rs": {
   "status": "pass"
  },
- "tests/ui/structs-enums/enum-discrim-autosizing.rs": {
+ "tests/ui/uniform-paths/same-crate.rs": {
   "status": "pass"
  },
- "tests/ui/structs-enums/enum-layout-optimization.rs": {
+ "tests/ui/union/union-backcomp.rs": {
   "status": "pass"
  },
- "tests/ui/structs-enums/multiple-reprs.rs": {
+ "tests/ui/union/union-const-codegen.rs": {
   "status": "pass"
  },
- "tests/ui/structs/struct-order-of-eval-4.rs": {
+ "tests/ui/union/union-const-eval-field.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected f32, found f64",
+  "detail": ""
+ },
+ "tests/ui/union/union-macro.rs": {
   "status": "pass"
  },
- "tests/ui/supertrait-shadowing/trivially-false-subtrait.rs": {
+ "tests/ui/union/union-nodrop.rs": {
+  "status": "compile",
+  "msg": "error: in const Y: type mismatch in value: expected ManuallyDrop<_>, found NeedDrop",
+  "detail": ""
+ },
+ "tests/ui/union/union-packed.rs": {
   "status": "diff",
   "msg": "exit 101 vs 0",
   "detail": ""
  },
- "tests/ui/traits/issue-23825.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
- },
- "tests/ui/unboxed-closures/unboxed-closures-counter-not-moved.rs": {
-  "status": "pass"
- },
- "tests/ui/unboxed-closures/unboxed-closures-drop.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
- },
- "tests/ui/unboxed-closures/unboxed-closures-infer-fnmut-move.rs": {
-  "status": "pass"
- },
- "tests/ui/zero-sized/zero-size-type-destructors.rs": {
+ "tests/ui/whitespace/vertical_tab_lexer.rs": {
   "status": "pass"
  }
 }

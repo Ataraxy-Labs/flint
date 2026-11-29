@@ -2940,6 +2940,8 @@ impl<'a> Fx<'a> {
             }
             Expr::If(c, t, el) => {
                 let (cc, ct) = self.expr(c, Some(&Ty::Bool))?;
+                // a diverging condition (`if return {}`) still needs a C scalar
+                let cc = if self.resolve(&ct) == Ty::Never { format!("({{ {}; 0; }})", cc) } else { cc };
                 self.unify(&Ty::Bool, &ct, "if condition")?;
                 self.if_tail(cc, t, el.as_deref(), expect)?
             }
