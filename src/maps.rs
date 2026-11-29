@@ -77,6 +77,17 @@ impl<'a> Fx<'a> {
         let parts: Vec<&str> = name.split("::").collect();
         for k in 1..parts.len() {
             let c = parts[k..].join("::");
+            if k + 1 < parts.len() && self.g.funcs.contains_key(&c) {
+                return c;
+            }
+            // a function named by its module path (m1::m2::f), reached through a shorter path (m2::f)
+            if k == 1 {
+                let suffix = format!("::{}", name);
+                let mut hits = self.g.funcs.keys().filter(|f| f.ends_with(&suffix));
+                if let (Some(h), None) = (hits.next(), hits.next()) {
+                    return h.clone();
+                }
+            }
             if exists(&c) {
                 return c;
             }

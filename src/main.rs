@@ -235,6 +235,7 @@ fn main() {
         eprintln!("error: {}", line_col(&src, &m));
         exit(1)
     };
+    syntax::set_source(&o.input.to_string_lossy(), &src);
     let lx = syntax::lex(&src).unwrap_or_else(|e| fail(e));
     let mut prog = syntax::parse(&lx).unwrap_or_else(|e| fail(e));
     syntax::add_range_prelude(&mut prog);
@@ -336,7 +337,7 @@ fn main() {
         while let Some(p) = c[i..].find("f_") {
             let st = i + p;
             let mut e = st + 2;
-            while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_') {
+            while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_' || b[e] >= 0x80) {
                 e += 1;
             }
             let boundary = st == 0 || !(b[st - 1].is_ascii_alphanumeric() || b[st - 1] == b'_');

@@ -51,6 +51,25 @@ pub struct ClosureDef {
 
 pub const GLOBAL_CLOSURE: usize = 1 << 20;
 
+// a match guard holding `if let` elements (see Parser::guard)
+fn guard_has_let(e: &Expr) -> bool {
+    match e {
+        Expr::IfLet(_, _, b, None) => matches!(b.tail.as_deref(), Some(Expr::Var(v)) if v == "__let_cond"),
+        Expr::Bin("&&", a, b) => guard_has_let(a) || guard_has_let(b),
+        _ => false,
+    }
+}
+
+fn flatten_and<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match e {
+        Expr::Bin("&&", a, b) => {
+            flatten_and(a, out);
+            flatten_and(b, out);
+        }
+        e => out.push(e),
+    }
+}
+
 pub fn globals(p: &Program) -> R<Globals> {
     let mut structs = HashMap::new();
     for s in &p.structs {
@@ -91,6 +110,22 @@ pub fn globals(p: &Program) -> R<Globals> {
                 let mut g2 = f.clone();
                 g2.name = alt.clone();
                 funcs.insert(alt, g2);
+                continue;
+            }
+            if f.trait_name.is_some() != funcs[&f.name].trait_name.is_some() {
+                // an inherent method and a trait method of the same name: calls pick the inherent one; the trait
+                // method stays reachable through dyn dispatch under its own name
+                let mut g2 = f.clone();
+                g2.name = format!("{}__trait", f.name);
+                if f.trait_name.is_none() {
+                    let old = funcs.remove(&f.name).unwrap();
+                    let mut o2 = old.clone();
+                    o2.name = format!("{}__trait", old.name);
+                    funcs.insert(o2.name.clone(), o2);
+                    funcs.insert(f.name.clone(), f.clone());
+                } else {
+                    funcs.insert(g2.name.clone(), g2);
+                }
                 continue;
             }
             return Err(format!("function {} defined twice", f.name));
@@ -3556,6 +3591,11 @@ impl<'a> Fx<'a> {
                 self.unify(&ty, &at, "range pattern")?;
                 conds.push(format!("({} >= {})", code, a));
             }
+            Pat::Range(lo, hi, incl) if matches!(&**lo, Expr::Var(v) if v == "..") => {
+                let (b, bt) = self.expr(hi, Some(&ty))?;
+                self.unify(&ty, &bt, "range pattern")?;
+                conds.push(format!("({} {} {})", code, if *incl { "<=" } else { "<" }, b));
+            }
             Pat::Range(lo, hi, incl) => {
                 let (a, at) = self.expr(lo, Some(&ty))?;
                 let (b, bt) = self.expr(hi, Some(&ty))?;
@@ -3641,6 +3681,11 @@ impl<'a> Fx<'a> {
             Pat::Tuple(ps) => {
                 let ts = match &ty {
                     Ty::Tuple(ts) => ts.clone(),
+                    Ty::Unit if ps.is_empty() => vec![],
+                    Ty::Var(_) if ps.is_empty() => {
+                        self.unify(&ty, &Ty::Unit, "unit pattern")?;
+                        vec![]
+                    }
                     Ty::Var(_) => {
                         let ts: Vec<Ty> = ps.iter().map(|_| self.new_var()).collect();
                         self.unify(&ty, &Ty::Tuple(ts.clone()), "tuple pattern")?;
@@ -3877,7 +3922,36 @@ impl<'a> Fx<'a> {
                 pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &code)));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
+            let mut close = String::new();
             let g = match guard {
+                Some(gx) if guard_has_let(gx) => {
+                    // an if-let guard: evaluate each element in order, binding pattern variables for the body
+                    let mut items = Vec::new();
+                    flatten_and(gx, &mut items);
+                    for it in items {
+                        match it {
+                            Expr::IfLet(q, e, _, None) => {
+                                let (ec, et) = self.expr(e, None)?;
+                                let tmp = self.fresh("gl");
+                                let (qc, qb) = self.pat_test(q, &tmp, &et, false, false)?;
+                                pre.push_str(&format!("{{ {} {} = {}; if ({}) {{ ", cty(&et), tmp, ec, if qc.is_empty() { "1".to_string() } else { qc.join(" && ") }));
+                                for (n, bt, code) in qb {
+                                    let cn = self.fresh(&n);
+                                    pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, code));
+                                    self.scopes.last_mut().unwrap().push((n, bt, cn));
+                                }
+                                close.push_str("} } ");
+                            }
+                            c => {
+                                let (gc, gt) = self.expr(c, Some(&Ty::Bool))?;
+                                self.unify(&Ty::Bool, &gt, "match guard")?;
+                                pre.push_str(&format!("if ({}) {{ ", gc));
+                                close.push_str("} ");
+                            }
+                        }
+                    }
+                    "1".into()
+                }
                 Some(gx) => {
                     let (gc, gt) = self.expr(gx, Some(&Ty::Bool))?;
                     self.unify(&Ty::Bool, &gt, "match guard")?;
@@ -3895,7 +3969,7 @@ impl<'a> Fx<'a> {
                 hint = Some(bt.clone());
             }
             let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
-            parts.push((cond, pre, g, bc, bt));
+            parts.push((cond, pre, g, bc, bt, close));
             all_moved.extend(std::mem::take(&mut self.moved));
         }
         self.moved = all_moved;
@@ -3904,9 +3978,9 @@ impl<'a> Fx<'a> {
         if valued {
             s.push_str(&format!("{} {}; ", cty(&ty), r));
         }
-        for (cond, pre, g, bc, bt) in parts {
+        for (cond, pre, g, bc, bt, close) in parts {
             let set = if valued && self.resolve(&bt) != Ty::Never { format!("{} = {};", r, bc) } else { format!("{};", bc) };
-            s.push_str(&format!("if ({}) {{ {}if ({}) {{ {} goto {}; }} }} ", cond, pre, g, set, end));
+            s.push_str(&format!("if ({}) {{ {}if ({}) {{ {} goto {}; }} {}}} ", cond, pre, g, set, end, close));
         }
         s.push_str(&format!("fl_panic(\"internal error: entered unreachable code: no match arm matched\"); {}: ; ", end));
         if valued {
@@ -4072,6 +4146,11 @@ impl<'a> Fx<'a> {
     }
 
     fn debug_fields(&mut self, name: &str, prefix: &str, fs: &[(String, Ty)], tuple: bool, stream: &str) -> R<String> {
+        // items declared inside a function body carry a `__inN` suffix (see Parser::rename_block_items)
+        let name = match name.rfind("__in") {
+            Some(k) if name[k + 4..].chars().all(|c| c.is_ascii_digit()) && k + 4 < name.len() => &name[..k],
+            _ => name,
+        };
         let lit = |s: &str| format!("fputs(\"{}\", {});", esc_c(s), stream);
         if fs.is_empty() {
             return Ok(lit(name));
@@ -4083,7 +4162,7 @@ impl<'a> Fx<'a> {
                 s.push_str(&format!("fl_sep({});", stream));
             }
             if !tuple {
-                s.push_str(&lit(&format!("{}: ", f)));
+                s.push_str(&lit(&format!("{}: ", f.strip_suffix("__r").unwrap_or(f))));
             }
             s.push_str(&self.debug_code(&format!("{}m_{}", prefix, f), t, stream)?);
         }

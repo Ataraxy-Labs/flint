@@ -2428,7 +2428,7 @@ impl<'a> Fx<'a> {
             }
             ("iter" | "iter_mut" | "into_iter", 0) => return Err(format!("store or return of an iterator is not supported yet; consume it with a for loop or .collect()")),
             ("as_ptr" | "as_mut_ptr", 0) => (wrap(format!("{};", p)), Ty::Ref(Box::new(el.clone()), m == "as_mut_ptr")),
-            ("as_slice" | "as_mut_slice", 0) => {
+            ("as_slice" | "as_mut_slice" | "to_bytes_with_nul", 0) => {
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice");
                 self.use_ty(&st);
                 (wrap(format!("({}){{ {}, {} }};", cty(&st), p, len)), st)
