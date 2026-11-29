@@ -1169,7 +1169,26 @@ impl<'a> Parser<'a> {
             return Ok(v);
         }
         loop {
-            if let Tok::Lifetime(_) = self.peek() {
+            let pushed = self.is("{") && !{
+                // a const argument block: evaluate it when it is a constant expression
+                let at = self.i;
+                let saved = self.no_struct;
+                self.no_struct = false;
+                let r = self.expr().ok().and_then(|e| self.const_eval(&e));
+                self.no_struct = saved;
+                match r {
+                    Some(n) if self.is(",") || self.is(">") || self.is(">>") => {
+                        v.push(Ty::Named(format!("#{}", n)));
+                        false
+                    }
+                    _ => {
+                        self.i = at;
+                        true
+                    }
+                }
+            };
+            if pushed {
+            } else if let Tok::Lifetime(_) = self.peek() {
                 self.i += 1;
             } else if self.eat_kw("_") {
                 v.push(Ty::Var(u32::MAX)); // "infer this"
