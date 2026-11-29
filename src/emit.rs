@@ -542,24 +542,41 @@ pub fn struct_fields(g: &Globals, t: &Ty) -> Option<(Vec<(String, Ty)>, bool)> {
     Some((d.fields.iter().map(|(f, ft)| (f.clone(), norm_assoc(g, &subst(ft, &m)))).collect(), d.tuple))
 }
 
+// `__gat<B, args..>` (a generic associated type's base with its arguments) -> (B, args)
+pub fn gat_split(b: &Ty) -> (Ty, Vec<Ty>) {
+    match b {
+        Ty::App(n, a) if n == "__gat" && !a.is_empty() => (a[0].clone(), a[1..].to_vec()),
+        _ => (b.clone(), vec![]),
+    }
+}
+
+// bind a GAT's own parameters (marked '@' in the impl generics list) to its arguments
+pub fn gat_bind(ig: &[String], args: &[Ty], map: &mut HashMap<String, Ty>) {
+    for (p, a) in ig.iter().filter_map(|g| g.strip_prefix('@')).zip(args) {
+        map.insert(p.to_string(), a.clone());
+    }
+}
+
 // `<B as Trait>::N` inside a type whose B is concrete: the impl's `type N = ..`
 pub fn norm_assoc(g: &Globals, t: &Ty) -> Ty {
     let r = |x: &Ty| norm_assoc(g, x);
     match t {
         Ty::Assoc(b, n) => {
-            let b = r(b);
-            if !has_var(&b) {
+            let b0 = r(b);
+            let (b, gat_args) = gat_split(&b0);
+            if !has_var(&b) && !gat_args.iter().any(has_var) {
                 let key = crate::syntax::type_key(&b);
-                if let Some((at, _, target)) = g.assoc.get(&(key, n.clone())).or_else(|| g.assoc.get(&("__any".to_string(), n.clone()))) {
+                if let Some((at, ig, target)) = g.assoc.get(&(key, n.clone())).or_else(|| g.assoc.get(&("__any".to_string(), n.clone()))) {
                     let mut map: HashMap<String, Ty> = HashMap::new();
                     crate::ext::match_ty(target, &b, &mut map);
+                    gat_bind(ig, &gat_args, &mut map);
                     let out = subst(at, &map);
                     if &out != t {
                         return r(&out);
                     }
                 }
             }
-            Ty::Assoc(Box::new(b), n.clone())
+            Ty::Assoc(Box::new(b0), n.clone())
         }
         Ty::Ref(i, m) => Ty::Ref(Box::new(r(i)), *m),
         Ty::Array(i, n) => Ty::Array(Box::new(r(i)), *n),
@@ -1860,7 +1877,8 @@ impl<'a> Fx<'a> {
             }
         }
         let b = self.deep(b);
-        if has_var(&b) {
+        let (b, gat_args) = gat_split(&b);
+        if has_var(&b) || gat_args.iter().any(has_var) {
             return None;
         }
         let key = crate::syntax::type_key(&b);
@@ -1879,9 +1897,10 @@ impl<'a> Fx<'a> {
                 return Some(if n == "Item" { it } else { Ty::App("FlIter".into(), vec![it]) });
             }
         }
-        let (at, _ig, target) = self.g.assoc.get(&(key.clone(), n.to_string())).or_else(|| self.g.assoc.get(&("__any".to_string(), n.to_string())))?.clone();
+        let (at, ig, target) = self.g.assoc.get(&(key.clone(), n.to_string())).or_else(|| self.g.assoc.get(&("__any".to_string(), n.to_string())))?.clone();
         let mut map: HashMap<String, Ty> = HashMap::new();
         crate::ext::match_ty(&target, &b, &mut map);
+        gat_bind(&ig, &gat_args, &mut map);
         Some(subst(&at, &map))
     }
 

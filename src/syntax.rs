@@ -737,8 +737,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     p.i += 1;
                     let an = p.ident()?;
                     let saved_g = p.gparams.clone();
+                    let mut own_g: Vec<String> = vec![];
                     if p.is("<") {
                         let own = p.generics()?;
+                        own_g = own.clone();
                         p.gparams.extend(own); // a generic associated type's own parameters
                     }
                     p.where_clause()?;
@@ -746,7 +748,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                         let at = p.ty();
                         p.gparams = saved_g.clone();
                         let at = at?;
-                        prog.assoc.push((owner.clone(), an, at, ig.clone(), target.clone()));
+                        // the GAT's own parameters ride along in the generics list, marked with '@'
+                        let mut ig2 = ig.clone();
+                        ig2.extend(own_g.iter().map(|g| format!("@{}", g)));
+                        prog.assoc.push((owner.clone(), an, at, ig2, target.clone()));
                     }
                     p.gparams = saved_g;
                     while !p.eat(";") {
@@ -1268,10 +1273,13 @@ impl<'a> Parser<'a> {
             }
             self.expect("::")?;
             let mut an = self.ident()?;
-            if self.is("<") {
-                self.type_args()?;
-            }
             let mut base = base;
+            if self.is("<") {
+                let a = self.type_args()?;
+                if !a.is_empty() {
+                    base = Ty::App("__gat".into(), std::iter::once(base).chain(a).collect());
+                }
+            }
             while self.is("::") && matches!(self.peek_at(1), Tok::Ident(_)) {
                 self.i += 1;
                 base = Ty::Assoc(Box::new(base), an);
@@ -1452,9 +1460,13 @@ impl<'a> Parser<'a> {
         // Self::Item / T::Item : an associated type of Self or of a generic parameter
         if let Some((first, rest)) = n.split_once("::") {
             if !rest.contains("::") && (first == "Self" || self.gparams.iter().any(|g| g == first)) {
-                let base = if first == "Self" { self.self_ty.clone().unwrap_or(Ty::Param("Self".into())) } else { Ty::Param(first.to_string()) };
+                let mut base = if first == "Self" { self.self_ty.clone().unwrap_or(Ty::Param("Self".into())) } else { Ty::Param(first.to_string()) };
                 if self.is("<") {
-                    self.type_args()?;
+                    // a generic associated type's arguments: kept next to the base (`__gat<base, args..>`)
+                    let a = self.type_args()?;
+                    if !a.is_empty() {
+                        base = Ty::App("__gat".into(), std::iter::once(base).chain(a).collect());
+                    }
                 }
                 return Ok(Ty::Assoc(Box::new(base), rest.to_string()));
             }
