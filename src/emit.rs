@@ -694,6 +694,11 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 // a function pointer typedef cannot be declared ahead: define it fully
                 return composite_defs(i, g, out, seen);
             }
+            if let Ty::Ref(j, _) = &**i {
+                if let Ty::Slice(_) | Ty::FnPtr(..) | Ty::FnBox(..) = &**j {
+                    return composite_defs(i, g, out, seen); // &&[T]: the slice typedef must exist
+                }
+            }
             fwd_def(i, out, seen);
             return;
         }

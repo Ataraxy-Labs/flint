@@ -605,6 +605,11 @@ impl<'a> Fx<'a> {
                 (format!("({{ uint64_t __us = {}; struct timespec __ts = {{ (time_t)(__us / 1000000), (long)(__us % 1000000) * 1000 }}; nanosleep(&__ts, 0); }})", c), Ty::Unit)
             }
             ("time::Duration::from_secs" | "Duration::from_secs", 1) => (format!("((uint64_t)({}) * 1000000ULL)", self.expr_coerce(&args[0], &Ty::Int("u64"))?.0), Ty::Int("u64")),
+            ("time::Duration::new" | "Duration::new", 2) => {
+                let (a, _) = self.expr_coerce(&args[0], &Ty::Int("u64"))?;
+                let (b, _) = self.expr_coerce(&args[1], &Ty::Int("u32"))?;
+                (format!("((uint64_t)({}) * 1000000ULL + (uint64_t)({}) / 1000ULL)", a, b), Ty::Int("u64"))
+            }
             ("time::Duration::from_millis" | "Duration::from_millis", 1) => (format!("((uint64_t)({}) * 1000ULL)", self.expr_coerce(&args[0], &Ty::Int("u64"))?.0), Ty::Int("u64")),
             ("time::Duration::from_micros" | "Duration::from_micros", 1) => (self.expr_coerce(&args[0], &Ty::Int("u64"))?.0, Ty::Int("u64")),
             ("sync::mpsc::channel" | "mpsc::channel" | "channel", 0) => {
