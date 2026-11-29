@@ -3285,7 +3285,10 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     if let Some(Tok::Ident(n)) = self.t.get(k + 1) {
-                        if (all || self.dup_items.contains(n)) && !names.contains(n) && self.t[k - 1] != Tok::P("$") && !(kw == "const" && n == "fn") && !(matches!(kw.as_str(), "const" | "static") && matches!(self.t[k - 1], Tok::P("*") | Tok::P("&"))) {
+                        // a macro-expanded block's items stay visible to the enclosing scope (macros are not
+                        // hygienic for items), unless an earlier expansion already declared the name
+                        let again = all && !self.seen_types.insert(n.clone());
+                        if (again || self.dup_items.contains(n)) && !names.contains(n) && self.t[k - 1] != Tok::P("$") && !(kw == "const" && n == "fn") && !(matches!(kw.as_str(), "const" | "static") && matches!(self.t[k - 1], Tok::P("*") | Tok::P("&"))) {
                             names.push(n.clone());
                         }
                     }
@@ -4180,6 +4183,8 @@ impl<'a> Parser<'a> {
                     }
                     "loop" => return Ok(Expr::Loop(None, self.block()?)),
                     "move" if self.is("|") || self.is("||") => return self.closure(),
+                    // `async || ..` / `async move |x| ..`: async runs synchronously, so a plain closure
+                    "async" if self.is("|") || self.is("||") || (self.is_kw("move") && matches!(self.peek_at(1), Tok::P("|") | Tok::P("||"))) => return self.closure(),
                     "match" => {
                         let scrut = self.cond()?;
                         self.expect("{")?;
