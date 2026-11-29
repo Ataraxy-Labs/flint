@@ -3595,12 +3595,17 @@ impl<'a> Fx<'a> {
                         ((**e).clone(), format!("{}.len", code), format!("{}.p", code), *m)
                     }
                     Ty::Vec(e) => ((**e).clone(), format!("{}.len", code), format!("{}.p", code), true),
+                    // an unsized slice place `*fat` (behind `&[..]` patterns or default binding modes)
+                    Ty::Slice(e) if code.starts_with("(*") && code.ends_with(')') => {
+                        let fat = &code[2..code.len() - 1];
+                        ((**e).clone(), format!("({}).len", fat), format!("({}).p", fat), true)
+                    }
                     _ => return Err(format!("slice pattern against {}", show(&self.deep(&ty)))),
                 };
                 let rest = ps.iter().position(|q| matches!(q, Pat::Rest(_)));
                 let fixed = ps.len() - rest.is_some() as usize;
                 let known = if let Ty::Array(_, n) = &ty { rest.map_or(*n == fixed, |_| *n >= fixed) } else { false };
-                if !known {
+                if !known && !(rest.is_some() && fixed == 0) {
                     conds.push(match rest {
                         None => format!("({} == {})", len, fixed),
                         Some(_) => format!("({} >= {})", len, fixed),
@@ -3856,6 +3861,11 @@ impl<'a> Fx<'a> {
         let m = self.fresh("m");
         let alias = is_addressable(scrut) && arms.iter().any(|a| pat_has_ref(&a.0));
         let m_decl = if matches!(st, Ty::Unit | Ty::Never) { format!("{}; char {} = 0; (void){};", sc, m, m) } else if alias { format!("{}* {} = &({});", cty(&st), m, sc) } else { format!("{} {} = {};", cty(&st), m, sc) };
+        let (m_decl, alias) = match &st {
+            // `match *s` on a slice: hold the fat pointer, patterns see the place `(*m)`
+            Ty::Slice(_) if sc.starts_with("(*") && sc.ends_with(')') => (format!("{} {} = {};", cty(&st), m, &sc[2..sc.len() - 1]), true),
+            _ => (m_decl, alias),
+        };
         let m = if alias { format!("(*{})", m) } else { m };
         let end = self.fresh("mend");
         let r = self.fresh("mr");
