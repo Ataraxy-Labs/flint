@@ -3226,7 +3226,12 @@ impl<'a> Fx<'a> {
                         _ => name0,
                     }
                 };
-                let name = if self.g.overloads.contains_key(&name0) {
+                // inherent methods of the same name on different instances (impl Foo<usize> / impl Foo<isize>):
+                // the receiver's own type picks
+                let by_self = if self.g.overloads.get(&name0).map_or(false, |l| l.iter().all(|c| self.g.funcs[c].trait_name.is_none())) { self.overload_by_self(&name0, vec![], &bt).0 } else { name0.clone() };
+                let name = if by_self != name0 || self.g.overloads.get(&name0).map_or(false, |l| l.iter().all(|c| self.g.funcs[c].trait_name.is_none())) {
+                    by_self
+                } else if self.g.overloads.contains_key(&name0) {
                     if args.is_empty() {
                         // no arguments to go by: choose by the type the caller expects back
                         let list = self.g.overloads[&name0].clone();
@@ -6000,7 +6005,7 @@ pub fn pat_names(p: &Pat) -> Vec<String> {
     match p {
         Pat::Bind(n) | Pat::RefBind(n, _) => vec![n.clone()],
         Pat::Rest(Some(n)) => vec![n.trim_start_matches('&').to_string()],
-        Pat::At(n, q) => std::iter::once(n.clone()).chain(pat_names(q)).collect(),
+        Pat::At(n, q) => std::iter::once(n.trim_start_matches("&mut ").trim_start_matches('&').to_string()).chain(pat_names(q)).collect(),
         Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().flat_map(pat_names).collect(),
         Pat::Struct(_, fs, _) => fs.iter().flat_map(|(_, p)| pat_names(p)).collect(),
         Pat::Ref(p) => pat_names(p),

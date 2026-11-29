@@ -3363,9 +3363,12 @@ impl<'a> Parser<'a> {
         if name == "ref" {
             let m = self.eat_kw("mut");
             name = self.ident()?;
-            if !self.is("@") {
+            if !self.eat("@") {
                 return Ok(Pat::RefBind(name, m));
             }
+            // `ref [mut] x @ P`: At whose name carries the borrow ("&x" / "&mut x")
+            let inner = self.pat1()?;
+            return Ok(Pat::At(format!("{}{}", if m { "&mut " } else { "&" }, name), Box::new(inner)));
         }
         if name == "mut" {
             name = self.ident()?;
