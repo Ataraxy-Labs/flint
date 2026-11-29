@@ -4407,9 +4407,12 @@ impl<'a> Fx<'a> {
                     "1".into()
                 }
                 Some(gx) => {
+                    let before = self.pending_unlocks.len();
                     let (gc, gt) = self.expr(gx, Some(&Ty::Bool))?;
                     self.unify(&Ty::Bool, &gt, "match guard")?;
-                    gc
+                    // temporaries of the guard (mutex guards) end with it
+                    let un: Vec<String> = self.pending_unlocks.drain(before..).collect();
+                    if un.is_empty() { gc } else { format!("({{ bool __g = {}; {} __g; }})", gc, un.join(" ")) }
                 }
                 None => "1".into(),
             };
