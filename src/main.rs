@@ -271,6 +271,7 @@ fn main() {
     let lx = syntax::lex(&src).unwrap_or_else(|e| fail(e));
     let mut prog = syntax::parse(&lx).unwrap_or_else(|e| fail(e));
     syntax::add_range_prelude(&mut prog);
+    syntax::add_manually_drop_prelude(&mut prog, &src);
     if prog.funcs.iter().any(|f| f.name == "main" && matches!(f.ret, syntax::Ty::Int("u8"))) {
         // fn main() -> ExitCode: exit with that code
         let extra = "fn main() { let __c = __flint_user_main(); std::process::exit(__c as i32); }";

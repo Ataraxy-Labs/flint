@@ -219,6 +219,11 @@ pub fn globals(p: &Program) -> R<Globals> {
                 f.generics = gen;
                 f.trait_name = Some(tr.clone());
                 f.body = subst_block(&f.body, &sub);
+                // the impl's `where P: Tr<Name = T>` bounds hold in the copied method too (taken from a method the impl wrote)
+                if let Some(sib) = funcs.values().find(|g| g.owner.as_deref() == Some(owner.as_str()) && g.trait_name.as_deref() == Some(tr.as_str()) && !g.assoc_bounds.is_empty()) {
+                    let extra: Vec<(String, String, Ty)> = sib.assoc_bounds.iter().filter(|b| ig.contains(&b.0)).cloned().collect();
+                    f.assoc_bounds.extend(extra);
+                }
                 if let Some(b) = bounds.get(&d.name).cloned() {
                     bounds.insert(name.clone(), b);
                 }
@@ -545,24 +550,47 @@ pub fn struct_fields(g: &Globals, t: &Ty) -> Option<(Vec<(String, Ty)>, bool)> {
     Some((d.fields.iter().map(|(f, ft)| (f.clone(), norm_assoc(g, &subst(ft, &m)))).collect(), d.tuple))
 }
 
+// `x__h12` (an identifier a macro expansion introduced) -> `x`
+pub fn unhygiene(n: &str) -> Option<&str> {
+    let (base, k) = n.rsplit_once("__h")?;
+    (!base.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())).then_some(base)
+}
+
+// `__gat<B, args..>` (a generic associated type's base with its arguments) -> (B, args)
+pub fn gat_split(b: &Ty) -> (Ty, Vec<Ty>) {
+    match b {
+        Ty::App(n, a) if n == "__gat" && !a.is_empty() => (a[0].clone(), a[1..].to_vec()),
+        _ => (b.clone(), vec![]),
+    }
+}
+
+// bind a GAT's own parameters (marked '@' in the impl generics list) to its arguments
+pub fn gat_bind(ig: &[String], args: &[Ty], map: &mut HashMap<String, Ty>) {
+    for (p, a) in ig.iter().filter_map(|g| g.strip_prefix('@')).zip(args) {
+        map.insert(p.to_string(), a.clone());
+    }
+}
+
 // `<B as Trait>::N` inside a type whose B is concrete: the impl's `type N = ..`
 pub fn norm_assoc(g: &Globals, t: &Ty) -> Ty {
     let r = |x: &Ty| norm_assoc(g, x);
     match t {
         Ty::Assoc(b, n) => {
-            let b = r(b);
-            if !has_var(&b) {
+            let b0 = r(b);
+            let (b, gat_args) = gat_split(&b0);
+            if !has_var(&b) && !gat_args.iter().any(has_var) {
                 let key = crate::syntax::type_key(&b);
-                if let Some((at, _, target)) = g.assoc.get(&(key, n.clone())).or_else(|| g.assoc.get(&("__any".to_string(), n.clone()))) {
+                if let Some((at, ig, target)) = g.assoc.get(&(key, n.clone())).or_else(|| g.assoc.get(&("__any".to_string(), n.clone()))) {
                     let mut map: HashMap<String, Ty> = HashMap::new();
                     crate::ext::match_ty(target, &b, &mut map);
+                    gat_bind(ig, &gat_args, &mut map);
                     let out = subst(at, &map);
                     if &out != t {
                         return r(&out);
                     }
                 }
             }
-            Ty::Assoc(Box::new(b), n.clone())
+            Ty::Assoc(Box::new(b0), n.clone())
         }
         Ty::Ref(i, m) => Ty::Ref(Box::new(r(i)), *m),
         Ty::Array(i, n) => Ty::Array(Box::new(r(i)), *n),
@@ -924,6 +952,10 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 if fs.is_empty() {
                     b.push_str(" char _unit;");
                 }
+                // a generic union: its fields share storage
+                if matches!(t, Ty::App(n, _) if g.structs.get(n).map_or(false, |d| d.union)) && !fs.is_empty() {
+                    b = format!(" union {{{} }};", b);
+                }
                 b
             } else {
                 let vs = enum_variants(g, t).unwrap_or_default();
@@ -1283,6 +1315,14 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     } else if ret != Ty::Unit && ret != Ty::Never && !diverges_block(&f.body) {
         return Err(format!("missing return value of type {}", show(&ret)));
     }
+    // `as *const _` casts no later use decided: the operand's pointee
+    for (t, f) in std::mem::take(&mut x.cast_defaults) {
+        if let Ty::Ref(ti, _) = x.resolve(&t) {
+            if matches!(x.resolve(&ti), Ty::Var(_)) {
+                let _ = x.unify(&t, &f, "cast");
+            }
+        }
+    }
     // map helpers, now that every key type is known (generating one may ask for another)
     let mut done_maps = 0;
     while done_maps < x.pending_maps.len() {
@@ -1537,6 +1577,7 @@ pub struct Fx<'a> {
     pub flags: HashSet<String>,        // locals with a runtime drop flag `df_<cname>` (dropped only while it is 1)
     pub pending_clears: Vec<String>,   // flag clears for moves in the expression being emitted
     pub promote: bool, // const/static initializer: borrowed temporaries live forever (rvalue static promotion)
+    pub cast_defaults: Vec<(Ty, Ty)>, // `p as *const _` left open for later uses; the operand's type if none decides
 }
 
 pub fn is_flex(t: &Ty) -> bool {
@@ -1572,6 +1613,7 @@ impl<'a> Fx<'a> {
             scope_unlocks: HashMap::new(),
             freeable: HashSet::new(),
             promote: false,
+            cast_defaults: vec![],
             flags: HashSet::new(),
             moved_fields: HashMap::new(),
             pending_clears: vec![],
@@ -1865,6 +1907,10 @@ impl<'a> Fx<'a> {
                 }
             }
         }
+        // a name a macro expansion wrote (marked `__hK`) that the expansion did not bind: it means the plain name
+        if let Some(base) = unhygiene(n) {
+            return self.lookup(base);
+        }
         None
     }
 
@@ -1906,8 +1952,10 @@ impl<'a> Fx<'a> {
                 }
             }
         }
-        let b = self.deep(b);
-        if has_var(&b) {
+        // integer literals stay open here: the associated type may be what decides them
+        let b = self.deep_open(b);
+        let (b, gat_args) = gat_split(&b);
+        if has_var(&b) || gat_args.iter().any(has_var) {
             return None;
         }
         let key = crate::syntax::type_key(&b);
@@ -1936,10 +1984,68 @@ impl<'a> Fx<'a> {
                 return Some(if n == "Item" { it } else { Ty::App("FlIter".into(), vec![it]) });
             }
         }
-        let (at, _ig, target) = self.g.assoc.get(&(key.clone(), n.to_string())).or_else(|| self.g.assoc.get(&("__any".to_string(), n.to_string())))?.clone();
+        let (at, ig, target) = self.g.assoc.get(&(key.clone(), n.to_string())).or_else(|| self.g.assoc.get(&("__any".to_string(), n.to_string())))?.clone();
         let mut map: HashMap<String, Ty> = HashMap::new();
         crate::ext::match_ty(&target, &b, &mut map);
+        gat_bind(&ig, &gat_args, &mut map);
         Some(subst(&at, &map))
+    }
+
+    // an associated type through its impl's template, with the base's unknowns left in place
+    pub fn assoc_template(&self, base: &Ty, n: &str) -> Option<Ty> {
+        let b = self.deep_open(base);
+        let (b, gat_args) = gat_split(&b);
+        if matches!(b, Ty::Var(_) | Ty::Param(_)) {
+            return None;
+        }
+        let key = crate::syntax::type_key(&b);
+        let (at, ig, target) = self.g.assoc.get(&(key, n.to_string()))?.clone();
+        let mut map: HashMap<String, Ty> = HashMap::new();
+        crate::ext::match_ty(&target, &b, &mut map);
+        gat_bind(&ig, &gat_args, &mut map);
+        let out = subst(&at, &map);
+        if matches!(out, Ty::Param(_)) || out == Ty::Assoc(Box::new(base.clone()), n.to_string()) {
+            return None;
+        }
+        Some(out)
+    }
+
+    // the C type of a value whose type may still be settled later (an array length or associated type decided by
+    // a later statement): a placeholder the end of the function resolves
+    pub fn cty_late(&self, t: &Ty) -> String {
+        let n = self.norm_ty(&self.deep_open(t));
+        fn open(t: &Ty) -> bool {
+            match t {
+                Ty::ArrayN(..) | Ty::Assoc(..) => true,
+                Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Vec(i) | Ty::Boxed(i) | Ty::Slice(i) | Ty::Rc(i) => open(i),
+                Ty::Tuple(ts) | Ty::App(_, ts) => ts.iter().any(open),
+                Ty::Res(a, b) => open(a) || open(b),
+                _ => false,
+            }
+        }
+        if open(&n) {
+            let v = self.new_var();
+            let _ = self.unify(&v, &n, "value");
+            return cty(&v);
+        }
+        cty(&n)
+    }
+
+    // like deep, but an integer literal's type stays undecided
+    pub fn deep_open(&self, t: &Ty) -> Ty {
+        match self.resolve(t) {
+            Ty::Ref(i, m) => Ty::Ref(Box::new(self.deep_open(&i)), m),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| self.deep_open(x)).collect()),
+            Ty::Array(i, n) => Ty::Array(Box::new(self.deep_open(&i)), n),
+            Ty::Opt(i) => Ty::Opt(Box::new(self.deep_open(&i))),
+            Ty::Res(a, b) => Ty::Res(Box::new(self.deep_open(&a)), Box::new(self.deep_open(&b))),
+            Ty::App(n, a) => Ty::App(n, a.iter().map(|x| self.deep_open(x)).collect()),
+            Ty::Vec(i) => Ty::Vec(Box::new(self.deep_open(&i))),
+            Ty::Boxed(i) => Ty::Boxed(Box::new(self.deep_open(&i))),
+            Ty::Slice(i) => Ty::Slice(Box::new(self.deep_open(&i))),
+            t @ Ty::Int(_) => t,
+            _ => self.deep(t),
+        }
     }
 
     pub fn deep(&self, t: &Ty) -> Ty {
@@ -1975,6 +2081,16 @@ impl<'a> Fx<'a> {
         let (want, got) = (self.resolve(want), self.resolve(got));
         if want == got || got == Ty::Never || want == Ty::Never {
             return Ok(());
+        }
+        // `<B as Tr>::N` whose B still has unknowns: the impl's template (`type Item = T` for `impl<T> .. for X<T>`) relates them
+        for (a, b) in [(&want, &got), (&got, &want)] {
+            if let Ty::Assoc(base, n) = a {
+                if !matches!(b, Ty::Assoc(..)) {
+                    if let Some(t) = self.assoc_template(base, n) {
+                        return self.unify(&t, b, what);
+                    }
+                }
+            }
         }
         match (&want, &got) {
             (Ty::Var(a), _) => {
@@ -2474,7 +2590,7 @@ impl<'a> Fx<'a> {
                 }
                 if let Pat::Bind(n) = p {
                     let cn = self.fresh(n);
-                    let mut line = format!("{} {} = {};", cty(&ty), cn, c);
+                    let mut line = format!("{} {} = {};", self.cty_late(&ty), cn, c);
                     let dt = self.deep(&ty);
                     if !has_var(&dt) && needs_drop_glue(self.g, &dt, 0) {
                         // a drop flag: the value is dropped at scope end only if no path moved it
@@ -3127,7 +3243,7 @@ impl<'a> Fx<'a> {
                 let v = self.fresh("rep");
                 let k = self.fresh("k");
                 let cl = self.clone_code(&format!("{}__x", v), &t0)?;
-                (format!("({{ {0} {1}; {2} {1}__x = {3}; for (uint64_t {4} = 0; {4} < {5}; {4}++) {1}.a[{4}] = {6}; {1}; }})", cty(&t), v, fty(&t0), c, k, n, cl), t)
+                (format!("({{ {0} {1}; {2} {1}__x = {3}; for (uint64_t {4} = 0; {4} < {5}; {4}++) {1}.a[{4}] = {6}; {1}; }})", cty(&t), v, fty(&t0), self.slot(c.clone(), &t0), k, n, cl), t)
             }
             Expr::Range(lo, hi, incl) => {
                 // a range value: one of the std::ops range structs
@@ -3585,6 +3701,13 @@ impl<'a> Fx<'a> {
                         }
                     }
                 }
+                // a raw pointer cast to `*const _` with nothing expected: later uses decide the pointee
+                if let (Ty::Ref(ti, _), Ty::Ref(..)) = (self.resolve(&t), self.resolve(&from)) {
+                    if matches!(self.resolve(&ti), Ty::Var(_)) && expect.is_none() {
+                        self.cast_defaults.push((t.clone(), from.clone()));
+                        return Ok((format!("(({})({}))", cty(&t), c), t.clone()));
+                    }
+                }
                 if has_var(&self.deep(&t)) {
                     if self.fits(&t, &from) {
                         self.unify(&t, &from, "cast")?;
@@ -3830,6 +3953,11 @@ impl<'a> Fx<'a> {
     }
 
     pub fn var(&mut self, n: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
+        if self.lookup(n).is_none() {
+            if let Some(base) = unhygiene(n) {
+                return self.var(base, expect);
+            }
+        }
         if let Some((t, c)) = self.lookup(n) {
             if self.moved.contains_key(&c) {
                 return Err(format!("use of moved value: `{}` (it was moved earlier; clone it or borrow it instead)", n));
@@ -5120,6 +5248,39 @@ impl<'a> Fx<'a> {
         let mut ty = Ty::Never;
         let mut parts = Vec::new();
         let mut hint = expect.cloned();
+        let closure_arity = |x: &Self, e: &Expr| -> Option<usize> {
+            match e {
+                Expr::Closure(ps, _) => Some(ps.len()),
+                Expr::Var(n) => match x.lookup(n) {
+                    Some((Ty::Closure(id), _)) if id < GLOBAL_CLOSURE => Some(x.closures[id].0.len()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        let clos: Vec<usize> = arms.iter().filter_map(|a| closure_arity(self, &a.2)).collect();
+        let same_var = {
+            let names: Vec<&String> = arms.iter().filter_map(|a| if let Expr::Var(n) = &a.2 { Some(n) } else { None }).collect();
+            names.len() == clos.len() && names.windows(2).all(|w| w[0] == w[1])
+        };
+        if hint.is_none() && !same_var && clos.len() >= 2 && clos.iter().all(|k| *k == clos[0]) && arms.iter().all(|a| closure_arity(self, &a.2).is_some() || matches!(a.2, Expr::Macro(..))) {
+            // several closures in one match: they meet at a fn pointer type
+            hint = Some(Ty::FnPtr((0..clos[0]).map(|_| self.new_var()).collect(), Box::new(self.new_var())));
+        }
+        if hint.is_none() && arms.iter().any(|a| matches!(a.2, Expr::Closure(..))) {
+            // arms mixing closures and fn items: the closures become fn pointers of the fn item's type
+            for a in arms {
+                if let Expr::Var(n) = &a.2 {
+                    let nn = self.norm(n);
+                    if self.lookup(n).is_none() && self.g.funcs.get(nn.as_str()).map_or(false, |f| f.generics.is_empty() && f.self_kind.is_none()) {
+                        if let Ok((_, t @ Ty::FnPtr(..))) = self.var(n, None) {
+                            hint = Some(t);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         let before = self.moved.clone();
         let mut all_moved = before.clone();
         for (p, guard, body) in arms {
