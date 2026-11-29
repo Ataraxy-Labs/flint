@@ -1963,6 +1963,9 @@ pub struct Fx<'a> {
     pub scope_unlocks: HashMap<usize, Vec<(String, String)>>, // scope depth -> (guard variable, unlock code)
     pub freeable: HashSet<String>, // C names of locals that are only borrowed after their declaration
     pub pending_free: Option<String>,
+    pub rc_fresh: bool,                  // the expression just evaluated made a new Rc owner (Rc::new, a clone)
+    pub rc_owned: HashSet<String>,       // locals that own an Rc count and are only borrowed afterwards: dropped at scope end
+    pub rc_made: HashSet<String>,        // locals holding an Rc count made here and not yet given away (drop(x) gives it back)
     pub ret_label: Option<String>, // `return` inside an inlined closure body breaks out of this labeled block
     pub move_caps: HashMap<usize, Vec<(String, Ty, String)>>, // per `move` closure: (name, type, its own copy)
     pub ret_base: usize,           // scopes below this belong to an enclosing function (closure bodies)
@@ -2012,7 +2015,7 @@ impl<'a> Fx<'a> {
             flags: HashSet::new(),
             moved_fields: HashMap::new(),
             pending_clears: vec![],
-            pending_free: None,
+            pending_free: None, rc_fresh: false, rc_owned: HashSet::new(), rc_made: HashSet::new(),
             ret_label: None,
             ret_base: 0,
             move_caps: HashMap::new(),
@@ -2128,6 +2131,9 @@ impl<'a> Fx<'a> {
         }
         if let Expr::Var(n) = e {
             if let Some((vt, c)) = self.lookup(n) {
+                // an Rc used by value has a new owner: this local no longer drops it
+                self.rc_owned.remove(&c);
+                self.rc_made.remove(&c);
                 if self.is_copy(&vt) || self.is_copy(t) {
                     return;
                 }
@@ -2437,7 +2443,7 @@ impl<'a> Fx<'a> {
     // the C type of a value whose type may still be settled later (an array length or associated type decided by
     // a later statement): a placeholder the end of the function resolves
     pub fn cty_late(&self, t: &Ty) -> String {
-        let n = self.norm_ty(&self.deep_open(t));
+        let n = self.norm_ty(&self.deep_open_with(t, true));
         fn open(t: &Ty) -> bool {
             match t {
                 Ty::ArrayN(..) | Ty::Assoc(..) => true,
@@ -2448,6 +2454,11 @@ impl<'a> Fx<'a> {
             }
         }
         if open(&n) {
+            // a projection still to be resolved: its base type is decided now (an undecided float literal is an f64)
+            let n = self.norm_ty(&self.deep_open(t));
+            if !open(&n) {
+                return cty(&n);
+            }
             let v = self.new_var();
             let _ = self.unify(&v, &n, "value");
             return cty(&v);
@@ -2457,23 +2468,29 @@ impl<'a> Fx<'a> {
 
     // like deep, but an integer literal's type stays undecided
     pub fn deep_open(&self, t: &Ty) -> Ty {
+        self.deep_open_with(t, false)
+    }
+
+    // `floats`: a float literal's type stays undecided too (for C type names settled later)
+    pub fn deep_open_with(&self, t: &Ty, floats: bool) -> Ty {
         match self.resolve(t) {
-            Ty::Ref(i, m) => Ty::Ref(Box::new(self.deep_open(&i)), m),
-            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| self.deep_open(x)).collect()),
-            Ty::Array(i, n) => Ty::Array(Box::new(self.deep_open(&i)), n),
-            Ty::Opt(i) => Ty::Opt(Box::new(self.deep_open(&i))),
-            Ty::Res(a, b) => Ty::Res(Box::new(self.deep_open(&a)), Box::new(self.deep_open(&b))),
-            Ty::App(n, a) => Ty::App(n, a.iter().map(|x| self.deep_open(x)).collect()),
-            Ty::Vec(i) => Ty::Vec(Box::new(self.deep_open(&i))),
-            Ty::Boxed(i) => Ty::Boxed(Box::new(self.deep_open(&i))),
-            Ty::Slice(i) => Ty::Slice(Box::new(self.deep_open(&i))),
-            Ty::Map(k, v, so) => Ty::Map(Box::new(self.deep_open(&k)), Box::new(self.deep_open(&v)), so),
-            Ty::Set(k, so) => Ty::Set(Box::new(self.deep_open(&k)), so),
-            Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| self.deep_open(x)).collect(), Box::new(self.deep_open(&r))),
-            Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.deep_open(x)).collect(), Box::new(self.deep_open(&r))),
-            Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.deep_open(&b)), n),
-            Ty::ArrayN(e, n) => Ty::ArrayN(Box::new(self.deep_open(&e)), Box::new(self.deep_open(&n))),
-            t @ (Ty::Int(_) | Ty::Float(_)) => t,
+            Ty::Ref(i, m) => Ty::Ref(Box::new(self.deep_open_with(&i, floats)), m),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| self.deep_open_with(x, floats)).collect()),
+            Ty::Array(i, n) => Ty::Array(Box::new(self.deep_open_with(&i, floats)), n),
+            Ty::Opt(i) => Ty::Opt(Box::new(self.deep_open_with(&i, floats))),
+            Ty::Res(a, b) => Ty::Res(Box::new(self.deep_open_with(&a, floats)), Box::new(self.deep_open_with(&b, floats))),
+            Ty::App(n, a) => Ty::App(n, a.iter().map(|x| self.deep_open_with(x, floats)).collect()),
+            Ty::Vec(i) => Ty::Vec(Box::new(self.deep_open_with(&i, floats))),
+            Ty::Boxed(i) => Ty::Boxed(Box::new(self.deep_open_with(&i, floats))),
+            Ty::Slice(i) => Ty::Slice(Box::new(self.deep_open_with(&i, floats))),
+            Ty::Map(k, v, so) => Ty::Map(Box::new(self.deep_open_with(&k, floats)), Box::new(self.deep_open_with(&v, floats)), so),
+            Ty::Set(k, so) => Ty::Set(Box::new(self.deep_open_with(&k, floats)), so),
+            Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| self.deep_open_with(x, floats)).collect(), Box::new(self.deep_open_with(&r, floats))),
+            Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.deep_open_with(x, floats)).collect(), Box::new(self.deep_open_with(&r, floats))),
+            Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.deep_open_with(&b, floats)), n),
+            Ty::ArrayN(e, n) => Ty::ArrayN(Box::new(self.deep_open_with(&e, floats)), Box::new(self.deep_open_with(&n, floats))),
+            t @ Ty::Int(_) => t,
+            t @ Ty::Float(_) if floats => t,
             _ => self.deep(t),
         }
     }
@@ -3114,11 +3131,13 @@ impl<'a> Fx<'a> {
                 }
                 let hint = if t.is_none() { self.pat_type_hint(p) } else { None };
                 let holes = t.as_ref().map_or(false, |t| has_var(&self.deep_open(t)));
+                self.rc_fresh = false;
                 let (c, ty) = match &t {
                     Some(t) => self.expr_coerce(e, t)?,
                     None if hint.is_some() => self.expr(e, hint.as_ref())?,
                     None => self.expr(e, None)?,
                 };
+                let rc_made = std::mem::take(&mut self.rc_fresh) && Self::rc_producer(e);
                 // a partial annotation (`HashMap<_, _>`): the value's type fills in its holes, and names the variable
                 if let Some(t0) = &t {
                     if self.fits(t0, &ty) {
@@ -3155,6 +3174,12 @@ impl<'a> Fx<'a> {
                     if matches!(e, Expr::Var(n) if self.lookup(n).is_some()) {
                         return Ok(format!("(void)({});", c));
                     }
+                    // `let _ = Rc::new(..);`: the new owner goes away at once
+                    if rc_made && matches!(self.raw(&ty), Ty::Rc(_)) {
+                        let tmp = self.fresh("rct");
+                        let glue = self.rc_drop_code(&tmp, &ty)?;
+                        return Ok(format!("{{ {} {} = {}; {}}}", self.cty_late(&ty), tmp, c, glue));
+                    }
                     return self.drop_temp(e, c, &ty);
                 }
                 if let Pat::Bind(_) = p {
@@ -3169,8 +3194,15 @@ impl<'a> Fx<'a> {
                         line.push_str(&format!(" uint8_t df_{} = 1;", cn));
                         self.flags.insert(cn.clone());
                     }
+                    if rc_made && matches!(self.raw(&ty), Ty::Rc(_)) {
+                        self.rc_made.insert(cn.clone());
+                    }
                     if self.pending_free.take().as_deref() == Some(n.as_str()) {
                         self.freeable.insert(cn.clone());
+                        // a new Rc owner that is only borrowed from here on gives its count back at scope end
+                        if rc_made && matches!(self.raw(&ty), Ty::Rc(_)) {
+                            self.rc_owned.insert(cn.clone());
+                        }
                     }
                     self.decl_depth.insert(cn.clone(), self.loop_depth);
                     self.scopes.last_mut().unwrap().push((n.clone(), ty, cn));
@@ -3274,6 +3306,10 @@ impl<'a> Fx<'a> {
     pub fn drop_calls(&mut self, scope: &[(String, Ty, String)]) -> R<String> {
         let mut s = String::new();
         for (_, t, c) in scope.iter().rev() {
+            if self.rc_owned.contains(c) {
+                s.push_str(&self.rc_drop_code(c, t)?);
+                continue;
+            }
             if let Some(paths) = self.moved_fields.get(c).cloned() {
                 if !self.moved.contains_key(c) {
                     let glue = self.drop_glue_except(c, t, &paths)?;
@@ -3304,7 +3340,9 @@ impl<'a> Fx<'a> {
         for d in (depth..self.scopes.len()).rev() {
             let scope = self.scopes[d].clone();
             for (_, t, c) in scope.iter().rev() {
-                if let Some(paths) = self.moved_fields.get(c).cloned() {
+                if self.rc_owned.contains(c) {
+                    s.push_str(&self.rc_drop_code(c, t)?);
+                } else if let Some(paths) = self.moved_fields.get(c).cloned() {
                     if !self.moved.contains_key(c) {
                         s.push_str(&self.drop_glue_except(c, t, &paths)?);
                     }
