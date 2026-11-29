@@ -4109,8 +4109,37 @@ impl<'a> Parser<'a> {
 // associated consts `S::NAME`); names declared twice map to None
 fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
     let mut m: HashMap<String, Option<Vec<Tok>>> = HashMap::new();
+    let mut owners: Vec<Option<String>> = Vec::new(); // per open brace: the impl's self type
+    let mut pending: Option<String> = None;
     let mut i = 0;
     while i + 3 < t.len() {
+        match &t[i] {
+            Tok::P("{") => owners.push(pending.take()),
+            Tok::P("}") => {
+                owners.pop();
+            }
+            Tok::Ident(k) if k == "impl" && item_pos(t, i) => {
+                // the self type's name: after `for` if there is one, skipping generic arguments
+                let mut j = i + 1;
+                let mut depth = 0i32;
+                let mut last: Option<String> = None;
+                while j < t.len() && !(depth == 0 && matches!(t[j], Tok::P("{") | Tok::P(";"))) && t[j] != Tok::Eof {
+                    match &t[j] {
+                        Tok::P("<") => depth += 1,
+                        Tok::P(">") => depth -= 1,
+                        Tok::P(">>") => depth -= 2,
+                        Tok::Ident(w) if depth == 0 && w == "for" => last = None,
+                        Tok::Ident(w) if depth == 0 && w == "where" => break,
+                        Tok::Ident(w) if depth == 0 => last = Some(w.clone()),
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                pending = last;
+            }
+            _ => {}
+        }
+        let owner = owners.iter().rev().find_map(|o| o.clone());
         let mut q = i + 1;
         if t[i] == Tok::Ident("const".into()) {
             while matches!(&t[q], Tok::Ident(x) if x == "unsafe" || x == "extern") || matches!(t[q], Tok::Str(_)) {
@@ -4146,7 +4175,7 @@ fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
                 } else {
                     m.insert(key, Some(t[ii + 1..(j + 1).min(t.len())].to_vec()));
                 }
-                i = j;
+                i = j + 1;
                 continue;
             }
         }
@@ -4184,6 +4213,9 @@ fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
                         k += 1;
                     }
                     let v = t[st..k].to_vec();
+                    if let Some(o) = &owner {
+                        m.insert(format!("{}::{}", o, n), Some(v.clone()));
+                    }
                     match m.get(n) {
                         Some(Some(old)) if *old != v => {
                             m.insert(n.clone(), None);
@@ -4389,7 +4421,12 @@ impl<'a> Parser<'a> {
             }
             Expr::Var(n) => {
                 let last = n.rsplit("::").next().unwrap_or(n);
-                match self.const_toks.get(n.as_str()).or_else(|| self.const_toks.get(last)) {
+                let n2 = match (n.strip_prefix("Self::"), &self.self_name) {
+                    (Some(r), Some(sn)) => format!("{}::{}", sn, r),
+                    _ => n.clone(),
+                };
+                let n = &n2;
+                match self.const_toks.get(n.as_str()).or_else(|| if n.contains("::") && !self.const_toks.contains_key(n.as_str()) && self.const_toks.keys().any(|k| k.ends_with(&format!("::{}", last)) && k != last) && n.split("::").count() >= 2 { None } else { self.const_toks.get(last) }) {
                     Some(Some(toks)) => {
                         thread_local!(static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
                         if DEPTH.with(|x| x.get()) > 32 {
