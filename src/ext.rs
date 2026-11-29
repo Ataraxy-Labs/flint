@@ -2529,6 +2529,11 @@ impl<'a> Fx<'a> {
         let byte = m.starts_with("byte_") || m.starts_with("wrapping_byte_");
         let base = m.trim_start_matches("wrapping_byte_").trim_start_matches("byte_").trim_start_matches("wrapping_");
         Ok(Some(match (m, args.len()) {
+            // a raw slice pointer carries its length; a fat pointer is null when its data address is
+            ("len", 0) if matches!(self.resolve(inner), Ty::Slice(_)) => (format!("((uint64_t)({}).len)", rc), Ty::Int("usize")),
+            ("is_empty", 0) if matches!(self.resolve(inner), Ty::Slice(_)) => (format!("(({}).len == 0)", rc), Ty::Bool),
+            ("is_null", 0) if matches!(self.resolve(inner), Ty::Slice(_)) => (format!("((void*)({}).p == 0)", rc), Ty::Bool),
+            ("is_null", 0) if matches!(self.resolve(inner), Ty::Dyn(_)) => (format!("((void*)({}).d == 0)", rc), Ty::Bool),
             ("is_null", 0) => (format!("((void*)({}) == 0)", rc), Ty::Bool),
             ("read" | "read_volatile" | "read_unaligned", 0) => (format!("(*({}))", rc), inner.clone()),
             ("write" | "write_volatile" | "write_unaligned", 1) => {

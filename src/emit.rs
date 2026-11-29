@@ -2635,6 +2635,14 @@ impl<'a> Fx<'a> {
     // implicit conversions at coercion sites: &String -> &str, &Vec<T> / &[T; N] -> &[T], &Box<T> -> &T, &&T -> &T
     pub fn coerce(&mut self, code: &str, from: &Ty, to: &Ty) -> Option<String> {
         let (from, to) = (self.resolve(from), self.resolve(to));
+        // raw pointers unsize like references (*const [T; N] -> *const [T], *mut T -> *mut dyn Tr)
+        if let (Ty::Ptr(a, ma), Ty::Ptr(b, mb)) = (&from, &to) {
+            let unsized_to = matches!(self.resolve(b), Ty::Slice(_) | Ty::Dyn(_)) || unsized_app(&self.deep(b));
+            let unsized_from = matches!(self.resolve(a), Ty::Slice(_) | Ty::Dyn(_)) || unsized_app(&self.deep(a));
+            if unsized_to && !unsized_from {
+                return self.coerce(code, &Ty::Ref(a.clone(), *ma), &Ty::Ref(b.clone(), *mb));
+            }
+        }
         // &Box<dyn Tr> -> &dyn Tr: the box already is the object
         if let (Ty::Ref(a, _), Ty::Ref(b, _)) = (&from, &to) {
             if let (Ty::Boxed(ai), Ty::Dyn(tb)) = (self.resolve(a), self.resolve(b)) {
@@ -6850,6 +6858,8 @@ impl<'a> Fx<'a> {
                 }
             }
             Ty::Never => String::new(),
+            // a function pointer prints its address
+            Ty::FnPtr(..) => format!("{{ char __b[48]; snprintf(__b, sizeof __b, \"%p\", (void*)(uintptr_t)({})); fl_out({}, __b, 0, 0, ' ', 1); }}", c, stream),
             _ => return Err(format!("{} cannot be printed with {{:?}} yet", show(&t))),
         })
     }
