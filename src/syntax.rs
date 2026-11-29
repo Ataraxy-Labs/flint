@@ -1460,6 +1460,9 @@ impl<'a> Parser<'a> {
         if n == "fmt::Result" || n == "std::fmt::Result" {
             return Ok(Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Named("FmtError".into()))));
         }
+        if self.is("<") && self.peek_at(1) == &Tok::P(">") {
+            self.i += 2; // empty generic arguments: `i32<>`, `S<>`
+        }
         Ok(match short.as_str() {
             "i8" => Ty::Int("i8"),
             "i16" => Ty::Int("i16"),
@@ -3763,6 +3766,22 @@ impl<'a> Parser<'a> {
                     _ => Err(self.err("a label must be followed by a loop")),
                 }
             }
+            Tok::Ident(_) if self.peek_at(1) == &Tok::P("::") && {
+                // `std::ptr::addr_of!(..)`, `core::mem::offset_of!(..)`: a macro by path
+                let mut k = self.i;
+                while matches!(self.t.get(k), Some(Tok::Ident(_))) && self.t.get(k + 1) == Some(&Tok::P("::")) && matches!(self.t.get(k + 2), Some(Tok::Ident(_))) {
+                    k += 2;
+                }
+                k > self.i && self.t.get(k + 1) == Some(&Tok::P("!"))
+            } => {
+                let mut k = self.i;
+                while self.t.get(k + 1) == Some(&Tok::P("::")) {
+                    k += 2;
+                }
+                self.t.drain(self.i..k);
+                self.pos.drain(self.i..k);
+                self.primary()
+            }
             Tok::Ident(s) => {
                 self.i += 1;
                 match s.as_str() {
@@ -3879,6 +3898,27 @@ impl<'a> Parser<'a> {
                         return self.primary();
                     }
                     self.i += 1;
+                }
+                if self.is("!") && (s == "addr_of" || s == "addr_of_mut") {
+                    // raw pointers are modelled as references
+                    self.i += 1;
+                    let close = if self.eat("(") { ")" } else { self.expect("[")?; "]" };
+                    let e = self.expr()?;
+                    self.eat(",");
+                    self.expect(close)?;
+                    return Ok(Expr::Ref(s == "addr_of_mut", Box::new(e)));
+                }
+                if self.is("!") && (s == "assert_matches" || s == "debug_assert_matches") {
+                    // assert_matches!(e, pat) is assert!(matches!(e, pat))
+                    self.t[self.i - 1] = Tok::Ident("matches".into());
+                    let at = self.pos[self.i - 1];
+                    let close_at = self.i + tree_len(&self.t, self.i + 1) + 1;
+                    self.t.splice(close_at..close_at, [Tok::P(")")]);
+                    self.pos.splice(close_at..close_at, [at]);
+                    self.t.splice(self.i - 1..self.i - 1, [Tok::Ident("assert".into()), Tok::P("!"), Tok::P("(")]);
+                    self.pos.splice(self.i - 1..self.i - 1, [at, at, at]);
+                    self.i -= 1;
+                    return self.primary();
                 }
                 if self.is("!") && s == "include" {
                     self.i -= 1;
