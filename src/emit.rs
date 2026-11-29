@@ -123,6 +123,9 @@ pub fn globals(p: &Program) -> R<Globals> {
         }
     }
     for b in ["FmtError", "ParseIntError", "ParseFloatError", "Stdin", "Stdout", "VarError", "TryFromIntError", "TypeId"] {
+        if p.enums.iter().any(|e| e.name == b) {
+            continue; // a user type of the same name
+        }
         structs.entry(b.to_string()).or_insert(StructDef { union: false, copy: true, generics: vec![], fields: vec![], tuple: false });
     }
     structs.entry("PhantomData".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec!["T".into()], fields: vec![], tuple: false });
@@ -2957,6 +2960,8 @@ impl<'a> Fx<'a> {
             }
             Expr::If(c, t, el) => {
                 let (cc, ct) = self.expr(c, Some(&Ty::Bool))?;
+                // a diverging condition (`if return {}`) still needs a C scalar
+                let cc = if self.resolve(&ct) == Ty::Never { format!("({{ {}; 0; }})", cc) } else { cc };
                 self.unify(&Ty::Bool, &ct, "if condition")?;
                 self.if_tail(cc, t, el.as_deref(), expect)?
             }
@@ -3275,7 +3280,15 @@ impl<'a> Fx<'a> {
                             (format!("(({})((int64_t[]){{ {} }})[({}).tag])", cty(&t), tbl.join(", "), c), t.clone())
                         }
                     }
-                    _ => return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t))),
+                    (Ty::FnPtr(..), Ty::FnPtr(..)) if self.fits(&t, &from) => {
+                        self.unify(&t, &from, "cast")?;
+                        (c, t.clone())
+                    }
+                    (Ty::FnPtr(..), Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
+                    _ => match self.coerce(&c, &from, &t) {
+                        Some(cc) => (cc, t.clone()),
+                        None => return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t))),
+                    },
                 }
             }
             Expr::Print(kind, fmt, args) => self.print(*kind, fmt, args)?,
@@ -4227,11 +4240,15 @@ impl<'a> Fx<'a> {
                     conds.push(format!("(strcmp({}.p, {}) == 0)", code, c));
                 } else {
                     let rt = self.resolve(&ty);
-                    if let (Ty::Ref(..), Ty::Ref(..)) = (&rt, self.resolve(&t)) {
-                        // b"abc" against a byte slice / array reference: compare contents as &[u8]
+                    let lt = self.resolve(&t);
+                    let byte_lit = matches!(&lt, Ty::Ref(i, _) if matches!(&**i, Ty::Array(e, _) | Ty::Slice(e) if **e == Ty::Int("u8")));
+                    if matches!((&rt, &lt), (Ty::Ref(..), Ty::Ref(..))) || (byte_lit && matches!(rt, Ty::Array(..))) {
+                        // b"abc" against a byte slice / array (reference): compare contents as &[u8]
                         let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
                         self.use_ty(&st);
-                        let sc = if self.fits(&st, &rt) { code.to_string() } else { self.coerce(code, &rt, &st).ok_or("byte-string pattern against a non-byte value")? };
+                        let (code_s, rt_s) = if matches!(rt, Ty::Array(..)) { (format!("(&{})", code), Ty::Ref(Box::new(rt.clone()), false)) } else { (code.to_string(), rt.clone()) };
+                        let sc = if self.fits(&st, &rt_s) { code_s } else { self.coerce(&code_s, &rt_s, &st).ok_or("byte-string pattern against a non-byte value")? };
+                        let c = if self.fits(&st, &lt) { c } else { self.coerce(&c, &lt, &st).ok_or("byte-string pattern against a non-byte value")? };
                         let (a, b) = (self.fresh("pa"), self.fresh("pb"));
                         let eq = self.eq_code(&a, &b, &st)?;
                         conds.push(format!("({{ {0} {1} = {2}; {0} {3} = {4}; {5}; }})", cty(&st), a, sc, b, c, eq));
@@ -4307,12 +4324,17 @@ impl<'a> Fx<'a> {
                         ((**e).clone(), format!("{}.len", code), format!("{}.p", code), *m)
                     }
                     Ty::Vec(e) => ((**e).clone(), format!("{}.len", code), format!("{}.p", code), true),
+                    // an unsized slice place `*fat` (behind `&[..]` patterns or default binding modes)
+                    Ty::Slice(e) if code.starts_with("(*") && code.ends_with(')') => {
+                        let fat = &code[2..code.len() - 1];
+                        ((**e).clone(), format!("({}).len", fat), format!("({}).p", fat), true)
+                    }
                     _ => return Err(format!("slice pattern against {}", show(&self.deep(&ty)))),
                 };
                 let rest = ps.iter().position(|q| matches!(q, Pat::Rest(_)));
                 let fixed = ps.len() - rest.is_some() as usize;
                 let known = if let Ty::Array(_, n) = &ty { rest.map_or(*n == fixed, |_| *n >= fixed) } else { false };
-                if !known {
+                if !known && !(rest.is_some() && fixed == 0) {
                     conds.push(match rest {
                         None => format!("({} == {})", len, fixed),
                         Some(_) => format!("({} >= {})", len, fixed),
@@ -4413,7 +4435,12 @@ impl<'a> Fx<'a> {
                         return Err("type annotations needed before matching on this value".into());
                     }
                     _ if ps.is_empty() && self.g.consts.contains_key(name.as_str()) => {
-                        let (c, t) = self.var(name, Some(&ty))?;
+                        let (c, t) = self.var(name, None)?;
+                        // a reference constant against the (auto-dereferenced) value: compare the referents
+                        let (c, t) = match (self.resolve(&t), self.resolve(&ty)) {
+                            (Ty::Ref(i, _), r) if !matches!(r, Ty::Ref(..)) && !matches!(*i, Ty::Slice(_) | Ty::Str | Ty::Dyn(_)) => (format!("(*{})", c), *i),
+                            _ => (c, t),
+                        };
                         self.unify(&ty, &t, "pattern")?;
                         let rt = self.resolve(&ty);
                         conds.push(if rt == Ty::Str { format!("(strcmp({}, {}) == 0)", code, c) } else if matches!(rt, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool) { format!("({} == {})", code, c) } else {
@@ -4579,6 +4606,11 @@ impl<'a> Fx<'a> {
         let m = self.fresh("m");
         let alias = is_addressable(scrut) && arms.iter().any(|a| pat_has_ref(&a.0));
         let m_decl = if matches!(st, Ty::Unit | Ty::Never) { format!("{}; char {} = 0; (void){};", sc, m, m) } else if alias { format!("{}* {} = &({});", cty(&st), m, sc) } else { format!("{} {} = {};", cty(&st), m, sc) };
+        let (m_decl, alias) = match &st {
+            // `match *s` on a slice: hold the fat pointer, patterns see the place `(*m)`
+            Ty::Slice(_) if sc.starts_with("(*") && sc.ends_with(')') => (format!("{} {} = {};", cty(&st), m, &sc[2..sc.len() - 1]), true),
+            _ => (m_decl, alias),
+        };
         let m = if alias { format!("(*{})", m) } else { m };
         let end = self.fresh("mend");
         let r = self.fresh("mr");

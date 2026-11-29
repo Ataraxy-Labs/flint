@@ -120,13 +120,44 @@ fn expand_mods(src: &str, dir: &Path, depth: usize) -> Result<String, String> {
         return Err("modules nested too deeply".into());
     }
     let mut out = String::with_capacity(src.len());
+    // inline `mod name {` blocks: a `mod x;` inside one is looked up under name/
+    let mut inline: Vec<(String, i32)> = Vec::new();
+    let mut bdepth = 0i32;
+    let mut path_attr: Option<String> = None;
     for line in src.lines() {
         let t = line.trim();
+        let before = bdepth;
+        bdepth += t.matches('{').count() as i32 - t.matches('}').count() as i32;
+        while inline.last().map_or(false, |(_, d)| bdepth <= *d) {
+            inline.pop();
+        }
+        if let Some(rest) = t.strip_prefix("pub ").unwrap_or(t).strip_prefix("mod ") {
+            if let Some(name) = rest.trim_end().strip_suffix('{') {
+                if bdepth > before {
+                    inline.push((name.trim().to_string(), before));
+                }
+            }
+        }
+        let sub_dir: PathBuf = inline.iter().fold(dir.to_path_buf(), |p, (n, _)| p.join(n));
+        let dir = sub_dir.as_path();
         let t2 = t.strip_prefix("pub ").unwrap_or(t).strip_prefix("pub(crate) ").unwrap_or(t.strip_prefix("pub ").unwrap_or(t));
+        if let Some(p) = t.strip_prefix("#[path = \"").and_then(|r| r.strip_suffix("\"]")) {
+            path_attr = Some(p.to_string());
+            out.push('\n');
+            continue;
+        }
         if let Some(rest) = t2.strip_prefix("mod ") {
             if let Some(name) = rest.strip_suffix(';') {
                 let name = name.trim();
-                let (path, sub) = if dir.join(format!("{}.rs", name)).exists() {
+                let attr = path_attr.take().map(|p| {
+                    // #[path]: relative to the directory of the file holding the declaration
+                    let a = dir.join(&p);
+                    if a.exists() { a } else { dir.parent().map(|d| d.join(&p)).unwrap_or(a) }
+                });
+                let (path, sub) = if let Some(a) = attr {
+                    let sub = a.with_extension("");
+                    (a, sub)
+                } else if dir.join(format!("{}.rs", name)).exists() {
                     (dir.join(format!("{}.rs", name)), dir.join(name))
                 } else {
                     (dir.join(name).join("mod.rs"), dir.join(name))
@@ -255,6 +286,18 @@ fn main() {
     if prog.funcs.iter().any(|f| f.name == "main" && matches!(f.ret, syntax::Ty::Res(..))) {
         // fn main() -> Result<..>: run it from a wrapper that reports Err the way Rust does
         let extra = "fn main() { match __flint_user_main() { Ok(_) => {} Err(e) => { eprintln!(\"Error: {:?}\", e); std::process::exit(1); } } }";
+        for f in prog.funcs.iter_mut() {
+            if f.name == "main" {
+                f.name = "__flint_user_main".into();
+            }
+        }
+        let lx2 = syntax::lex(extra).unwrap_or_else(|e| fail(e));
+        let p2 = syntax::parse(&lx2).unwrap_or_else(|e| fail(e));
+        prog.funcs.extend(p2.funcs);
+    }
+    if prog.funcs.iter().any(|f| f.name == "main" && f.ret == syntax::Ty::Int("u8")) {
+        // fn main() -> ExitCode: exit with the returned status
+        let extra = "fn main() { let c = __flint_user_main(); std::process::exit(c as i32); }";
         for f in prog.funcs.iter_mut() {
             if f.name == "main" {
                 f.name = "__flint_user_main".into();
