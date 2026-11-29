@@ -2597,8 +2597,10 @@ impl<'a> Fx<'a> {
                     self.scopes.last_mut().unwrap().push((n.clone(), Ty::Closure(id), "0".into()));
                     return Ok(line);
                 }
+                let hint = if t.is_none() { self.pat_type_hint(p) } else { None };
                 let (c, ty) = match &t {
                     Some(t) => self.expr_coerce(e, t)?,
+                    None if hint.is_some() => self.expr(e, hint.as_ref())?,
                     None => self.expr(e, None)?,
                 };
                 let ty = t.unwrap_or(ty);
@@ -4257,6 +4259,25 @@ impl<'a> Fx<'a> {
         })
     }
 
+    // the type a destructuring pattern names (`let S { .. } = e`, `let (S(a), b) = e`): a hint for e
+    pub fn pat_type_hint(&self, p: &Pat) -> Option<Ty> {
+        match p {
+            Pat::Struct(name, _, _) | Pat::Variant(name, _) => {
+                let n = self.norm(name);
+                let d = self.g.structs.get(n.as_str())?;
+                Some(if d.generics.is_empty() { Ty::Named(n.clone()) } else { Ty::App(n.clone(), d.generics.iter().map(|_| self.new_var()).collect()) })
+            }
+            Pat::Tuple(ps) if !ps.iter().any(|q| matches!(q, Pat::Rest(_))) => {
+                let ts: Vec<Option<Ty>> = ps.iter().map(|q| self.pat_type_hint(q)).collect();
+                if ts.iter().all(|t| t.is_none()) {
+                    return None;
+                }
+                Some(Ty::Tuple(ts.into_iter().map(|t| t.unwrap_or_else(|| self.new_var())).collect()))
+            }
+            _ => None,
+        }
+    }
+
     fn binop(&mut self, op: &'static str, l: &Expr, r: &Expr, expect: Option<&Ty>) -> R<(String, Ty)> {
         if matches!(op, "==" | "!=") {
             if let Expr::Deref(x) = l {
@@ -5152,6 +5173,18 @@ impl<'a> Fx<'a> {
                 }
             }
             Pat::Struct(name, fs, rest) => {
+                // a struct pattern against a not-yet-known type names that type
+                let ty = if let Ty::Var(_) = ty {
+                    match self.pat_type_hint(p) {
+                        Some(h) => {
+                            self.unify(&ty, &h, "pattern")?;
+                            self.resolve(&ty)
+                        }
+                        None => ty,
+                    }
+                } else {
+                    ty
+                };
                 let (fields, prefix, cond) = if let Some((ety, k, _)) = self.variant(name, Some(&ty)) {
                     self.unify(&ty, &ety, "pattern")?;
                     let vn = name.rsplit("::").next().unwrap();
