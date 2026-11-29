@@ -644,6 +644,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         }
     }
     let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, self_box: false };
+    let mut deferred_consts: Vec<(String, Ty, Expr)> = Vec::new();
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![], bounds: HashMap::new() };
     while p.peek() != &Tok::Eof {
         p.bounds.clear();
@@ -767,7 +768,13 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     p.expect("=")?;
                     let e = p.expr()?;
                     p.expect(";")?;
-                    prog.consts.push((format!("{}::{}", owner, n), t, e));
+                    if let Some(tn) = &trait_name {
+                        // a trait impl's const: `<T as Tr>::N` names it; `T::N` only if no inherent const does
+                        prog.consts.push((format!("{}::{}::{}", owner, tn, n), t.clone(), e.clone()));
+                        deferred_consts.push((format!("{}::{}", owner, n), t, e));
+                    } else {
+                        prog.consts.push((format!("{}::{}", owner, n), t, e));
+                    }
                     continue;
                 }
                 if p.eat(";") {
@@ -928,6 +935,8 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 f.trait_name = Some("extern".into());
                 prog.externs.push(f);
             }
+        } else if p.is_kw("cfg_select") && matches!(p.peek_at(1), Tok::P("!")) && !p.macros.contains_key("cfg_select") {
+            p.cfg_select_at(false)?;
         } else if p.is_kw("include") && matches!(p.peek_at(1), Tok::P("!")) && !p.macros.contains_key("include") {
             p.include_at(false)?;
         } else if p.is_kw("thread_local") && matches!(p.peek_at(1), Tok::P("!")) && !p.macros.contains_key("thread_local") {
@@ -971,6 +980,11 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             return Err(p.err(&format!("`{:?}` items are not supported yet", p.peek())));
         } else {
             return Err(p.err("expected an item (fn, struct, enum, impl, const)"));
+        }
+    }
+    for c in deferred_consts {
+        if !prog.consts.iter().any(|x| x.0 == c.0) {
+            prog.consts.push(c);
         }
     }
     prog.uses.extend(std::mem::take(&mut p.local_uses));
@@ -1603,6 +1617,10 @@ impl<'a> Parser<'a> {
                     _ => el,
                 };
                 Ty::App("FlIter".into(), vec![el])
+            }
+            "Empty" | "Once" if self.is("<") && !self.struct_names.contains(&short) && (n.contains("iter::") || n == short) => {
+                let a = self.type_args()?;
+                Ty::App("FlIter".into(), vec![a.last().cloned().unwrap_or(Ty::Unit)])
             }
             "Chars" if !self.struct_names.contains(&short) => {
                 if self.is("<") {
@@ -3217,7 +3235,7 @@ impl<'a> Parser<'a> {
             match &self.t[k] {
                 Tok::P("{") | Tok::P("(") | Tok::P("[") => depth += 1,
                 Tok::P("}") | Tok::P(")") | Tok::P("]") => depth -= 1,
-                Tok::Ident(kw) if depth == 1 && matches!(kw.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "static" | "const" | "type") => {
+                Tok::Ident(kw) if depth == 1 && matches!(kw.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "static" | "const") => {
                     let after = self.t.get(k + 2).cloned().unwrap_or(Tok::Eof);
                     let is_item = match kw.as_str() {
                         "union" => matches!(after, Tok::P("{") | Tok::P("<")),
@@ -3256,6 +3274,14 @@ impl<'a> Parser<'a> {
     }
 
     fn block(&mut self) -> R<Block> {
+        // local type aliases and renamed imports are scoped to the block
+        let saved_aliases = self.aliases.clone();
+        let r = self.block_inner();
+        self.aliases = saved_aliases;
+        r
+    }
+
+    fn block_inner(&mut self) -> R<Block> {
         if self.is("{") {
             self.rename_block_items();
         }
@@ -3319,6 +3345,27 @@ impl<'a> Parser<'a> {
                 self.aliases.insert(n.clone(), t);
                 self.alias_params.insert(n, vec![]);
                 continue;
+            }
+            // a statement-position macro whose expansion declares items or `let` bindings: its statements belong to this block
+            if matches!(self.peek(), Tok::Ident(n) if self.macros.contains_key(n)) && self.peek_at(1) == &Tok::P("!") && matches!(self.peek_at(2), Tok::P("(") | Tok::P("[") | Tok::P("{")) {
+                let start = self.i;
+                let inv = 2 + tree_len(&self.t, start + 2);
+                let saved_t: Vec<Tok> = self.t[start..start + inv].to_vec();
+                let saved_p: Vec<usize> = self.pos[start..start + inv].to_vec();
+                let saved_exp = self.expansions;
+                let before = self.t.len();
+                if self.expand_at(false).is_ok() {
+                    let n_out = self.t.len() + inv - before;
+                    let first = self.t.get(start).cloned();
+                    let declares = n_out > 0 && matches!(&first, Some(Tok::Ident(k)) if matches!(k.as_str(), "let" | "fn" | "struct" | "enum" | "impl" | "trait" | "static" | "const" | "use" | "macro_rules"));
+                    if declares {
+                        continue;
+                    }
+                    self.t.splice(start..start + n_out, saved_t);
+                    self.pos.splice(start..start + n_out, saved_p);
+                    self.expansions = saved_exp;
+                }
+                self.i = start;
             }
             if self.item_starts_here() {
                 self.hoist_item();
@@ -3438,6 +3485,48 @@ impl<'a> Parser<'a> {
 
     fn block_like_start(&self) -> bool {
         self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{") || (matches!(self.peek(), Tok::Lifetime(_)) && matches!(self.peek_at(1), Tok::P(":"))) || ((self.is_kw("unsafe") || self.is_kw("async") || self.is_kw("const")) && matches!(self.peek_at(1), Tok::P("{")))
+    }
+
+    // cfg_select! { pred => { .. } _ => { .. } }: splice the tokens of the first arm whose predicate holds
+    fn cfg_select_at(&mut self, as_expr: bool) -> R<()> {
+        let start = self.i;
+        let at = self.pos[start];
+        self.i += 2;
+        let body = self.group()?;
+        let end = self.i;
+        let mut k = 0;
+        let mut chosen: Option<Vec<Tok>> = None;
+        while k < body.len() {
+            let ps = k;
+            while k < body.len() && body[k] != Tok::P("=>") {
+                k += tree_len(&body, k).max(1);
+            }
+            let mut pred: Vec<Tok> = body[ps..k].to_vec();
+            while pred.first() == Some(&Tok::P("(")) && tree_len(&pred, 0) == pred.len() && pred.len() >= 2 {
+                pred = pred[1..pred.len() - 1].to_vec();
+            }
+            k += 1; // =>
+            let n = tree_len(&body, k);
+            let arm: Vec<Tok> = if body.get(k) == Some(&Tok::P("{")) { body[k + 1..k + n - 1].to_vec() } else { body[k..k + n].to_vec() };
+            k += n;
+            if body.get(k) == Some(&Tok::P(",")) {
+                k += 1;
+            }
+            let holds = pred == [Tok::Ident("_".into())] || cfg_true(&pred);
+            if holds && chosen.is_none() {
+                chosen = Some(arm);
+            }
+        }
+        let mut out = chosen.unwrap_or_default();
+        if as_expr {
+            out.insert(0, Tok::P("{"));
+            out.push(Tok::P("}"));
+        }
+        let n = out.len();
+        self.t.splice(start..end, out);
+        self.pos.splice(start..end, std::iter::repeat(at).take(n));
+        self.i = start;
+        Ok(())
     }
 
     // include!("file"): splice the file's tokens in place of the invocation (wrapped in parens as an expression)
@@ -3915,11 +4004,15 @@ impl<'a> Parser<'a> {
                 // <Type as Trait>::name  /  <Type>::name
                 self.i += 1;
                 let mut t = self.ty()?;
+                let mut via_trait = None;
                 if self.eat_kw("as") {
                     if self.gt {
                         return Err(self.err("expected a trait after `as`"));
                     }
-                    let _ = self.ty()?;
+                    via_trait = match self.ty()? {
+                        Ty::Named(n) | Ty::App(n, _) => Some(n.rsplit("::").next().unwrap_or(&n).to_string()),
+                        _ => None,
+                    };
                 }
                 if self.gt {
                     self.gt = false;
@@ -3944,6 +4037,10 @@ impl<'a> Parser<'a> {
                 if self.is("(") {
                     let a = self.args()?;
                     return Ok(Expr::Call(name, targs, a));
+                }
+                if let (Some(tr), true) = (via_trait, m.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')) {
+                    // <T as Tr>::CONST: the trait impl's constant (falls back to T::CONST)
+                    return Ok(Expr::Var(format!("{}::{}::{}", owner, tr, m)));
                 }
                 Ok(Expr::Var(name))
             }
@@ -4115,6 +4212,11 @@ impl<'a> Parser<'a> {
                     self.i -= 1;
                     return self.primary();
                 }
+                if self.is("!") && s == "cfg_select" && !self.macros.contains_key("cfg_select") {
+                    self.i -= 1;
+                    self.cfg_select_at(true)?;
+                    return self.primary();
+                }
                 if self.is("!") && s == "include" {
                     self.i -= 1;
                     self.include_at(true)?;
@@ -4215,6 +4317,7 @@ impl<'a> Parser<'a> {
                         _ => return Err(self.err(&format!("macro {}! is not supported yet", s))),
                     });
                 }
+                let was_self = s == "Self";
                 let mut name = if s == "Self" { self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))? } else { s };
                 if self.is("{") || self.is("::") || self.is("(") {
                     if let Some(n) = self.alias_head(&name) {
@@ -4235,7 +4338,7 @@ impl<'a> Parser<'a> {
                     name = format!("{}::{}", name, m);
                 }
                 // `Alias::f` / `Alias::Variant` through a type alias
-                if let Some((head, rest)) = name.split_once("::") {
+                if let Some((head, rest)) = name.split_once("::").filter(|_| !was_self) {
                     if let Some(at) = self.aliases.get(head) {
                         let k = type_key(at);
                         if !k.starts_with("__") && k != head {
@@ -5396,7 +5499,21 @@ pub fn cfg_true(t: &[Tok]) -> bool {
     fn eval(t: &[Tok], i: &mut usize) -> bool {
         let name = match t.get(*i) {
             Some(Tok::Ident(n)) => n.clone(),
-            _ => return false,
+            Some(Tok::P("(")) => {
+                // a parenthesized predicate (from a macro's expr fragment)
+                *i += 1;
+                let v = eval(t, i);
+                while t.get(*i).map_or(false, |x| *x != Tok::P(")")) {
+                    *i += 1;
+                }
+                *i += 1;
+                return v;
+            }
+            Some(_) => {
+                *i += 1;
+                return false;
+            }
+            None => return false,
         };
         *i += 1;
         if t.get(*i) == Some(&Tok::P("(")) {
