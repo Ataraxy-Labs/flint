@@ -1132,7 +1132,7 @@ impl<'a> Fx<'a> {
         if inits.is_empty() {
             inits.push("._u = 0".into());
         }
-        Ok(format!("(({}){{ .env = ({{ {env}* __e = malloc(sizeof *__e); *__e = ({env}){{ {} }}; (void*)__e; }}), .f = {} }})", cty(want), inits.join(", "), fname_, env = env_t))
+        Ok(format!("(({}){{ .env = ({{ {env}* __e; if (_Alignof({env}) > 16) {{ void* __al = 0; posix_memalign(&__al, _Alignof({env}), sizeof *__e); __e = __al; }} else __e = malloc(sizeof *__e); *__e = ({env}){{ {} }}; (void*)__e; }}), .f = {} }})", cty(want), inits.join(", "), fname_, env = env_t))
     }
 
     // a fn pointer used where a closure value is wanted: wrap it with a thunk that ignores the environment
