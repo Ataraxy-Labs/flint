@@ -226,6 +226,7 @@ fn main() {
         eprintln!("flint: cannot read {}: {}", o.input.display(), e);
         exit(1)
     });
+    let _ = emit::CRATE_NAME.set(o.input.file_stem().map(|s| s.to_string_lossy().replace('-', "_")).unwrap_or_else(|| "main".into()));
     let fail = |m: String| -> ! {
         eprintln!("error: {}", line_col(&src, &m));
         exit(1)
@@ -296,7 +297,7 @@ fn main() {
             continue;
         }
         let f = &g.funcs[&n];
-        let ukey = h64(&(iface, &n, format!("{:?}", args), f.src_hash));
+        let ukey = h64(&(iface, &n, format!("{:?}", args), f.src_hash, emit::CRATE_NAME.get()));
         if let Some(u) = pack.get(&ukey).and_then(|t| load_unit(t)) {
             new_pack.push((ukey, pack[&ukey].clone()));
             for r in &u.reqs {
