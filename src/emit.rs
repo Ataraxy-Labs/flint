@@ -1117,7 +1117,7 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
                     return Err(format!("unknown type {} in fn {}", d, f.name));
                 }
             }
-            composite_defs(t, g, &mut defs, &mut seen);
+            composite_defs(&norm_assoc(g, t), g, &mut defs, &mut seen);
         }
     }
     for (_, t, _) in p.consts.iter().chain(p.statics.iter()) {
@@ -3193,7 +3193,7 @@ impl<'a> Fx<'a> {
                     parts.push(format!(".m_{} = {}", k, c));
                     tys.push(t);
                 }
-                let t = Ty::Tuple(tys);
+                let t = self.norm_ty(&Ty::Tuple(tys));
                 self.use_ty(&t);
                 (format!("(({}){{ {} }})", cty(&t), parts.join(", ")), t)
             }
