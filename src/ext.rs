@@ -797,7 +797,7 @@ impl<'a> Fx<'a> {
                 let t = Ty::Array(Box::new(xt.clone()), n);
                 self.use_ty(&t);
                 let cl = self.clone_code("__x", &xt)?;
-                (format!("({{ {0} __r; {1} __x = {2}; (void)({3}); for (uint64_t __k = 0; __k < {4}; __k++) __r.a[__k] = {5}; __r; }})", cty(&t), fty(&xt), xc, nc, n, cl), t)
+                (format!("({{ {0} __r; {1} __x = {2}; (void)({3}); for (uint64_t __k = 0; __k < {4}; __k++) __r.a[__k] = {5}; __r; }})", cty(&t), fty(&xt), self.slot(xc.clone(), &xt), nc, n, cl), t)
             }
             ("swap", 2) if !self.g.funcs.contains_key(name) => return self.std_call("mem::swap", targs, args, expect),
             ("replace", 2) if !self.g.funcs.contains_key(name) => return self.std_call("mem::replace", targs, args, expect),
@@ -3269,7 +3269,8 @@ pub fn free_vars(e: &Expr, out: &mut Vec<String>) {
 
 pub fn pat_names(p: &Pat) -> Vec<String> {
     match p {
-        Pat::Bind(n) | Pat::RefBind(n, _) | Pat::Rest(Some(n)) => vec![n.clone()],
+        Pat::Bind(n) | Pat::RefBind(n, _) => vec![n.clone()],
+        Pat::Rest(Some(n)) => vec![n.trim_start_matches('&').to_string()],
         Pat::At(n, q) => std::iter::once(n.clone()).chain(pat_names(q)).collect(),
         Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().flat_map(pat_names).collect(),
         Pat::Struct(_, fs, _) => fs.iter().flat_map(|(_, p)| pat_names(p)).collect(),

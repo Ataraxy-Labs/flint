@@ -696,6 +696,7 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
     let mut out = String::new();
     fn named_in(t: &Ty, v: &mut Vec<String>) {
         match t {
+            Ty::Named(n) if n.starts_with('#') => {} // a const generic argument, not a type
             Ty::Named(n) => v.push(n.clone()),
             Ty::Tuple(ts) => ts.iter().for_each(|x| named_in(x, v)),
             Ty::Array(i, _) | Ty::Opt(i) => named_in(i, v),
@@ -1955,13 +1956,13 @@ impl<'a> Fx<'a> {
                     let drops = self.drop_calls(&[("_".to_string(), ty.clone(), tmp.clone())])?;
                     return Ok(format!("{{ {} {} = {}; {} }}", cty(&ty), tmp, c, drops));
                 }
-                let tmp = self.fresh("let");
-                let (mut line, tmp) = if pat_has_ref(p) && is_addressable(e) {
-                    (format!("{}* {} = &({});", cty(&ty), tmp, c), format!("(*{})", tmp))
-                } else {
-                    (format!("{} {} = {};", cty(&ty), tmp, c), tmp)
-                };
+                let tmp0 = self.fresh("let");
+                let addr = pat_has_ref(p) && is_addressable(e);
+                let tmp = if addr { format!("(*{})", tmp0) } else { tmp0.clone() };
                 let (_, binds) = self.pat_test(p, &tmp, &ty, false, true)?;
+                // the pattern may have settled the type (`let [a, b] = arr` fixes an inferred length)
+                let ct = cty(&self.norm_ty(&ty));
+                let mut line = if addr { format!("{}* {} = &({});", ct, tmp0, c) } else { format!("{} {} = {};", ct, tmp0, c) };
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
                     line.push_str(&format!(" {};", vdecl(&self.resolve(&bt), &cn, &code)));
@@ -2597,6 +2598,8 @@ impl<'a> Fx<'a> {
             Expr::Deref(x) => {
                 let (c, t) = self.expr(x, None)?;
                 match self.resolve(&t) {
+                    // `[T]` shares the fat representation of `&[T]`
+                    Ty::Ref(i, _) if matches!(self.resolve(&i), Ty::Slice(_)) => (c, *i),
                     Ty::Ref(i, _) | Ty::Boxed(i) => (format!("(*{})", c), *i),
                     Ty::String => (format!("({}).p", c), Ty::Str), // *String: str
                     Ty::Str => (c, Ty::Str),
@@ -3554,6 +3557,7 @@ impl<'a> Fx<'a> {
                     return Ok((conds, binds));
                 }
                 Pat::Wild => return Ok((conds, binds)),
+                Pat::Ref(q) if !boxed && slice => return self.pat_test(q, code, inner, false, irrefutable),
                 Pat::Ref(q) if !boxed => return self.pat_test(q, &format!("(*{})", code), inner, false, irrefutable),
                 _ if !slice => return self.pat_test(p, &format!("(*{})", code), inner, !boxed || by_ref, irrefutable),
                 _ => {}
@@ -3648,8 +3652,17 @@ impl<'a> Fx<'a> {
             Pat::RefBind(..) => unreachable!(),
             Pat::Slice(ps) => {
                 // over arrays, slices and Vecs (through a reference)
-                let (el, len, ptr, slice_mut) = match &ty {
+                if let Ty::ArrayN(e, _) = self.resolve(&ty) {
+                    if !ps.iter().any(|q| matches!(q, Pat::Rest(_))) {
+                        // `let [a, b] = arr` with an inferred length: the pattern fixes it
+                        self.unify(&ty, &Ty::Array(e.clone(), ps.len()), "slice pattern")?;
+                    }
+                }
+                let ty = match self.resolve(&ty) { t @ Ty::Array(..) => t, _ => ty.clone() };
+                let (el, len, ptr, slice_mut) = match &self.resolve(&ty) {
                     Ty::Array(e, n) => ((**e).clone(), n.to_string(), format!("{}.a", code), true),
+                    // a `[T]` place (behind a matched reference) is represented like `&[T]`
+                    Ty::Slice(e) => ((**e).clone(), format!("{}.len", code), format!("{}.p", code), true),
                     Ty::Ref(s, m) if matches!(**s, Ty::Slice(_)) => {
                         let Ty::Slice(e) = &**s else { unreachable!() };
                         ((**e).clone(), format!("{}.len", code), format!("{}.p", code), *m)
@@ -3659,7 +3672,7 @@ impl<'a> Fx<'a> {
                 };
                 let rest = ps.iter().position(|q| matches!(q, Pat::Rest(_)));
                 let fixed = ps.len() - rest.is_some() as usize;
-                let known = if let Ty::Array(_, n) = &ty { rest.map_or(*n == fixed, |_| *n >= fixed) } else { false };
+                let known = if let Ty::Array(_, n) = &self.resolve(&ty) { rest.map_or(*n == fixed, |_| *n >= fixed) } else { rest.is_some() && fixed == 0 };
                 if !known {
                     conds.push(match rest {
                         None => format!("({} == {})", len, fixed),
@@ -3670,7 +3683,8 @@ impl<'a> Fx<'a> {
                 for (k, q) in ps.iter().enumerate() {
                     if let Pat::Rest(name) = q {
                         if let Some(n) = name {
-                            let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), slice_mut && !by_ref);
+                            let (n, shared) = match n.strip_prefix('&') { Some(m) => (&m.to_string(), true), None => (n, false) };
+                            let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), slice_mut && !by_ref && !shared);
                             self.use_ty(&st);
                             binds.push((n.clone(), st.clone(), format!("(({}){{ {} + {}, {} - {} }})", cty(&st), ptr, k, len, fixed)));
                         }
