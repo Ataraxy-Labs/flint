@@ -585,6 +585,15 @@ impl<'a> Fx<'a> {
             if let Some(at) = self.assoc_of(pt, an) {
                 let want = self.norm_ty(&subst(bt, &map));
                 let _ = self.unify(&want, &at, "associated type bound");
+            } else if has_var(&self.deep(pt)) {
+                // P is only partly known: the bound relates its unknowns through the impls' own associated types,
+                // and the impls P's parts rely on carry bounds of their own
+                let want = self.norm_ty(&subst(bt, &map));
+                let _ = self.unify(&want, &Ty::Assoc(Box::new(pt.clone()), an.clone()), "associated type bound");
+                let parts: Vec<Ty> = f.generics.iter().filter_map(|g| map.get(g).cloned()).collect();
+                for v in parts {
+                    self.nested_assoc_bounds(&v, 0);
+                }
             }
         }
         // return-position `impl Trait`: the type the callee's body returns
@@ -621,7 +630,47 @@ impl<'a> Fx<'a> {
         Ok((format!("{}({})", cname, cs.join(", ")), ret))
     }
 
+    // the `P: Trait<Name = T>` bounds of the trait impl for `t`, applied to its type arguments, and so on inwards
+    fn nested_assoc_bounds(&mut self, t: &Ty, depth: usize) {
+        let t = self.deep(t);
+        if depth > 32 || !matches!(t, Ty::App(..)) || !has_var(&t) {
+            return;
+        }
+        let key = type_key(&t);
+        let g = self.g;
+        let Some(f) = g.funcs.values().filter(|f| f.owner.as_deref() == Some(key.as_str()) && f.trait_name.is_some() && !f.assoc_bounds.is_empty() && f.self_ty.is_some()).min_by(|a, b| a.name.cmp(&b.name)) else { return };
+        let mut map: HashMap<String, Ty> = HashMap::new();
+        match_ty(f.self_ty.as_ref().unwrap(), &t, &mut map);
+        for (pn, an, bt) in &f.assoc_bounds {
+            let Some(pt) = map.get(pn) else { continue };
+            let want = subst(bt, &map);
+            let _ = self.unify(&want, &Ty::Assoc(Box::new(pt.clone()), an.clone()), "associated type bound");
+        }
+        let parts: Vec<Ty> = map.values().cloned().collect();
+        for v in parts {
+            self.nested_assoc_bounds(&v, depth + 1);
+        }
+    }
+
     fn adapt_receiver(&mut self, mut c: String, t: Ty, lv: bool, sk: SelfKind, owner: &Ty) -> R<String> {
+        if std::mem::take(&mut self.recv_exact) {
+            let want = match sk {
+                SelfKind::Value => owner.clone(),
+                SelfKind::Ref => Ty::Ref(Box::new(owner.clone()), false),
+                SelfKind::RefMut => Ty::Ref(Box::new(owner.clone()), true),
+            };
+            self.unify(&want, &t, "method receiver")?;
+            return Ok(c);
+        }
+        // a receiver declared through shared pointers around a box, given exactly that: passed as it is (or its address)
+        if let (Ty::Rc(_), Ty::Rc(_)) = (self.raw(owner), self.raw(&t)) {
+            if crate::syntax::type_key(&self.deep(owner)).starts_with("Box_") && self.fits(owner, &t) {
+                self.unify(owner, &t, "method receiver")?;
+                let rt = self.raw(&t);
+                self.use_ty(&rt);
+                return Ok(if sk == SelfKind::Value { c } else if lv { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&rt), c) });
+            }
+        }
         let mut t = self.resolve(&t);
         // `&self` of an impl for a reference type (`impl Tr for &u32`) called on that reference: its address
         if let (Ty::Ref(oi, _), SelfKind::Ref | SelfKind::RefMut, Ty::Ref(ti, _)) = (self.resolve(owner), sk, &t) {
@@ -1054,11 +1103,10 @@ impl<'a> Fx<'a> {
                     return self.call(&full, targs, args, expect).map(Some);
                 }
                 if m == "default" && args.is_empty() {
-                    if let Ty::Rc(inner) = self.raw(expect.unwrap()) {
+                    if let Ty::Rc(_) = self.raw(expect.unwrap()) {
                         // Rc<T>::default(): a fresh shared T
-                        let d = self.default_code(&inner)?;
-                        let it = self.resolve(&inner);
-                        return Ok(Some((format!("({{ {0}* __rc = fl_rc_alloc(sizeof({0}) ? sizeof({0}) : 1, _Alignof({0})); *__rc = {1}; __rc; }})", fty(&it), d), self.raw(expect.unwrap()))));
+                        let rt = self.raw(expect.unwrap());
+                        return Ok(Some((self.default_code(&rt)?, rt)));
                     }
                     let code = self.default_code(&want)?;
                     return Ok(Some((code, want)));
@@ -1253,6 +1301,10 @@ impl<'a> Fx<'a> {
                 return Err(format!("cannot resolve {}::{} yet", show(&owner), m));
             }
             let full = format!("{}::{}", type_key(&owner), m);
+            if m == "default" && args.len() == 1 && matches!(targs[0], Ty::Rc(_) | Ty::Boxed(_)) {
+                let rt = self.src_ty(&targs[0]);
+                return Ok(Some((self.default_code(&rt)?, rt)));
+            }
             return self.call(&full, &targs[1..], &args[1..], expect).map(Some);
         }
         if n == "__assoc_const" && targs.len() == 1 && args.len() == 1 {
@@ -2112,6 +2164,21 @@ impl<'a> Fx<'a> {
     }
 
     pub fn default_code(&mut self, t: &Ty) -> R<String> {
+        // Rc<T> / Arc<T> / Box<T>: a fresh allocation holding T's default
+        if let Ty::Rc(inner) = self.raw(t) {
+            let d = self.default_code(&inner)?;
+            let it = self.resolve(&inner);
+            self.use_ty(&it);
+            return Ok(format!("({{ {0}* __rc = fl_rc_alloc(sizeof({0}) ? sizeof({0}) : 1, _Alignof({0})); *__rc = {1}; __rc; }})", fty(&it), d));
+        }
+        if let Ty::Boxed(inner) = self.raw(t) {
+            if !matches!(self.resolve(&inner), Ty::Dyn(_) | Ty::Slice(_) | Ty::Str) {
+                let d = self.default_code(&inner)?;
+                let it = self.resolve(&inner);
+                self.use_ty(&it);
+                return Ok(format!("({{ {0}* __b = fl_alloc(sizeof({0}), _Alignof({0})); *__b = {1}; __b; }})", fty(&it), d));
+            }
+        }
         let t = self.resolve(t);
         self.use_ty(&t);
         Ok(match &t {
@@ -2802,6 +2869,7 @@ impl<'a> Fx<'a> {
     }
 
     pub fn apply_closure(&mut self, id: usize, args: Vec<(String, Ty)>) -> R<(String, Ty)> {
+        let want = self.clo_expect.take();
         let Some((ps, body)) = self.closures.get(id).cloned() else {
             return Err("this use of a closure value (through a trait object or generic impl) is not supported yet".into());
         };
@@ -2836,7 +2904,7 @@ impl<'a> Fx<'a> {
             self.ret_label = saved;
             r
         } else {
-            self.expr(&body, None)
+            self.expr(&body, want.as_ref())
         };
         self.scopes.pop();
         let (c, t) = r?;
@@ -2995,6 +3063,24 @@ impl<'a> Fx<'a> {
 
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        // `(*v).push(x)` where v's type has DerefMut and the method mutates its receiver: the place comes from deref_mut
+        const MUTATING: &[&str] = &["push", "pop", "insert", "remove", "clear", "push_str", "extend", "truncate", "sort", "sort_by", "sort_by_key", "sort_unstable", "reverse", "dedup", "retain", "drain", "append", "swap", "iter_mut", "as_mut", "get_mut", "entry", "resize", "extend_from_slice", "swap_remove", "last_mut", "first_mut", "split_off", "fill", "push_back", "push_front", "pop_back", "pop_front"];
+        if let Expr::Deref(_) = recv {
+            if let Some(r2) = self.deref_mut_place(recv) {
+                let target = self.peek_ty(recv).map(|t| self.resolve(&t));
+                let mutates = match &target {
+                    Some(t @ (Ty::Named(_) | Ty::App(..))) => match self.resolve_method(t, m) {
+                        Ok(Some((f, _))) => self.g.funcs.get(&f).map_or(false, |f| f.self_kind == Some(SelfKind::RefMut)),
+                        _ => false,
+                    },
+                    Some(_) => MUTATING.contains(&m),
+                    None => false,
+                };
+                if mutates {
+                    return self.method(&r2, m, targs, args, expect);
+                }
+            }
+        }
         let r = self.method_inner(recv, m, targs, args, expect)?;
         // a variable passed by value to a method is moved into it
         for a in args {
@@ -3140,6 +3226,43 @@ impl<'a> Fx<'a> {
                 let ot = Ty::Opt(Box::new(t.clone()));
                 self.use_ty(&ot);
                 return Ok((format!("({{ {0} __w = {1}; ({2}){{ .tag = __w != 0, .val = __w }}; }})", cty(&self.resolve(&t)), rc, cty(&ot)), ot));
+            }
+        }
+        // a method whose receiver is declared through shared pointers around a box (`self: &Arc<Rc<Box<Self>>>`):
+        // the layer of the receiver with those same pointers is what it takes
+        {
+            let shape = |fx: &Self, t: &Ty| {
+                let (mut sh, mut t) = (String::new(), fx.raw(t));
+                loop {
+                    t = match t {
+                        Ty::Rc(i) => { sh.push('r'); fx.raw(&i) }
+                        Ty::Boxed(i) => { sh.push('b'); fx.raw(&i) }
+                        _ => return sh,
+                    };
+                }
+            };
+            let (mut c0, mut t0) = (rc.clone(), self.raw(&rt));
+            loop {
+                let sh = shape(self, &t0);
+                if sh.starts_with('r') && sh.contains('b') {
+                    let name = format!("{}::{}", crate::syntax::type_key(&self.deep(&t0)), m);
+                    if let Some(f) = self.g.funcs.get(&name) {
+                        if let Some(st) = f.self_ty.clone().filter(|st| shape(self, st) == sh) {
+                            let mut map: HashMap<String, Ty> = HashMap::new();
+                            match_ty(&st, &self.deep(&t0), &mut map);
+                            let gargs: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
+                            let lv = is_lvalue(recv) || c0.starts_with("(*");
+                            return self.call_fn(&name, gargs, Some((c0, t0, lv)), args, expect);
+                        }
+                    }
+                }
+                match t0.clone() {
+                    Ty::Ref(i, _) | Ty::Rc(i) if sh.contains('b') || matches!(t0, Ty::Ref(..)) => {
+                        c0 = format!("(*{})", c0);
+                        t0 = self.raw(&i);
+                    }
+                    _ => break,
+                }
             }
         }
         // a method implemented on Box<T> itself (before auto-deref to T), at any depth of boxes
@@ -3328,8 +3451,10 @@ impl<'a> Fx<'a> {
                 }
             }
         }
-        if let Ty::Named(_) | Ty::App(..) = &bt {
-            if let Some((name0, _)) = self.resolve_method(&bt, m)? {
+        if let Ty::Named(tn) | Ty::App(tn, _) = &bt {
+            // a private method of another module is not seen: autoderef goes on to the Deref target
+            let hidden = m != "deref" && !self.accessible(&format!("{}::{}", tn, m)) && self.g.impls.contains(&(tn.clone(), "Deref".into()));
+            if let Some((name0, _)) = if hidden { None } else { self.resolve_method(&bt, m)? } {
                 // `impl Tr for &&Foo` next to an inherent Foo method: the receiver's own reference depth decides
                 let name0 = {
                     let depth = |t: &Ty| {
@@ -3348,7 +3473,76 @@ impl<'a> Fx<'a> {
                         _ => name0,
                     }
                 };
-                let name = if self.g.overloads.contains_key(&name0) {
+                // impls of the method for the type and for references to it (`impl M for X`, `for &X`, `for &&X`):
+                // probed as Rust does, from the receiver as written inwards, each step by value and then by reference
+                if let Some(list) = self.g.overloads.get(&name0).cloned() {
+                    let depth = |t: &Ty| {
+                        let mut d = 0;
+                        let mut t = t.clone();
+                        while let Ty::Ref(i, _) = t {
+                            d += 1;
+                            t = *i;
+                        }
+                        d
+                    };
+                    let depths: std::collections::HashSet<usize> = list.iter().filter_map(|c| self.g.funcs[c].self_ty.as_ref().map(|t| depth(t))).collect();
+                    if depths.len() > 1 {
+                        let (mut c0, mut t0) = (rc.clone(), self.deep(&rt));
+                        loop {
+                            for autoref in [false, true] {
+                                for cand in &list {
+                                    let f = &self.g.funcs[cand];
+                                    let (Some(st), Some(sk)) = (f.self_ty.clone(), f.self_kind) else { continue };
+                                    let fm: HashMap<String, Ty> = f.generics.iter().map(|g| (g.clone(), self.new_var())).collect();
+                                    let st = subst(&st, &fm);
+                                    let same = |fx: &Self, a: &Ty, b: &Ty| depth(a) == depth(b) && fx.fits(a, b);
+                                    let hit = match (sk, autoref) {
+                                        (SelfKind::Value, false) => same(self, &st, &t0),
+                                        (_, false) => matches!(&t0, Ty::Ref(i, _) if same(self, &st, i)),
+                                        (SelfKind::Value, true) => matches!(&st, Ty::Ref(si, _) if same(self, si, &t0)),
+                                        (_, true) => same(self, &st, &t0),
+                                    };
+                                    if !hit {
+                                        continue;
+                                    }
+                                    let gargs: Vec<Ty> = f.generics.iter().map(|g| fm[g].clone()).collect();
+                                    let (code, ty) = if autoref {
+                                        let at = Ty::Ref(Box::new(t0.clone()), sk == SelfKind::RefMut);
+                                        self.use_ty(&t0);
+                                        let lv0 = (lv && c0 == rc) || c0.starts_with("(*");
+                                        (if lv0 { format!("(&{})", c0) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t0), c0) }, at)
+                                    } else {
+                                        (c0.clone(), t0.clone())
+                                    };
+                                    self.recv_exact = true;
+                                    let r = self.call_fn(cand, gargs, Some((code, ty, true)), args, expect);
+                                    self.recv_exact = false;
+                                    return r;
+                                }
+                            }
+                            match t0.clone() {
+                                Ty::Ref(i, _) => {
+                                    c0 = format!("(*{})", c0);
+                                    t0 = *i;
+                                }
+                                _ => break,
+                            }
+                        }
+                    }
+                }
+                // impls for different arguments of the receiver's type (impl Foo<usize> / impl Foo<isize>): the one it fits
+                let by_self = self.g.overloads.get(&name0).and_then(|list| {
+                    let fit: Vec<&String> = list.iter().filter(|c| {
+                        let f = &self.g.funcs[*c];
+                        let Some(st) = f.self_ty.clone() else { return false };
+                        let fresh: HashMap<String, Ty> = f.generics.iter().map(|g| (g.clone(), self.new_var())).collect();
+                        self.fits(&subst(&st, &fresh), &bt)
+                    }).collect();
+                    if fit.len() == 1 && list.len() > 1 && !has_var(&self.deep(&bt)) { Some(fit[0].clone()) } else { None }
+                });
+                let name = if let Some(n) = by_self {
+                    n
+                } else if self.g.overloads.contains_key(&name0) {
                     if args.is_empty() {
                         // no arguments to go by: choose by the type the caller expects back
                         let list = self.g.overloads[&name0].clone();
@@ -4719,7 +4913,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
         Ok(match (m, nargs) {
             ("len", 0) => (if is_string { format!("({}).len", c) } else { format!("((uint64_t)strlen({}))", s) }, Ty::Int("usize")),
             ("is_empty", 0) => (format!("({}[0] == 0)", s), Ty::Bool),
-            ("as_str" | "as_ref" | "trim_matches_none" | "to_string_lossy", 0) => (s, Ty::Str),
+            ("as_str" | "as_ref" | "deref" | "trim_matches_none" | "to_string_lossy", 0) => (s, Ty::Str),
             ("as_ptr", 0) => (format!("((uint8_t*)({}))", s), Ty::Ptr(Box::new(Ty::Int("u8")), false)),
             ("to_str", 0) => {
                 let rt = Ty::Res(Box::new(Ty::Str), Box::new(Ty::Unit));
@@ -5121,8 +5315,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             }
             ("iter" | "iter_mut" | "into_iter", 0) => return Err(format!("store or return of an iterator is not supported yet; consume it with a for loop or .collect()")),
             ("as_ptr" | "as_mut_ptr", 0) => (wrap(format!("{};", p)), Ty::Ptr(Box::new(el.clone()), m == "as_mut_ptr")),
-            ("as_slice" | "as_mut_slice" | "to_bytes_with_nul", 0) => {
-                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice");
+            ("as_slice" | "as_mut_slice" | "deref" | "deref_mut" | "to_bytes_with_nul", 0) => {
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice" || m == "deref_mut");
                 self.use_ty(&st);
                 (wrap(format!("({}){{ {}, {} }};", cty(&st), p, len)), st)
             }
@@ -5255,7 +5449,16 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
         // the loop body for user code runs inside the loop context; adapters below jump to cont/brk directly
         self.scopes.push(vec![]);
         let mut closers = String::new();
-        for (m, a) in &rest {
+        // a map feeding collect::<Vec<X>>() directly: its closure is expected to produce X
+        let map_want = match &term {
+            Terminal::Method(tm, ta, tt) if tm == "collect" && ta.is_empty() => match tt.first().cloned().or_else(|| expect.cloned()).map(|t| self.resolve(&t)) {
+                Some(Ty::Vec(x)) | Some(Ty::Set(x, _)) if !matches!(self.resolve(&x), Ty::Var(_)) => Some(*x),
+                _ => None,
+            },
+            _ => None,
+        };
+        let n_stages = rest.len();
+        for (si, (m, a)) in rest.iter().enumerate() {
             match (m.as_str(), a.len()) {
                 ("flat_map", 1) | ("flatten", 0) => {
                     // an inner loop over each element's items; earlier stages skip to the next outer element
@@ -5298,6 +5501,9 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 }
                 ("map", 1) => {
                     let f = self.callable(&a[0])?;
+                    if si + 1 == n_stages && matches!(f, Callable::Closure(_)) {
+                        self.clo_expect = map_want.clone();
+                    }
                     let (c, t) = self.invoke(&f, vec![(elem.clone(), ety.clone())])?;
                     let v = self.fresh("mp");
                     self.use_ty(&t);
