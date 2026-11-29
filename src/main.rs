@@ -454,13 +454,16 @@ fn main() {
         std::fs::write(o.out.with_extension("c"), all).unwrap();
     }
 
+    // what `cc` builds for is part of every object's identity: a cc started from a translated (x86_64) process on an
+    // arm64 Mac targets x86_64, and an object cached for one architecture must never be linked into the other
+    let cc_target = Command::new("cc").arg("-dumpmachine").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     let jobs: Vec<(PathBuf, String, String)> = chunks
         .iter()
         .map(|c| {
             // tiering: a single huge function is compiled at -O0 (optimizers are superlinear in function size;
             // a 20,000-line main took 86 s at -O1), everything else at the requested level
             let opt = if c.len() == 1 && units[c[0]].1.len() > 64 * 1024 { "-O0".to_string() } else { o.opt.clone() };
-            let fp = h64(&(c.iter().map(|&i| units[i].2).collect::<Vec<_>>(), &opt, std::env::var("FLINT_CFLAGS").unwrap_or_default()));
+            let fp = h64(&(c.iter().map(|&i| units[i].2).collect::<Vec<_>>(), &opt, std::env::var("FLINT_CFLAGS").unwrap_or_default(), &cc_target));
             let obj = objdir.join(format!("{:016x}.o", fp));
             let mut text = format!("#include \"{}\"\n", hpath.display());
             let mut need: Vec<&String> = c.iter().flat_map(|&i| units[i].3.iter()).collect();
