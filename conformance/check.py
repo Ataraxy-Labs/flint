@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """check.py FILE...: compile each rustc UI test with flint, run it, and compare exit code and stdout with rustc's
 recorded result (rustc_cache.json, keyed by the source's sha1). Exits 1 if any test differs. Used by .land/tests."""
-import hashlib, json, os, subprocess, sys, tempfile
+import hashlib, json, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FLINT = os.environ.get("FLINT") or os.path.join(os.path.dirname(HERE), "target/release/flint")
@@ -22,7 +22,10 @@ def check(path):
     if ref is None or "skip" in ref:
         return "SKIP"  # an auxiliary file another test includes (a module, an include! target), not a test itself
     with tempfile.TemporaryDirectory() as d:
-        rc, _, err = run([FLINT, "build", os.path.abspath(path), "-o", "f", "--cache", os.path.join(d, "c")], d, 120)
+        # the test's own edition directive (`//@ edition: 2024`), as compiletest passes it to rustc
+        ed = re.search(r"^//@ *edition: *(\d+)", src, re.M)
+        edition = ["--edition", ed.group(1)] if ed else []
+        rc, _, err = run([FLINT, "build", os.path.abspath(path), "-o", "f", "--cache", os.path.join(d, "c")] + edition, d, 120)
         if rc != 0:
             return "flint failed to compile: " + "\n".join(err.strip().splitlines()[:4])
         code, out, _ = run(["./f"], d, 30)

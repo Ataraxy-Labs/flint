@@ -574,7 +574,12 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             acs.push(ac);
         }
         let ret = self.src_ty(&f.ret);
-        Ok((format!("({{ fl_dyn __d = {}; (({} (*)({}))__d.vt[{}])({}); }})", c, cty(&ret), ptys.join(", "), k, acs.join(", ")), ret))
+        // a #[track_caller] impl behind a trait method declared without the attribute sees no caller
+        let untrack = {
+            let d = crate::syntax::TRACKED_DECLS.lock().unwrap();
+            if d.contains("#any") && !d.contains(m) { "fl_caller_loc = 0; " } else { "" }
+        };
+        Ok((format!("({{ fl_dyn __d = {}; {}(({} (*)({}))__d.vt[{}])({}); }})", c, untrack, cty(&ret), ptys.join(", "), k, acs.join(", ")), ret))
     }
 
     // ---- operator overloading: a + b on user types calls Add::add (etc.)

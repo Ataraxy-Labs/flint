@@ -448,8 +448,8 @@ impl<'a> Fx<'a> {
                     let glue = self.drop_glue(&tmp, &drt)?;
                     if let Some(v) = self.defer_temps.as_mut() {
                         // a block's tail expression: the temporary lives until after the block's locals drop
-                        v.push((format!("{} {};", cty(&drt), tmp), glue));
-                        temp_drop = Some((format!("{} = {}; ", tmp, rc), String::new()));
+                        v.push((format!("{} {}; uint8_t {}_f = 0;", cty(&drt), tmp, tmp), format!("if ({}_f) {{ {}}} ", tmp, glue)));
+                        temp_drop = Some((format!("{0} = {1}; {0}_f = 1; ", tmp, rc), String::new()));
                     } else {
                         temp_drop = Some((format!("{} {} = {}; ", cty(&drt), tmp, rc), glue));
                     }
@@ -721,8 +721,11 @@ impl<'a> Fx<'a> {
         if let Some((Ty::Closure(id), _)) = looked {
             let mut vals = Vec::new();
             for a in args {
-                vals.push(self.expr(a, None)?);
+                let v = self.expr(a, None)?;
+                self.consume(a, &v.1);
+                vals.push(v);
             }
+            self.closure_args_owned = true;
             return self.apply_closure(id, vals);
         }
         let ctor = match name {
@@ -2573,7 +2576,12 @@ impl<'a> Fx<'a> {
         if ps.len() != args.len() {
             return Err(format!("closure takes {} arguments, given {}", ps.len(), args.len()));
         }
+        // called directly (`f(a, b)`): the arguments were moved in, so the parameters end with the body
+        let owned = std::mem::take(&mut self.closure_args_owned);
         self.scopes.push(self.closure_scope(id).unwrap_or_default());
+        if owned {
+            self.scopes.push(vec![]);
+        }
         let mut pre = String::new();
         for ((p, ann), (code, t)) in ps.iter().zip(args) {
             if let Some(a) = ann {
@@ -2583,6 +2591,9 @@ impl<'a> Fx<'a> {
             let tmp = self.fresh("cp");
             pre.push_str(&format!("{} {} = {}; ", cty(&t), tmp, code));
             let (_, binds) = self.pat_test(p, &tmp, &t, false, true)?;
+            if owned && !matches!(p, Pat::Bind(_)) {
+                pre.push_str(&self.pat_remainder("__carg", &tmp, &t, &binds)?);
+            }
             for (n, bt, bc) in binds {
                 let cn = self.fresh(&n);
                 pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &bc)));
@@ -2603,9 +2614,25 @@ impl<'a> Fx<'a> {
         } else {
             self.expr(&body, None)
         };
+        let mut drops = String::new();
+        if owned {
+            if let Ok((_, t)) = &r {
+                if self.resolve(t) != Ty::Never {
+                    let scope = self.scopes.last().cloned().unwrap_or_default();
+                    drops = self.drop_calls(&scope)?;
+                }
+            }
+            self.scopes.pop();
+        }
         self.scopes.pop();
         let (c, t) = r?;
-        Ok((format!("({{ {}{}; }})", pre, c), t))
+        if drops.is_empty() {
+            return Ok((format!("({{ {}{}; }})", pre, c), t));
+        }
+        if matches!(self.resolve(&t), Ty::Unit) {
+            return Ok((format!("({{ {}{}; {}}})", pre, c, drops), t));
+        }
+        Ok((format!("({{ {}{} __cr = {}; {}__cr; }})", pre, self.cty_late(&t), c, drops), t))
     }
 
     // ---- indexing and slicing
@@ -2758,6 +2785,27 @@ impl<'a> Fx<'a> {
 
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        // a temporary Option / Result with a destructor that is only looked at (`f().is_ok()`, `f().as_ref()`):
+        // it lives until the enclosing statement ends
+        if self.defer_temps.is_some() && matches!(m, "is_ok" | "is_err" | "is_some" | "is_none" | "as_ref" | "as_mut" | "as_deref" | "as_deref_mut") && args.is_empty() && matches!(recv, Expr::Call(..) | Expr::MCall(..) | Expr::CallE(..)) {
+            let rt = self.peek_ty(recv).map(|t| self.deep(&t));
+            if let Some(d) = rt {
+                if matches!(d, Ty::Opt(_) | Ty::Res(..)) && !has_var(&d) && crate::emit::needs_drop_glue(self.g, &d, 0) {
+                    let (rc, rt) = self.expr(recv, None)?;
+                    let tmp = self.fresh("btmp");
+                    let glue = self.drop_glue(&tmp, &d)?;
+                    self.defer_temps.as_mut().unwrap().push((format!("{} {}; uint8_t {}_f = 0;", cty(&d), tmp, tmp), format!("if ({}_f) {{ {}}} ", tmp, glue)));
+                    let name = format!("__recv_{}", tmp);
+                    self.scopes.last_mut().unwrap().push((name.clone(), rt, tmp.clone()));
+                    let r = self.method(&Expr::Var(name.clone()), m, targs, args, expect);
+                    for sc in self.scopes.iter_mut() {
+                        sc.retain(|x| x.0 != name);
+                    }
+                    let (c, t) = r?;
+                    return Ok((format!("({{ {0} = {1}; {0}_f = 1; {2}; }})", tmp, rc, c), t));
+                }
+            }
+        }
         let r = self.method_inner(recv, m, targs, args, expect)?;
         // a variable passed by value to a method is moved into it
         for a in args {
@@ -4393,7 +4441,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             }
         };
         Ok(match (m, nargs) {
-            ("len", 0) => (if is_string { format!("({}).len", c) } else { format!("((uint64_t)strlen({}))", s) }, Ty::Int("usize")),
+            ("len" | "count_bytes", 0) => (if is_string { format!("({}).len", c) } else { format!("((uint64_t)strlen({}))", s) }, Ty::Int("usize")),
             ("is_empty", 0) => (format!("({}[0] == 0)", s), Ty::Bool),
             ("as_str" | "as_ref" | "trim_matches_none" | "to_string_lossy", 0) => (s, Ty::Str),
             ("as_ptr", 0) => (format!("((uint8_t*)({}))", s), Ty::Ptr(Box::new(Ty::Int("u8")), false)),

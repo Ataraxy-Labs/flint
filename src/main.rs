@@ -38,7 +38,7 @@ struct Opts {
 fn parse_args() -> Opts {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 3 || (a[1] != "build" && a[1] != "run") {
-        eprintln!("usage: flint build|run FILE.rs|PROJECT_DIR [-o OUT] [-O0|-O1|-O2] [-j N] [--cache DIR] [--stats] [--emit-c] [-- ARGS]");
+        eprintln!("usage: flint build|run FILE.rs|PROJECT_DIR [-o OUT] [-O0|-O1|-O2] [-j N] [--cache DIR] [--stats] [--emit-c] [--edition N] [-- ARGS]");
         exit(2);
     }
     // a Cargo project: build src/main.rs into target/flint/<name>
@@ -98,6 +98,10 @@ fn parse_args() -> Opts {
                 break;
             }
             "--emit-c" => o.emit_c = true,
+            "--edition" => {
+                i += 1;
+                syntax::EDITION.store(a[i].parse().unwrap_or(2021), std::sync::atomic::Ordering::Relaxed);
+            }
             s if s.starts_with("-O") => o.opt = s.to_string(),
             s => {
                 eprintln!("unknown option {}", s);
@@ -416,7 +420,7 @@ fn main() {
         let fp = h64(&(hh, &u.text, &sigs));
         units.push((u.cname.clone(), u.text.clone(), fp, need));
     }
-    let entry = "int fl_argc; char** fl_argv; int fl_chan_lk; int fl_threads_running;\nint main(int argc, char** argv) { fl_argc = argc; fl_argv = argv; f_main(); return 0; }\n".to_string();
+    let entry = "int fl_argc; char** fl_argv; __thread void* fl_caller_loc; int fl_chan_lk; int fl_threads_running;\nint main(int argc, char** argv) { fl_argc = argc; fl_argv = argv; f_main(); return 0; }\n".to_string();
     let entry = entry.replace("int main(int argc, char** argv) { ", &format!("{}int main(int argc, char** argv) {{ fl_init_statics(); ", sdefs));
     let entry_needs: Vec<String> = callees(&entry);
     units.push(("<entry>".into(), entry.clone(), h64(&(hh, &entry, &protos["f_main"])), entry_needs));

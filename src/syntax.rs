@@ -36,6 +36,96 @@ thread_local! {
 pub static CLONE_DERIVES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
 // methods with `where Self: Sized` (never called through a trait object, so not in its vtable)
+// the Rust edition being compiled (`--edition`): 2024 changes where temporaries of `if let` and block tails drop
+pub static EDITION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(2021);
+pub fn edition_2024() -> bool {
+    EDITION.load(std::sync::atomic::Ordering::Relaxed) >= 2024
+}
+thread_local! {
+    // #[track_caller]: names of the functions carrying the attribute (prescan), whether the attribute was just seen,
+    // and whether the function body being parsed is a tracked one
+    static TRACKED_NAMES: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+    static TRACK_NEXT: std::cell::Cell<bool> = Default::default();
+    static IN_TRACKED: std::cell::Cell<bool> = Default::default();
+}
+// names of the fns carrying #[track_caller]; those declared inside a `trait` block also go to TRACKED_DECLS
+fn scan_tracked(t: &[Tok]) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    let mut decls = std::collections::HashSet::new();
+    if t.iter().any(|x| matches!(x, Tok::Ident(n) if n == "Location")) {
+        let mut depth = 0usize;
+        let mut trait_at: Option<usize> = None; // brace depth of the enclosing trait block
+        let mut pending_trait = false;
+        for i in 0..t.len() {
+            match &t[i] {
+                Tok::Ident(k) if k == "trait" && matches!(t.get(i + 1), Some(Tok::Ident(_))) && trait_at.is_none() => pending_trait = true,
+                Tok::P(";") => pending_trait = false,
+                Tok::P("{") => {
+                    depth += 1;
+                    if std::mem::take(&mut pending_trait) {
+                        trait_at = Some(depth);
+                    }
+                }
+                Tok::P("}") => {
+                    if trait_at == Some(depth) {
+                        trait_at = None;
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+            if let [Tok::P("#"), Tok::P("["), Tok::Ident(a), Tok::P("]")] = &t[i..(i + 4).min(t.len())] {
+                if a == "track_caller" {
+                    // the fn this attribute sits on: past other attributes and qualifiers
+                    let mut k = i + 4;
+                    while k + 1 < t.len() && k < i + 64 {
+                        match (&t[k], &t[k + 1]) {
+                            (Tok::Ident(f), Tok::Ident(n)) if f == "fn" => {
+                                out.insert(n.clone());
+                                if trait_at.is_some() {
+                                    decls.insert(n.clone());
+                                }
+                                break;
+                            }
+                            (Tok::P("{") | Tok::P("}") | Tok::P(";"), _) => break,
+                            _ => k += 1,
+                        }
+                    }
+                }
+            }
+        }
+        if !out.is_empty() {
+            decls.insert("#any".into());
+            // std declares Index::index and IndexMut::index_mut with the attribute: `a[i]` on a user impl is a tracked call
+            decls.insert("index".into());
+            decls.insert("index_mut".into());
+            if t.windows(2).any(|w| matches!(w, [Tok::Ident(f), Tok::Ident(n)] if f == "fn" && (n == "index" || n == "index_mut"))) {
+                out.insert("index".into());
+                out.insert("index_mut".into());
+            }
+        }
+    }
+    *TRACKED_DECLS.lock().unwrap() = decls;
+    out
+}
+pub static TRACKED_DECLS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+// `&Location { file, line, column }` for the token at `pos`
+fn location_lit(pos: usize) -> Expr {
+    let (path, src, at) = source_at(pos);
+    let before = &src[..at.min(src.len())];
+    let line = before.matches('\n').count() + 1;
+    let col = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+    Expr::Macro("__location".into(), vec![Expr::StructLit("Location".into(), vec![("file".into(), Expr::Str(path)), ("line".into(), Expr::Int(format!("{}u32", line))), ("column".into(), Expr::Int(format!("{}u32", col)))])])
+}
+// a call of a #[track_caller] function hands its own position (or, inside a tracked function, that function's caller)
+fn track_call(call: Expr, name: &str, pos: usize) -> Expr {
+    let last = name.rsplit("::").next().unwrap_or(name);
+    if !TRACKED_NAMES.with(|t| t.borrow().contains(last)) {
+        return call;
+    }
+    let loc = if IN_TRACKED.with(|c| c.get()) { Expr::Var("__caller_loc".into()) } else { location_lit(pos) };
+    Expr::Macro("__track".into(), vec![call, loc])
+}
 pub static SIZED_SELF: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
 // `NAME__l3`: a local item renamed for its block
@@ -711,6 +801,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         }
     }
     let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false };
+    if lx.toks.iter().any(|x| matches!(x, Tok::Ident(n) if n == "track_caller")) {
+        TRACKED_NAMES.with(|t| *t.borrow_mut() = scan_tracked(&lx.toks));
+    }
     let mut deferred_consts: Vec<(String, Ty, Expr)> = Vec::new();
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], impl_bounds: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![], bounds: HashMap::new(), generic_consts: vec![] };
     while p.peek() != &Tok::Eof {
@@ -1185,6 +1278,9 @@ impl<'a> Parser<'a> {
             self.i += 1;
             self.eat("!");
             self.expect("[")?;
+            if self.is_kw("track_caller") && matches!(self.peek_at(1), Tok::P("]")) {
+                TRACK_NEXT.with(|c| c.set(true));
+            }
             if self.is_kw("cfg") && matches!(self.peek_at(1), Tok::P("(")) {
                 let start = self.i + 2;
                 let mut depth = 1;
@@ -1407,7 +1503,7 @@ impl<'a> Parser<'a> {
                     Ty::Slice(t) => Ty::Ref(Box::new(Ty::Slice(t)), m),
                     a => Ty::Ref(Box::new(a), m),
                 }
-            } else if self.is_kw("str") || ((self.is_kw("Path") || self.is_kw("OsStr")) && !self.struct_names.contains("Path") && !self.struct_names.contains("OsStr")) {
+            } else if self.is_kw("str") || ((self.is_kw("Path") || self.is_kw("OsStr")) && !self.struct_names.contains("Path") && !self.struct_names.contains("OsStr")) || (self.is_kw("CStr") && !self.struct_names.contains("CStr")) {
                 // &Path / &OsStr are string slices here
                 self.i += 1;
                 Ty::Str
@@ -2891,6 +2987,7 @@ impl<'a> Parser<'a> {
     }
 
     fn func_sig_or_def(&mut self, owner: Option<String>, outer: Vec<String>, self_ty: Option<Ty>) -> R<(Func, bool)> {
+        let fn_start = self.i;
         while self.is_kw("const") || self.is_kw("unsafe") || self.is_kw("extern") || self.is_kw("async") || self.is_kw("safe") || self.is_kw("default") {
             // async fn runs synchronously; .await is a no-op
             self.i += 1;
@@ -2903,6 +3000,10 @@ impl<'a> Parser<'a> {
             return Err(self.err("expected fn"));
         }
         let base = self.ident()?;
+        // tracked: the attribute is on this fn, or on the trait method this one implements
+        let tracked = TRACK_NEXT.with(|c| c.replace(false)) || (owner.as_deref().map_or(false, |o| o != "Self") && TRACKED_DECLS.lock().unwrap().contains(&base));
+        let tracked = tracked && TRACKED_DECLS.lock().unwrap().contains("#any");
+        let def_pos = self.pos[fn_start.min(self.pos.len() - 1)];
         let bounds_mark = self.bounds.len();
         self.fn_bound_pos.clear();
         self.assoc_bound_pos.clear();
@@ -3063,7 +3164,14 @@ impl<'a> Parser<'a> {
             self.fn_bounds.insert(name.clone(), all_bounds);
         }
         let has_body = !self.eat(";");
-        let mut body = if has_body { self.block()? } else { Block { stmts: vec![], tail: None } };
+        let was_tracked = IN_TRACKED.with(|c| c.replace(tracked));
+        let body = if has_body { self.block() } else { Ok(Block { stmts: vec![], tail: None }) };
+        IN_TRACKED.with(|c| c.set(was_tracked));
+        let mut body = body?;
+        if tracked && has_body {
+            // the caller's location (this definition when the call did not pass one: a fn pointer, a trait object)
+            body.stmts.insert(0, Stmt::Let(Pat::Bind("__caller_loc".into()), None, Some(Expr::Macro("__caller".into(), vec![location_lit(def_pos)]))));
+        }
         if into_ret && has_body {
             body = Block { stmts: vec![], tail: Some(Box::new(Expr::Call("__into_ret".into(), vec![], vec![Expr::Block(body)]))) };
         }
@@ -4031,9 +4139,19 @@ impl<'a> Parser<'a> {
     }
 
     fn postfix(&mut self) -> R<Expr> {
+        let start_pos = self.pos[self.i.min(self.pos.len() - 1)];
         let mut e = self.primary()?;
+        if let Expr::Call(n, _, a) = &e {
+            if a.is_empty() && (n == "Location::caller" || n.ends_with("::Location::caller")) {
+                e = if IN_TRACKED.with(|c| c.get()) { Expr::Var("__caller_loc".into()) } else { location_lit(start_pos) };
+            } else {
+                let n = n.clone();
+                e = track_call(e, &n, start_pos);
+            }
+        }
         loop {
             if self.eat(".") {
+                let name_pos = self.pos[self.i.min(self.pos.len() - 1)];
                 let n = match self.peek().clone() {
                     Tok::Int(s) => {
                         self.i += 1;
@@ -4068,11 +4186,13 @@ impl<'a> Parser<'a> {
                 }
                 if self.is("(") {
                     let a = self.args()?;
-                    e = Expr::MCall(Box::new(e), n, targs, a);
+                    e = Expr::MCall(Box::new(e), n.clone(), targs, a);
+                    e = track_call(e, &n, name_pos);
                 } else {
                     e = Expr::Field(Box::new(e), n);
                 }
             } else if self.is("[") {
+                let open_pos = self.pos[self.i.min(self.pos.len() - 1)];
                 self.i += 1;
                 let saved = self.no_struct;
                 self.no_struct = false;
@@ -4080,6 +4200,7 @@ impl<'a> Parser<'a> {
                 self.no_struct = saved;
                 self.expect("]")?;
                 e = Expr::Index(Box::new(e), Box::new(ix));
+                e = track_call(e, "index", open_pos);
             } else if self.is("(") && !matches!(e, Expr::Var(_)) {
                 let a = self.args()?;
                 e = Expr::CallE(Box::new(e), a);
@@ -4943,17 +5064,30 @@ fn lit_string(e: &Expr) -> Option<String> {
 
 // `if <let chain> { t } else { e }` as nested if / if let (the else branch is repeated at each level)
 fn chain_if(items: Vec<(Option<Pat>, Expr)>, t: Block, el: Option<Box<Expr>>) -> Expr {
-    let mut body = t;
+    // `if a && let P = b { T } else { E }`  =>  'chain: { if a { if let P = b { break 'chain T } } E }
+    // Leaving the nested conditions ends every binding and temporary of the chain (newest first) before E runs.
+    if items.len() == 1 {
+        let (p, e) = items.into_iter().next().unwrap();
+        return match p {
+            Some(p) => Expr::IfLet(p, Box::new(e), t, el),
+            None => Expr::If(Box::new(e), t, el),
+        };
+    }
+    thread_local! {
+        static CHAINS: std::cell::Cell<usize> = Default::default();
+    }
+    let label = format!("__chain{}", CHAINS.with(|c| c.replace(c.get() + 1)));
+    let mut body = Block { stmts: vec![], tail: Some(Box::new(Expr::Break(Some(label.clone()), Some(Box::new(Expr::Block(t)))))) };
     let mut out = None;
     for (p, e) in items.into_iter().rev() {
         let x = match p {
-            Some(p) => Expr::IfLet(p, Box::new(e), body, el.clone()),
-            None => Expr::If(Box::new(e), body, el.clone()),
+            Some(p) => Expr::IfLet(p, Box::new(e), body, None),
+            None => Expr::If(Box::new(e), body, None),
         };
         body = Block { stmts: vec![], tail: Some(Box::new(x.clone())) };
         out = Some(x);
     }
-    out.unwrap()
+    Expr::Loop(Some(format!("blk:{}", label)), Block { stmts: vec![Stmt::Expr(out.unwrap())], tail: el })
 }
 
 // is the keyword at i at the start of an item (not `impl Trait` in a type)?
@@ -6178,7 +6312,37 @@ impl<T> MaybeUninit<T> {
 }
 "#;
 
+// std::panic::Location: where a #[track_caller] function was called from
+const LOCATION_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Location { file: &'static str, line: u32, column: u32 }
+impl Location {
+    pub fn file(&self) -> &'static str { self.file }
+    pub fn file_as_c_str(&self) -> &'static CStr { self.file }
+    pub fn line(&self) -> u32 { self.line }
+    pub fn column(&self) -> u32 { self.column }
+}
+impl fmt::Display for Location {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "{}:{}:{}", self.file, self.line, self.column) }
+}
+"#;
+
 pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
+    if src.contains("Location") && !prog.structs.iter().any(|s| s.name == "Location") && !prog.enums.iter().any(|s| s.name == "Location") {
+        let tracked = TRACKED_NAMES.with(|t| std::mem::take(&mut *t.borrow_mut()));
+        let decls = TRACKED_DECLS.lock().unwrap().clone();
+        if let Ok(lx) = lex(LOCATION_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
+        TRACKED_NAMES.with(|t| *t.borrow_mut() = tracked);
+        *TRACKED_DECLS.lock().unwrap() = decls;
+    }
     if src.contains("MaybeUninit") && !prog.structs.iter().any(|s| s.name == "MaybeUninit") {
         if let Ok(lx) = lex(MAYBE_UNINIT_PRELUDE) {
             if let Ok(p) = parse(&lx) {
