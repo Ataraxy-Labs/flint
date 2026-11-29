@@ -271,6 +271,18 @@ fn main() {
     let lx = syntax::lex(&src).unwrap_or_else(|e| fail(e));
     let mut prog = syntax::parse(&lx).unwrap_or_else(|e| fail(e));
     syntax::add_range_prelude(&mut prog);
+    if prog.funcs.iter().any(|f| f.name == "main" && matches!(f.ret, syntax::Ty::Int("u8"))) {
+        // fn main() -> ExitCode: exit with that code
+        let extra = "fn main() { let __c = __flint_user_main(); std::process::exit(__c as i32); }";
+        for f in prog.funcs.iter_mut() {
+            if f.name == "main" {
+                f.name = "__flint_user_main".into();
+            }
+        }
+        let lx2 = syntax::lex(extra).unwrap_or_else(|e| fail(e));
+        let p2 = syntax::parse(&lx2).unwrap_or_else(|e| fail(e));
+        prog.funcs.extend(p2.funcs);
+    }
     if prog.funcs.iter().any(|f| f.name == "main" && matches!(f.ret, syntax::Ty::Res(..))) {
         // fn main() -> Result<..>: run it from a wrapper that reports Err the way Rust does
         let extra = "fn main() { match __flint_user_main() { Ok(_) => {} Err(e) => { eprintln!(\"Error: {:?}\", e); std::process::exit(1); } } }";
