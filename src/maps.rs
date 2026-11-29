@@ -446,6 +446,13 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             return Ok(name);
         }
         if tr == "Write" && !self.g.trait_sigs.contains_key(tr) {
+            // a Vec whose element type nothing decided yet: the byte buffer io::Write is implemented for
+            if let Ty::Vec(e) = &concrete {
+                if matches!(self.resolve(e), Ty::Var(_)) {
+                    let _ = self.unify(&Ty::Int("u8"), e, "dyn Write");
+                }
+            }
+            let concrete = self.deep(&concrete);
             // dyn io::Write: one entry writing n bytes, for the writers flint knows
             let name = format!("fl_vt_Write_{}", mangle(&concrete));
             if self.helper_done.insert(name.clone()) {
@@ -485,6 +492,11 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             let mut entries = Vec::new();
             for f in &sigs {
                 let m = f.name.rsplit("::").next().unwrap();
+                if crate::syntax::SIZED_SELF.lock().unwrap().contains(&f.name) {
+                    // `where Self: Sized`: not callable on the object
+                    entries.push("0".to_string());
+                    continue;
+                }
                 let lookup = if tr == "Debug" && m == "fmt" { "fmt_dbg" } else { m };
                 let found = self.resolve_method(&concrete, lookup).and_then(|r| r.ok_or_else(|| format!("{} does not implement {}::{}", show(&concrete), tr, m)));
                 // `self: Box<Self>` methods live on Box<T>; the object's data pointer is that box
