@@ -516,6 +516,11 @@ impl<'a> Fx<'a> {
     }
 
     pub fn call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        if self.lookup(name).is_none() {
+            if let Some(base) = unhygiene(name) {
+                return self.call(base, targs, args, expect);
+            }
+        }
         if !targs.is_empty() && self.lookup(name).is_none() {
             // Some::<T>(x) / E::V::<T>(x): the type arguments fix the enum type
             if let Some(h) = self.turbofish_hint(name, targs) {

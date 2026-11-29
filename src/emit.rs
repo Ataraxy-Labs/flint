@@ -547,6 +547,12 @@ pub fn struct_fields(g: &Globals, t: &Ty) -> Option<(Vec<(String, Ty)>, bool)> {
     Some((d.fields.iter().map(|(f, ft)| (f.clone(), norm_assoc(g, &subst(ft, &m)))).collect(), d.tuple))
 }
 
+// `x__h12` (an identifier a macro expansion introduced) -> `x`
+pub fn unhygiene(n: &str) -> Option<&str> {
+    let (base, k) = n.rsplit_once("__h")?;
+    (!base.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())).then_some(base)
+}
+
 // `__gat<B, args..>` (a generic associated type's base with its arguments) -> (B, args)
 pub fn gat_split(b: &Ty) -> (Ty, Vec<Ty>) {
     match b {
@@ -1892,6 +1898,10 @@ impl<'a> Fx<'a> {
                     return Some((t.clone(), c.clone()));
                 }
             }
+        }
+        // a name a macro expansion wrote (marked `__hK`) that the expansion did not bind: it means the plain name
+        if let Some(base) = unhygiene(n) {
+            return self.lookup(base);
         }
         None
     }
@@ -3861,6 +3871,11 @@ impl<'a> Fx<'a> {
     }
 
     pub fn var(&mut self, n: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
+        if self.lookup(n).is_none() {
+            if let Some(base) = unhygiene(n) {
+                return self.var(base, expect);
+            }
+        }
         if let Some((t, c)) = self.lookup(n) {
             if self.moved.contains_key(&c) {
                 return Err(format!("use of moved value: `{}` (it was moved earlier; clone it or borrow it instead)", n));

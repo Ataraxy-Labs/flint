@@ -5336,6 +5336,43 @@ fn hygiene(body: &[Tok], k: usize) -> Vec<Tok> {
         i += 1;
     }
     let _ = id;
+    // identifiers this body writes inside a nested macro call's arguments (`m!(.., (x, y), ..)`) may become bindings
+    // in that macro's expansion: they belong to this expansion too, so separate expansions never collide (an unbound
+    // marked name means the plain one, see unhygiene)
+    const KW: &[&str] = &["as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await", "dyn", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "bool", "char", "str", "box"];
+    let mut j = 0;
+    while j + 2 < body.len() {
+        let is_call = matches!(&body[j], Tok::Ident(_)) && body[j + 1] == Tok::P("!") && matches!(body[j + 2], Tok::P("(") | Tok::P("[") | Tok::P("{")) && !(j > 0 && body[j - 1] == Tok::P("$"));
+        let is_builtin = matches!(&body[j], Tok::Ident(m) if matches!(m.as_str(), "println" | "print" | "eprintln" | "eprint" | "format" | "write" | "writeln" | "panic" | "assert" | "assert_eq" | "assert_ne" | "debug_assert" | "debug_assert_eq" | "debug_assert_ne" | "vec" | "matches" | "unreachable" | "todo" | "unimplemented" | "stringify" | "concat" | "macro_rules" | "format_args" | "dbg" | "cfg" | "include_str" | "env" | "line" | "file" | "column"));
+        if !is_call || is_builtin {
+            j += 1;
+            continue;
+        }
+        let mut depth = 0i32;
+        let mut q = j + 2;
+        while q < body.len() {
+            match &body[q] {
+                Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
+                Tok::P(")") | Tok::P("]") | Tok::P("}") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Tok::Ident(x) if ok_name(x) && !KW.contains(&x.as_str()) => {
+                    let prev = &body[q - 1];
+                    let next = body.get(q + 1);
+                    let fragment_kind = q >= 2 && *prev == Tok::P(":") && body.get(q.wrapping_sub(3)) == Some(&Tok::P("$"));
+                    if !matches!(prev, Tok::P("$") | Tok::P(".") | Tok::P("::")) && !matches!(next, Some(Tok::P("(")) | Some(Tok::P("!")) | Some(Tok::P("::"))) && !fragment_kind {
+                        vars.insert(x.clone());
+                    }
+                }
+                _ => {}
+            }
+            q += 1;
+        }
+        j = q.max(j + 1);
+    }
     if vars.is_empty() && labels.is_empty() {
         return body.to_vec();
     }
