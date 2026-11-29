@@ -1524,6 +1524,7 @@ pub struct Fx<'a> {
     pub ret_label: Option<String>, // `return` inside an inlined closure body breaks out of this labeled block
     pub move_caps: HashMap<usize, Vec<(String, Ty, String)>>, // per `move` closure: (name, type, its own copy)
     pub ret_base: usize,           // scopes below this belong to an enclosing function (closure bodies)
+    pub moved_fields: HashMap<String, Vec<Vec<String>>>, // per local: field paths moved out of it
     pub flags: HashSet<String>,        // locals with a runtime drop flag `df_<cname>` (dropped only while it is 1)
     pub pending_clears: Vec<String>,   // flag clears for moves in the expression being emitted
     pub promote: bool, // const/static initializer: borrowed temporaries live forever (rvalue static promotion)
@@ -1562,6 +1563,7 @@ impl<'a> Fx<'a> {
             freeable: HashSet::new(),
             promote: false,
             flags: HashSet::new(),
+            moved_fields: HashMap::new(),
             pending_clears: vec![],
             pending_free: None,
             ret_label: None,
@@ -1656,6 +1658,27 @@ impl<'a> Fx<'a> {
 
     // `e` was used by value: if it names a non-Copy variable, that variable is now moved out
     pub fn consume(&mut self, e: &Expr, t: &Ty) {
+        // moving a field out of a local (`let a = s.0;`): the rest of the local still drops, that field does not
+        if let Expr::Field(..) = e {
+            let mut path = Vec::new();
+            let mut cur = e;
+            while let Expr::Field(b, f) = cur {
+                path.push(f.clone());
+                cur = b;
+            }
+            if let Expr::Var(n) = cur {
+                if let Some((vt, c)) = self.lookup(n) {
+                    if !self.is_copy(t) && !matches!(self.resolve(&vt), Ty::Ref(..) | Ty::Boxed(_)) {
+                        path.reverse();
+                        let v = self.moved_fields.entry(c).or_default();
+                        if !v.contains(&path) {
+                            v.push(path);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if let Expr::Var(n) = e {
             if let Some((vt, c)) = self.lookup(n) {
                 if self.is_copy(&vt) || self.is_copy(t) {
@@ -2453,6 +2476,13 @@ impl<'a> Fx<'a> {
     pub fn drop_calls(&mut self, scope: &[(String, Ty, String)]) -> R<String> {
         let mut s = String::new();
         for (_, t, c) in scope.iter().rev() {
+            if let Some(paths) = self.moved_fields.get(c).cloned() {
+                if !self.moved.contains_key(c) {
+                    let glue = self.drop_glue_except(c, t, &paths)?;
+                    s.push_str(&if self.flags.contains(c) && !glue.is_empty() { format!("if (df_{}) {{ {}}} ", c, glue) } else { glue });
+                }
+                continue;
+            }
             if self.flags.contains(c) {
                 let glue = self.drop_glue(c, t)?;
                 if !glue.is_empty() {
@@ -2476,7 +2506,11 @@ impl<'a> Fx<'a> {
         for d in (depth..self.scopes.len()).rev() {
             let scope = self.scopes[d].clone();
             for (_, t, c) in scope.iter().rev() {
-                if self.flags.contains(c) {
+                if let Some(paths) = self.moved_fields.get(c).cloned() {
+                    if !self.moved.contains_key(c) {
+                        s.push_str(&self.drop_glue_except(c, t, &paths)?);
+                    }
+                } else if self.flags.contains(c) {
                     let glue = self.drop_glue(c, t)?;
                     if !glue.is_empty() {
                         s.push_str(&format!("if (df_{}) {{ {}}} ", c, glue));
@@ -2573,6 +2607,32 @@ impl<'a> Fx<'a> {
             return Ok(format!("{{ {} {} = {}; {}}}", cty(&rt), v, c, glue));
         }
         Ok(format!("{};", c))
+    }
+
+    // drop glue for a value some of whose fields were moved out: the remaining fields drop, in order
+    pub fn drop_glue_except(&mut self, c: &str, t: &Ty, moved: &[Vec<String>]) -> R<String> {
+        if moved.iter().any(|p| p.is_empty()) {
+            return Ok(String::new());
+        }
+        let t = self.deep(t);
+        let fields: Vec<(String, Ty)> = match &t {
+            Ty::Tuple(ts) => ts.iter().enumerate().map(|(k, x)| (k.to_string(), x.clone())).collect(),
+            _ => match struct_fields(self.g, &t) {
+                Some((fs, _)) => fs,
+                None => return self.drop_glue(c, &t),
+            },
+        };
+        let mut s = String::new();
+        for (f, ft) in fields {
+            let sub: Vec<Vec<String>> = moved.iter().filter(|p| p[0] == f).map(|p| p[1..].to_vec()).collect();
+            let fc = format!("({}).m_{}", c, f);
+            if sub.is_empty() {
+                s.push_str(&self.drop_glue(&fc, &ft)?);
+            } else {
+                s.push_str(&self.drop_glue_except(&fc, &ft, &sub)?);
+            }
+        }
+        Ok(s)
     }
 
     // run the destructors a value owns (its own Drop impl, then its fields', elements', payloads'); `c` is an lvalue
@@ -3021,6 +3081,24 @@ impl<'a> Fx<'a> {
                 if let (Expr::Var(n), "=") = (&**l, *op) {
                     if let Some((_, c)) = self.lookup(n) {
                         self.moved.remove(&c);
+                        self.moved_fields.remove(&c);
+                    }
+                }
+                if let (Expr::Field(..), "=") = (&**l, *op) {
+                    // assigning a moved-out field makes it live again
+                    let mut path = Vec::new();
+                    let mut cur = &**l;
+                    while let Expr::Field(b, f) = cur {
+                        path.push(f.clone());
+                        cur = b;
+                    }
+                    if let Expr::Var(n) = cur {
+                        if let Some((_, c)) = self.lookup(n) {
+                            path.reverse();
+                            if let Some(v) = self.moved_fields.get_mut(&c) {
+                                v.retain(|p| *p != path);
+                            }
+                        }
                     }
                 }
                 let (lc, lt) = self.expr(l, None)?;
