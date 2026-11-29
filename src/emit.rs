@@ -159,6 +159,14 @@ pub fn unsized_app(t: &Ty) -> bool {
     unsized_elem(t).is_some() || unsized_dyn(t).is_some()
 }
 
+// #[repr(packed(n))] on an unsized struct: n
+pub fn unsized_pack(t: &Ty) -> Option<u64> {
+    match t {
+        Ty::App(n, _) => repr_num(&reprs_of(n), "packed"),
+        _ => None,
+    }
+}
+
 // the C name of an unsized struct's storage (its sized prefix; a slice tail as a flexible array)
 pub fn unsized_store(t: &Ty) -> String {
     match t {
@@ -180,7 +188,8 @@ pub fn globals(p: &Program) -> R<Globals> {
         loop {
             let mut changed = false;
             for s in &p.structs {
-                if ut.contains_key(&s.name) || s.union {
+                // (a one-field union, like ManuallyDrop<T>, is laid out as its field)
+                if ut.contains_key(&s.name) || s.union && s.fields.len() != 1 {
                     continue;
                 }
                 let k = match s.fields.last().map(|f| &f.1) {
@@ -3386,6 +3395,11 @@ impl<'a> Fx<'a> {
                     let al = match &ft {
                         Ty::App(..) => format!("({0}.al > _Alignof(struct {1}) ? {0}.al : _Alignof(struct {1}))", tmp, unsized_store(&ft)),
                         _ => format!("{}.al", tmp),
+                    };
+                    // #[repr(packed(n))] caps the alignment the tail is placed at
+                    let al = match unsized_pack(&dt) {
+                        Some(k) => format!("FL_MINU({}, {}ULL)", al, k),
+                        None => al,
                     };
                     let at = format!("{0}.p + ((__builtin_offsetof(struct {1}, _end) + {2} - 1) / {2} * {2})", tmp, store, al);
                     self.use_ty(&ft);
