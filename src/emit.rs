@@ -3484,6 +3484,36 @@ impl<'a> Fx<'a> {
             }
             Expr::Cast(x, Ty::App(tf, targs)) if tf == "<turbofish>" => {
                 let Expr::Var(n) = &**x else { unreachable!() };
+                // std generic functions as values: size_of::<T> etc.
+                let short = n.trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("mem::");
+                if matches!(short, "size_of" | "align_of") && !self.g.funcs.contains_key(n.as_str()) {
+                    let call = Expr::Call(n.clone(), targs.clone(), vec![]);
+                    return self.expr(&Expr::Closure(vec![], Box::new(call)), expect);
+                }
+                // a user generic function with explicit type arguments
+                if let Some(f) = self.g.funcs.get(&self.norm(n)) {
+                    if !f.generics.is_empty() && f.self_kind.is_none() {
+                        let nn = self.norm(n);
+                        let (c, t) = self.var(&nn, expect)?;
+                        let _ = c;
+                        let f = &self.g.funcs[&nn];
+                        let own = f.generics.len().saturating_sub(targs.len());
+                        let gargs: Vec<Ty> = f.generics.iter().map(|_| self.new_var()).collect();
+                        for (k, ta) in targs.iter().enumerate() {
+                            let ta = self.src_ty(ta);
+                            if let Some(v) = gargs.get(own + k) {
+                                self.unify(v, &ta, "type argument")?;
+                            }
+                        }
+                        let map: HashMap<String, Ty> = f.generics.iter().cloned().zip(gargs.iter().cloned()).collect();
+                        let ps: Vec<Ty> = f.params.iter().map(|p| self.norm_ty(&subst(&p.1, &map))).collect();
+                        let ft = Ty::FnPtr(ps, Box::new(self.norm_ty(&subst(&f.ret, &map))));
+                        let _ = t;
+                        self.use_ty(&ft);
+                        let cname = self.request(&nn, &gargs);
+                        return Ok((cname, ft));
+                    }
+                }
                 let hint = self.turbofish_hint(n, targs);
                 match hint {
                     Some(h) => {

@@ -1588,6 +1588,7 @@ impl<'a> Parser<'a> {
             }
             "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
             "ExitCode" if !self.struct_names.contains(&short) => Ty::Int("u8"),
+            "str" => Ty::Str,
             // NonNull<T> is a raw pointer
             "NonNull" if self.is("<") && !self.struct_names.contains(&short) => {
                 let t = self.type_args()?.remove(0);

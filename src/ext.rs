@@ -1257,6 +1257,16 @@ impl<'a> Fx<'a> {
             }
             ("io::stdin" | "stdin", 0) => ("((S_Stdin){ 0 })".into(), Ty::Named("Stdin".into())),
             ("io::stdout" | "stdout", 0) => ("((S_Stdout){ 0 })".into(), Ty::Named("Stdout".into())),
+            ("env::vars" | "env::vars_os" | "vars" | "vars_os", 0) if !self.g.funcs.contains_key(name) => {
+                // the environment, as an iterator object of (name, value)
+                let tt = Ty::Tuple(vec![Ty::String, Ty::String]);
+                let vt = Ty::Vec(Box::new(tt.clone()));
+                let it = Ty::App("FlIter".into(), vec![tt.clone()]);
+                self.use_ty(&tt);
+                self.use_ty(&vt);
+                self.use_ty(&it);
+                (format!("({{ extern char** environ; {0} __v = {{ 0 }}; for (char** __e = environ; *__e; __e++) {{ const char* __q = strchr(*__e, '='); if (!__q) continue; __v.p = fl_grow(__v.p, &__v.cap, __v.len + 1, sizeof *__v.p); __v.p[__v.len++] = ({1}){{ .m_0 = fl_str_from(*__e, __q - *__e), .m_1 = fl_str_from(__q + 1, strlen(__q + 1)) }}; }} ({2}){{ .m_v = __v, .m_lo = 0, .m_hi = __v.len }}; }})", cty(&vt), cty(&tt), cty(&it)), it)
+            }
             ("env::var", 1) => {
                 let k = self.str_arg(Some(&args[0]))?;
                 let rt = Ty::Res(Box::new(Ty::String), Box::new(Ty::Named("VarError".into())));
@@ -2618,7 +2628,7 @@ impl<'a> Fx<'a> {
             if let Some((name, gargs)) = self.resolve_method(&bt, m)? {
                 // an inherent std method (slice.iter(), v.len()) wins over a user trait method of the same name
                 let inherent = matches!(bt, Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) | Ty::Str | Ty::String | Ty::Opt(_)) || matches!(&bt, Ty::Ref(i, _) if matches!(**i, Ty::Slice(_)));
-                let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next") || matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains"));
+                let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next") || (matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains") && !matches!(bt, Ty::Opt(_))));
                 if !shadowed {
                     let (name, gargs) = self.overload_by_self(&name, gargs, &bt);
                     return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
