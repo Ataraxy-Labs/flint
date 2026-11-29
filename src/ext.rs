@@ -5038,6 +5038,50 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                                 self.use_ty(&vt);
                                 Ok((format!("{} {} = {{ 0 }}; ", cty(&vt), acc), format!("{0}.p = fl_grow({0}.p, &{0}.cap, {0}.len + 1, sizeof *{0}.p); {0}.p[{0}.len++] = {1};", acc, elem), format!("{};", acc), vt))
                             }
+                            Some(ot @ (Ty::Opt(_) | Ty::Res(..))) => {
+                                // collect::<Option<Vec<T>>>() / collect::<Result<Vec<T>, E>>(): stop at the first None / Err
+                                let (inner, err) = match &ot {
+                                    Ty::Opt(i) => ((**i).clone(), None),
+                                    Ty::Res(i, e) => ((**i).clone(), Some((**e).clone())),
+                                    _ => unreachable!(),
+                                };
+                                let el = match self.resolve(&inner) {
+                                    Ty::Vec(e) => *e,
+                                    Ty::Var(_) => {
+                                        let e = self.new_var();
+                                        self.unify(&inner, &Ty::Vec(Box::new(e.clone())), "collect")?;
+                                        e
+                                    }
+                                    t => return Err(format!("cannot collect into {} of {} yet", show(&self.deep(&ot)), show(&self.deep(&t)))),
+                                };
+                                let item = match &err {
+                                    None => Ty::Opt(Box::new(el.clone())),
+                                    Some(e) => Ty::Res(Box::new(el.clone()), Box::new(e.clone())),
+                                };
+                                self.unify(&item, ety, "collect")?;
+                                let vt = Ty::Vec(Box::new(el.clone()));
+                                let rt = match &err {
+                                    None => Ty::Opt(Box::new(vt.clone())),
+                                    Some(e) => Ty::Res(Box::new(vt.clone()), Box::new(e.clone())),
+                                };
+                                self.use_ty(&vt);
+                                self.use_ty(&rt);
+                                self.use_ty(&item);
+                                let push = |v: &str| format!("{0}.p = fl_grow({0}.p, &{0}.cap, {0}.len + 1, sizeof *{0}.p); {0}.p[{0}.len++] = {1};", acc, v);
+                                let (pre, per, after) = match &err {
+                                    None => (
+                                        format!("{} {} = {{ 0 }}; bool {}_f = 0; ", cty(&vt), acc, acc),
+                                        format!("if (!({0}).tag) {{ {1}_f = 1; goto {2}; }} {3}", elem, acc, brk, push(&format!("({}).val", elem))),
+                                        format!("({1}_f ? ({0}){{ .tag = 0 }} : ({0}){{ .tag = 1, .val = {1} }});", cty(&rt), acc),
+                                    ),
+                                    Some(e) => (
+                                        format!("{} {} = {{ 0 }}; bool {}_f = 0; {} {}_e; ", cty(&vt), acc, acc, fty(e), acc),
+                                        format!("if (({0}).tag) {{ {1}_f = 1; {1}_e = ({0}).u.err; goto {2}; }} {3}", elem, acc, brk, push(&format!("({}).u.ok", elem))),
+                                        format!("({1}_f ? ({0}){{ .tag = 1, .u.err = {1}_e }} : ({0}){{ .tag = 0, .u.ok = {1} }});", cty(&rt), acc),
+                                    ),
+                                };
+                                Ok((pre, per, after, rt))
+                            }
                             Some(t) => Err(format!("cannot collect into {} yet", show(&self.deep(&t)))),
                         }
                     }
