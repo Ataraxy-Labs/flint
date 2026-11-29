@@ -2921,7 +2921,7 @@ impl<'a> Fx<'a> {
                     let (rc, rt) = self.deref_code(&rc, &rt);
                     if let Ty::Named(_) | Ty::App(..) = self.resolve(&lt2) {
                         // AddAssign if implemented, else a = a + b
-                        let am = match bop { "+" => "add_assign", "-" => "sub_assign", "*" => "mul_assign", "/" => "div_assign", _ => "" };
+                        let am = match bop { "+" => "add_assign", "-" => "sub_assign", "*" => "mul_assign", "/" => "div_assign", "%" => "rem_assign", "&" => "bitand_assign", "|" => "bitor_assign", "^" => "bitxor_assign", "<<" => "shl_assign", ">>" => "shr_assign", _ => "" };
                         let rl = self.resolve(&lt2);
                         if let Some((name, gargs)) = self.resolve_method(&rl, am)? {
                             let (c, _) = self.call_with_codes(&name, gargs, (format!("(&{})", lc2), Ty::Ref(Box::new(rl.clone()), true), false), vec![(rc, rt)])?;

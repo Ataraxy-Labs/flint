@@ -450,7 +450,8 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
     // ---- operator overloading: a + b on user types calls Add::add (etc.)
     pub fn user_op(&mut self, op: &str, lc: &str, lt: &Ty, rc: &str, rt: &Ty) -> R<Option<(String, Ty)>> {
         let lt = self.resolve(lt);
-        if !matches!(lt, Ty::Named(_) | Ty::App(..)) {
+        // a primitive on the left (`impl Mul<Foo> for f64`) only with a user type on the right
+        if !matches!(lt, Ty::Named(_) | Ty::App(..)) && !matches!(self.resolve(rt), Ty::Named(_) | Ty::App(..)) {
             return Ok(None);
         }
         let m = match op {
@@ -464,6 +465,8 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             "&" => "bitand",
             "|" => "bitor",
             "^" => "bitxor",
+            "<<" => "shl",
+            ">>" => "shr",
             _ => return Ok(None),
         };
         let Some((name0, _)) = self.resolve_method(&lt, m)? else { return Ok(None) };
@@ -478,7 +481,15 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
         };
         let mut vals = Vec::new();
         if op != "neg" && op != "!" {
-            vals.push((rc.to_string(), rt.clone()));
+            // `impl Add<&Foo> for &Foo`: the operands were dereferenced for lookup; pass the right one by reference again
+            let by_ref = matches!(self.g.funcs[&name].params.first().map(|p| &p.1), Some(Ty::Ref(..)));
+            let rtr = self.resolve(rt);
+            if by_ref && !matches!(rtr, Ty::Ref(..)) {
+                self.use_ty(&rtr);
+                vals.push((format!("(&(({}[1]){{ {} }})[0])", cty(&rtr), rc), Ty::Ref(Box::new(rtr), false)));
+            } else {
+                vals.push((rc.to_string(), rt.clone()));
+            }
         }
         Ok(Some(self.call_with_codes(&name, gargs, (lc.to_string(), lt.clone(), false), vals)?))
     }
