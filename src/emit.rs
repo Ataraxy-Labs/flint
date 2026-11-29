@@ -74,6 +74,7 @@ pub struct Globals {
     pub impls: HashSet<(String, String)>, // (type name, trait)
     pub traits: HashSet<String>,
     pub trait_sigs: HashMap<String, Vec<Func>>,
+    pub trait_supers: HashMap<String, Vec<String>>, // every supertrait, transitively, in vtable order (for upcasting)
     pub closure_defs: RefCell<Vec<ClosureDef>>,
     pub externs: HashMap<String, Func>,
     pub overloads: HashMap<String, Vec<String>>,
@@ -255,10 +256,30 @@ pub fn globals(p: &Program) -> R<Globals> {
             }
         }
     }
+    // transitive supertraits that can have a vtable (user traits and the printing / marker ones), depth-first
+    let mut trait_supers: HashMap<String, Vec<String>> = HashMap::new();
+    for t in &p.traits {
+        let mut out: Vec<String> = Vec::new();
+        let mut todo: Vec<String> = t.supers.iter().rev().cloned().collect();
+        while let Some(sn) = todo.pop() {
+            if sn == t.name || out.contains(&sn) {
+                continue;
+            }
+            let user = p.traits.iter().find(|x| x.name == sn);
+            if user.is_none() && !matches!(sn.as_str(), "Debug" | "Display" | "Any" | "Send" | "Sync") {
+                continue;
+            }
+            out.push(sn.clone());
+            if let Some(st) = user {
+                todo.extend(st.supers.iter().rev().cloned());
+            }
+        }
+        trait_supers.insert(t.name.clone(), out);
+    }
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
     let mut assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)> = p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect();
     assoc.entry(("FlIter".into(), "Item".into())).or_insert((Ty::Param("T".into()), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, init_reqs: RefCell::new(vec![]) })
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, init_reqs: RefCell::new(vec![]) })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -1960,6 +1981,16 @@ impl<'a> Fx<'a> {
     // implicit conversions at coercion sites: &String -> &str, &Vec<T> / &[T; N] -> &[T], &Box<T> -> &T, &&T -> &T
     pub fn coerce(&mut self, code: &str, from: &Ty, to: &Ty) -> Option<String> {
         let (from, to) = (self.resolve(from), self.resolve(to));
+        // &dyn Sub -> &dyn Super (Box too): the sub-trait's vtable holds its supertraits' vtables after its methods
+        if let (Ty::Boxed(a) | Ty::Ref(a, _), Ty::Boxed(b) | Ty::Ref(b, _)) = (&from, &to) {
+            if let (Ty::Dyn(ta), Ty::Dyn(tb)) = (self.resolve(a), self.resolve(b)) {
+                if ta != tb {
+                    let base = self.g.trait_sigs.get(&ta).map_or(0, |v| v.len());
+                    let k = self.g.trait_supers.get(&ta)?.iter().position(|x| *x == tb)?;
+                    return Some(format!("({{ fl_dyn __up = {}; (fl_dyn){{ __up.d, (const void**)__up.vt[{}] }}; }})", code, base + k));
+                }
+            }
+        }
         // Box<T> -> Box<dyn Trait>, &T -> &dyn Trait
         if let (Ty::Boxed(a) | Ty::Ref(a, _), Ty::Boxed(b) | Ty::Ref(b, _)) = (&from, &to) {
             if let (false, Ty::Dyn(tr)) = (matches!(**a, Ty::Dyn(_)), &**b) {

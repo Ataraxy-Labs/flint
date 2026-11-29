@@ -425,6 +425,13 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 let cname = self.request(&fname_, &gargs);
                 entries.push(format!("(const void*){}", cname));
             }
+            // then the supertraits' vtables, so a trait object can be upcast
+            for sup in self.g.trait_supers.get(tr).cloned().unwrap_or_default() {
+                match self.vtable(&sup, &concrete) {
+                    Ok(v) => entries.push(format!("(const void*){}", v)),
+                    Err(_) => entries.push("0".into()),
+                }
+            }
             if entries.is_empty() {
                 entries.push("0".into());
             }
