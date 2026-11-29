@@ -2473,7 +2473,7 @@ impl<'a> Fx<'a> {
             Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.deep_open(x)).collect(), Box::new(self.deep_open(&r))),
             Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.deep_open(&b)), n),
             Ty::ArrayN(e, n) => Ty::ArrayN(Box::new(self.deep_open(&e)), Box::new(self.deep_open(&n))),
-            t @ Ty::Int(_) => t,
+            t @ (Ty::Int(_) | Ty::Float(_)) => t,
             _ => self.deep(t),
         }
     }
@@ -4478,6 +4478,18 @@ impl<'a> Fx<'a> {
                         o => o,
                     };
                     return Ok((c, rt));
+                }
+                // `rc as Rc<_>` / `weak as Weak<dyn Tr>`: the coercion a typed binding does (the hole comes from the context)
+                if let Ty::Rc(ti) = self.raw(&t) {
+                    if matches!(self.raw(&ti), Ty::Var(_)) {
+                        if let Some(e) = expect {
+                            if let Ty::Rc(ei) | Ty::Ref(ei, _) = self.raw(e) {
+                                let _ = self.unify(&ti, &ei, "cast");
+                            }
+                        }
+                    }
+                    let t = Ty::Rc(Box::new(self.deep(&ti)));
+                    return self.expr_coerce(x, &t);
                 }
                 let unsize = match self.resolve(&t) {
                     Ty::Boxed(i) | Ty::Ref(i, _) | Ty::Rc(i) => matches!(self.resolve(&i), Ty::Dyn(_) | Ty::Slice(_)) || unsized_app(&self.deep(&i)),

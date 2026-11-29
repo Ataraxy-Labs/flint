@@ -2962,7 +2962,7 @@ impl<'a> Fx<'a> {
                 }
                 // RefCell<dyn Tr> is its contents: borrowing it is the trait object
                 if matches!(m, "borrow" | "borrow_mut") && args.is_empty() && !self.g.trait_sigs.get(tr.as_str()).map_or(false, |v| v.iter().any(|f| f.name.rsplit("::").next() == Some(m))) {
-                    return Ok((bc.clone(), Ty::Ref(Box::new(bt.clone()), m == "borrow_mut")));
+                    return Ok((bc.clone(), Ty::Ref(d.clone(), m == "borrow_mut")));
                 }
                 return self.dyn_call(&bc, tr, m, args);
             }
