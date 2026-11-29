@@ -172,7 +172,10 @@ impl<'a> Fx<'a> {
     // the type an expression would have, without keeping any code it generates
     pub fn peek_ty(&mut self, e: &Expr) -> Option<Ty> {
         let saved = (self.n, self.used.len(), self.reqs.len(), self.closures.len(), self.helper_protos.len(), self.helper_bodies.len(), self.pending_unlocks.len(), self.moved.clone(), self.pending_maps.len());
+        // helpers generated while peeking are dropped below, so they must not count as done
+        let done_before = self.helper_done.clone();
         let r = self.expr(e, None).ok().map(|(_, t)| self.resolve(&t));
+        self.helper_done = done_before;
         self.n = saved.0;
         self.used.truncate(saved.1);
         self.reqs.truncate(saved.2);
@@ -2330,6 +2333,7 @@ impl<'a> Fx<'a> {
         let (nx, fill) = (format!("fl_itnext_{}", key), format!("fl_itfill_{}", key));
         if self.helper_done.insert(nx.clone()) {
             let (itc, otc, vtc) = (cty(&it), cty(&ot), cty(&vt));
+            self.helper_protos.push(format!("#ifndef HIP_{nx}\n#define HIP_{nx}\nstatic {otc} {nx}({itc}* it);\nstatic void {fill}({itc}* it);\n#endif\n"));
             self.helper_bodies.push(format!(
                 "#ifndef HI_{nx}\n#define HI_{nx}\nstatic {otc} {nx}({itc}* it) {{ if (it->m_nx) return (({otc} (*)(void*))(uintptr_t)it->m_nx)((void*)(uintptr_t)it->m_st); if (it->m_lo < it->m_hi) return ({otc}){{ .tag = 1, .val = it->m_v.p[it->m_lo++] }}; return ({otc}){{ .tag = 0 }}; }}\n\
 static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (;;) {{ {otc} o = (({otc} (*)(void*))(uintptr_t)it->m_nx)((void*)(uintptr_t)it->m_st); if (!o.tag) break; v.p = fl_grow(v.p, &v.cap, v.len + 1, sizeof *v.p); v.p[v.len++] = o.val; }} it->m_v = v; it->m_lo = 0; it->m_hi = v.len; it->m_nx = 0; }}\n#endif\n"
@@ -2601,6 +2605,16 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 (format!("({{ {} uint64_t __n = __it->m_hi - __it->m_lo; ({}){{ .m_0 = __n, .m_1 = {{ .tag = 1, .val = __n }} }}; }})", bind, cty(&t)), t)
             }
             ("by_ref", 0) if place => (format!("(&{})", bc), Ty::Ref(Box::new(bt.clone()), true)),
+            _ if TERMINALS.contains(&m) && !matches!(recv, Expr::Var(_)) && !is_lvalue(recv) => {
+                // the receiver is already evaluated (bc): run the pipeline over that value, not the expression again
+                let tmp = self.fresh("fr");
+                let nm = format!("__fr{}", self.n);
+                self.scopes.push(vec![(nm.clone(), bt.clone(), tmp.clone())]);
+                let r = self.pipeline(&Expr::Var(nm), Terminal::Method(m.to_string(), args.to_vec(), targs.to_vec()), expect);
+                self.scopes.pop();
+                let (c, t) = r?;
+                (format!("({{ {} {} = {}; {}; }})", cty(bt), tmp, bc, c), t)
+            }
             _ if TERMINALS.contains(&m) => self.pipeline(recv, Terminal::Method(m.to_string(), args.to_vec(), targs.to_vec()), expect)?,
             _ if ADAPTERS.contains(&m) || matches!(m, "cycle" | "chain" | "map_while" | "fuse") || m == "into_iter" || m == "iter" => {
                 if (m == "into_iter" || m == "iter") && args.is_empty() {
@@ -4296,6 +4310,21 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
 
     // a second cursor for zip: (setup, has-next condition, next element expr, element type)
     fn zip_source(&mut self, e: &Expr, rest: &mut Vec<(String, Vec<Expr>)>) -> R<(String, String, String, Ty)> {
+        // an iterator object (or a user / lazy iterator): step it with next()
+        let obj = match e {
+            Expr::MCall(r, m, _, a) if matches!(m.as_str(), "into_iter" | "iter") && a.is_empty() && (self.iter_obj(r) || self.user_iter(r)) => Some((**r).clone()),
+            _ if !is_chain(e) && (self.iter_obj(e) || self.user_iter(e)) => Some(e.clone()),
+            _ if self.needs_lazy(e) => Some(e.clone()),
+            _ => None,
+        };
+        if let Some(o) = obj {
+            let (c, el) = self.iter_value(&o)?;
+            let (nx, _) = self.iter_helpers(&el)?;
+            let it = Ty::App("FlIter".into(), vec![el.clone()]);
+            let ot = Ty::Opt(Box::new(el.clone()));
+            let z = self.fresh("zo");
+            return Ok((format!("{} {z} = {}; {} {z}_o; ", cty(&it), c, cty(&ot)), format!("({z}_o = {nx}(&{z})).tag"), format!("{z}_o.val"), el));
+        }
         let src = self.source(e, false, rest)?;
         // turn the source's for-head into a manual cursor
         let z = self.fresh("z");
