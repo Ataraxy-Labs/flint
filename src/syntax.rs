@@ -915,6 +915,8 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 f.trait_name = Some("extern".into());
                 prog.externs.push(f);
             }
+        } else if p.is_kw("include") && matches!(p.peek_at(1), Tok::P("!")) && !p.macros.contains_key("include") {
+            p.include_at(false)?;
         } else if p.is_kw("thread_local") && matches!(p.peek_at(1), Tok::P("!")) && !p.macros.contains_key("thread_local") {
             // thread_local! { static NAME: T = init; .. }: plain statics (flint programs run their
             // thread-locals as globals); `NAME.with(f)` becomes `f(&NAME)`
@@ -3240,6 +3242,42 @@ impl<'a> Parser<'a> {
         self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{") || (matches!(self.peek(), Tok::Lifetime(_)) && matches!(self.peek_at(1), Tok::P(":"))) || ((self.is_kw("unsafe") || self.is_kw("async") || self.is_kw("const")) && matches!(self.peek_at(1), Tok::P("{")))
     }
 
+    // include!("file"): splice the file's tokens in place of the invocation (wrapped in parens as an expression)
+    fn include_at(&mut self, as_expr: bool) -> R<()> {
+        let start = self.i;
+        let at = self.pos[start];
+        self.i += 2;
+        let close = match self.peek() {
+            Tok::P("(") => ")",
+            Tok::P("[") => "]",
+            _ => "}",
+        };
+        self.i += 1;
+        while matches!(self.peek(), Tok::Ident(n) if n == "concat" || n == "stringify") && self.builtin_lit_macro()? {}
+        let file = match self.peek().clone() {
+            Tok::Str(f) => f,
+            _ => return Err(self.err("include! needs a file name")),
+        };
+        self.i += 1;
+        self.eat(",");
+        self.expect(close)?;
+        let end = self.i;
+        let path = SOURCE.with(|s| s.borrow().0.clone());
+        let dir = std::path::Path::new(&path).parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        let text = std::fs::read_to_string(dir.join(&file)).map_err(|e| self.err(&format!("include!: cannot read {}: {}", file, e)))?;
+        let mut toks = lex(&text)?.toks;
+        toks.pop(); // Eof
+        if as_expr {
+            toks.insert(0, Tok::P("("));
+            toks.push(Tok::P(")"));
+        }
+        let n = toks.len();
+        self.t.splice(start..end, toks);
+        self.pos.splice(start..end, std::iter::repeat(at).take(n));
+        self.i = start;
+        Ok(())
+    }
+
     // built-in macros that produce a literal token: stringify!, concat!, line!, column!, file!, module_path!,
     // include_str!. The invocation at i is replaced by the literal; returns false if there is none here.
     fn builtin_lit_macro(&mut self) -> R<bool> {
@@ -3841,6 +3879,11 @@ impl<'a> Parser<'a> {
                         return self.primary();
                     }
                     self.i += 1;
+                }
+                if self.is("!") && s == "include" {
+                    self.i -= 1;
+                    self.include_at(true)?;
+                    return self.primary();
                 }
                 if self.is("!") && s == "cfg" {
                     self.i += 1;
