@@ -4779,7 +4779,22 @@ impl<'a> Fx<'a> {
                     }
                     Ty::Named(_) | Ty::App(..) if enum_variants(self.g, &ty).is_some() => {
                         let vs = enum_variants(self.g, &ty).unwrap();
-                        let k = vs.iter().position(|v| v.0 == last).ok_or_else(|| format!("no variant {} in {}", last, show(&ty)))?;
+                        let Some(k) = vs.iter().position(|v| v.0 == last) else {
+                            // a constant of the enum type used as a pattern (FOO, Type::CONST): compare by value
+                            let cn = self.norm(name);
+                            if ps.is_empty() && (self.g.consts.contains_key(cn.as_str()) || self.g.consts.contains_key(name.as_str())) {
+                                let (c, t) = self.var(name, Some(&ty))?;
+                                self.unify(&ty, &t, "pattern")?;
+                                let (a, b) = (self.fresh("ka"), self.fresh("kb"));
+                                let eq = self.eq_code(&a, &b, &ty)?;
+                                conds.push(format!("({{ {0} {1} = {2}; {0} {3} = {4}; {5}; }})", cty(&ty), a, code, b, c, eq));
+                                if irrefutable && !conds.is_empty() {
+                                    return Err("refutable pattern in `let` (use `if let` or `match`)".into());
+                                }
+                                return Ok((conds, binds));
+                            }
+                            return Err(format!("no variant {} in {}", last, show(&ty)));
+                        };
                         let (vn, fs, _) = &vs[k];
                         if !ps.is_empty() && ps.len() != fs.len() {
                             return Err(format!("pattern {} has {} parts, the variant has {}", name, ps.len(), fs.len()));
