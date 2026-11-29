@@ -1061,6 +1061,7 @@ impl<'a> Fx<'a> {
                 let (b, _) = self.expr_coerce(&args[1], &Ty::Int("u32"))?;
                 (format!("((uint64_t)({}) * 1000000ULL + (uint64_t)({}) / 1000ULL)", a, b), Ty::Int("u64"))
             }
+            ("DefaultHasher::new" | "SipHasher::new" | "SipHasher13::new" | "DefaultHasher::default" | "hash_map::DefaultHasher::new" | "hash::DefaultHasher::new" | "hash::SipHasher::new", 0) => ("((S_FlHasher){ .m_state = 0xcbf29ce484222325ULL })".into(), Ty::Named("FlHasher".into())),
             ("ExitCode::from" | "process::ExitCode::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
                 (c, Ty::Int("u8"))
@@ -2609,6 +2610,32 @@ impl<'a> Fx<'a> {
             let a = args.get(k).ok_or_else(|| format!(".{}() needs more arguments", m))?;
             Ok(x.expr_coerce(a, want)?.0)
         };
+        // std hashers
+        if matches!(&t, Ty::Named(n) if n == "FlHasher") {
+            match (m, nargs) {
+                ("finish", 0) => return Ok((format!("({}).m_state", c), Ty::Int("u64"))),
+                (w, 1) if w.starts_with("write") => {
+                    let (a, at) = self.expr(&args[0], None)?;
+                    let (a, at) = self.deref_code(&a, &at);
+                    let tmp = self.fresh("hw");
+                    let h = self.hash_code(&tmp, &at)?;
+                    return Ok((format!("({{ {} {} = {}; ({}).m_state = (({}).m_state ^ {}) * 0x100000001b3ULL; }})", cty(&self.deep(&at)), tmp, a, c, c, h), Ty::Unit));
+                }
+                _ => {}
+            }
+        }
+        // `x.hash(&mut hasher)` with one of std's hashers
+        if m == "hash" && nargs == 1 {
+            if let Some(ht) = self.peek_ty(&args[0]) {
+                let (_, ht) = self.deref_code("", &ht);
+                if matches!(self.resolve(&ht), Ty::Named(ref n) if n == "FlHasher") {
+                    let (hc, _) = self.expr(&args[0], None)?;
+                    let tmp = self.fresh("hv");
+                    let h = self.hash_code(&tmp, &t)?;
+                    return Ok((format!("({{ {} {} = {}; S_FlHasher* __hh = {}; __hh->m_state = (__hh->m_state ^ {}) * 0x100000001b3ULL; }})", cty(&self.deep(&t)), tmp, c, hc, h), Ty::Unit));
+                }
+            }
+        }
         // methods every type has
         match (m, nargs) {
             ("clone" | "to_owned", 0) if t != Ty::Str => return Ok((self.clone_code(c, &t)?, t.clone())),
