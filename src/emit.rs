@@ -1405,6 +1405,7 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         // a const is a macro expanded inside functions: its local names and labels must not collide with theirs
         x.n = 900_000 + ci * 10_000;
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in const {}: {}", n, m))?;
+        x.settle_open_types();
         let c = x.settle(c)?;
         init_support(&mut x, &mut h)?;
         let cn = n.replace("::", "__");
@@ -4822,6 +4823,23 @@ impl<'a> Fx<'a> {
         }
         let e = self.g.const_exprs.get(&full)?;
         self.const_int_env(e, &HashMap::new(), d + 1)
+    }
+
+    // what a function body's end decides for types nothing else did: `as *const _` takes the operand's pointee,
+    // anything still open is () (used for const initializers, which are lowered outside a function)
+    pub fn settle_open_types(&mut self) {
+        for (t, f) in std::mem::take(&mut self.cast_defaults) {
+            if let Ty::Ref(ti, _) = self.resolve(&t) {
+                if matches!(self.resolve(&ti), Ty::Var(_)) {
+                    let _ = self.unify(&t, &f, "cast");
+                }
+            }
+        }
+        let n = *self.tv_n.borrow();
+        let mut tv = self.tvars.borrow_mut();
+        for id in 1..=n {
+            tv.entry(id).or_insert(Ty::Unit);
+        }
     }
 
     pub fn var(&mut self, n: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
