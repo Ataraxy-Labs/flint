@@ -1104,13 +1104,13 @@ impl<'a> Fx<'a> {
                 (format!("((uint64_t){}ULL)", h), Ty::Int("u64"))
             }
             ("panic::catch_unwind" | "catch_unwind", 1) if !self.g.funcs.contains_key(name) => {
-                // panics abort here, so a call that returns did not unwind
+                // a landing pad: a panic inside the call longjmps back here and yields Err
                 let f = self.callable(&args[0])?;
                 let (c, t) = self.invoke(&f, vec![])?;
                 let rt = Ty::Res(Box::new(t.clone()), Box::new(Ty::Unit));
                 self.use_ty(&rt);
                 let v = if matches!(self.resolve(&t), Ty::Unit) { format!("({}, 0)", c) } else { c };
-                (format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), v), rt)
+                (format!("({{ {0} __cu; int __cd = fl_catch_depth++; if (setjmp(fl_catch_bufs[__cd]) == 0) {{ __cu = ({0}){{ .tag = 0, .u.ok = {1} }}; fl_catch_depth = __cd; }} else {{ fl_catch_depth = __cd; __cu = ({0}){{ .tag = 1 }}; }} __cu; }})", cty(&rt), v), rt)
             }
             ("panic::AssertUnwindSafe" | "AssertUnwindSafe", 1) if !self.g.structs.contains_key("AssertUnwindSafe") => self.expr(&args[0], expect)?,
             ("Duration::new" | "time::Duration::new", 2) => {

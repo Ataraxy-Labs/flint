@@ -8,7 +8,11 @@
 #include <time.h>
 #include <pthread.h>
 #include <sched.h>
-__attribute__((noreturn, cold)) static void fl_panic(const char* m) { fflush(stdout); fprintf(stderr, "thread 'main' panicked:\n%s\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", m); exit(101); }
+#include <setjmp.h>
+// std::panic::catch_unwind: a stack of landing pads; a panic inside one unwinds (longjmp) to it
+static __thread jmp_buf fl_catch_bufs[32];
+static __thread int fl_catch_depth;
+__attribute__((noreturn, cold)) static void fl_panic(const char* m) { fflush(stdout); fprintf(stderr, "thread 'main' panicked:\n%s\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", m); if (fl_catch_depth > 0) longjmp(fl_catch_bufs[--fl_catch_depth], 1); exit(101); }
 static inline uint64_t fl_idx(uint64_t i, uint64_t n) { if (i >= n) { char b[112]; snprintf(b, sizeof b, "index out of bounds: the len is %llu but the index is %llu", (unsigned long long)n, (unsigned long long)i); fl_panic(b); } return i; }
 static void fl_f64(char* b, size_t n, double v, int dbg) {
   if (isnan(v)) { snprintf(b, n, "NaN"); return; }

@@ -930,6 +930,8 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 f.trait_name = Some("extern".into());
                 prog.externs.push(f);
             }
+        } else if p.is_kw("cfg_select") && matches!(p.peek_at(1), Tok::P("!")) && !p.macros.contains_key("cfg_select") {
+            p.cfg_select_at(false)?;
         } else if p.is_kw("include") && matches!(p.peek_at(1), Tok::P("!")) && !p.macros.contains_key("include") {
             p.include_at(false)?;
         } else if p.is_kw("thread_local") && matches!(p.peek_at(1), Tok::P("!")) && !p.macros.contains_key("thread_local") {
@@ -3409,6 +3411,48 @@ impl<'a> Parser<'a> {
         self.is_kw("if") || self.is_kw("while") || self.is_kw("loop") || self.is_kw("for") || self.is_kw("match") || self.is("{") || (matches!(self.peek(), Tok::Lifetime(_)) && matches!(self.peek_at(1), Tok::P(":"))) || ((self.is_kw("unsafe") || self.is_kw("async") || self.is_kw("const")) && matches!(self.peek_at(1), Tok::P("{")))
     }
 
+    // cfg_select! { pred => { .. } _ => { .. } }: splice the tokens of the first arm whose predicate holds
+    fn cfg_select_at(&mut self, as_expr: bool) -> R<()> {
+        let start = self.i;
+        let at = self.pos[start];
+        self.i += 2;
+        let body = self.group()?;
+        let end = self.i;
+        let mut k = 0;
+        let mut chosen: Option<Vec<Tok>> = None;
+        while k < body.len() {
+            let ps = k;
+            while k < body.len() && body[k] != Tok::P("=>") {
+                k += tree_len(&body, k).max(1);
+            }
+            let mut pred: Vec<Tok> = body[ps..k].to_vec();
+            while pred.first() == Some(&Tok::P("(")) && tree_len(&pred, 0) == pred.len() && pred.len() >= 2 {
+                pred = pred[1..pred.len() - 1].to_vec();
+            }
+            k += 1; // =>
+            let n = tree_len(&body, k);
+            let arm: Vec<Tok> = if body.get(k) == Some(&Tok::P("{")) { body[k + 1..k + n - 1].to_vec() } else { body[k..k + n].to_vec() };
+            k += n;
+            if body.get(k) == Some(&Tok::P(",")) {
+                k += 1;
+            }
+            let holds = pred == [Tok::Ident("_".into())] || cfg_true(&pred);
+            if holds && chosen.is_none() {
+                chosen = Some(arm);
+            }
+        }
+        let mut out = chosen.unwrap_or_default();
+        if as_expr {
+            out.insert(0, Tok::P("{"));
+            out.push(Tok::P("}"));
+        }
+        let n = out.len();
+        self.t.splice(start..end, out);
+        self.pos.splice(start..end, std::iter::repeat(at).take(n));
+        self.i = start;
+        Ok(())
+    }
+
     // include!("file"): splice the file's tokens in place of the invocation (wrapped in parens as an expression)
     fn include_at(&mut self, as_expr: bool) -> R<()> {
         let start = self.i;
@@ -4090,6 +4134,11 @@ impl<'a> Parser<'a> {
                     self.t.splice(self.i - 1..self.i - 1, [Tok::Ident("assert".into()), Tok::P("!"), Tok::P("(")]);
                     self.pos.splice(self.i - 1..self.i - 1, [at, at, at]);
                     self.i -= 1;
+                    return self.primary();
+                }
+                if self.is("!") && s == "cfg_select" && !self.macros.contains_key("cfg_select") {
+                    self.i -= 1;
+                    self.cfg_select_at(true)?;
                     return self.primary();
                 }
                 if self.is("!") && s == "include" {
@@ -5366,7 +5415,21 @@ pub fn cfg_true(t: &[Tok]) -> bool {
     fn eval(t: &[Tok], i: &mut usize) -> bool {
         let name = match t.get(*i) {
             Some(Tok::Ident(n)) => n.clone(),
-            _ => return false,
+            Some(Tok::P("(")) => {
+                // a parenthesized predicate (from a macro's expr fragment)
+                *i += 1;
+                let v = eval(t, i);
+                while t.get(*i).map_or(false, |x| *x != Tok::P(")")) {
+                    *i += 1;
+                }
+                *i += 1;
+                return v;
+            }
+            Some(_) => {
+                *i += 1;
+                return false;
+            }
+            None => return false,
         };
         *i += 1;
         if t.get(*i) == Some(&Tok::P("(")) {
