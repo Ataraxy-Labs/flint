@@ -434,6 +434,17 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             }
             return Ok(format!("fl_vt_Any_{}", mangle(&concrete)));
         }
+        if tr == "PartialEq" && !self.g.trait_sigs.contains_key(tr) {
+            // a trait object's PartialEq supertrait: eq against a value of the concrete type
+            let name = format!("fl_vt_PartialEq_{}", mangle(&concrete));
+            if self.helper_done.insert(name.clone()) {
+                self.use_ty(&concrete);
+                let eq = self.eq_code("(*__a)", "(*__b)", &concrete)?;
+                let dropf = self.dyn_drop_fn(&concrete)?;
+                self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic bool {0}_eq(const void* __pa, const void* __pb) {{ const {1}* __a = (const {1}*)__pa; const {1}* __b = (const {1}*)__pb; return {2}; }}\nstatic const void* {0}[] = {{ (const void*){0}_eq, {3} }};\n#endif\n", name, cty(&concrete), eq, dropf));
+            }
+            return Ok(name);
+        }
         if tr == "Write" && !self.g.trait_sigs.contains_key(tr) {
             // dyn io::Write: one entry writing n bytes, for the writers flint knows
             let name = format!("fl_vt_Write_{}", mangle(&concrete));

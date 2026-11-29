@@ -286,7 +286,7 @@ pub fn globals(p: &Program) -> R<Globals> {
                 continue;
             }
             let user = p.traits.iter().find(|x| x.name == sn);
-            if user.is_none() && !matches!(sn.as_str(), "Debug" | "Display" | "Any" | "Send" | "Sync") {
+            if user.is_none() && !matches!(sn.as_str(), "Debug" | "Display" | "Any" | "Send" | "Sync" | "PartialEq") {
                 continue;
             }
             out.push(sn.clone());
@@ -4258,6 +4258,24 @@ impl<'a> Fx<'a> {
     }
 
     fn binop(&mut self, op: &'static str, l: &Expr, r: &Expr, expect: Option<&Ty>) -> R<(String, Ty)> {
+        if matches!(op, "==" | "!=") {
+            if let Expr::Deref(x) = l {
+                // `*obj == v` on a trait object whose trait has PartialEq as a supertrait: the vtable's eq entry
+                let (xc, xt) = self.expr(x, None)?;
+                if let Ty::Ref(i, _) | Ty::Boxed(i) = self.resolve(&xt) {
+                    if let Ty::Dyn(tr) = self.resolve(&i) {
+                        if let Some(k) = self.g.trait_supers.get(&tr).and_then(|v| v.iter().position(|x| x == "PartialEq")) {
+                            let base = self.g.trait_sigs.get(&tr).map_or(0, |v| v.len());
+                            let (rc, rt) = self.expr(r, None)?;
+                            let (rc, rt) = self.deref_code(&rc, &rt);
+                            let rt = self.deep(&rt);
+                            let neg = if op == "!=" { "!" } else { "" };
+                            return Ok((format!("({{ fl_dyn __qd = {}; {} __qr = {}; {}((bool (*)(const void*, const void*))((const void**)__qd.vt[{}])[0])(__qd.d, &__qr); }})", xc, fty(&rt), rc, neg, base + k), Ty::Bool));
+                        }
+                    }
+                }
+            }
+        }
         let cmp = matches!(op, "==" | "!=" | "<" | ">" | "<=" | ">=");
         let logic = matches!(op, "&&" | "||");
         let shift = matches!(op, "<<" | ">>");
@@ -5734,6 +5752,18 @@ impl<'a> Fx<'a> {
             "assert_eq" | "assert_ne" => {
                 if args.len() < 2 {
                     return Err(format!("{}! needs two values", name));
+                }
+                if let Expr::Deref(x) = &args[0] {
+                    // `assert_eq!(*obj, v)` on a trait object: compare through its PartialEq supertrait
+                    let (_, xt) = self.expr(x, None)?;
+                    if let Ty::Ref(i, _) | Ty::Boxed(i) = self.resolve(&xt) {
+                        if let Ty::Dyn(tr) = self.resolve(&i) {
+                            if self.g.trait_supers.get(&tr).map_or(false, |v| v.iter().any(|x| x == "PartialEq")) {
+                                let op: &'static str = if name == "assert_eq" { "==" } else { "!=" };
+                                return self.mac("assert", &[Expr::Bin(op, Box::new(args[0].clone()), Box::new(args[1].clone()))]);
+                            }
+                        }
+                    }
                 }
                 let lit_first = matches!(args[0], Expr::Int(_) | Expr::Float(_));
                 let (a, at, b, bt) = if lit_first {
