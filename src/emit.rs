@@ -871,6 +871,15 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
         done_maps += 1;
         x.gen_map_helpers(&t)?;
     }
+    // a type nothing in this body decides (an unused closure's capture, a never-pushed Vec, an unconstrained
+    // generic argument): rustc fixed it from code flint does not type-check, so no value of it is ever inspected here
+    {
+        let n = *x.tv_n.borrow();
+        let mut tv = x.tvars.borrow_mut();
+        for id in 1..=n {
+            tv.entry(id).or_insert(Ty::Unit);
+        }
+    }
     let mut defs = Vec::new();
     let mut seen = HashSet::new();
     let used = std::mem::take(&mut x.used);
