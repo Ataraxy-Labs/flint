@@ -560,7 +560,7 @@ pub struct Parser<'a> {
     self_box: bool,         // the last method parsed takes `self: Box<Self>`
     const_toks: std::rc::Rc<HashMap<String, Option<Vec<Tok>>>>, // `const NAME: T = <tokens>;` (None: the name is ambiguous)
     enum_discr: HashMap<String, i64>,                           // "Enum::Variant" -> discriminant, for constant evaluation
-    const_env: std::cell::RefCell<Vec<HashMap<String, i128>>>,  // locals of the const fn being evaluated
+    const_env: std::cell::RefCell<Vec<HashMap<String, Expr>>>,  // locals of the const fn being evaluated
     alias_src: std::rc::Rc<HashMap<String, Vec<Tok>>>,          // every item-level `type X = ..;`, for aliases used before their declaration
     mod_names: Vec<String>,                                     // the enclosing `mod` blocks, for module_path!
     fn_bound_pos: Vec<(String, usize)>, // (generic parameter, token index of its Fn(..) bound)
@@ -4724,9 +4724,10 @@ impl<'a> Parser<'a> {
         }
         match e {
             Expr::Var(n) if self.const_env.borrow().last().map_or(false, |m| m.contains_key(n)) => {
-                let v = self.const_env.borrow().last().unwrap()[n];
-                Some(if v < 0 { Expr::Un("-", Box::new(Expr::Int((-v).to_string()))) } else { Expr::Int(v.to_string()) })
+                let v = self.const_env.borrow().last().unwrap()[n].clone();
+                Some(v)
             }
+            Expr::Call(..) if self.const_env.borrow().len() < 32 && self.const_fn_of(e).is_some() => self.const_call(e, d + 1),
             Expr::Var(n) => {
                 let last = n.rsplit("::").next().unwrap_or(n);
                 let n2 = match (n.strip_prefix("Self::"), &self.self_name) {
@@ -4807,12 +4808,59 @@ impl<'a> Parser<'a> {
         })
     }
 
-    // a const fn body / block: `let` bindings, then the tail (early `return` is not handled)
-    fn const_block(&self, b: &Block, d: usize) -> Option<i128> {
+    // a constant's value as an expression: an integer when it evaluates to one, else its resolved form
+    fn const_bind_value(&self, e: &Expr, d: usize) -> Option<Expr> {
+        if let Some(v) = self.const_eval_d(e, d + 1) {
+            return Some(if v < 0 { Expr::Un("-", Box::new(Expr::Int((-v).to_string()))) } else { Expr::Int(v.to_string()) });
+        }
+        let v = self.const_value(e, d + 1)?;
+        // array / struct / tuple literals hold resolved elements
+        Some(match v {
+            Expr::Array(xs) => Expr::Array(xs.iter().map(|x| self.const_bind_value(x, d + 1)).collect::<Option<Vec<_>>>()?),
+            Expr::Tuple(xs) => Expr::Tuple(xs.iter().map(|x| self.const_bind_value(x, d + 1)).collect::<Option<Vec<_>>>()?),
+            Expr::StructLit(n, fs) => Expr::StructLit(n, fs.iter().map(|(f, x)| Some((f.clone(), self.const_bind_value(x, d + 1)?))).collect::<Option<Vec<_>>>()?),
+            v => v,
+        })
+    }
+
+    // the `const fn` a call names
+    fn const_fn_of(&self, e: &Expr) -> Option<Func> {
+        let Expr::Call(n, _, args) = e else { return None };
+        let last = n.rsplit("::").next().unwrap_or(n);
+        let toks = self.const_toks.get(&format!("fn {}", last))?.clone()?;
+        let mut sp = self.sub_parser(&toks);
+        sp.gparams.clear();
+        let f = sp.func(None, vec![], None).ok()?;
+        if f.params.len() != args.len() {
+            return None;
+        }
+        Some(f)
+    }
+
+    // a call of a `const fn`: its body evaluated with the arguments bound
+    fn const_call(&self, e: &Expr, d: usize) -> Option<Expr> {
+        let f = self.const_fn_of(e)?;
+        let Expr::Call(_, _, args) = e else { return None };
+        let mut env = HashMap::new();
+        for ((p, _), a) in f.params.iter().zip(args) {
+            match p {
+                Pat::Bind(pn) => {
+                    env.insert(pn.clone(), self.const_bind_value(a, d + 1)?);
+                }
+                _ => return None,
+            }
+        }
+        self.const_env.borrow_mut().push(env);
+        let r = self.const_block_value(&f.body, d + 1);
+        self.const_env.borrow_mut().pop();
+        r
+    }
+
+    fn const_block_value(&self, b: &Block, d: usize) -> Option<Expr> {
         for st in &b.stmts {
             match st {
                 Stmt::Let(Pat::Bind(n), _, Some(e)) => {
-                    let v = self.const_eval_d(e, d + 1)?;
+                    let v = self.const_bind_value(e, d + 1)?;
                     self.const_env.borrow_mut().last_mut()?.insert(n.clone(), v);
                 }
                 Stmt::Expr(Expr::Closure(..)) => {} // no effect
@@ -4820,9 +4868,15 @@ impl<'a> Parser<'a> {
             }
         }
         match b.tail.as_deref()? {
-            Expr::Return(Some(e)) => self.const_eval_d(e, d + 1),
-            e => self.const_eval_d(e, d + 1),
+            Expr::Return(Some(e)) => self.const_bind_value(e, d + 1),
+            e => self.const_bind_value(e, d + 1),
         }
+    }
+
+    // a const fn body / block: `let` bindings, then the tail (early `return` is not handled)
+    fn const_block(&self, b: &Block, d: usize) -> Option<i128> {
+        let v = self.const_block_value(b, d)?;
+        self.const_eval_d(&v, d + 1)
     }
 
     pub fn const_eval(&self, e: &Expr) -> Option<i128> {
@@ -4914,28 +4968,10 @@ impl<'a> Parser<'a> {
                 let (s, a) = self.const_size(&targs[0])?;
                 if n.ends_with("size_of") { s } else { a }
             }
-            Expr::Call(n, _, args) if self.const_env.borrow().len() < 32 => {
+            Expr::Call(..) if self.const_env.borrow().len() < 32 => {
                 // a call of a `const fn`: evaluate its body with the arguments bound
-                let last = n.rsplit("::").next().unwrap_or(n);
-                let toks = self.const_toks.get(&format!("fn {}", last))?.clone()?;
-                let mut sp = self.sub_parser(&toks);
-                let f = sp.func(None, vec![], None).ok()?;
-                if f.params.len() != args.len() {
-                    return None;
-                }
-                let mut env = HashMap::new();
-                for ((p, _), a) in f.params.iter().zip(args) {
-                    match p {
-                        Pat::Bind(pn) => {
-                            env.insert(pn.clone(), ev(a)?);
-                        }
-                        _ => return None,
-                    }
-                }
-                self.const_env.borrow_mut().push(env);
-                let r = self.const_block(&f.body, d + 1);
-                self.const_env.borrow_mut().pop();
-                r?
+                let v = self.const_call(&e, d + 1)?;
+                ev(&v)?
             }
             Expr::Block(b) => {
                 let env = self.const_env.borrow().last().cloned().unwrap_or_default();
