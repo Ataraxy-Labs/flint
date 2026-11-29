@@ -4403,7 +4403,8 @@ impl<'a> Parser<'a> {
                     let mut fs = Vec::new();
                     while !self.eat("}") {
                         if self.eat("..") {
-                            let base = self.expr()?;
+                            // `S { a, .. } = s` (destructuring assignment) has no base
+                            let base = if self.is("}") { Expr::Var("_".into()) } else { self.expr()? };
                             fs.push(("..".to_string(), base));
                             self.eat(",");
                             self.expect("}")?;
