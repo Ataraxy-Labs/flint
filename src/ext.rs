@@ -489,6 +489,14 @@ impl<'a> Fx<'a> {
                 return self.call_value(&code, &vt, args);
             }
         }
+        // ... or in a static
+        if self.lookup(name).is_none() && !self.g.funcs.contains_key(name) {
+            if let Some(st) = self.g.statics.get(name).cloned() {
+                if let Ty::FnPtr(..) | Ty::FnBox(..) = st {
+                    return self.call_value(&format!("g_{}", name.replace("::", "__")), &st, args);
+                }
+            }
+        }
         // a closure behind references (&F, &mut F): call through them
         let looked = self.lookup(name).map(|(t, c)| {
             if matches!(self.resolve(&t), Ty::Ref(..)) {

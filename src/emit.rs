@@ -3177,6 +3177,10 @@ impl<'a> Fx<'a> {
                     Ty::Named(_) | Ty::App(..) | Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::String => true,
                     _ => false,
                 };
+                // a slice pointer cast to another slice pointer type reinterprets it (handled below), it is not a coercion
+                let slice_to_slice = matches!(self.resolve(&t), Ty::Ref(ref i, _) if matches!(self.resolve(i), Ty::Slice(_)))
+                    && matches!(self.peek_ty(x).map(|f| self.resolve(&f)), Some(Ty::Ref(ref i, _)) if matches!(self.resolve(i), Ty::Slice(_)));
+                let unsize = unsize && !slice_to_slice;
                 if unsize {
                     // `x as Box<dyn Tr>` / `&x as &dyn Tr` / `f as fn(A) -> R`: the same coercion a typed binding does
                     return self.expr_coerce(x, &t);
@@ -3193,6 +3197,13 @@ impl<'a> Fx<'a> {
                 };
                 // `as *const _`: the inferred parts come from the operand
                 if has_var(&self.deep(&t)) {
+                    if let Some(e) = expect {
+                        if self.fits(&t, e) {
+                            let _ = self.unify(&t, e, "cast");
+                        }
+                    }
+                }
+                if has_var(&self.deep(&t)) {
                     if self.fits(&t, &from) {
                         self.unify(&t, &from, "cast")?;
                     } else if from == Ty::Str {
@@ -3200,6 +3211,10 @@ impl<'a> Fx<'a> {
                     }
                 }
                 let t = self.deep(&t);
+                // a cast to the type the value already has
+                if !has_var(&self.deep(&from)) && self.deep(&from) == self.deep(&t) && !matches!(self.resolve(&from), Ty::Int(_) | Ty::Float(_)) {
+                    return Ok((c, t.clone()));
+                }
                 // `as` also performs the implicit coercions (&T as &dyn Trait, &Vec<T> as &[T], ...)
                 if matches!((&from, &t), (Ty::Ref(..), Ty::Ref(..)) | (Ty::Boxed(_), Ty::Boxed(_))) && !self.fits(&t, &from) {
                     if let Some(cc) = self.coerce(&c, &from, &t) {
@@ -3242,6 +3257,12 @@ impl<'a> Fx<'a> {
                     }
                     (Ty::Str, Ty::Str) => (c, t.clone()),
                     (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) && self.deep(fi) == self.deep(ti) => (c, t.clone()),
+                    // a slice pointer to another element type keeps the address and the length
+                    (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!((self.resolve(fi), self.resolve(ti)), (Ty::Slice(_), Ty::Slice(_))) => {
+                        let Ty::Slice(te) = self.resolve(ti) else { unreachable!() };
+                        self.use_ty(&t);
+                        (format!("({{ __typeof__({0}) __sc = {0}; ({1}){{ ({2}*)__sc.p, __sc.len }}; }})", c, cty(&t), cty(&te)), t.clone())
+                    }
                     // fat pointers: a slice or trait object cast to a thin pointer keeps the data pointer
                     (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(fi), Ty::Slice(_) | Ty::Dyn(_)) && !matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) => {
                         let fld = if matches!(self.resolve(fi), Ty::Slice(_)) { "p" } else { "d" };
@@ -3483,6 +3504,28 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 return Ok((format!("(({}){{ ._unit = 0 }})", cty(&t)), t));
             }
+        }
+        // `Some` / `Ok` / `Err` used as a function value
+        if matches!(n, "Some" | "Option::Some" | "Ok" | "Result::Ok" | "Err" | "Result::Err") {
+            let (pt, rt, init) = match n.rsplit("::").next().unwrap() {
+                "Some" => {
+                    let a = match expect.map(|e| self.resolve(e)) { Some(Ty::FnPtr(ps, _)) if ps.len() == 1 => ps[0].clone(), _ => self.new_var() };
+                    (a.clone(), Ty::Opt(Box::new(a)), ".tag = 1, .val = a0".to_string())
+                }
+                k => {
+                    let (o, e) = match expect.map(|e| self.resolve(e)) { Some(Ty::FnPtr(_, r)) => match self.resolve(&r) { Ty::Res(o, e) => (*o, *e), _ => (self.new_var(), self.new_var()) }, _ => (self.new_var(), self.new_var()) };
+                    let ok = k == "Ok";
+                    (if ok { o.clone() } else { e.clone() }, Ty::Res(Box::new(o), Box::new(e)), if ok { ".tag = 0, .u.ok = a0".into() } else { ".tag = 1, .u.err = a0".into() })
+                }
+            };
+            let t = Ty::FnPtr(vec![pt.clone()], Box::new(rt.clone()));
+            self.use_ty(&t);
+            self.use_ty(&rt);
+            let name = format!("fl_ctor_{}_{}", n.rsplit("::").next().unwrap(), mangle(&t));
+            if self.helper_done.insert(name.clone()) {
+                self.helper_bodies.push(format!("#ifndef HC_{0}\n#define HC_{0}\nstatic {1} {0}({2} a0) {{ return ({1}){{ {3} }}; }}\n#endif\n", name, cty(&rt), fty(&pt), init));
+            }
+            return Ok((name, t));
         }
         // a tuple struct or tuple variant constructor used as a function value
         let ctor: Option<(Ty, Vec<Ty>, String)> = if let Some(d) = self.g.structs.get(n).filter(|d| d.tuple && !d.fields.is_empty() && d.generics.is_empty()) {
