@@ -2391,7 +2391,12 @@ impl<'a> Parser<'a> {
                 // a type default: `T = i32`
                 self.i += 1;
                 let st = self.i;
-                match self.ty() {
+                // earlier parameters are in scope in a default (`T = [u8; N]`)
+                let gp = self.gparams.len();
+                self.gparams.extend(v.iter().cloned());
+                let parsed = self.ty();
+                self.gparams.truncate(gp);
+                match parsed {
                     Ok(t) if self.is(",") || self.is(">") => {
                         if let Some(l) = self.last_gen.last_mut() {
                             l.1 = Some(t);
@@ -4046,7 +4051,12 @@ fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
                         Tok::P(">>") => depth -= 2,
                         Tok::P("=") | Tok::P(";") if depth <= 0 => break,
                         Tok::P("->") | Tok::Eof => break,
+                        // a const generic parameter (`<const N: usize, ..>`), not a const item
+                        Tok::P(",") if depth <= 0 => break,
                         _ => {}
+                    }
+                    if depth < 0 {
+                        break;
                     }
                     j += 1;
                 }
