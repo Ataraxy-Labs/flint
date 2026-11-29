@@ -10,6 +10,13 @@
 #include <sched.h>
 #include <setjmp.h>
 // std::panic::catch_unwind: a stack of landing pads; a panic inside one unwinds (longjmp) to it
+// heap memory for one value: malloc's 16-byte alignment, or aligned_alloc for over-aligned types (repr(align))
+static inline void* fl_alloc(size_t size, size_t align) {
+    if (size == 0) size = 1;
+    if (align <= 16) return malloc(size);
+    return aligned_alloc(align, (size + align - 1) / align * align);
+}
+
 static __thread jmp_buf fl_catch_bufs[32];
 static __thread int fl_catch_depth;
 __attribute__((noreturn, cold)) static void fl_panic(const char* m) { fflush(stdout); fprintf(stderr, "thread 'main' panicked:\n%s\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n", m); if (fl_catch_depth > 0) longjmp(fl_catch_bufs[--fl_catch_depth], 1); exit(101); }

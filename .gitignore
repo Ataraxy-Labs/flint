@@ -21,3 +21,10 @@ tests/mem/f_*
 conformance/cache/
 conformance/results.json
 bin/
+tests/f_*
+tests/r_*
+tests/fo_*
+tests/ro_*
+tests/ferr_*
+tests/rerr_*
+conformance/bucket_*.txt

@@ -722,10 +722,25 @@ pub fn enum_variants(g: &Globals, t: &Ty) -> Option<Vec<(String, Vec<(String, Ty
     Some(d.variants.iter().map(|(v, fs, s)| (v.clone(), fs.iter().map(|(f, ft)| (f.clone(), norm_assoc(g, &subst(ft, &m)))).collect(), *s)).collect())
 }
 
+// the number in `packed` / `packed(n)` / `align(n)` (decimal, hex, octal or binary, with `_` separators)
+pub fn repr_num(reprs: &[String], p: &str) -> Option<u64> {
+    reprs
+        .iter()
+        .filter_map(|r| {
+            if r == p {
+                return Some(1);
+            }
+            let x = r.strip_prefix(p)?.strip_prefix('(')?.strip_suffix(')')?.trim().replace('_', "");
+            let (digits, radix) = if let Some(h) = x.strip_prefix("0x") { (h.to_string(), 16) } else if let Some(o) = x.strip_prefix("0o") { (o.to_string(), 8) } else if let Some(b) = x.strip_prefix("0b") { (b.to_string(), 2) } else { (x, 10) };
+            u64::from_str_radix(&digits, radix).ok()
+        })
+        .max()
+}
+
 // #[repr(packed(n))] / #[repr(align(n))] as C: (text before the struct, attribute after its body, text after)
 pub fn repr_c(n: &str) -> (String, String, String) {
     let reprs = reprs_of(n);
-    let num = |p: &str| reprs.iter().filter_map(|r| if r == p { Some(1) } else { r.strip_prefix(p).and_then(|x| x.strip_prefix('(')).and_then(|x| x.strip_suffix(')')).and_then(|x| x.parse::<u64>().ok()) }).max();
+    let num = |p: &str| repr_num(&reprs, p);
     let (pre, post) = match num("packed") {
         Some(k) => (format!("#pragma pack(push, {})\n", k), "#pragma pack(pop)\n".to_string()),
         None => (String::new(), String::new()),
@@ -875,12 +890,14 @@ pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
         Ty::Res(a, b) => return enum_layout(&[vec![(**a).clone()], vec![(**b).clone()]], &[0, 1], &[], g),
         Ty::Named(n) | Ty::App(n, _) => {
             let reprs = reprs_of(n);
-            let num = |p: &str| reprs.iter().filter_map(|r| if r == p { Some(1) } else { r.strip_prefix(p).and_then(|x| x.strip_prefix('(')).and_then(|x| x.strip_suffix(')')).and_then(|x| x.parse::<u64>().ok()) }).max();
+            let num = |p: &str| repr_num(&reprs, p);
             let align = num("align").unwrap_or(1);
             if let Some((fs, _)) = struct_fields(g, t) {
                 let fl = fs.iter().map(|x| rust_layout(&x.1, g)).collect::<Option<Vec<_>>>()?;
                 let (s, a, n) = if g.structs.get(n).map_or(false, |d| d.union) {
-                    (fl.iter().map(|x| x.0).max().unwrap_or(0), fl.iter().map(|x| x.1).max().unwrap_or(1), 0)
+                    // a union: its largest field, aligned to its most aligned field (capped by `packed`)
+                    let a = fl.iter().map(|x| num("packed").map_or(x.1, |p| x.1.min(p))).max().unwrap_or(1);
+                    (fl.iter().map(|x| x.0).max().unwrap_or(0), a, 0)
                 } else {
                     record(&fl, !reprs.iter().any(|r| r == "C"), num("packed"), 0)
                 };
@@ -1464,6 +1481,18 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     }
     for (i, (p, t)) in f.params.iter().enumerate() {
         let t = subst(t, &m);
+        // a parameter bound only by `ref` / `_` keeps owning its argument: the argument drops when the function ends
+        fn only_borrows(p: &Pat) -> bool {
+            match p {
+                Pat::RefBind(..) | Pat::Wild => true,
+                Pat::Tuple(ps) | Pat::Slice(ps) | Pat::Variant(_, ps) => ps.iter().all(only_borrows),
+                Pat::Struct(_, fs, _) => fs.iter().all(|f| only_borrows(&f.1)),
+                _ => false,
+            }
+        }
+        if !matches!(p, Pat::Wild) && only_borrows(p) && !has_var(&x.deep(&t)) && needs_drop_glue(g, &x.deep(&t), 0) {
+            x.scopes[0].push((format!("__arg{}", i), t.clone(), format!("a{}", i)));
+        }
         let (_, binds) = x.pat_test(p, &format!("a{}", i), &t, false, true)?;
         for (n, bt, code) in binds {
             let c = x.fresh(&n);
@@ -2938,6 +2967,38 @@ impl<'a> Fx<'a> {
                 let addr = pat_has_ref(p) && is_addressable(e);
                 let tmp = if addr { format!("(*{})", tmp0) } else { tmp0.clone() };
                 let (_, binds) = self.pat_test(p, &tmp, &ty, false, true)?;
+                // a destructuring `let` moves what it binds by value out of a local: those parts no longer drop there
+                if matches!(e, Expr::Var(_)) && !pat_has_ref(p) {
+                    let binds_any = |q: &Pat| !matches!(q, Pat::Wild | Pat::Rest(None));
+                    match (p, self.resolve(&ty)) {
+                        (Pat::Tuple(ps), Ty::Tuple(ts)) if ps.len() == ts.len() => {
+                            for (k, (q, qt)) in ps.iter().zip(ts.iter()).enumerate() {
+                                if binds_any(q) {
+                                    self.consume(&Expr::Field(Box::new(e.clone()), k.to_string()), qt);
+                                }
+                            }
+                        }
+                        (Pat::Struct(_, fs, _), _) => {
+                            let ftys = struct_fields(self.g, &self.resolve(&ty)).map(|x| x.0).unwrap_or_default();
+                            for (f, q) in fs {
+                                if let (true, Some((_, ft))) = (binds_any(q), ftys.iter().find(|x| &x.0 == f)) {
+                                    self.consume(&Expr::Field(Box::new(e.clone()), f.clone()), &ft.clone());
+                                }
+                            }
+                        }
+                        (Pat::Variant(_, ps), rt) if struct_fields(self.g, &rt).map_or(false, |x| x.1 && x.0.len() == ps.len()) => {
+                            // a tuple struct: each part bound by value moves (Copy parts are copied)
+                            let ftys = struct_fields(self.g, &rt).unwrap().0;
+                            for (q, (f, ft)) in ps.iter().zip(ftys) {
+                                if binds_any(q) {
+                                    self.consume(&Expr::Field(Box::new(e.clone()), f), &ft);
+                                }
+                            }
+                        }
+                        (Pat::Slice(ps), Ty::Array(el, _)) if ps.iter().all(|q| binds_any(q)) && !self.is_copy(&el) => self.consume(e, &ty),
+                        _ => {}
+                    }
+                }
                 // the pattern may have settled the type (`let [a, b] = arr` fixes an inferred length)
                 let ct = cty(&self.norm_ty(&ty));
                 let mut line = if addr { format!("{}* {} = &({});", ct, tmp0, c) } else { format!("{} {} = {};", ct, tmp0, c) };
@@ -3619,6 +3680,7 @@ impl<'a> Fx<'a> {
                         Some(h) => self.expr_coerce(x, h)?,
                         None => self.expr(x, None)?,
                     };
+                    self.consume(x, &t); // a tuple literal owns its parts
                     let c = self.slot(c, &t);
                     parts.push(format!(".m_{} = {}", k, c));
                     tys.push(t);
@@ -3646,9 +3708,12 @@ impl<'a> Fx<'a> {
                     }
                     _ => self.expr(&xs[0], hint.as_ref())?,
                 };
+                // an array literal owns its elements
+                self.consume(&xs[0], &t0);
                 let mut parts = vec![self.slot(c0, &t0)];
                 for x in &xs[1..] {
                     let (c, _) = self.expr_coerce(x, &t0)?;
+                    self.consume(x, &t0);
                     parts.push(self.slot(c, &t0));
                 }
                 let t = Ty::Array(Box::new(t0), xs.len());
@@ -5068,8 +5133,12 @@ impl<'a> Fx<'a> {
                     // variants order by discriminant value
                     let ds = match &t { Ty::Named(n) | Ty::App(n, _) => self.g.enums.get(n).map(|d| d.discrs.clone()).unwrap_or_default(), _ => vec![] };
                     if ds.iter().enumerate().any(|(k, d)| *d != k as i64) && ds.len() == vs.len() {
-                        let table = ds.iter().map(|d| format!("{}LL", d)).collect::<Vec<_>>().join(", ");
-                        return Ok(format!("({0}.tag != {1}.tag ? ({{ static const int64_t __dt[] = {{ {3} }}; (__dt[{0}.tag] > __dt[{1}.tag]) - (__dt[{0}.tag] < __dt[{1}.tag]); }}) : {2})", a, b, arms, table));
+                        // an unsigned repr (u8 .. u64, usize) orders its discriminants as unsigned numbers
+                        let en = match &t { Ty::Named(n) | Ty::App(n, _) => n.clone(), _ => String::new() };
+                        let unsigned = reprs_of(&en).iter().any(|r| matches!(r.as_str(), "u8" | "u16" | "u32" | "u64" | "u128" | "usize"));
+                        let ct = if unsigned { "uint64_t" } else { "int64_t" };
+                        let table = ds.iter().map(|d| if unsigned { format!("{}ULL", *d as u64) } else if *d == i64::MIN { "(-9223372036854775807LL - 1)".to_string() } else { format!("{}LL", d) }).collect::<Vec<_>>().join(", ");
+                        return Ok(format!("({0}.tag != {1}.tag ? ({{ static const {4} __dt[] = {{ {3} }}; (__dt[{0}.tag] > __dt[{1}.tag]) - (__dt[{0}.tag] < __dt[{1}.tag]); }}) : {2})", a, b, arms, table, ct));
                     }
                     format!("({0}.tag != {1}.tag ? (({0}.tag > {1}.tag) - ({0}.tag < {1}.tag)) : {2})", a, b, arms)
                 }
@@ -5909,9 +5978,27 @@ impl<'a> Fx<'a> {
                 None => "1".into(),
             };
             let clears_before = self.pending_clears.len();
+            // `x => ..` binding the whole scrutinee by value moves it into the arm: it drops when the arm ends
+            let whole_move = matches!(p, Pat::Bind(_)) && matches!(scrut, Expr::Var(_)) && !self.is_copy(&st) && !has_var(&self.deep(&st)) && needs_drop_glue(self.g, &self.deep(&st), 0);
+            if whole_move {
+                self.consume(scrut, &st);
+            }
             let (bc, bt) = match &hint {
                 Some(h) if !matches!(self.resolve(h), Ty::Unit | Ty::Never | Ty::Var(_)) => self.expr_coerce(body, &h.clone())?,
                 _ => self.expr(body, hint.as_ref())?,
+            };
+            let bc = if whole_move {
+                let scope = self.scopes.last().cloned().unwrap_or_default();
+                let drops = self.drop_calls(&scope)?;
+                if drops.is_empty() {
+                    bc
+                } else if matches!(self.resolve(&bt), Ty::Unit | Ty::Never) {
+                    format!("({{ {}; {} }})", bc, drops)
+                } else {
+                    format!("({{ {} __ar = {}; {} __ar; }})", fty(&self.resolve(&bt)), bc, drops)
+                }
+            } else {
+                bc
             };
             // moves in this arm clear their drop flags only when the arm runs
             let bc = if self.pending_clears.len() > clears_before {
