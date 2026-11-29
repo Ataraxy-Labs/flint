@@ -17,6 +17,22 @@ static void fl_f64(char* b, size_t n, double v, int dbg) {
   for (int p = 1; p <= 17; p++) { snprintf(b, n, "%.*g", p, v); if (strtod(b, 0) == v) break; }
   if (strchr(b, 'e')) { snprintf(b, n, "%.20f", v); char* e = b + strlen(b) - 1; while (*e == '0') *e-- = 0; if (*e == '.') *e = 0; }
 }
+// f32 like Rust: the shortest digits that read back as the same f32, written out positionally
+static void fl_f32(char* b, size_t n, float v, int dbg) {
+  if (isnan(v)) { snprintf(b, n, "NaN"); return; }
+  if (isinf(v)) { snprintf(b, n, v < 0 ? "-inf" : "inf"); return; }
+  if (v == 0) { snprintf(b, n, signbit(v) ? (dbg ? "-0.0" : "-0") : (dbg ? "0.0" : "0")); return; }
+  char e[64]; int p;
+  for (p = 1; p <= 9; p++) { snprintf(e, sizeof e, "%.*e", p - 1, (double)v); if (strtof(e, 0) == v) break; }
+  char dig[16]; int nd = 0, neg = 0; const char* q = e; if (*q == '-') { neg = 1; q++; }
+  for (; *q && *q != 'e'; q++) if (*q >= '0' && *q <= '9') dig[nd++] = *q;
+  while (nd > 1 && dig[nd - 1] == '0') nd--;
+  int ex = atoi(q + 1); char* o = b; if (neg) *o++ = '-';
+  if (dbg && (ex < -4 || ex >= 16)) { *o++ = dig[0]; if (nd > 1) { *o++ = '.'; for (int i = 1; i < nd; i++) *o++ = dig[i]; } sprintf(o, "e%d", ex); return; }
+  if (ex >= 0) { for (int i = 0; i <= ex || i < nd; i++) { if (i == ex + 1) *o++ = '.'; *o++ = i < nd ? dig[i] : '0'; } if (nd <= ex + 1 && dbg) { *o++ = '.'; *o++ = '0'; } }
+  else { *o++ = '0'; *o++ = '.'; for (int i = 0; i < -ex - 1; i++) *o++ = '0'; for (int i = 0; i < nd; i++) *o++ = dig[i]; }
+  *o = 0; (void)n;
+}
 static int fl_utf8(char* b, uint32_t c) {
   if (c < 0x80) { b[0] = c; b[1] = 0; return 1; }
   if (c < 0x800) { b[0] = 0xC0 | (c >> 6); b[1] = 0x80 | (c & 63); b[2] = 0; return 2; }
@@ -104,6 +120,7 @@ static fl_parsed fl_parse_uint(const char* s, unsigned long long hi) {
   for (const char* q = p; *q; q++) if (*q < '0' || *q > '9') return r;
   errno = 0; char* e; unsigned long long v = strtoull(p, &e, 10); if (errno || *e || v > hi) return r; r.ok = 1; r.u = v; return r;
 }
+static fl_parsed fl_parse_float32(const char* s) { fl_parsed r = {0}; if (!*s || *s == ' ') return r; char* e; float v = strtof(s, &e); if (*e) return r; r.ok = 1; r.f = v; return r; }
 static fl_parsed fl_parse_float(const char* s) { fl_parsed r = {0}; if (!*s || *s == ' ') return r; char* e; double v = strtod(s, &e); if (*e) return r; r.ok = 1; r.f = v; return r; }
 static void* fl_grow(void* p, uint64_t* cap, uint64_t need, size_t el) {
   if (need <= *cap) return p; uint64_t c = *cap ? *cap * 2 : 4; while (c < need) c *= 2; void* n = realloc(p, c * el); *cap = c; return n;
@@ -163,7 +180,7 @@ static void fl_range_check(uint64_t a, uint64_t b, uint64_t n) {
 #define FL_PARSE_uint32_t(s) fl_parse_uint(s, 4294967295ULL)
 #define FL_PARSE_uint64_t(s) fl_parse_uint(s, ~0ULL)
 #define FL_PARSE_f64(s) fl_parse_float(s)
-#define FL_PARSE_f32(s) fl_parse_float(s)
+#define FL_PARSE_f32(s) fl_parse_float32(s)
 #define FL_PVAL_int8_t(p) (p).i
 #define FL_PVAL_int16_t(p) (p).i
 #define FL_PVAL_int32_t(p) (p).i

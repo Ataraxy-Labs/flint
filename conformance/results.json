@@ -1,0 +1,262 @@
+{
+ "tests/ui/array-slice-vec/check-static-slice.rs": {
+  "status": "pass"
+ },
+ "tests/ui/array-slice-vec/nested-vec-2.rs": {
+  "status": "pass"
+ },
+ "tests/ui/associated-consts/associated-const-resolution-order.rs": {
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
+ },
+ "tests/ui/binding/let-var-hygiene.rs": {
+  "status": "pass"
+ },
+ "tests/ui/binding/match-ref-binding-in-guard-3256.rs": {
+  "status": "timeout"
+ },
+ "tests/ui/binding/match-var-hygiene.rs": {
+  "status": "pass"
+ },
+ "tests/ui/cast/cast-enum-const.rs": {
+  "status": "pass"
+ },
+ "tests/ui/cast/cast-region-to-uint.rs": {
+  "status": "diff",
+  "msg": "exit 0 vs 0",
+  "detail": "&x=16bcd64a0\n"
+ },
+ "tests/ui/cast/supported-cast.rs": {
+  "status": "compile",
+  "msg": "error: in fn main: unknown type",
+  "detail": ""
+ },
+ "tests/ui/closures/2229_closure_analysis/migrations/no_migrations.rs": {
+  "status": "pass"
+ },
+ "tests/ui/closures/2229_closure_analysis/migrations/precise_no_migrations.rs": {
+  "status": "diff",
+  "msg": "exit 0 vs 0",
+  "detail": "30 dropped\n20 dropped\n10 dropped\n10 dropped\n20 dropped\n30 dropped\n20 dropped\n10 dropped\n10 dropped\n20 dropped\n10 dropped\n20 dropped\nFoo(10) dropped\n10 dropped\n"
+ },
+ "tests/ui/codegen/correctly-monomorphize-generic-drop-impl.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-cast-ptr-int.rs": {
+  "status": "diff",
+  "msg": "exit -11 vs 0",
+  "detail": ""
+ },
+ "tests/ui/consts/const-enum-ptr.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-eval/enum_discr.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/const-repeated-values.rs": {
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
+ },
+ "tests/ui/consts/promoted_const_call4.rs": {
+  "status": "pass"
+ },
+ "tests/ui/consts/static-raw-pointer-interning.rs": {
+  "status": "pass"
+ },
+ "tests/ui/derives/eq-ord/derive-partial-ord-discriminant.rs": {
+  "status": "pass"
+ },
+ "tests/ui/derives/eq-ord/derive-partialord-correctness.rs": {
+  "status": "pass"
+ },
+ "tests/ui/drop/destructor-run-for-expression-4734.rs": {
+  "status": "pass"
+ },
+ "tests/ui/drop/destructor-run-for-let-ignore-6892.rs": {
+  "status": "pass"
+ },
+ "tests/ui/drop/drop-count-assertion-16151.rs": {
+  "status": "pass"
+ },
+ "tests/ui/drop/dropflag-reinit-in-loop.rs": {
+  "status": "pass"
+ },
+ "tests/ui/drop/for-expr-temporary-drop-scope.rs": {
+  "status": "pass"
+ },
+ "tests/ui/drop/same-alloca-reassigned-match-binding-16151.rs": {
+  "status": "pass"
+ },
+ "tests/ui/drop/struct-field-drop-order.rs": {
+  "status": "pass"
+ },
+ "tests/ui/dropck/issue-34053.rs": {
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
+ },
+ "tests/ui/enum-discriminant/enum-discriminant-const-eval-truncation-9837.rs": {
+  "status": "pass"
+ },
+ "tests/ui/enum/enum-discrim-manual-sizing.rs": {
+  "status": "pass"
+ },
+ "tests/ui/fmt/format-args-capture-macro-hygiene-pass.rs": {
+  "status": "pass"
+ },
+ "tests/ui/fn/dyn-fn-alignment.rs": {
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
+ },
+ "tests/ui/for-loop-while/cleanup-rvalue-during-if-and-while.rs": {
+  "status": "pass"
+ },
+ "tests/ui/for-loop-while/for-loop-lifetime-of-unbound-values.rs": {
+  "status": "pass"
+ },
+ "tests/ui/functions-closures/clone-closure.rs": {
+  "status": "pass"
+ },
+ "tests/ui/functions-closures/nullable-pointer-opt-closures.rs": {
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
+ },
+ "tests/ui/functions-closures/return-from-closure.rs": {
+  "status": "pass"
+ },
+ "tests/ui/generics/issue-32498.rs": {
+  "status": "pass"
+ },
+ "tests/ui/higher-ranked/trait-bounds/hrtb-closure-lifetime-infer.rs": {
+  "status": "pass"
+ },
+ "tests/ui/hygiene/hygienic-labels-in-let.rs": {
+  "status": "pass"
+ },
+ "tests/ui/hygiene/hygienic-labels.rs": {
+  "status": "pass"
+ },
+ "tests/ui/hygiene/lambda-var-hygiene.rs": {
+  "status": "pass"
+ },
+ "tests/ui/layout/null-pointer-optimization-sizes.rs": {
+  "status": "pass"
+ },
+ "tests/ui/lexer/crlf-in-byte-string-literal.rs": {
+  "status": "pass"
+ },
+ "tests/ui/lexer/underscores-in-unicode-escapes.rs": {
+  "status": "pass"
+ },
+ "tests/ui/lint/overflowing-literals-valid.rs": {
+  "status": "pass"
+ },
+ "tests/ui/macros/macro-lifetime-used-with-labels.rs": {
+  "status": "pass"
+ },
+ "tests/ui/match/match-float-zero-guard.rs": {
+  "status": "diff",
+  "msg": "exit 0 vs 101",
+  "detail": ""
+ },
+ "tests/ui/methods/method-two-trait-defer-resolution-2.rs": {
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
+ },
+ "tests/ui/mir/reset-discriminant-drop-flag-on-partial-move.rs": {
+  "status": "diff",
+  "msg": "exit 0 vs 0",
+  "detail": "dropping Good(123)\ndropping Good(123)\n"
+ },
+ "tests/ui/numbers-arithmetic/f32-literal-rounding-32805.rs": {
+  "status": "pass"
+ },
+ "tests/ui/or-patterns/issue-70413-no-unreachable-pat-and-guard.rs": {
+  "status": "pass"
+ },
+ "tests/ui/or-patterns/search-via-bindings.rs": {
+  "status": "pass"
+ },
+ "tests/ui/overloaded/overloaded-index-autoderef.rs": {
+  "status": "pass"
+ },
+ "tests/ui/overloaded/overloaded-index.rs": {
+  "status": "pass"
+ },
+ "tests/ui/packed/packed-c-style-struct.rs": {
+  "status": "pass"
+ },
+ "tests/ui/packed/packed-struct-generic-layout.rs": {
+  "status": "pass"
+ },
+ "tests/ui/packed/packed-struct-layout.rs": {
+  "status": "pass"
+ },
+ "tests/ui/packed/packed-struct-size.rs": {
+  "status": "pass"
+ },
+ "tests/ui/packed/packed-tuple-struct-layout.rs": {
+  "status": "pass"
+ },
+ "tests/ui/packed/packed-tuple-struct-size.rs": {
+  "status": "pass"
+ },
+ "tests/ui/resolve/resolve-issue-2428.rs": {
+  "status": "pass"
+ },
+ "tests/ui/rfcs/rfc-2151-raw-identifiers/attr.rs": {
+  "status": "pass"
+ },
+ "tests/ui/str/nul-char-equivalence.rs": {
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
+ },
+ "tests/ui/structs-enums/align-enum.rs": {
+  "status": "pass"
+ },
+ "tests/ui/structs-enums/codegen-tag-static-padding.rs": {
+  "status": "pass"
+ },
+ "tests/ui/structs-enums/enum-discrim-autosizing.rs": {
+  "status": "pass"
+ },
+ "tests/ui/structs-enums/enum-layout-optimization.rs": {
+  "status": "pass"
+ },
+ "tests/ui/structs-enums/multiple-reprs.rs": {
+  "status": "pass"
+ },
+ "tests/ui/structs/struct-order-of-eval-4.rs": {
+  "status": "pass"
+ },
+ "tests/ui/supertrait-shadowing/trivially-false-subtrait.rs": {
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
+ },
+ "tests/ui/traits/issue-23825.rs": {
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
+ },
+ "tests/ui/unboxed-closures/unboxed-closures-counter-not-moved.rs": {
+  "status": "pass"
+ },
+ "tests/ui/unboxed-closures/unboxed-closures-drop.rs": {
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": ""
+ },
+ "tests/ui/unboxed-closures/unboxed-closures-infer-fnmut-move.rs": {
+  "status": "pass"
+ },
+ "tests/ui/zero-sized/zero-size-type-destructors.rs": {
+  "status": "pass"
+ }
+}
