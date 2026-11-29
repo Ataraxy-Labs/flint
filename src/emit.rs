@@ -4373,6 +4373,75 @@ fn root_var(e: &Expr) -> Option<&str> {
     }
 }
 
+// the field path of a place expression: a.b.c -> [a, b, c]; indexing and derefs keep the path of their base
+fn place_path(e: &Expr) -> Option<Vec<String>> {
+    match e {
+        Expr::Var(n) => Some(vec![n.clone()]),
+        Expr::Field(b, f) => place_path(b).map(|mut p| {
+            p.push(f.clone());
+            p
+        }),
+        Expr::Index(b, _) | Expr::Deref(b) => place_path(b),
+        _ => None,
+    }
+}
+
+fn overlap(p: &[String], q: &[String]) -> bool {
+    let k = p.len().min(q.len());
+    p[..k] == q[..k]
+}
+
+// every maximal place expression mentioned in e (a.x inside f(a.x) is a.x, not a)
+fn places_in(e: &Expr) -> Vec<Vec<String>> {
+    let mut covered: HashSet<*const Expr> = HashSet::new();
+    let mut out = Vec::new();
+    walk(e, &mut |n| {
+        if covered.contains(&(n as *const Expr)) {
+            if let Expr::Field(b, _) | Expr::Deref(b) | Expr::Index(b, _) = n {
+                covered.insert(&**b as *const Expr);
+            }
+            return;
+        }
+        if let Some(p) = place_path(n) {
+            out.push(p);
+            if let Expr::Field(b, _) | Expr::Deref(b) | Expr::Index(b, _) = n {
+                covered.insert(&**b as *const Expr);
+            }
+        }
+    });
+    // closures capture whole variables
+    walk(e, &mut |n| {
+        if let Expr::Closure(..) = n {
+            let mut v = Vec::new();
+            crate::ext::free_vars(n, &mut v);
+            out.extend(v.into_iter().map(|x| vec![x]));
+        }
+    });
+    out
+}
+
+// the places this code mutates (mutating method receivers, assignment targets, &mut borrows)
+fn mutated_places(e: &Expr) -> Vec<(Vec<String>, &'static str)> {
+    const MUTATING: &[&str] = &["push", "push_str", "insert", "remove", "clear", "sort", "sort_by", "sort_by_key", "sort_unstable", "sort_unstable_by", "sort_unstable_by_key", "dedup", "retain", "truncate", "pop", "extend", "extend_from_slice", "append", "drain", "swap", "reverse", "fill", "iter_mut", "get_mut", "entry", "swap_remove", "first_mut", "last_mut", "values_mut", "as_mut"];
+    let mut out = Vec::new();
+    walk(e, &mut |n| match n {
+        Expr::MCall(r, m, _, _) if MUTATING.contains(&m.as_str()) => out.extend(place_path(r).map(|p| (p, "mutable"))),
+        Expr::Assign(_, l, _) => out.extend(place_path(l).map(|p| (p, "assign"))),
+        Expr::Ref(true, inner) => out.extend(place_path(inner).map(|p| (p, "mutable"))),
+        _ => {}
+    });
+    out
+}
+
+// `let r = <init>`: the borrowed place, if init borrows one
+fn borrow_place(init: &Expr) -> Option<Vec<String>> {
+    match init {
+        Expr::Ref(_, e) => place_path(e),
+        Expr::MCall(r, _, _, _) => place_path(r),
+        _ => None,
+    }
+}
+
 // `let r = <init>`: does init borrow a variable, and mutably?
 fn borrow_of(init: &Expr) -> Option<(String, bool)> {
     const SHARED: &[&str] = &["as_str", "as_slice", "as_bytes", "iter", "get", "first", "last", "keys", "values", "as_ref", "chars", "split", "split_whitespace", "lines", "trim", "windows", "chunks", "bytes", "char_indices"];
@@ -4505,6 +4574,7 @@ pub fn check_borrows(b: &Block) -> R<()> {
         if &x == r {
             continue;
         }
+        let bp = borrow_place(init).unwrap_or_else(|| vec![x.clone()]);
         // the borrow's last use
         let Some(last) = (i + 1..=n).rev().find(|&j| mentions_at(j, r)) else { continue };
         for j in i + 1..=last {
@@ -4516,14 +4586,14 @@ pub fn check_borrows(b: &Block) -> R<()> {
             }
             let Some(e) = at(j) else { continue };
             if mutable {
-                if mentions_at(j, &x) {
-                    return Err(if mutates(e, &x).is_some() {
+                if mentions_at(j, &x) && places_in(e).iter().any(|p| overlap(p, &bp)) {
+                    return Err(if mutated_places(e).iter().any(|(p, _)| overlap(p, &bp)) {
                         format!("cannot borrow `{x}` as mutable more than once at a time: `{r}` is used later (error[E0499])")
                     } else {
                         format!("cannot borrow `{x}` as immutable because it is also borrowed as mutable by `{r}`, which is used later (error[E0502])")
                     });
                 }
-            } else if let Some(kind) = mutates(e, &x) {
+            } else if let Some(kind) = mutated_places(e).iter().find(|(p, _)| overlap(p, &bp)).map(|x| x.1) {
                 return Err(if kind == "assign" {
                     format!("cannot assign to `{x}` because it is borrowed by `{r}`, which is used later (error[E0506])")
                 } else {
