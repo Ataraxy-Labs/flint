@@ -219,6 +219,11 @@ pub fn globals(p: &Program) -> R<Globals> {
                 f.generics = gen;
                 f.trait_name = Some(tr.clone());
                 f.body = subst_block(&f.body, &sub);
+                // the impl's `where P: Tr<Name = T>` bounds hold in the copied method too (taken from a method the impl wrote)
+                if let Some(sib) = funcs.values().find(|g| g.owner.as_deref() == Some(owner.as_str()) && g.trait_name.as_deref() == Some(tr.as_str()) && !g.assoc_bounds.is_empty()) {
+                    let extra: Vec<(String, String, Ty)> = sib.assoc_bounds.iter().filter(|b| ig.contains(&b.0)).cloned().collect();
+                    f.assoc_bounds.extend(extra);
+                }
                 if let Some(b) = bounds.get(&d.name).cloned() {
                     bounds.insert(name.clone(), b);
                 }
@@ -1922,7 +1927,8 @@ impl<'a> Fx<'a> {
                 }
             }
         }
-        let b = self.deep(b);
+        // integer literals stay open here: the associated type may be what decides them
+        let b = self.deep_open(b);
         let (b, gat_args) = gat_split(&b);
         if has_var(&b) || gat_args.iter().any(has_var) {
             return None;
@@ -1948,6 +1954,23 @@ impl<'a> Fx<'a> {
         crate::ext::match_ty(&target, &b, &mut map);
         gat_bind(&ig, &gat_args, &mut map);
         Some(subst(&at, &map))
+    }
+
+    // like deep, but an integer literal's type stays undecided
+    pub fn deep_open(&self, t: &Ty) -> Ty {
+        match self.resolve(t) {
+            Ty::Ref(i, m) => Ty::Ref(Box::new(self.deep_open(&i)), m),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| self.deep_open(x)).collect()),
+            Ty::Array(i, n) => Ty::Array(Box::new(self.deep_open(&i)), n),
+            Ty::Opt(i) => Ty::Opt(Box::new(self.deep_open(&i))),
+            Ty::Res(a, b) => Ty::Res(Box::new(self.deep_open(&a)), Box::new(self.deep_open(&b))),
+            Ty::App(n, a) => Ty::App(n, a.iter().map(|x| self.deep_open(x)).collect()),
+            Ty::Vec(i) => Ty::Vec(Box::new(self.deep_open(&i))),
+            Ty::Boxed(i) => Ty::Boxed(Box::new(self.deep_open(&i))),
+            Ty::Slice(i) => Ty::Slice(Box::new(self.deep_open(&i))),
+            t @ Ty::Int(_) => t,
+            _ => self.deep(t),
+        }
     }
 
     pub fn deep(&self, t: &Ty) -> Ty {
