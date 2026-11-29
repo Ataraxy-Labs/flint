@@ -1138,7 +1138,10 @@ impl<'a> Fx<'a> {
                 }
             }
             ("NonNull::from" | "NonNull::new_unchecked" | "ptr::NonNull::from", 1) => {
-                let (c, t) = self.expr(&args[0], exp.as_ref())?;
+                let (c, t) = match &exp {
+                    Some(Ty::Ptr(i, _)) => self.expr_coerce(&args[0], &Ty::Ref(i.clone(), true))?,
+                    _ => self.expr(&args[0], exp.as_ref())?,
+                };
                 match self.resolve(&t) {
                     Ty::Ref(i, _) | Ty::Ptr(i, _) => (c, Ty::Ptr(i, true)),
                     other => return Err(format!("NonNull::from needs a reference, found {}", show(&other))),

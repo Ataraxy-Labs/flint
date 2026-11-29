@@ -435,7 +435,7 @@ pub fn mangle(t: &Ty) -> String {
         Ty::Named(n) if n.starts_with('#') => format!("K{}", &n[1..]), // a const-generic value
         Ty::Named(n) => format!("N{}", n),
         Ty::Ref(t, _) => format!("r{}", mangle(t)),
-        Ty::Ptr(t, _) => format!("p{}", mangle(t)),
+        Ty::Ptr(t, _) => format!("r{}", mangle(t)), // same C type as a reference
         Ty::Tuple(ts) => format!("t{}_{}_e", ts.len(), ts.iter().map(mangle).collect::<Vec<_>>().join("_")),
         Ty::Array(t, n) => format!("a{}_{}", n, mangle(t)),
         Ty::Opt(t) => format!("o_{}", mangle(t)),
@@ -1204,7 +1204,14 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in const {}: {}", n, m))?;
         let c = x.settle(c)?;
         init_support(&mut x, &mut h)?;
-        h.push_str(&format!("#define c_{} ({})\n", n.replace("::", "__"), c));
+        let cn = n.replace("::", "__");
+        let dt = x.deep(t);
+        if matches!(dt, Ty::Ref(..)) && cty(&dt).ends_with('*') && !has_var(&dt) {
+            // a const reference is one promoted value with one address, shared by every unit (weak symbol)
+            h.push_str(&format!("__attribute__((weak)) {0} fl_cst_{1}_v; static inline {0} fl_cst_{1}(void) {{ if (!fl_cst_{1}_v) fl_cst_{1}_v = ({2}); return fl_cst_{1}_v; }}\n#define c_{1} (fl_cst_{1}())\n", cty(&dt), cn, c));
+            continue;
+        }
+        h.push_str(&format!("#define c_{} ({})\n", cn, c));
     }
     Ok(h)
 }
@@ -2075,7 +2082,7 @@ impl<'a> Fx<'a> {
                 }
                 self.unify(a, b, what)
             }
-            (Ty::Ptr(a, ma), Ty::Ptr(b, mb)) => {
+            (Ty::Ptr(a, ma), Ty::Ptr(b, mb)) | (Ty::Ptr(a, ma), Ty::Ref(b, mb)) => {
                 if *ma && !*mb {
                     return Err(format!("type mismatch in {}: expected *mut, found *const", what));
                 }
@@ -2121,7 +2128,7 @@ impl<'a> Fx<'a> {
             _ if w == g => true,
             (Ty::Var(_), _) | (_, Ty::Var(_)) | (_, Ty::Never) => true,
             (Ty::Int(_), Ty::Int(_)) => is_flex(&w) || is_flex(&g),
-            (Ty::Ref(a, ma), Ty::Ref(b, mb)) | (Ty::Ptr(a, ma), Ty::Ptr(b, mb)) => (!*ma || *mb) && self.fits(a, b),
+            (Ty::Ref(a, ma), Ty::Ref(b, mb)) | (Ty::Ptr(a, ma), Ty::Ptr(b, mb)) | (Ty::Ptr(a, ma), Ty::Ref(b, mb)) => (!*ma || *mb) && self.fits(a, b),
             (Ty::Tuple(a), Ty::Tuple(b)) | (Ty::App(_, a), Ty::App(_, b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.fits(x, y)) && (!matches!(w, Ty::App(..)) || matches!((&w, &g), (Ty::App(n, _), Ty::App(m, _)) if n == m)),
             (Ty::Array(a, n), Ty::Array(b, m)) => n == m && self.fits(a, b),
             (Ty::Array(a, _), Ty::ArrayN(b, _)) | (Ty::ArrayN(b, _), Ty::Array(a, _)) => self.fits(a, b),
@@ -3466,6 +3473,18 @@ impl<'a> Fx<'a> {
                         return self.slice(base, ix, *m);
                     }
                 }
+                // &[..u8 literals..] (b"..."): a shared read-only constant (one address for equal contents, like rustc)
+                if let Expr::Array(xs) = &**x {
+                    let bytes: Option<Vec<u8>> = xs.iter().map(|e| match e { Expr::Int(v) => v.strip_suffix("u8").and_then(|d| d.parse::<u8>().ok()), _ => None }).collect();
+                    if let (false, Some(bytes)) = (*m, bytes) {
+                        if !bytes.is_empty() && !self.promote {
+                            let at = Ty::Array(Box::new(Ty::Int("u8")), bytes.len());
+                            self.use_ty(&at);
+                            let lit: String = bytes.iter().map(|b| format!("\\x{:02x}", b)).collect();
+                            return Ok((format!("(({}*)\"{}\")", cty(&at), lit), Ty::Ref(Box::new(at), false)));
+                        }
+                    }
+                }
                 if let Expr::Deref(y) = &**x {
                     // &*p reborrows; &*string / &*vec / &**ref_string reach the unsized str / [T]
                     let (c, t) = self.expr(y, None)?;
@@ -3572,7 +3591,11 @@ impl<'a> Fx<'a> {
                 };
                 // `as *const T` / `as *mut T`: the pointer cast rules, giving a raw pointer
                 if let Ty::Ptr(i, m) = self.resolve(&t) {
-                    let (c, rt) = self.expr(&Expr::Cast(x.clone(), Ty::Ref(i, m)), None)?;
+                    let ex = match expect.map(|e| self.resolve(e)) {
+                        Some(Ty::Ptr(a, mm)) | Some(Ty::Ref(a, mm)) => Some(Ty::Ref(a, mm)),
+                        _ => None,
+                    };
+                    let (c, rt) = self.expr(&Expr::Cast(x.clone(), Ty::Ref(i, m)), ex.as_ref())?;
                     let rt = match self.resolve(&rt) {
                         Ty::Ref(a, mm) => Ty::Ptr(a, mm),
                         o => o,
