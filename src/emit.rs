@@ -83,6 +83,7 @@ pub struct Globals {
     pub assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)>,
     pub uses: Vec<(String, String)>,
     pub bounds: HashMap<String, Vec<(String, String)>>, // function -> (generic parameter, trait)
+    pub blanket: Vec<(String, Vec<String>)>, // `impl<T: A + B> Tr for T`: (Tr, [A, B])
     pub inline_consts: HashMap<String, (Ty, Expr, Vec<String>, Ty)>,
     pub const_args: HashMap<String, Vec<(String, Ty)>>, // trait generics bound in a copied default method (const generics read as values) // assoc consts evaluated at each use: (type, value, impl generics, impl target)
     // functions that const and static initializers call (lowered like any other request)
@@ -304,7 +305,16 @@ pub fn globals(p: &Program) -> R<Globals> {
                     let extra: Vec<(String, String, Ty)> = sib.assoc_bounds.iter().filter(|b| ig.contains(&b.0)).cloned().collect();
                     f.assoc_bounds.extend(extra);
                 }
-                if let Some(b) = bounds.get(&d.name).cloned() {
+                let mut b = bounds.get(&d.name).cloned().unwrap_or_default();
+                // the impl's own bounds (`impl<T: Speak> Speak for Option<T>`) hold in the copied default too
+                if let Some(ib) = p.impl_bounds.get(ii) {
+                    for x in ib {
+                        if !b.contains(x) {
+                            b.push(x.clone());
+                        }
+                    }
+                }
+                if !b.is_empty() {
                     bounds.insert(name.clone(), b);
                 }
                 funcs.insert(name, f);
@@ -378,7 +388,17 @@ pub fn globals(p: &Program) -> R<Globals> {
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
     let mut assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)> = p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect();
     assoc.entry(("FlIter".into(), "Item".into())).or_insert((Ty::Param("T".into()), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), const_args, init_reqs: RefCell::new(vec![]) })
+    // blanket impls: `impl<T: A + B> Tr for T`
+    let blanket: Vec<(String, Vec<String>)> = p
+        .impls
+        .iter()
+        .enumerate()
+        .filter_map(|(k, (tr, target, ig))| match (tr, target) {
+            (Some(tr), Ty::Param(t)) if ig.contains(t) => Some((tr.clone(), p.impl_bounds.get(k).map(|b| b.iter().filter(|(q, _)| q == t).map(|(_, b)| b.clone()).collect()).unwrap_or_default())),
+            _ => None,
+        })
+        .collect();
+    Ok(Globals { blanket, structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), const_args, init_reqs: RefCell::new(vec![]) })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)

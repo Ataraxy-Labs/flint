@@ -506,6 +506,7 @@ pub struct Program {
     pub consts: Vec<(String, Ty, Expr)>,
     pub traits: Vec<Trait>,
     pub impls: Vec<(Option<String>, Ty, Vec<String>)>, // (trait, target, impl generics)
+    pub impl_bounds: Vec<Vec<(String, String)>>,       // per impl: (impl generic, trait) bounds
     pub externs: Vec<Func>,                            // extern "C" declarations
     pub impl_targs: Vec<Vec<Ty>>,                      // the trait's type arguments, per impl (parallel to impls)
     pub statics: Vec<(String, Ty, Expr)>,              // `static` items: real global variables
@@ -660,7 +661,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
     }
     let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, self_box: false };
     let mut deferred_consts: Vec<(String, Ty, Expr)> = Vec::new();
-    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![], bounds: HashMap::new(), generic_consts: vec![] };
+    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], impl_bounds: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![], bounds: HashMap::new(), generic_consts: vec![] };
     while p.peek() != &Tok::Eof {
         p.bounds.clear();
         p.skip_attrs()?;
@@ -743,6 +744,8 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             let owner = type_key(&target);
             p.expect("{")?;
             prog.impls.push((trait_name.clone(), target.clone(), ig.clone()));
+            // the impl's own bounds (`impl<T: Foo> Quux for T`), so a blanket impl applies only to types that meet them
+            prog.impl_bounds.push(p.bounds.iter().filter(|(q, _)| ig.contains(q)).cloned().collect());
             prog.impl_targs.push(match (&first_trait, &trait_name) {
                 (Some(Ty::App(_, a)), Some(tn)) => p.fill_defaults(tn, a.clone()),
                 (Some(_), Some(tn)) => p.fill_defaults(tn, vec![]),
