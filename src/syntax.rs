@@ -1328,6 +1328,14 @@ impl<'a> Parser<'a> {
             }
             self.i = save;
         }
+        if self.is_kw("impl") && self.in_ret && matches!(self.peek_at(1), Tok::Ident(_)) && (matches!(self.peek_at(1), Tok::Ident(k) if k == "Termination") || (matches!(self.peek_at(2), Tok::P("::")) && self.t[self.i..].iter().take(8).any(|t| matches!(t, Tok::Ident(k) if k == "Termination")))) {
+            // `fn main() -> impl Termination`: nothing to return
+            self.i += 1;
+            while matches!(self.peek(), Tok::Ident(_)) || self.is("::") {
+                self.i += 1;
+            }
+            return Ok(Ty::Unit);
+        }
         if self.is_kw("impl") {
             // `impl Trait` in an argument: an anonymous generic parameter of the function
             self.i += 1;
@@ -1488,6 +1496,10 @@ impl<'a> Parser<'a> {
                 Ty::App("FlIter".into(), vec![Ty::Char])
             }
             "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
+            "ExitCode" if !self.struct_names.contains(&short) => Ty::Int("u8"),
+            // std::io::Error
+            "Error" if (n == "fmt::Error" || n == "std::fmt::Error") => Ty::Named("FmtError".into()),
+            "Error" if !self.struct_names.contains(&short) && !n.contains("fmt::") && !self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if (k == "enum" || k == "trait" || k == "type") && x == "Error")) && self.t.iter().any(|t| matches!(t, Tok::Ident(x) if x == "io")) => Ty::Named("IoError".into()),
             "Option" => Ty::Opt(Box::new(self.type_args()?.remove(0))),
             "Vec" => Ty::Vec(Box::new(self.type_args()?.remove(0))),
             "Box" => match self.type_args()?.remove(0) {
@@ -4885,6 +4897,8 @@ pub fn cfg_true(t: &[Tok]) -> bool {
             *i += 1;
             return match name.as_str() {
                 "target_os" => v == "macos",
+                "target_arch" => v == std::env::consts::ARCH,
+                "target_vendor" => v == "apple",
                 "target_family" => v == "unix",
                 "target_pointer_width" => v == "64",
                 "target_endian" => v == "little",
