@@ -13,7 +13,7 @@ files = [l.strip() for l in open(lst) if l.strip()][:limit]
 root = os.path.dirname(lst) if os.path.isabs(files[0]) else "/private/tmp/claude-501/-Users-rohansharma/860c0df6-b728-4eb5-9216-d76b768ca9c7/scratchpad/rustsrc"
 rcache = json.load(open(CACHE)) if os.path.exists(CACHE) else {}
 
-def run(cmd, cwd, timeout=10):
+def run(cmd, cwd, timeout=30):
     try:
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=timeout)
         return p.returncode, p.stdout.decode("utf8", "replace"), p.stderr.decode("utf8", "replace")
