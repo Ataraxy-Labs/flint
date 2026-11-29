@@ -419,6 +419,36 @@ pub fn subst(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
     }
 }
 
+// <Concrete as Trait>::Name inside a field type, resolved from the impls once the generics are substituted
+pub fn assoc_g(g: &Globals, t: &Ty) -> Ty {
+    let r = |x: &Ty| assoc_g(g, x);
+    match t {
+        Ty::Assoc(b, n) => {
+            let b = r(b);
+            if !has_var(&b) && !matches!(b, Ty::Param(_) | Ty::Assoc(..)) {
+                let key = crate::syntax::type_key(&b);
+                if let Some((at, _, target)) = g.assoc.get(&(key, n.clone())).cloned() {
+                    let mut map: HashMap<String, Ty> = HashMap::new();
+                    crate::ext::match_ty(&target, &b, &mut map);
+                    return r(&subst(&at, &map));
+                }
+            }
+            Ty::Assoc(Box::new(b), n.clone())
+        }
+        Ty::Ref(i, m) => Ty::Ref(Box::new(r(i)), *m),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(r).collect()),
+        Ty::Array(i, n) => Ty::Array(Box::new(r(i)), *n),
+        Ty::Opt(i) => Ty::Opt(Box::new(r(i))),
+        Ty::Res(a, b) => Ty::Res(Box::new(r(a)), Box::new(r(b))),
+        Ty::App(n, a) => Ty::App(n.clone(), a.iter().map(r).collect()),
+        Ty::Vec(i) => Ty::Vec(Box::new(r(i))),
+        Ty::Boxed(i) => Ty::Boxed(Box::new(r(i))),
+        Ty::Slice(i) => Ty::Slice(Box::new(r(i))),
+        Ty::Rc(i) => Ty::Rc(Box::new(r(i))),
+        t => t.clone(),
+    }
+}
+
 pub fn struct_fields(g: &Globals, t: &Ty) -> Option<(Vec<(String, Ty)>, bool)> {
     let (n, args) = match t {
         Ty::Named(n) => (n, &[][..]),
@@ -1513,6 +1543,16 @@ impl<'a> Fx<'a> {
 
     // <B as Trait>::N once B is known: the impl's `type N = ..`, with the impl's generics bound from B
     pub fn assoc_of(&self, b: &Ty, n: &str) -> Option<Ty> {
+        if let Ty::Int(fl) = self.resolve(b) {
+            if fl.starts_with('?') {
+                // an integer literal whose type only a trait impl decides: the one integer type with this associated type
+                let ints = ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"];
+                let found: Vec<&str> = ints.iter().copied().filter(|k| self.g.assoc.contains_key(&(k.to_string(), n.to_string()))).collect();
+                if found.len() == 1 {
+                    self.flex.borrow_mut().insert(fl.to_string(), Ty::Int(found[0]));
+                }
+            }
+        }
         let b = self.deep(b);
         if has_var(&b) {
             return None;
@@ -2284,7 +2324,23 @@ impl<'a> Fx<'a> {
                 let cl = self.clone_code(&format!("{}__x", v), &t0)?;
                 (format!("({{ {0} {1}; {2} {1}__x = {3}; for (uint64_t {4} = 0; {4} < {5}; {4}++) {1}.a[{4}] = {6}; {1}; }})", cty(&t), v, fty(&t0), c, k, n, cl), t)
             }
-            Expr::Range(..) => return Err("ranges can only be used in `for` loops, iterator chains, slicing and patterns for now".into()),
+            Expr::Range(lo, hi, incl) => {
+                // a range value: one of the std::ops range structs
+                let open = |x: &Expr| matches!(x, Expr::Var(v) if v == "..");
+                let f = |n: &str, e: &Expr| (n.to_string(), e.clone());
+                let lit = match (open(lo), open(hi), *incl) {
+                    (false, false, false) => Expr::StructLit("Range".into(), vec![f("start", lo), f("end", hi)]),
+                    (false, false, true) => Expr::StructLit("RangeInclusive".into(), vec![f("start", lo), f("end", hi), f("exhausted", &Expr::Bool(false))]),
+                    (false, true, _) => Expr::StructLit("RangeFrom".into(), vec![f("start", lo)]),
+                    (true, false, false) => Expr::StructLit("RangeTo".into(), vec![f("end", hi)]),
+                    (true, false, true) => Expr::StructLit("RangeToInclusive".into(), vec![f("end", hi)]),
+                    (true, true, _) => Expr::Var("RangeFull".into()),
+                };
+                if !self.g.structs.contains_key("Range") {
+                    return Err("ranges can only be used in `for` loops, iterator chains, slicing and patterns for now".into());
+                }
+                return self.expr(&lit, expect);
+            }
             Expr::Assign(op, l, r) => {
                 // a field or index of a method result is a place too (`cell.borrow_mut().x = 1`)
                 let through_call = matches!(&**l, Expr::Field(..) | Expr::Index(..));
@@ -2562,6 +2618,16 @@ impl<'a> Fx<'a> {
             }
             Expr::Cast(x, t) => {
                 let t = self.src_ty(t);
+                let unsize = match self.resolve(&t) {
+                    Ty::Boxed(i) | Ty::Ref(i, _) | Ty::Rc(i) => matches!(self.resolve(&i), Ty::Dyn(_) | Ty::Slice(_)),
+                    Ty::FnPtr(..) | Ty::FnBox(..) | Ty::Vec(_) | Ty::Var(_) => true,
+                    Ty::Named(_) | Ty::App(..) | Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::String => true,
+                    _ => false,
+                };
+                if unsize {
+                    // `x as Box<dyn Tr>` / `&x as &dyn Tr` / `f as fn(A) -> R`: the same coercion a typed binding does
+                    return self.expr_coerce(x, &t);
+                }
                 let (c, from) = self.expr(x, None)?;
                 // `p as *const T as usize`: the inner cast made a raw pointer, its address is the value
                 let raw_src = matches!(&**x, Expr::Cast(_, Ty::Ref(..)));
@@ -3082,8 +3148,7 @@ impl<'a> Fx<'a> {
     pub fn eq_code(&mut self, a: &str, b: &str, t: &Ty) -> R<String> {
         let t = self.deep(t);
         Ok(match &t {
-            Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool => format!("({} == {})", a, b),
-            Ty::FnPtr(..) => format!("((void*)({}) == (void*)({}))", a, b),
+            Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool | Ty::FnPtr(..) => format!("({} == {})", a, b),
             Ty::Str => format!("(strcmp({}, {}) == 0)", a, b),
             Ty::String => format!("({0}.len == {1}.len && memcmp({0}.p, {1}.p, {0}.len) == 0)", a, b),
             Ty::Unit => "1".into(),
@@ -4608,6 +4673,75 @@ fn root_var(e: &Expr) -> Option<&str> {
     }
 }
 
+// the field path of a place expression: a.b.c -> [a, b, c]; indexing and derefs keep the path of their base
+fn place_path(e: &Expr) -> Option<Vec<String>> {
+    match e {
+        Expr::Var(n) => Some(vec![n.clone()]),
+        Expr::Field(b, f) => place_path(b).map(|mut p| {
+            p.push(f.clone());
+            p
+        }),
+        Expr::Index(b, _) | Expr::Deref(b) => place_path(b),
+        _ => None,
+    }
+}
+
+fn overlap(p: &[String], q: &[String]) -> bool {
+    let k = p.len().min(q.len());
+    p[..k] == q[..k]
+}
+
+// every maximal place expression mentioned in e (a.x inside f(a.x) is a.x, not a)
+fn places_in(e: &Expr) -> Vec<Vec<String>> {
+    let mut covered: HashSet<*const Expr> = HashSet::new();
+    let mut out = Vec::new();
+    walk(e, &mut |n| {
+        if covered.contains(&(n as *const Expr)) {
+            if let Expr::Field(b, _) | Expr::Deref(b) | Expr::Index(b, _) = n {
+                covered.insert(&**b as *const Expr);
+            }
+            return;
+        }
+        if let Some(p) = place_path(n) {
+            out.push(p);
+            if let Expr::Field(b, _) | Expr::Deref(b) | Expr::Index(b, _) = n {
+                covered.insert(&**b as *const Expr);
+            }
+        }
+    });
+    // closures capture whole variables
+    walk(e, &mut |n| {
+        if let Expr::Closure(..) = n {
+            let mut v = Vec::new();
+            crate::ext::free_vars(n, &mut v);
+            out.extend(v.into_iter().map(|x| vec![x]));
+        }
+    });
+    out
+}
+
+// the places this code mutates (mutating method receivers, assignment targets, &mut borrows)
+fn mutated_places(e: &Expr) -> Vec<(Vec<String>, &'static str)> {
+    const MUTATING: &[&str] = &["push", "push_str", "insert", "remove", "clear", "sort", "sort_by", "sort_by_key", "sort_unstable", "sort_unstable_by", "sort_unstable_by_key", "dedup", "retain", "truncate", "pop", "extend", "extend_from_slice", "append", "drain", "swap", "reverse", "fill", "iter_mut", "get_mut", "entry", "swap_remove", "first_mut", "last_mut", "values_mut", "as_mut"];
+    let mut out = Vec::new();
+    walk(e, &mut |n| match n {
+        Expr::MCall(r, m, _, _) if MUTATING.contains(&m.as_str()) => out.extend(place_path(r).map(|p| (p, "mutable"))),
+        Expr::Assign(_, l, _) => out.extend(place_path(l).map(|p| (p, "assign"))),
+        Expr::Ref(true, inner) => out.extend(place_path(inner).map(|p| (p, "mutable"))),
+        _ => {}
+    });
+    out
+}
+
+// `let r = <init>`: the borrowed place, if init borrows one
+fn borrow_place(init: &Expr) -> Option<Vec<String>> {
+    match init {
+        Expr::Ref(_, e) => place_path(e),
+        Expr::MCall(r, _, _, _) => place_path(r),
+        _ => None,
+    }
+}
+
 // `let r = <init>`: does init borrow a variable, and mutably?
 fn borrow_of(init: &Expr) -> Option<(String, bool)> {
     const SHARED: &[&str] = &["as_str", "as_slice", "as_bytes", "iter", "get", "first", "last", "keys", "values", "as_ref", "chars", "split", "split_whitespace", "lines", "trim", "windows", "chunks", "bytes", "char_indices"];
@@ -4740,6 +4874,7 @@ pub fn check_borrows(b: &Block) -> R<()> {
         if &x == r {
             continue;
         }
+        let bp = borrow_place(init).unwrap_or_else(|| vec![x.clone()]);
         // the borrow's last use
         let Some(last) = (i + 1..=n).rev().find(|&j| mentions_at(j, r)) else { continue };
         for j in i + 1..=last {
@@ -4751,14 +4886,14 @@ pub fn check_borrows(b: &Block) -> R<()> {
             }
             let Some(e) = at(j) else { continue };
             if mutable {
-                if mentions_at(j, &x) {
-                    return Err(if mutates(e, &x).is_some() {
+                if mentions_at(j, &x) && places_in(e).iter().any(|p| overlap(p, &bp)) {
+                    return Err(if mutated_places(e).iter().any(|(p, _)| overlap(p, &bp)) {
                         format!("cannot borrow `{x}` as mutable more than once at a time: `{r}` is used later (error[E0499])")
                     } else {
                         format!("cannot borrow `{x}` as immutable because it is also borrowed as mutable by `{r}`, which is used later (error[E0502])")
                     });
                 }
-            } else if let Some(kind) = mutates(e, &x) {
+            } else if let Some(kind) = mutated_places(e).iter().find(|(p, _)| overlap(p, &bp)).map(|x| x.1) {
                 return Err(if kind == "assign" {
                     format!("cannot assign to `{x}` because it is borrowed by `{r}`, which is used later (error[E0506])")
                 } else {

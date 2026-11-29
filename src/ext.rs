@@ -2892,6 +2892,30 @@ impl<'a> Fx<'a> {
                         };
                         Ok(Source { setup, head, init, elem: v, elem_ty: ety })
                     }
+                    ("into_iter" | "by_ref", Ty::Named(n) | Ty::App(n, _)) if a.is_empty() && self.g.impls.contains(&(n.clone(), "Iterator".into())) => {
+                        // a value of a type implementing Iterator (a stored range, a user iterator): call next() until None
+                        if rev {
+                            return Err(".rev() on a user iterator is not supported yet".into());
+                        }
+                        let t = bt.clone();
+                        let (name, gargs) = self.resolve_method(&t, "next")?.ok_or("iterator without next()")?;
+                        let it = self.fresh("it");
+                        let brk = self.loops.last().map(|l| l.brk.clone()).ok_or("internal: iterator loop")?;
+                        // by_ref on a place advances that place; otherwise the loop owns a copy
+                        let (setup, place) = if m == "by_ref" && lv { (format!("{}* {} = &{}; ", cty(&t), it, bc), format!("(*{})", it)) } else { (format!("{} {} = {}; ", cty(&t), it, bc), it.clone()) };
+                        self.scopes.push(vec![("__iter".into(), t.clone(), place.clone())]);
+                        let r = self.call_fn_pub(&name, gargs, Some((place.clone(), t.clone(), true)), &[]);
+                        self.scopes.pop();
+                        let (call, ot) = r?;
+                        let el = match self.resolve(&ot) {
+                            Ty::Opt(x) => *x,
+                            _ => return Err("next() must return an Option".into()),
+                        };
+                        let o = self.fresh("nx");
+                        let i = self.fresh("i");
+                        self.use_ty(&ot);
+                        Ok(Source { setup, head: "for (;;)".into(), init: format!("{} {} = {}; if (!{}.tag) goto {}; {} {} = {}.val; ", cty(&ot), o, call, o, brk, cty(&el), i, o), elem: i, elem_ty: el })
+                    }
                     (_, Ty::Var(_)) => Err("type annotations needed before iterating".into()),
                     (_, t) => Err(format!("cannot iterate over {} with .{}() yet", show(&self.deep(t)), m)),
                 }

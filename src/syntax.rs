@@ -1157,6 +1157,9 @@ impl<'a> Parser<'a> {
                 ts.push(self.ty()?);
                 if !self.eat(",") {
                     self.expect(")")?;
+                    if ts.len() == 1 {
+                        return Ok(ts.pop().unwrap()); // `(T)` is just T; `(T,)` is a one-tuple
+                    }
                     break;
                 }
             }
@@ -4364,4 +4367,111 @@ pub fn subst_params(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
         Ty::Assoc(b, n) => Ty::Assoc(Box::new(r(b)), n.clone()),
         t => t.clone(),
     }
+}
+
+// std::ops range types as ordinary generic structs: `let r = 0..10;`, `r.contains(&x)`, `r.start`, iterating a stored range
+const RANGE_PRELUDE: &str = r#"
+#[derive(Clone, PartialEq)]
+pub struct Range<Idx> { pub start: Idx, pub end: Idx }
+impl<Idx> Range<Idx> {
+    pub fn contains(&self, item: &Idx) -> bool { *item >= self.start && *item < self.end }
+    pub fn is_empty(&self) -> bool { !(self.start < self.end) }
+    pub fn len(&self) -> usize { if self.start < self.end { (self.end - self.start) as usize } else { 0 } }
+    pub fn size_hint(&self) -> (usize, Option<usize>) { let n = self.len(); (n, Some(n)) }
+    pub fn next_back(&mut self) -> Option<Idx> { if self.start < self.end { self.end = self.end - 1; Some(self.end) } else { None } }
+}
+impl<Idx> Range<Idx> {
+    pub fn into_iter(self) -> Range<Idx> { self }
+}
+impl<Idx> Iterator for Range<Idx> {
+    type Item = Idx;
+    fn next(&mut self) -> Option<Idx> { if self.start < self.end { let n = self.start; self.start = n + 1; Some(n) } else { None } }
+}
+impl<Idx: fmt::Debug> fmt::Debug for Range<Idx> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "{:?}..{:?}", self.start, self.end) }
+}
+#[derive(Clone, PartialEq)]
+pub struct RangeInclusive<Idx> { start: Idx, end: Idx, exhausted: bool }
+impl<Idx> RangeInclusive<Idx> {
+    pub fn new(start: Idx, end: Idx) -> RangeInclusive<Idx> { RangeInclusive { start: start, end: end, exhausted: false } }
+    pub fn start(&self) -> &Idx { &self.start }
+    pub fn end(&self) -> &Idx { &self.end }
+    pub fn into_inner(self) -> (Idx, Idx) { (self.start, self.end) }
+    pub fn contains(&self, item: &Idx) -> bool { *item >= self.start && *item <= self.end }
+    pub fn is_empty(&self) -> bool { self.exhausted || !(self.start <= self.end) }
+    pub fn len(&self) -> usize { if self.is_empty() { 0 } else { (self.end - self.start) as usize + 1 } }
+    pub fn size_hint(&self) -> (usize, Option<usize>) { let n = self.len(); (n, Some(n)) }
+    pub fn next_back(&mut self) -> Option<Idx> {
+        if self.exhausted || self.start > self.end { return None; }
+        let n = self.end;
+        if self.start < n { self.end = n - 1; } else { self.exhausted = true; }
+        Some(n)
+    }
+}
+impl<Idx> RangeInclusive<Idx> {
+    pub fn into_iter(self) -> RangeInclusive<Idx> { self }
+}
+impl<Idx> Iterator for RangeInclusive<Idx> {
+    type Item = Idx;
+    fn next(&mut self) -> Option<Idx> {
+        if self.exhausted || self.start > self.end { return None; }
+        let n = self.start;
+        if n < self.end { self.start = n + 1; } else { self.exhausted = true; }
+        Some(n)
+    }
+}
+impl<Idx: fmt::Debug> fmt::Debug for RangeInclusive<Idx> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "{:?}..={:?}", self.start, self.end) }
+}
+#[derive(Clone, PartialEq)]
+pub struct RangeFrom<Idx> { pub start: Idx }
+impl<Idx> RangeFrom<Idx> {
+    pub fn contains(&self, item: &Idx) -> bool { *item >= self.start }
+}
+impl<Idx> RangeFrom<Idx> {
+    pub fn into_iter(self) -> RangeFrom<Idx> { self }
+}
+impl<Idx> Iterator for RangeFrom<Idx> {
+    type Item = Idx;
+    fn next(&mut self) -> Option<Idx> { let n = self.start; self.start = n + 1; Some(n) }
+}
+impl<Idx: fmt::Debug> fmt::Debug for RangeFrom<Idx> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "{:?}..", self.start) }
+}
+#[derive(Clone, Copy, PartialEq)]
+pub struct RangeTo<Idx> { pub end: Idx }
+impl<Idx> RangeTo<Idx> {
+    pub fn contains(&self, item: &Idx) -> bool { *item < self.end }
+}
+impl<Idx: fmt::Debug> fmt::Debug for RangeTo<Idx> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "..{:?}", self.end) }
+}
+#[derive(Clone, Copy, PartialEq)]
+pub struct RangeToInclusive<Idx> { pub end: Idx }
+impl<Idx> RangeToInclusive<Idx> {
+    pub fn contains(&self, item: &Idx) -> bool { *item <= self.end }
+}
+impl<Idx: fmt::Debug> fmt::Debug for RangeToInclusive<Idx> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "..={:?}", self.end) }
+}
+#[derive(Clone, Copy, PartialEq)]
+pub struct RangeFull;
+impl fmt::Debug for RangeFull {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "..") }
+}
+"#;
+
+// add the range types unless the program defines types of the same names itself
+pub fn add_range_prelude(prog: &mut Program) {
+    let names = ["Range", "RangeInclusive", "RangeFrom", "RangeTo", "RangeToInclusive", "RangeFull"];
+    if prog.structs.iter().any(|s| names.contains(&s.name.as_str())) || prog.enums.iter().any(|e| names.contains(&e.name.as_str())) {
+        return;
+    }
+    let Ok(lx) = lex(RANGE_PRELUDE) else { return };
+    let Ok(p) = parse(&lx) else { return };
+    prog.funcs.extend(p.funcs);
+    prog.structs.extend(p.structs);
+    prog.impls.extend(p.impls);
+    prog.impl_targs.extend(p.impl_targs);
+    prog.assoc.extend(p.assoc);
 }
