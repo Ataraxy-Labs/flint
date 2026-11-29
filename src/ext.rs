@@ -225,9 +225,13 @@ impl<'a> Fx<'a> {
                 Ty::Param(pn) => f.fn_bounds.iter().find(|b| &b.0 == pn).map(|b| self.norm_ty(&subst(&b.1, &map))),
                 _ => None,
             };
-            let typed = bound.and_then(|bt| self.closure_against_bound(a, &bt));
+            let typed = bound.clone().and_then(|bt| self.closure_against_bound(a, &bt));
             let a = typed.as_ref().unwrap_or(a);
             let (c, ct) = self.expr_coerce(a, p)?;
+            // a function value for an Fn-bounded parameter: the bound settles its signature
+            if let (Some(Ty::FnPtr(bp, br) | Ty::FnBox(bp, br)), Ty::FnPtr(..)) = (bound.as_ref().map(|b| self.resolve(b)), self.resolve(&ct)) {
+                let _ = self.unify(&Ty::FnPtr(bp, br), &ct, "function argument");
+            }
             self.consume(a, &ct);
             cs.push(self.slot(c, p));
         }

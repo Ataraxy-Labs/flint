@@ -2903,9 +2903,9 @@ impl<'a> Fx<'a> {
             }
         }
         if let Some(f) = self.g.funcs.get(n) {
-            if !f.generics.is_empty() {
-                return Err(format!("generic function `{}` used as a value is not supported yet", n));
-            }
+            // a generic function: instantiate it at fresh type variables, settled by the expected fn type
+            let gargs: Vec<Ty> = f.generics.iter().map(|_| self.new_var()).collect();
+            let gm: HashMap<String, Ty> = f.generics.iter().cloned().zip(gargs.iter().cloned()).collect();
             let mut ps: Vec<Ty> = Vec::new();
             if let (Some(sk), Some(st)) = (f.self_kind, &f.self_ty) {
                 ps.push(match sk {
@@ -2915,9 +2915,16 @@ impl<'a> Fx<'a> {
                 });
             }
             ps.extend(f.params.iter().map(|p| p.1.clone()));
-            let t = Ty::FnPtr(ps, Box::new(f.ret.clone()));
+            let ps: Vec<Ty> = ps.iter().map(|t| self.norm_ty(&subst(t, &gm))).collect();
+            let t = Ty::FnPtr(ps, Box::new(self.norm_ty(&subst(&f.ret, &gm))));
+            if let Some(e) = expect {
+                if let Ty::FnPtr(..) | Ty::FnBox(..) = self.resolve(e) {
+                    let w = match self.resolve(e) { Ty::FnBox(a, r) => Ty::FnPtr(a, r), w => w };
+                    let _ = self.unify(&w, &t, "function value");
+                }
+            }
             self.use_ty(&t);
-            let cname = self.request(n, &[]);
+            let cname = self.request(n, &gargs);
             return Ok((cname, t));
         }
         Err(format!("unknown variable `{}`", n))
