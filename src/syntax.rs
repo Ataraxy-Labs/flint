@@ -1607,7 +1607,13 @@ impl<'a> Parser<'a> {
                     } else {
                         n.clone()
                     };
+                    let full = if n == "self" && !path.is_empty() { path.clone() } else { full };
                     if local != "_" && local != "self" {
+                        // a renamed type (`use a::Foo as Bar`) is known to type parsing under its new name
+                        let last = full.rsplit("::").next().unwrap_or("").to_string();
+                        if local != last && local.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && last.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && !self.aliases.contains_key(&local) && !self.struct_names.contains(&local) && (self.struct_names.contains(&last) || self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if k == "enum" && *x == last))) {
+                            self.aliases.insert(local.clone(), Ty::Named(last));
+                        }
                         out.push((local, full));
                     } else if n == "self" && !path.is_empty() {
                         let last = path.rsplit("::").next().unwrap_or("").to_string();
