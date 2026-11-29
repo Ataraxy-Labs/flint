@@ -110,6 +110,22 @@ pub fn globals(p: &Program) -> R<Globals> {
                 funcs.insert(alt, g2);
                 continue;
             }
+            if f.trait_name.is_some() != funcs[&f.name].trait_name.is_some() {
+                // an inherent method and a trait method of the same name: calls pick the inherent one; the trait
+                // method stays reachable through dyn dispatch under its own name
+                let mut g2 = f.clone();
+                g2.name = format!("{}__trait", f.name);
+                if f.trait_name.is_none() {
+                    let old = funcs.remove(&f.name).unwrap();
+                    let mut o2 = old.clone();
+                    o2.name = format!("{}__trait", old.name);
+                    funcs.insert(o2.name.clone(), o2);
+                    funcs.insert(f.name.clone(), f.clone());
+                } else {
+                    funcs.insert(g2.name.clone(), g2);
+                }
+                continue;
+            }
             return Err(format!("function {} defined twice", f.name));
         }
         funcs.insert(f.name.clone(), f.clone());

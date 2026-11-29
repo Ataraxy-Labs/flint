@@ -807,6 +807,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.mod_depth += 1;
             if let Tok::Ident(m) = p.t[p.i - 2].clone() {
                 p.mod_names.push(m);
+                p.qualify_mod_fns(p.i - 1);
             }
         } else if p.mod_depth > 0 && p.is("}") {
             p.i += 1;
@@ -2429,6 +2430,60 @@ impl<'a> Parser<'a> {
             return Ok(Pat::Variant(name, vec![]));
         }
         Ok(Pat::Bind(name))
+    }
+
+    // functions declared directly in the `mod` block opening at `open` whose names are declared elsewhere too
+    // are named by their module path (`m::f`): calls `m::f()` from outside resolve to them, and references
+    // inside the module are rewritten to the qualified name
+    fn qualify_mod_fns(&mut self, open: usize) {
+        if self.dup_items.is_empty() {
+            return;
+        }
+        let close = open + tree_len(&self.t, open) - 1;
+        let mut names = Vec::new();
+        let mut depth = 0i32;
+        for k in open..close {
+            match &self.t[k] {
+                Tok::P("{") | Tok::P("(") | Tok::P("[") => depth += 1,
+                Tok::P("}") | Tok::P(")") | Tok::P("]") => depth -= 1,
+                Tok::Ident(kw) if depth == 1 && kw == "fn" => {
+                    if let Some(Tok::Ident(n)) = self.t.get(k + 1) {
+                        if self.dup_items.contains(n) && !names.contains(n) && !n.contains("::") {
+                            names.push(n.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let path = self.mod_names.join("::");
+        // nested `mod` blocks are qualified on their own
+        let mut skip = vec![false; close - open];
+        for k in open + 1..close {
+            if self.t[k] == Tok::Ident("mod".into()) && matches!(self.t.get(k + 1), Some(Tok::Ident(_))) && self.t.get(k + 2) == Some(&Tok::P("{")) {
+                let e = k + 2 + tree_len(&self.t, k + 2);
+                for x in k..e.min(close) {
+                    skip[x - open] = true;
+                }
+            }
+        }
+        for n in names {
+            let new = format!("{}::{}", path, n);
+            for k in open..close {
+                if skip[k - open] {
+                    continue;
+                }
+                if self.t[k] == Tok::Ident(n.clone()) {
+                    let prev = &self.t[k - 1];
+                    let next = self.t.get(k + 1).cloned().unwrap_or(Tok::Eof);
+                    let self_path = *prev == Tok::P("::") && matches!(self.t.get(k.wrapping_sub(2)), Some(Tok::Ident(x)) if x == "self");
+                    if (matches!(prev, Tok::P(".") | Tok::P("::") | Tok::P("$")) && !self_path) || next == Tok::P("!") || next == Tok::P(":") {
+                        continue;
+                    }
+                    self.t[k] = Tok::Ident(new.clone());
+                }
+            }
+        }
     }
 
     // items declared directly in the block at i (a `{`) whose names are declared elsewhere too get a unique
