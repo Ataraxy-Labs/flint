@@ -1766,6 +1766,11 @@ impl<'a> Parser<'a> {
                 Ty::App("FlIter".into(), vec![Ty::Char])
             }
             "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
+            // mem::Discriminant<T>: what mem::discriminant returns (the variant's index)
+            "Discriminant" if self.is("<") && !self.struct_names.contains(&short) => {
+                self.type_args()?;
+                Ty::Int("u64")
+            }
             "ExitCode" if !self.struct_names.contains(&short) => Ty::Int("u8"),
             // NonZero integers are their integers
             "NonZero" if self.is("<") && !self.struct_names.contains(&short) => self.type_args()?.remove(0),
@@ -6178,7 +6183,29 @@ impl<T> MaybeUninit<T> {
 }
 "#;
 
+// UnsafeCell<T>: a struct holding the value; get() hands out a raw pointer to it
+const UNSAFE_CELL_PRELUDE: &str = r#"
+pub struct UnsafeCell<T> { value: T }
+impl<T> UnsafeCell<T> {
+    pub const fn new(value: T) -> UnsafeCell<T> { UnsafeCell { value: value } }
+    pub fn get(&self) -> *mut T { &self.value as *const T as *mut T }
+    pub fn get_mut(&mut self) -> &mut T { &mut self.value }
+    pub fn into_inner(self) -> T { self.value }
+}
+"#;
+
 pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
+    if src.contains("UnsafeCell") && !prog.structs.iter().any(|s| s.name == "UnsafeCell") {
+        if let Ok(lx) = lex(UNSAFE_CELL_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
+    }
     if src.contains("MaybeUninit") && !prog.structs.iter().any(|s| s.name == "MaybeUninit") {
         if let Ok(lx) = lex(MAYBE_UNINIT_PRELUDE) {
             if let Ok(p) = parse(&lx) {

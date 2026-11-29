@@ -1425,7 +1425,9 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         let dt = x.deep(t);
         if matches!(dt, Ty::Ref(..)) && cty(&dt).ends_with('*') && !has_var(&dt) {
             // a const reference is one promoted value with one address, shared by every unit (weak symbol)
-            h.push_str(&format!("__attribute__((weak)) {0} fl_cst_{1}_v; static inline {0} fl_cst_{1}(void) {{ if (!fl_cst_{1}_v) fl_cst_{1}_v = ({2}); return fl_cst_{1}_v; }}\n#define c_{1} (fl_cst_{1}())\n", cty(&dt), cn, c));
+            // the promoted value moves to the heap: a compound literal in the initializer dies when it returns
+            let init = if c.contains("[1]){") { format!("({{ {0} __p0 = ({1}); {0} __h = malloc(sizeof *__h ? sizeof *__h : 1); memcpy(__h, __p0, sizeof *__h); __h; }})", cty(&dt), c) } else { format!("({})", c) };
+            h.push_str(&format!("__attribute__((weak)) {0} fl_cst_{1}_v; static inline {0} fl_cst_{1}(void) {{ if (!fl_cst_{1}_v) fl_cst_{1}_v = {2}; return fl_cst_{1}_v; }}\n#define c_{1} (fl_cst_{1}())\n", cty(&dt), cn, init));
             continue;
         }
         h.push_str(&format!("#define c_{} ({})\n", cn, c));
