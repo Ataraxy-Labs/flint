@@ -226,6 +226,33 @@ impl<'a> Fx<'a> {
 
     // the function implementing method `m` for type `t`, with its type arguments (impl generics bound from `t`,
     // the method's own generics as fresh variables)
+    // several impls define this method for the same type name (impl Foo for Option<i32> / Option<u32>):
+    // keep the one whose impl target fits the receiver
+    pub fn overload_by_self(&mut self, name: &str, gargs: Vec<Ty>, recv: &Ty) -> (String, Vec<Ty>) {
+        let Some(list) = self.g.overloads.get(name).cloned() else { return (name.to_string(), gargs) };
+        let fit: Vec<String> = list
+            .iter()
+            .filter(|c| {
+                let Some(st) = self.g.funcs[*c].self_ty.clone() else { return false };
+                let mut map = HashMap::new();
+                match_ty(&st, recv, &mut map);
+                let st = subst(&st, &map);
+                !has_var(&st) && self.fits(&st, recv)
+            })
+            .cloned()
+            .collect();
+        if fit.len() != 1 || fit[0] == name {
+            return (name.to_string(), gargs);
+        }
+        let f = &self.g.funcs[&fit[0]];
+        let mut map = HashMap::new();
+        if let Some(st) = &f.self_ty {
+            match_ty(st, recv, &mut map);
+        }
+        let g2: Vec<Ty> = f.generics.clone().iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
+        (fit[0].clone(), g2)
+    }
+
     pub fn resolve_method(&mut self, t: &Ty, m: &str) -> R<Option<(String, Vec<Ty>)>> {
         // an integer literal of undecided type: pick the integer type that has this method (i32 when several do)
         let mut inner = self.resolve(t);
@@ -2433,6 +2460,7 @@ impl<'a> Fx<'a> {
                 let inherent = matches!(bt, Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) | Ty::Str | Ty::String | Ty::Opt(_)) || matches!(&bt, Ty::Ref(i, _) if matches!(**i, Ty::Slice(_)));
                 let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next") || matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains"));
                 if !shadowed {
+                    let (name, gargs) = self.overload_by_self(&name, gargs, &bt);
                     return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
                 }
             }
