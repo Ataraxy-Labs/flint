@@ -454,6 +454,10 @@ impl<'a> Fx<'a> {
                 Ty::Param(pn) => f.fn_bounds.iter().find(|b| &b.0 == pn).map(|b| self.norm_ty(&subst(&b.1, &map))),
                 _ => None,
             };
+            // the arguments so far may already decide this one through a `P: Tr<A>` bound (`test(1i16, Default::default())`)
+            if k > 0 && matches!(self.resolve(p), Ty::Var(_)) {
+                self.infer_by_bound_args(name, &map);
+            }
             let typed = bound.clone().and_then(|bt| self.closure_against_bound(a, &bt));
             let a = typed.as_ref().unwrap_or(a);
             // a float literal for a parameter bounded by user traits takes the float type implementing them
