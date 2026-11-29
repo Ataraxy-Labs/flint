@@ -419,36 +419,6 @@ pub fn subst(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
     }
 }
 
-// <Concrete as Trait>::Name inside a field type, resolved from the impls once the generics are substituted
-pub fn assoc_g(g: &Globals, t: &Ty) -> Ty {
-    let r = |x: &Ty| assoc_g(g, x);
-    match t {
-        Ty::Assoc(b, n) => {
-            let b = r(b);
-            if !has_var(&b) && !matches!(b, Ty::Param(_) | Ty::Assoc(..)) {
-                let key = crate::syntax::type_key(&b);
-                if let Some((at, _, target)) = g.assoc.get(&(key, n.clone())).cloned() {
-                    let mut map: HashMap<String, Ty> = HashMap::new();
-                    crate::ext::match_ty(&target, &b, &mut map);
-                    return r(&subst(&at, &map));
-                }
-            }
-            Ty::Assoc(Box::new(b), n.clone())
-        }
-        Ty::Ref(i, m) => Ty::Ref(Box::new(r(i)), *m),
-        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(r).collect()),
-        Ty::Array(i, n) => Ty::Array(Box::new(r(i)), *n),
-        Ty::Opt(i) => Ty::Opt(Box::new(r(i))),
-        Ty::Res(a, b) => Ty::Res(Box::new(r(a)), Box::new(r(b))),
-        Ty::App(n, a) => Ty::App(n.clone(), a.iter().map(r).collect()),
-        Ty::Vec(i) => Ty::Vec(Box::new(r(i))),
-        Ty::Boxed(i) => Ty::Boxed(Box::new(r(i))),
-        Ty::Slice(i) => Ty::Slice(Box::new(r(i))),
-        Ty::Rc(i) => Ty::Rc(Box::new(r(i))),
-        t => t.clone(),
-    }
-}
-
 pub fn struct_fields(g: &Globals, t: &Ty) -> Option<(Vec<(String, Ty)>, bool)> {
     let (n, args) = match t {
         Ty::Named(n) => (n, &[][..]),
@@ -1175,6 +1145,15 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
         let t = x.pending_maps[done_maps].clone();
         done_maps += 1;
         x.gen_map_helpers(&t)?;
+    }
+    // a type nothing in this body decides (an unused closure's capture, a never-pushed Vec, an unconstrained
+    // generic argument): rustc fixed it from code flint does not type-check, so no value of it is ever inspected here
+    {
+        let n = *x.tv_n.borrow();
+        let mut tv = x.tvars.borrow_mut();
+        for id in 1..=n {
+            tv.entry(id).or_insert(Ty::Unit);
+        }
     }
     let mut defs = Vec::new();
     let mut seen = HashSet::new();
@@ -3894,7 +3873,7 @@ impl<'a> Fx<'a> {
                     parts.push(format!(".m_{} = {}.m_{}", f, tmp, f));
                 }
             }
-        } else if fs.len() != fields.len() {
+        } else if fs.len() != fields.len() && !(fs.len() == 1 && self.g.structs.get(n).map_or(false, |d| d.union)) {
             return Err(format!("{} literal needs all {} fields", n, fields.len()));
         }
         if let Some((k, _)) = &target {
@@ -4241,7 +4220,8 @@ impl<'a> Fx<'a> {
                     return Err(format!("unknown struct pattern {}", name));
                 };
                 conds.extend(cond);
-                if !rest && fs.len() != fields.len() {
+                let is_union = matches!(&ty, Ty::Named(x) | Ty::App(x, _) if self.g.structs.get(x).map_or(false, |d| d.union));
+                if !rest && fs.len() != fields.len() && !(is_union && fs.len() == 1) {
                     return Err(format!("pattern {} must list every field or end with `..`", name));
                 }
                 for (f, q) in fs {
