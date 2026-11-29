@@ -1280,9 +1280,10 @@ impl<'a> Fx<'a> {
             }
             ("Box::new", 1) => {
                 let hint = match &exp {
-                    Some(Ty::Boxed(i)) if !matches!(**i, Ty::Dyn(_)) => Some((**i).clone()),
+                    Some(Ty::Boxed(i)) if !matches!(**i, Ty::Dyn(_)) && crate::emit::unsized_elem(&self.deep(i)).is_none() => Some((**i).clone()),
                     _ => None,
                 };
+                let hint = hint.or_else(|| targs.first().map(|t| self.src_ty(t)));
                 let (c, t) = match &hint {
                     Some(h) => self.expr_coerce(&args[0], h)?,
                     None => self.expr(&args[0], None)?,
@@ -2123,6 +2124,7 @@ impl<'a> Fx<'a> {
                 let Ty::Slice(el) = *s else { unreachable!() };
                 (format!("{0}.p[fl_idx({1}, {0}.len)]", c, ic), *el)
             }
+            Ty::Slice(el) => (format!("{0}.p[fl_idx({1}, {0}.len)]", c, ic), *el),
             Ty::Str | Ty::String => return Err("strings cannot be indexed by position (use .chars().nth(i) or .as_bytes()[i])".into()),
             Ty::Var(_) => return Err("type annotations needed before indexing".into()),
             t => return Err(format!("cannot index into {}", show(&self.deep(&t)))),
@@ -2274,6 +2276,11 @@ impl<'a> Fx<'a> {
         let (rc, rt) = match (recv, &parse_hint) {
             (Expr::MCall(r2, pm, pt, pa), Some(h)) if pm == "parse" && pt.is_empty() && pa.is_empty() => self.parse_call(r2, Some(h.clone()))?,
             _ => self.expr(recv, None)?,
+        };
+        // an unsized [T] value (a slice tail of an unsized struct) is its fat pointer: methods see a &[T]
+        let rt = match self.resolve(&rt) {
+            Ty::Slice(e) => Ty::Ref(Box::new(Ty::Slice(e)), true),
+            _ => rt,
         };
         // raw-pointer arithmetic and access (references and raw pointers share a representation)
         // a raw pointer's as_ptr / as_mut_ptr (NonNull): the pointer itself
