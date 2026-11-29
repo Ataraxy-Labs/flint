@@ -4374,6 +4374,11 @@ impl<'a> Parser<'a> {
                             break;
                         }
                     }
+                    if !targs.is_empty() && self.struct_names.contains(&name) {
+                        // `S::<T> { .. }`: the type arguments fix the struct type (a coercion to S<T>)
+                        let t = Ty::App(name.clone(), targs);
+                        return Ok(Expr::Cast(Box::new(Expr::StructLit(name, fs)), t));
+                    }
                     return Ok(Expr::StructLit(name, fs));
                 }
                 if !targs.is_empty() {
