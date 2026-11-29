@@ -813,8 +813,11 @@ impl<'a> Fx<'a> {
             if id >= GLOBAL_CLOSURE {
                 let mut vals = Vec::new();
                 for a in args {
-                    vals.push(self.expr(a, None)?);
+                    let v = self.expr(a, None)?;
+                    self.consume(a, &v.1);
+                    vals.push(v);
                 }
+                self.closure_args_owned = true;
                 return self.apply_global(id - GLOBAL_CLOSURE, &env, vals);
             }
         }
@@ -2868,6 +2871,9 @@ impl<'a> Fx<'a> {
         if owned {
             if let Ok((_, t)) = &r {
                 if self.resolve(t) != Ty::Never {
+                    // `|x| x` hands the parameter back
+                    let t = t.clone();
+                    self.consume(&body, &t);
                     let scope = self.scopes.last().cloned().unwrap_or_default();
                     drops = self.drop_calls(&scope)?;
                 }
@@ -5598,6 +5604,18 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 Ok(Source { setup: setup + &setup2, head, init, elem: i, elem_ty: t })
             }
             Expr::MCall(r, m, _, a) => {
+                // `x.iter()` on a user type that only derefs to a collection iterates the target
+                if matches!(m.as_str(), "iter" | "iter_mut") && a.is_empty() && !matches!(&**r, Expr::MCall(_, d, _, _) if d == "deref" || d == "deref_mut") {
+                    if let Some(Ty::Named(n) | Ty::App(n, _)) = self.peek_ty(r).map(|t| t.deref_all().clone()) {
+                        let own = Ty::Named(n.clone());
+                        if self.g.impls.contains(&(n.clone(), "Deref".into())) && !self.g.impls.contains(&(n.clone(), "Iterator".into())) && !self.g.funcs.contains_key(&format!("{}::{}", n, m)) {
+                            let _ = own;
+                            let d = if m == "iter_mut" && self.g.impls.contains(&(n.clone(), "DerefMut".into())) { "deref_mut" } else { "deref" };
+                            let through = Expr::MCall(Box::new(Expr::MCall(r.clone(), d.into(), vec![], vec![])), m.clone(), vec![], vec![]);
+                            return self.source(&through, rev, _rest);
+                        }
+                    }
+                }
                 let (bc, bt) = self.expr(r, None)?;
                 let lv = is_lvalue(r);
                 let mut mode = match m.as_str() {

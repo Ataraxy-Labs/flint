@@ -4614,8 +4614,12 @@ impl<'a> Fx<'a> {
                 if let Ty::Closure(id) = self.resolve(&t) {
                     let mut vals = Vec::new();
                     for a in args {
-                        vals.push(self.expr(a, None)?);
+                        let v = self.expr(a, None)?;
+                        self.consume(a, &v.1);
+                        vals.push(v);
                     }
+                    // a direct call moves its arguments in: the parameters end with the body
+                    self.closure_args_owned = true;
                     if id >= GLOBAL_CLOSURE {
                         return self.apply_global(id - GLOBAL_CLOSURE, &c, vals);
                     }
