@@ -20,3 +20,4 @@ tests/mem/r_*
 tests/mem/f_*
 conformance/cache/
 conformance/results.json
+bin/
