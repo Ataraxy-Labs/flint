@@ -223,6 +223,9 @@ impl<'a> Fx<'a> {
         if args.is_empty() {
             return fname(name);
         }
+        // associated types that are decidable now are named by what they are (the instance list resolves them too)
+        let args: Vec<Ty> = args.iter().map(|t| self.norm_ty(t)).collect();
+        let args = &args[..];
         self.reqs.push((name.to_string(), args.to_vec()));
         inst_name(name, args)
     }
@@ -279,6 +282,24 @@ impl<'a> Fx<'a> {
             format!("__any::{}", m)
         } else {
             return Ok(None);
+        };
+        // an inherent method and a trait method on a reference type (`impl Tr for &&Foo`): autoderef reaches the
+        // receiver's own type first
+        let name = {
+            let depth = |t: &Ty| {
+                let mut d = 0;
+                let mut t = t.clone();
+                while let Ty::Ref(i, _) = t {
+                    d += 1;
+                    t = *i;
+                }
+                d
+            };
+            let tr = format!("{}__trait", name);
+            match (self.g.funcs.get(&tr).and_then(|f| f.self_ty.clone()), self.g.funcs[&name].self_ty.clone()) {
+                (Some(ts), Some(is)) if depth(&ts) > 0 && depth(&ts) == depth(&self.deep(&raw_t)) && depth(&is) != depth(&ts) => tr,
+                _ => name,
+            }
         };
         let f = &self.g.funcs[&name];
         let mut map: HashMap<String, Ty> = HashMap::new();
@@ -381,6 +402,16 @@ impl<'a> Fx<'a> {
             };
             let typed = bound.clone().and_then(|bt| self.closure_against_bound(a, &bt));
             let a = typed.as_ref().unwrap_or(a);
+            // a float literal for a parameter bounded by user traits takes the float type implementing them
+            if let (Expr::Float(lit), Ty::Param(pn), Ty::Var(_)) = (a, &f.params[k].1, self.resolve(p)) {
+                if !lit.ends_with("f32") && !lit.ends_with("f64") {
+                    let trs: Vec<String> = self.g.bounds.get(name).map(|bs| bs.iter().filter(|(q, t)| q == pn && self.g.traits.contains(t)).map(|(_, t)| t.clone()).collect()).unwrap_or_default();
+                    let has = |k: &str| !trs.is_empty() && trs.iter().all(|t| self.g.impls.contains(&(k.to_string(), t.clone())));
+                    if has("f32") && !has("f64") {
+                        self.unify(&Ty::Float("f32"), p, "trait bound")?;
+                    }
+                }
+            }
             let (c, ct) = self.expr_coerce(a, p)?;
             // an iterator for an `Iterator<Item = X>`-bounded parameter: the bound settles its item type
             if let Some(Ty::App(bn, ba)) = bound.as_ref().map(|b| self.resolve(b)) {
@@ -513,6 +544,11 @@ impl<'a> Fx<'a> {
     }
 
     pub fn call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        if self.lookup(name).is_none() {
+            if let Some(base) = unhygiene(name) {
+                return self.call(base, targs, args, expect);
+            }
+        }
         if !targs.is_empty() && self.lookup(name).is_none() {
             // Some::<T>(x) / E::V::<T>(x): the type arguments fix the enum type
             if let Some(h) = self.turbofish_hint(name, targs) {
@@ -1417,7 +1453,7 @@ impl<'a> Fx<'a> {
                 self.consume(&args[0], &t);
                 (format!("({{ (void)({}); }})", c), Ty::Unit)
             }
-            ("ManuallyDrop::new" | "mem::ManuallyDrop::new" | "UnsafeCell::new" | "cell::UnsafeCell::new" | "hint::black_box" | "black_box" | "convert::identity" | "identity", 1) if !self.g.funcs.contains_key(name) => return Ok(Some(match &exp {
+            ("UnsafeCell::new" | "cell::UnsafeCell::new" | "hint::black_box" | "black_box" | "convert::identity" | "identity", 1) if !self.g.funcs.contains_key(name) => return Ok(Some(match &exp {
                 Some(e) => self.expr_coerce(&args[0], &e.clone())?,
                 None => self.expr(&args[0], None)?,
             })),
@@ -2595,6 +2631,24 @@ impl<'a> Fx<'a> {
         }
         if let Ty::Named(_) | Ty::App(..) = &bt {
             if let Some((name0, _)) = self.resolve_method(&bt, m)? {
+                // `impl Tr for &&Foo` next to an inherent Foo method: the receiver's own reference depth decides
+                let name0 = {
+                    let depth = |t: &Ty| {
+                        let mut d = 0;
+                        let mut t = t.clone();
+                        while let Ty::Ref(i, _) = t {
+                            d += 1;
+                            t = *i;
+                        }
+                        d
+                    };
+                    let tr = format!("{}__trait", name0);
+                    let rd = depth(&self.deep(&rt));
+                    match (self.g.funcs.get(&tr).and_then(|f| f.self_ty.clone()), self.g.funcs.get(&name0).and_then(|f| f.self_ty.clone())) {
+                        (Some(ts), Some(is)) if depth(&ts) > 0 && depth(&ts) == rd && depth(&is) != rd => tr,
+                        _ => name0,
+                    }
+                };
                 let name = if self.g.overloads.contains_key(&name0) {
                     if args.is_empty() {
                         // no arguments to go by: choose by the type the caller expects back
@@ -2638,6 +2692,7 @@ impl<'a> Fx<'a> {
                 let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next") || (matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains") && !matches!(bt, Ty::Opt(_))));
                 if !shadowed {
                     let (name, gargs) = self.overload_by_self(&name, gargs, &bt);
+                    self.apply_targs(&name, &gargs, &targs)?;
                     return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
                 }
             }
@@ -2647,6 +2702,7 @@ impl<'a> Fx<'a> {
             let st = Ty::Slice(e.clone());
             if self.g.funcs.contains_key(&format!("slice::{}", m)) {
                 if let Some((name, gargs)) = self.resolve_method(&st, m)? {
+                    self.apply_targs(&name, &gargs, &targs)?;
                     return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
                 }
             }
@@ -2672,6 +2728,20 @@ impl<'a> Fx<'a> {
             Err(e) if SOURCES.contains(&m) => self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec())).map_err(|_| e),
             r => r,
         }
+    }
+
+    // turbofish arguments on a method name its own generics (the last ones)
+    fn apply_targs(&mut self, name: &str, gargs: &[Ty], targs: &[Ty]) -> R<()> {
+        if targs.is_empty() {
+            return Ok(());
+        }
+        let own = self.g.funcs[name].generics.len().saturating_sub(targs.len());
+        for (k, t) in targs.iter().enumerate() {
+            if let Some(v) = gargs.get(own + k) {
+                self.unify(v, t, "type argument")?;
+            }
+        }
+        Ok(())
     }
 
     // is `e` an iterator object (a stored / passed iterator)?
@@ -4924,11 +4994,29 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             _ => None,
         };
         if let Some(o) = obj {
+            let z = self.fresh("zo");
+            // a borrowed iterator object (or a place) is stepped in place: the caller sees it advance
+            if self.iter_obj(&o) {
+                let (c, t) = self.expr(&o, None)?;
+                let (pc, el) = match self.resolve(&t) {
+                    Ty::Ref(i, _) => match self.resolve(&i) {
+                        Ty::App(n, a) if n == "FlIter" => (c.clone(), a[0].clone()),
+                        _ => (String::new(), Ty::Unit),
+                    },
+                    Ty::App(n, a) if n == "FlIter" && (is_lvalue(&o) || c.starts_with("(*")) => (format!("(&{})", c), a[0].clone()),
+                    _ => (String::new(), Ty::Unit),
+                };
+                if !pc.is_empty() {
+                    let (nx, _) = self.iter_helpers(&el)?;
+                    let it = Ty::App("FlIter".into(), vec![el.clone()]);
+                    let ot = Ty::Opt(Box::new(el.clone()));
+                    return Ok((format!("{}* {z} = {}; {} {z}_o; ", cty(&it), pc, cty(&ot)), format!("({z}_o = {nx}({z})).tag"), format!("{z}_o.val"), el));
+                }
+            }
             let (c, el) = self.iter_value(&o)?;
             let (nx, _) = self.iter_helpers(&el)?;
             let it = Ty::App("FlIter".into(), vec![el.clone()]);
             let ot = Ty::Opt(Box::new(el.clone()));
-            let z = self.fresh("zo");
             return Ok((format!("{} {z} = {}; {} {z}_o; ", cty(&it), c, cty(&ot)), format!("({z}_o = {nx}(&{z})).tag"), format!("{z}_o.val"), el));
         }
         let src = self.source(e, false, rest)?;
