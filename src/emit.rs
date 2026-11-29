@@ -3236,11 +3236,22 @@ impl<'a> Fx<'a> {
             let tmp = self.fresh("upd");
             base_tmp = Some((tmp, bc));
         }
+        // C evaluates initializers in no fixed order: with side effects in play, evaluate them first, in source order
+        let effectful = |e: &Expr| !matches!(e, Expr::Var(_) | Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Char(_) | Expr::Str(_) | Expr::Field(..) | Expr::Ref(..));
+        let hoist = fs.iter().filter(|(_, v)| effectful(v)).count() > 1;
+        let mut pre = String::new();
         for (f, v) in fs {
             let ft = fields.iter().find(|(k, _)| k == f).map(|(_, t)| t.clone()).ok_or_else(|| format!("no field {} on {}", f, n))?;
             let (c, ct) = self.expr_coerce(v, &ft)?;
             self.consume(v, &ct);
             let c = self.slot(c, &ft);
+            let c = if hoist && effectful(v) {
+                let tmp = self.fresh("fi");
+                pre.push_str(&format!("__typeof__({}) {} = {}; ", c, tmp, c));
+                tmp
+            } else {
+                c
+            };
             parts.push(match &target {
                 Some((_, vn)) => format!(".u.v_{}.m_{} = {}", vn, f, c),
                 None => format!(".m_{} = {}", f, c),
@@ -3263,7 +3274,10 @@ impl<'a> Fx<'a> {
         }
         self.use_ty(&ty);
         if let Some((tmp, bc)) = base_tmp {
-            return Ok((format!("({{ {} {} = {}; ({}){{ {} }}; }})", cty(&ty), tmp, bc, cty(&ty), parts.join(", ")), ty));
+            return Ok((format!("({{ {} {} {} = {}; ({}){{ {} }}; }})", pre, cty(&ty), tmp, bc, cty(&ty), parts.join(", ")), ty));
+        }
+        if !pre.is_empty() {
+            return Ok((format!("({{ {}({}){{ {} }}; }})", pre, cty(&ty), parts.join(", ")), ty));
         }
         Ok((format!("(({}){{ {} }})", cty(&ty), parts.join(", ")), ty))
     }
@@ -3585,6 +3599,21 @@ impl<'a> Fx<'a> {
     }
 
     fn match_expr(&mut self, scrut: &Expr, arms: &[(Pat, Option<Expr>, Expr)], expect: Option<&Ty>) -> R<(String, Ty)> {
+        // a guarded arm with or-patterns that bind: when the guard fails for one alternative the next is tried,
+        // so each alternative becomes an arm of its own
+        if arms.iter().any(|(p, g, _)| g.is_some() && pat_has_or(p) && !crate::emit::pat_names_of(p).is_empty()) {
+            let mut out = Vec::new();
+            for (p, g, b) in arms {
+                if g.is_some() && pat_has_or(p) {
+                    for alt in or_alternatives(p) {
+                        out.push((alt, g.clone(), b.clone()));
+                    }
+                } else {
+                    out.push((p.clone(), g.clone(), b.clone()));
+                }
+            }
+            return self.match_expr(scrut, &out, expect);
+        }
         let (sc, st) = self.expr(scrut, None)?;
         let st = self.resolve(&st);
         let m = self.fresh("m");
@@ -4474,4 +4503,59 @@ pub fn check_borrows(b: &Block) -> R<()> {
         }
     }
     Ok(())
+}
+
+fn pat_has_or(p: &Pat) -> bool {
+    match p {
+        Pat::Or(_) => true,
+        Pat::Tuple(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().any(pat_has_or),
+        Pat::Struct(_, fs, _) => fs.iter().any(|(_, q)| pat_has_or(q)),
+        Pat::Ref(q) | Pat::At(_, q) => pat_has_or(q),
+        _ => false,
+    }
+}
+
+pub fn pat_names_of(p: &Pat) -> Vec<String> {
+    let mut v = Vec::new();
+    fn go(p: &Pat, v: &mut Vec<String>) {
+        match p {
+            Pat::Bind(n) => v.push(n.clone()),
+            Pat::At(n, q) => {
+                v.push(n.clone());
+                go(q, v);
+            }
+            Pat::Rest(Some(n)) => v.push(n.clone()),
+            Pat::Or(ps) | Pat::Tuple(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().for_each(|q| go(q, v)),
+            Pat::Struct(_, fs, _) => fs.iter().for_each(|(_, q)| go(q, v)),
+            Pat::Ref(q) => go(q, v),
+            _ => {}
+        }
+    }
+    go(p, &mut v);
+    v
+}
+
+// every or-free pattern an or-pattern stands for, leftmost alternatives first, the last `|` varying fastest
+fn or_alternatives(p: &Pat) -> Vec<Pat> {
+    fn product(ps: &[Pat]) -> Vec<Vec<Pat>> {
+        let mut acc: Vec<Vec<Pat>> = vec![vec![]];
+        for q in ps {
+            let alts = or_alternatives(q);
+            acc = acc.into_iter().flat_map(|pre| alts.iter().map(move |a| { let mut v = pre.clone(); v.push(a.clone()); v })).collect();
+        }
+        acc
+    }
+    match p {
+        Pat::Or(ps) => ps.iter().flat_map(or_alternatives).collect(),
+        Pat::Tuple(ps) => product(ps).into_iter().map(Pat::Tuple).collect(),
+        Pat::Slice(ps) => product(ps).into_iter().map(Pat::Slice).collect(),
+        Pat::Variant(n, ps) => product(ps).into_iter().map(|v| Pat::Variant(n.clone(), v)).collect(),
+        Pat::Struct(n, fs, r) => {
+            let qs: Vec<Pat> = fs.iter().map(|(_, q)| q.clone()).collect();
+            product(&qs).into_iter().map(|v| Pat::Struct(n.clone(), fs.iter().map(|(f, _)| f.clone()).zip(v).collect(), *r)).collect()
+        }
+        Pat::Ref(q) => or_alternatives(q).into_iter().map(|a| Pat::Ref(Box::new(a))).collect(),
+        Pat::At(n, q) => or_alternatives(q).into_iter().map(|a| Pat::At(n.clone(), Box::new(a))).collect(),
+        _ => vec![p.clone()],
+    }
 }
