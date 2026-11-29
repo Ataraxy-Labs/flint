@@ -623,7 +623,7 @@ impl<'a> Fx<'a> {
                 return self.method(&args[0], m, &[], &args[1..], expect);
             }
         }
-        if !self.g.funcs.contains_key(&name) && name.ends_with("::from") && args.len() == 1 {
+        if !self.g.funcs.contains_key(&name) && name.ends_with("::from") && args.len() == 1 && !self.g.traits.contains(name.trim_end_matches("::from")) {
             let owner = name.trim_end_matches("::from").to_string();
             let (c, t) = self.expr(&args[0], None)?;
             let to = if let Some(d) = self.g.structs.get(&owner).map(|d| d.generics.len()).or_else(|| self.g.enums.get(&owner).map(|d| d.generics.len())) {
@@ -764,6 +764,33 @@ impl<'a> Fx<'a> {
                     let full = format!("{}::{}", key, m);
                     if self.g.funcs.contains_key(&full) {
                         return self.call(&full, targs, args, expect).map(Some);
+                    }
+                }
+            }
+            // only one type implements it: that one
+            let impls: Vec<String> = self.g.funcs.iter().filter(|(k, f)| f.trait_name.as_deref() == Some(seg) && k.rsplit("::").next() == Some(m) && !k.starts_with("__any::")).map(|(k, _)| k.clone()).collect();
+            if impls.len() == 1 && expect.map_or(true, |e| matches!(self.resolve(e), Ty::Var(_))) {
+                return self.call(&impls[0], targs, args, expect).map(Some);
+            }
+            // Self from an argument declared as Self / &Self
+            let sig = self.g.trait_sigs[seg].iter().find(|f| f.name.rsplit("::").next() == Some(m) && f.self_kind.is_none()).cloned();
+            if let Some(sig) = sig {
+                for (k, (_, pt)) in sig.params.iter().enumerate() {
+                    let is_self = match pt {
+                        Ty::Param(p) => p == "Self",
+                        Ty::Ref(i, _) => matches!(&**i, Ty::Param(p) if p == "Self"),
+                        _ => false,
+                    };
+                    if !is_self || k >= args.len() {
+                        continue;
+                    }
+                    if let Some(at) = self.peek_ty(&args[k]) {
+                        let (_, at) = self.deref_code("", &at);
+                        let key = crate::syntax::type_key(&self.deep(&at));
+                        let full = format!("{}::{}", key, m);
+                        if self.g.funcs.contains_key(&full) {
+                            return self.call(&full, targs, args, expect).map(Some);
+                        }
                     }
                 }
             }
@@ -1313,7 +1340,7 @@ impl<'a> Fx<'a> {
                 };
                 return self.int_try_from(&args[0], &to).map(Some);
             }
-            (_, 1) if n.ends_with("::from") && matches!(n.split("::").next(), Some("i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "i128" | "u128" | "f64" | "f32")) => {
+            (_, 1) if n.ends_with("::from") && !self.g.funcs.contains_key(n) && matches!(n.split("::").next(), Some("i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "i128" | "u128" | "f64" | "f32")) => {
                 let tn = n.split("::").next().unwrap();
                 let t = if tn.starts_with('f') { Ty::Float(if tn == "f32" { "f32" } else { "f64" }) } else { Ty::Int(Box::leak(tn.to_string().into_boxed_str())) };
                 let (c, _) = self.expr(&args[0], None)?;
