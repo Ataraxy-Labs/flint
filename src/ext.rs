@@ -351,6 +351,23 @@ impl<'a> Fx<'a> {
         Ok(())
     }
 
+    // does a type implement Clone? (user types: derived or implemented; containers: when their contents do)
+    fn is_clone_ty(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Named(n) | Ty::App(n, _) if self.g.structs.contains_key(n) || self.g.enums.contains_key(n) => {
+                if !(crate::syntax::CLONE_DERIVES.lock().unwrap().contains(n) || self.g.impls.contains(&(n.clone(), "Clone".to_string())) || self.g.structs.get(n).map_or(false, |d| d.copy) || self.g.enums.get(n).map_or(false, |d| d.copy)) {
+                    // only types the program declares are judged; std ones flint models as structs are Clone
+                    return matches!(n.as_str(), "Range" | "RangeInclusive" | "RangeFrom" | "RangeTo" | "RangeToInclusive" | "PhantomData" | "BoxError" | "Ordering" | "FlIter");
+                }
+                true
+            }
+            Ty::Opt(i) | Ty::Vec(i) | Ty::Boxed(i) | Ty::Array(i, _) => self.is_clone_ty(i),
+            Ty::Res(a, b) => self.is_clone_ty(a) && self.is_clone_ty(b),
+            Ty::Tuple(ts) => ts.iter().all(|x| self.is_clone_ty(x)),
+            _ => true,
+        }
+    }
+
     // `P: Tr<A..>` with P or A still open: the one impl of Tr that fits decides them
     fn infer_by_bound_args(&mut self, name: &str, map: &HashMap<String, Ty>) {
         let Some(bas) = crate::syntax::BOUND_ARGS.lock().unwrap().get(name).cloned() else { return };
@@ -568,6 +585,11 @@ impl<'a> Fx<'a> {
                     }
                     match t2.clone() {
                         Ty::Ref(i, _) if !matches!(self.resolve(&i), Ty::Slice(_)) => {
+                            c2 = format!("(*{})", c2);
+                            t2 = self.resolve(&i);
+                        }
+                        // a Box auto-derefs to what it holds (`impl Tr for &isize` called on a Box<isize>)
+                        Ty::Boxed(i) if !matches!(self.resolve(&i), Ty::Slice(_) | Ty::Dyn(_)) => {
                             c2 = format!("(*{})", c2);
                             t2 = self.resolve(&i);
                         }
@@ -2637,6 +2659,14 @@ impl<'a> Fx<'a> {
             _ => self.expr(recv, None)?,
         };
         // an unsized [T] value (a slice tail of an unsized struct) is its fat pointer: methods see a &[T]
+        // `r.clone()` on a reference to a type that is not Clone copies the reference (`&T: Clone`)
+        if m == "clone" && args.is_empty() {
+            if let Ty::Ref(inner, false) = self.resolve(&rt) {
+                if !self.is_clone_ty(&self.deep(&inner)) {
+                    return Ok((rc, self.resolve(&rt)));
+                }
+            }
+        }
         // `(*boxed_dyn).m()`: the trait object is the fat pointer that was dereferenced
         let rc = match (self.resolve(&rt), rc.strip_prefix("(*").and_then(|x| x.strip_suffix(')'))) {
             (Ty::Dyn(_), Some(inner)) if inner.chars().try_fold(0i32, |d, c| match c { '(' => Some(d + 1), ')' if d == 0 => None, ')' => Some(d - 1), _ => Some(d) }) == Some(0) => inner.to_string(),
@@ -3514,7 +3544,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
         }
         let mut t = t.clone();
         // methods that hand back the same value (clone, Cell::get, into a Box / Option) keep a literal's type open
-        let keeps_literal = nargs == 0 && (matches!(m, "clone" | "to_owned" | "get")
+        let keeps_literal = (nargs == 1 && matches!(m, "set" | "replace")) || nargs == 0 && (matches!(m, "clone" | "to_owned" | "get" | "take")
             || (m == "into" && matches!(expect.map(|e| self.resolve(e)), Some(Ty::Boxed(i) | Ty::Opt(i)) if matches!(self.resolve(&i), Ty::Var(_)) || is_flex(&self.resolve(&i)))));
         if is_flex(&t) && t.is_int() && !keeps_literal {
             let want = match expect.map(|e| self.resolve(e)) {

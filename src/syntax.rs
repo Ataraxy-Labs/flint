@@ -32,6 +32,9 @@ thread_local! {
     static PAT_TARGS: std::cell::RefCell<Option<(String, Vec<Ty>)>> = const { std::cell::RefCell::new(None) };
 }
 
+// types with #[derive(Clone)] or #[derive(Copy)]
+pub static CLONE_DERIVES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
 // methods with `where Self: Sized` (never called through a trait object, so not in its vtable)
 pub static SIZED_SELF: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
@@ -2497,6 +2500,9 @@ impl<'a> Parser<'a> {
     }
 
     fn note_reprs(&mut self, name: &str) {
+        if self.derives.iter().any(|d| d == "Clone" || d == "Copy") {
+            CLONE_DERIVES.lock().unwrap().insert(name.to_string());
+        }
         let r: Vec<String> = self.derives.iter().filter_map(|d| d.strip_prefix("repr:")).map(String::from).collect();
         if !r.is_empty() {
             REPRS.lock().unwrap().insert(name.to_string(), r);
@@ -4171,6 +4177,10 @@ impl<'a> Parser<'a> {
             Tok::ByteStr(s) => {
                 // b"..." is a &[u8; N]
                 self.i += 1;
+                if s.is_empty() {
+                    // b"": no element says u8
+                    return Ok(Expr::Ref(false, Box::new(Expr::Cast(Box::new(Expr::Array(vec![])), Ty::Array(Box::new(Ty::Int("u8")), 0)))));
+                }
                 Ok(Expr::Ref(false, Box::new(Expr::Array(s.chars().map(|b| Expr::Int(format!("{}u8", b as u32))).collect()))))
             }
             Tok::P("(") => {
