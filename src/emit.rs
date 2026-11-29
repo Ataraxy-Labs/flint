@@ -1412,7 +1412,9 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         let dt = x.deep(t);
         if matches!(dt, Ty::Ref(..)) && cty(&dt).ends_with('*') && !has_var(&dt) {
             // a const reference is one promoted value with one address, shared by every unit (weak symbol)
-            h.push_str(&format!("__attribute__((weak)) {0} fl_cst_{1}_v; static inline {0} fl_cst_{1}(void) {{ if (!fl_cst_{1}_v) fl_cst_{1}_v = ({2}); return fl_cst_{1}_v; }}\n#define c_{1} (fl_cst_{1}())\n", cty(&dt), cn, c));
+            // the promoted value moves to the heap: a compound literal in the initializer dies when it returns
+            let init = if c.contains("[1]){") { format!("({{ {0} __p0 = ({1}); {0} __h = malloc(sizeof *__h ? sizeof *__h : 1); memcpy(__h, __p0, sizeof *__h); __h; }})", cty(&dt), c) } else { format!("({})", c) };
+            h.push_str(&format!("__attribute__((weak)) {0} fl_cst_{1}_v; static inline {0} fl_cst_{1}(void) {{ if (!fl_cst_{1}_v) fl_cst_{1}_v = {2}; return fl_cst_{1}_v; }}\n#define c_{1} (fl_cst_{1}())\n", cty(&dt), cn, init));
             continue;
         }
         h.push_str(&format!("#define c_{} ({})\n", cn, c));
@@ -4525,6 +4527,8 @@ impl<'a> Fx<'a> {
                         (c, t.clone())
                     }
                     (Ty::FnPtr(..), Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
+                    // a function's address as a data pointer (`foo as *const u8`)
+                    (Ty::FnPtr(..), Ty::Ref(..)) => (format!("(({})(void*)({}))", cty(&t), c), t.clone()),
                     (Ty::Ref(a, _) | Ty::Boxed(a), Ty::Ref(b, _) | Ty::Boxed(b)) if matches!(**b, Ty::Dyn(_)) && !matches!(self.resolve(a), Ty::Dyn(_)) => {
                         // `x as &dyn Trait`
                         let c2 = self.coerce(&c, &from, &t).ok_or_else(|| format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t)))?;

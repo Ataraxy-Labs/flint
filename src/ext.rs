@@ -306,6 +306,23 @@ impl<'a> Fx<'a> {
                 _ => name,
             }
         };
+        // an impl whose where-clause the receiver does not meet (`impl<T> Down for W<T> where T: Foo` on W<i32>)
+        // does not apply: a blanket impl's method does
+        let blanket = format!("__any::{}", m);
+        let name = if !name.starts_with("__any::") && self.g.funcs.contains_key(&blanket) && {
+            let f = &self.g.funcs[&name];
+            let mut pm: HashMap<String, Ty> = HashMap::new();
+            if let Some(st) = &f.self_ty {
+                let st = match st { Ty::Ref(i, _) => (**i).clone(), s => s.clone() };
+                match_ty(&st, &t, &mut pm);
+            }
+            self.g.bounds.get(&name).map_or(false, |bs| bs.iter().any(|(p, tr)| {
+                self.g.traits.contains(tr) && pm.get(p).map_or(false, |pt| {
+                    let pt = self.deep(pt);
+                    !has_var(&pt) && !matches!(pt, Ty::Int(k) if k.starts_with('?')) && !matches!(pt, Ty::Param(_)) && !self.implements(&crate::syntax::type_key(&pt), tr, 0)
+                })
+            }))
+        } { blanket } else { name };
         let f = &self.g.funcs[&name];
         let mut map: HashMap<String, Ty> = HashMap::new();
         if let Some(st) = &f.self_ty {
@@ -2588,15 +2605,17 @@ impl<'a> Fx<'a> {
         let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el))), m);
         self.use_ty(&st);
         // the base must stay addressable: take its address when it is a place
-        let rv_array = matches!(t, Ty::Array(..)) && !(is_lvalue(base) || c.starts_with("(*"));
+        // a const is a value (`#define c_X (..)`), not a place
+        let place = (is_lvalue(base) && !c.starts_with("c_")) || c.starts_with("(*");
+        let rv_array = matches!(t, Ty::Array(..)) && !place;
         if rv_array {
             // a temporary array: the slice outlives this expression, so the array lives on the heap
             let bind = format!("{0}* {1}__p = malloc(sizeof({0})); *{1}__p = {2};", cty(&t), tmp, c);
             let ptr = format!("{}__p->a", tmp);
             return Ok((format!("({{ {} uint64_t __a = {}, __b = {}; fl_range_check(__a, __b, {}); ({}){{ {} + __a, __b - __a }}; }})", bind, lo_c, hi, len, cty(&st), ptr), st));
         }
-        let bind = if is_lvalue(base) || c.starts_with("(*") { format!("{0}* {1}__p = &{2}; {0} {1} = *{1}__p;", cty(&t), tmp, c) } else { format!("{} {} = {};", cty(&t), tmp, c) };
-        let ptr = if is_lvalue(base) || c.starts_with("(*") { ptr.replacen(&tmp, &format!("{}__p->", tmp), 1).replace("->.", "->") } else { ptr };
+        let bind = if place { format!("{0}* {1}__p = &{2}; {0} {1} = *{1}__p;", cty(&t), tmp, c) } else { format!("{} {} = {};", cty(&t), tmp, c) };
+        let ptr = if place { ptr.replacen(&tmp, &format!("{}__p->", tmp), 1).replace("->.", "->") } else { ptr };
         Ok((format!("({{ {} uint64_t __a = {}, __b = {}; fl_range_check(__a, __b, {}); ({}){{ {} + __a, __b - __a }}; }})", bind, lo_c, hi, len, cty(&st), ptr), st))
     }
 
