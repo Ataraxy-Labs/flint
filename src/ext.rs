@@ -1311,8 +1311,13 @@ impl<'a> Fx<'a> {
                 let t = match &exp {
                     Some(t @ Ty::Ptr(..)) => t.clone(),
                     Some(Ty::Ref(i, m)) => Ty::Ptr(i.clone(), *m),
+                    _ if targs.len() == 1 => Ty::Ptr(Box::new(self.src_ty(&targs[0])), n.ends_with("mut")),
                     _ => Ty::Ptr(Box::new(self.new_var()), n.ends_with("mut")),
                 };
+                if let (Some(ta), Ty::Ptr(i, _)) = (targs.first(), &t) {
+                    let ta = self.src_ty(ta);
+                    self.unify(i, &ta, "ptr::null")?;
+                }
                 self.use_ty(&t);
                 (format!("(({})0)", cty(&self.deep(&t))), t)
             }
@@ -1524,6 +1529,19 @@ impl<'a> Fx<'a> {
                     other => return Err(format!("Box::into_raw needs a Box, found {}", show(&other))),
                 }
             }
+            ("slice::from_raw_parts" | "slice::from_raw_parts_mut" | "from_raw_parts" | "from_raw_parts_mut" | "ptr::slice_from_raw_parts" | "ptr::slice_from_raw_parts_mut" | "slice_from_raw_parts" | "slice_from_raw_parts_mut", 2) if !self.g.funcs.contains_key(name) => {
+                // a slice from its parts: the data pointer and the length
+                let (c, t) = self.expr(&args[0], None)?;
+                let (k, _) = self.expr_coerce(&args[1], &Ty::Int("usize"))?;
+                let el = match self.resolve(&t) {
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => *i,
+                    other => return Err(format!("from_raw_parts needs a pointer, found {}", show(&other))),
+                };
+                let m = n.ends_with("_mut");
+                let st = if n.contains("slice_from_raw_parts") { Ty::Ptr(Box::new(Ty::Slice(Box::new(el.clone()))), m) } else { Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m) };
+                self.use_ty(&st);
+                (format!("(({}){{ ({}*)({}), {} }})", cty(&st), self.cty_late(&el), c, k), st)
+            }
             ("Box::from_raw", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
                 match self.resolve(&t) {
@@ -1581,7 +1599,21 @@ impl<'a> Fx<'a> {
                 (format!("({{ const char* __d = {}; int __e = fl_write_file({}, __d, strlen(__d)); __e ? ({2}){{ .tag = 1, .u.err = {{ __e }} }} : ({2}){{ .tag = 0 }}; }})", d, path, cty(&rt)), rt)
             }
             ("Rc::new" | "Arc::new" | "sync::Arc::new" | "rc::Rc::new", 1) => {
+                // through RefCell::new / Cell::new (the cell is its contents)
+                let mut inner_arg = &args[0];
+                while let Expr::Call(f, _, a) = inner_arg {
+                    if a.len() == 1 && matches!(f.as_str(), "RefCell::new" | "Cell::new" | "cell::RefCell::new") {
+                        inner_arg = &a[0];
+                    } else {
+                        break;
+                    }
+                }
                 let hint = match &exp {
+                    // Rc<[T]> from an array: the array's elements are T, the caller unsizes it
+                    Some(Ty::Ref(i, _)) if matches!(self.resolve(i), Ty::Slice(_)) => match (self.resolve(i), inner_arg) {
+                        (Ty::Slice(e), Expr::Array(xs)) => Some(Ty::Array(e, xs.len())),
+                        _ => None,
+                    },
                     Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) && !crate::emit::unsized_app(&self.deep(i)) => Some((**i).clone()),
                     _ => None,
                 };
@@ -1682,6 +1714,15 @@ impl<'a> Fx<'a> {
                         return Ok(Some((format!("((uint64_t)(uintptr_t)({}).vt[{}])", c, k), Ty::Int("usize"))));
                     }
                 }
+                // an unsized struct: its sized prefix, then the tail the fat pointer describes
+                if let Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Ptr(i, _) = self.resolve(&t) {
+                    let it = self.deep(&i);
+                    if crate::emit::unsized_app(&it) {
+                        self.use_ty(&Ty::Ref(Box::new(it.clone()), false));
+                        let (sz, al) = self.unsized_size_align(&c, &it)?;
+                        return Ok(Some((if n.ends_with("align_of_val") { al } else { sz }, Ty::Int("usize"))));
+                    }
+                }
                 let t = match self.resolve(&t) {
                     Ty::Ref(i, _) => *i,
                     t => t,
@@ -1725,7 +1766,9 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 let Expr::Str(path) = &args[0] else { return Err("offset_of! needs a field path".into()) };
                 let fields: Vec<String> = path.split('.').map(|f| format!("m_{}", f)).collect();
-                (format!("((uint64_t)__builtin_offsetof({}, {}))", cty(&t), fields.join(".")), Ty::Int("usize"))
+                // an unsized struct's storage holds its sized prefix
+                let ct = if crate::emit::unsized_app(&self.deep(&t)) { format!("struct {}", crate::emit::unsized_store(&self.deep(&t))) } else { cty(&t) };
+                (format!("((uint64_t)__builtin_offsetof({}, {}))", ct, fields.join(".")), Ty::Int("usize"))
             }
             ("__repeat_array", 2) => {
                 let (xc, xt) = self.expr(&args[0], None)?;
@@ -2384,6 +2427,54 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // size and alignment (as C expressions) of the unsized struct value behind the fat pointer `c`
+    pub fn unsized_size_align(&mut self, c: &str, t: &Ty) -> R<(String, String)> {
+        // the chain of structs down to the unsized tail, and the field path to it
+        let mut stores = Vec::new();
+        let mut packs = Vec::new();
+        let mut path = Vec::new();
+        let mut cur = t.clone();
+        let leaf = loop {
+            let fs = struct_fields(self.g, &cur).map(|f| f.0).unwrap_or_default();
+            let Some((f, ft)) = fs.last().cloned() else { return Err(format!("{} has no unsized tail", show(&cur))) };
+            stores.push(crate::emit::unsized_store(&cur));
+            packs.push(crate::emit::unsized_pack(&cur));
+            path.push(format!("m_{}", f));
+            match ft {
+                Ty::App(..) => cur = ft,
+                other => break other,
+            }
+        };
+        match leaf {
+            Ty::Slice(e) => {
+                let al = format!("((uint64_t)_Alignof(struct {}))", stores[0]);
+                let sz = format!("({{ uint64_t __a = _Alignof(struct {0}); uint64_t __s = __builtin_offsetof(struct {0}, {1}) + ({2}).len * sizeof({3}); (__s + __a - 1) / __a * __a; }})", stores[0], path.join("."), c, fty(&self.deep(&e)));
+                Ok((sz, al))
+            }
+            Ty::Dyn(tr) => {
+                let k = self.dyn_drop_index(&tr);
+                // alignment: the largest of every prefix's and the concrete tail's
+                let mut al = "__sv.al".to_string();
+                let mut offs = Vec::new();
+                for (st, pk) in stores.iter().zip(&packs).rev() {
+                    // this level's tail starts after its prefix, rounded up to everything below it (capped by `packed`)
+                    if let Some(k) = pk {
+                        al = format!("FL_MINU({}, {}ULL)", al, k);
+                    }
+                    offs.push(format!("((__builtin_offsetof(struct {0}, _end) + {1} - 1) / {1} * {1})", st, al));
+                    al = format!("FL_MAXU({}, (uint64_t)_Alignof(struct {}))", al, st);
+                    if let Some(k) = pk {
+                        al = format!("FL_MINU({}, {}ULL)", al, k);
+                    }
+                }
+                let pre = format!("__auto_type __sv = {}; uint64_t __a = {};", c, al);
+                let sz = format!("({{ {} uint64_t __s = {} + (uint64_t)(uintptr_t)__sv.vt[{}]; (__s + __a - 1) / __a * __a; }})", pre, offs.join(" + "), k + 1);
+                Ok((sz, format!("({{ {} __a; }})", pre)))
+            }
+            other => Err(format!("size of unsized {} is not supported", show(&other))),
+        }
+    }
+
     // methods of raw pointers: arithmetic, null checks, reads and writes, casts
     fn raw_ptr_method(&mut self, rc: &str, inner: &Ty, pm: bool, m: &str, targs: &[Ty], args: &[Expr]) -> R<Option<(String, Ty)>> {
         let pt = Ty::Ptr(Box::new(inner.clone()), pm);
@@ -2409,7 +2500,15 @@ impl<'a> Fx<'a> {
                 let to = targs.first().cloned().map(|t| self.src_ty(&t)).unwrap_or_else(|| self.new_var());
                 let t = Ty::Ptr(Box::new(to), pm);
                 self.use_ty(&t);
-                (format!("(({})({}))", cty(&self.deep(&t)), rc), t)
+                // a fat pointer casts by its data address
+                let di = self.deep(inner);
+                let data = match &di {
+                    Ty::Dyn(_) => format!("({}).d", rc),
+                    Ty::Slice(_) => format!("({}).p", rc),
+                    _ if crate::emit::unsized_app(&di) => format!("({}).p", rc),
+                    _ => rc.to_string(),
+                };
+                (format!("(({})({}))", self.cty_late(&t), data), t)
             }
             ("cast_mut", 0) => (rc.to_string(), Ty::Ptr(Box::new(inner.clone()), true)),
             ("cast_const", 0) => (rc.to_string(), Ty::Ptr(Box::new(inner.clone()), false)),
@@ -2421,17 +2520,32 @@ impl<'a> Fx<'a> {
             }
             ("as_ptr", 0) => (rc.to_string(), Ty::Ptr(Box::new(inner.clone()), true)),
             ("is_aligned", 0) => (format!("(((uintptr_t)({}) % _Alignof({})) == 0)", rc, cty(&self.deep(inner))), Ty::Bool),
-            ("offset_from", 1) => {
+            ("offset_from" | "offset_from_unsigned" | "sub_ptr" | "byte_offset_from" | "byte_offset_from_unsigned", 1) => {
                 let (o, _) = self.expr(&args[0], None)?;
-                (format!("((int64_t)(({}) - ({})))", rc, o), Ty::Int("isize"))
+                if m.starts_with("byte_") {
+                    return Ok(Some((format!("((int64_t)((uintptr_t)({}) - (uintptr_t)({})))", rc, o), Ty::Int(if m.ends_with("unsigned") { "usize" } else { "isize" }))));
+                }
+                if m != "offset_from" && !rust_zst(self, inner) {
+                    return Ok(Some((format!("({{ __auto_type __pa = {}; ((uint64_t)((uintptr_t)__pa - (uintptr_t)({})) / sizeof(*__pa)); }})", rc, o), Ty::Int("usize"))));
+                }
+                // the distance in elements, from the two addresses (no C pointer arithmetic: the pointers may be anywhere)
+                if rust_zst(self, inner) {
+                    (format!("((void)({}), (void)({}), (int64_t)0)", rc, o), Ty::Int("isize"))
+                } else {
+                    (format!("({{ __auto_type __pa = {}; ((int64_t)((uintptr_t)__pa - (uintptr_t)({})) / (int64_t)sizeof(*__pa)); }})", rc, o), Ty::Int("isize"))
+                }
             }
             (_, 1) if matches!(base, "add" | "offset" | "sub") => {
                 let (k, _) = self.expr(&args[0], Some(&Ty::Int(if base == "offset" { "isize" } else { "usize" })))?;
                 let op = if base == "sub" { "-" } else { "+" };
                 if byte {
-                    (format!("(({})((char*)({}) {} ({})))", cty(&self.deep(&pt)), rc, op, k), pt)
+                    (format!("(({})((uintptr_t)({}) {} (uintptr_t)({})))", cty(&self.deep(&pt)), rc, op, k), pt)
+                } else if rust_zst(self, inner) {
+                    // a pointer to a zero-sized type does not move
+                    (format!("({{ __auto_type __pa = {}; (void)({}); __pa; }})", rc, k), pt)
                 } else {
-                    (format!("(({}) {} ({}))", rc, op, k), pt)
+                    // on the address, so wrapping_* and out-of-bounds offsets are defined
+                    (format!("({{ __auto_type __pa = {}; (__typeof__(__pa))((uintptr_t)__pa {} (uintptr_t)({}) * sizeof(*__pa)); }})", rc, op, k), pt)
                 }
             }
             _ => return Ok(None),
@@ -2544,6 +2658,9 @@ impl<'a> Fx<'a> {
                 let (ic, it) = self.expr(i, None)?;
                 let (rc, rty) = self.call_with_codes(&name, gargs, (c.clone(), rt.clone(), lv), vec![(ic, it)])?;
                 let inner = match self.resolve(&rty) {
+                    // an unsized Output (str, dyn Tr, [T]): the place is used through its fat pointer
+                    Ty::Str => return Ok((rc, Ty::Str)),
+                    Ty::Ref(x, _) if matches!(self.resolve(&x), Ty::Dyn(_) | Ty::Slice(_)) => return Ok((rc, *x)),
                     Ty::Ref(x, _) => *x,
                     _ => return Err("index() must return a reference".into()),
                 };
@@ -2907,6 +3024,10 @@ impl<'a> Fx<'a> {
                 let inherent = format!("dyn_{}::{}", crate::syntax::dyn_base(tr), m);
                 if self.g.funcs.contains_key(&inherent) && !self.g.trait_sigs.get(tr.as_str()).map_or(false, |v| v.iter().any(|f| f.name.rsplit("::").next() == Some(m))) {
                     return self.call_fn(&inherent, vec![], Some((bc.clone(), bt.clone(), lv)), args, expect);
+                }
+                // RefCell<dyn Tr> is its contents: borrowing it is the trait object
+                if matches!(m, "borrow" | "borrow_mut") && args.is_empty() && !self.g.trait_sigs.get(tr.as_str()).map_or(false, |v| v.iter().any(|f| f.name.rsplit("::").next() == Some(m))) {
+                    return Ok((bc.clone(), Ty::Ref(d.clone(), m == "borrow_mut")));
                 }
                 return self.dyn_call(&bc, tr, m, args);
             }
@@ -5797,4 +5918,13 @@ pub fn match_ty(pat: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
         }
         _ => {}
     }
+}
+
+// whether a raw pointer's pointee is known to be zero-sized (so pointer arithmetic leaves the address alone)
+fn rust_zst(fx: &Fx, t: &Ty) -> bool {
+    let t = fx.deep(t);
+    if has_var(&t) {
+        return false;
+    }
+    matches!(t, Ty::Unit) || matches!(rust_layout(&t, fx.g), Some((0, _, _)))
 }
