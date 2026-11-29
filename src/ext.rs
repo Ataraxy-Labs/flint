@@ -51,6 +51,11 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
         };
         return Some((v, t));
     }
+    if tn == "ErrorKind" || tn == "io::ErrorKind" {
+        // io::ErrorKind as a small integer
+        const KINDS: &[&str] = &["NotFound", "PermissionDenied", "ConnectionRefused", "ConnectionReset", "ConnectionAborted", "NotConnected", "AddrInUse", "AddrNotAvailable", "BrokenPipe", "AlreadyExists", "WouldBlock", "InvalidInput", "InvalidData", "TimedOut", "WriteZero", "Interrupted", "Unsupported", "UnexpectedEof", "OutOfMemory", "Other"];
+        return KINDS.iter().position(|x| *x == k).map(|i| (format!("((int32_t){})", i + 1), Ty::Int("i32")));
+    }
     if tn == "ExitCode" || tn == "process::ExitCode" {
         return match k {
             "SUCCESS" => Some(("((uint8_t)0)".into(), Ty::Int("u8"))),
@@ -1238,6 +1243,12 @@ impl<'a> Fx<'a> {
                     }
                 }
                 r
+            }
+            ("Error::new" | "io::Error::new", 2) if !self.g.funcs.contains_key(name) && !self.g.structs.contains_key("Error") => {
+                let (k, _) = self.expr_coerce(&args[0], &Ty::Int("i32"))?;
+                let (m, _) = self.expr(&args[1], None)?;
+                let t = Ty::Named("IoError".into());
+                (format!("({{ (void)({}); ((S_IoError){{ .m_code = {} }}); }})", m, k), t)
             }
             ("ExitCode::from" | "process::ExitCode::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
