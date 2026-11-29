@@ -3500,8 +3500,10 @@ impl<'a> Fx<'a> {
                 let raw_src = matches!(&**x, Expr::Cast(_, Ty::Ref(..)));
                 let (c, from) = if matches!(t, Ty::Ref(..)) || matches!(self.resolve(&from), Ty::Ref(..)) && t.is_int() && (raw_src || !matches!(self.resolve(&from), Ty::Ref(ref i, _) if i.is_num())) { (c, self.resolve(&from)) } else { self.deref_code(&c, &from) };
                 let from = if is_flex(&from) {
-                    self.unify(&Ty::Int("i32"), &from, "cast")?;
-                    Ty::Int("i32")
+                    // only u8 casts to char: a literal cast to char is a u8
+                    let k = if matches!(t, Ty::Char) { "u8" } else { "i32" };
+                    self.unify(&Ty::Int(k), &from, "cast")?;
+                    Ty::Int(k)
                 } else {
                     from
                 };
@@ -4852,6 +4854,12 @@ impl<'a> Fx<'a> {
                     }
                     Ty::Var(_) if matches!(last, "Some" | "None" | "Ok" | "Err") => {
                         return Err("type annotations needed before matching on this value".into());
+                    }
+                    Ty::Int(_) | Ty::Float(_) | Ty::Char if ps.is_empty() && matches!(name.rsplit("::").next(), Some("MIN" | "MAX")) => {
+                        // u8::MAX / i32::MIN as a pattern
+                        let (c, t) = self.var(name, Some(&ty))?;
+                        self.unify(&ty, &t, "pattern")?;
+                        conds.push(format!("({} == {})", code, c));
                     }
                     _ if ps.is_empty() && self.g.consts.contains_key(name.as_str()) => {
                         let (c, t) = self.var(name, None)?;
