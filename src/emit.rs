@@ -297,6 +297,7 @@ pub fn globals(p: &Program) -> R<Globals> {
                 let mut f = d.clone();
                 f.name = name.clone();
                 f.owner = Some(owner.clone());
+                crate::syntax::COPIED_DEFAULTS.lock().unwrap().insert(name.clone());
                 // bind `Self` to the target type: the default's generics are the impl's plus its own
                 let mut sub = HashMap::new();
                 sub.insert("Self".to_string(), target.clone());
@@ -1368,6 +1369,11 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
     }
     let mut defs = Vec::new();
     for f in g.funcs.values().filter(|f| f.generics.is_empty()) {
+        // a copied default method whose signature names a projection this impl lacks (`<Token as Deref>::Target`)
+        // is never callable: it has no types to declare
+        if crate::syntax::COPIED_DEFAULTS.lock().unwrap().contains(&f.name) && f.params.iter().map(|x| &x.1).chain(std::iter::once(&f.ret)).any(|t| format!("{:?}", norm_assoc(g, t)).contains("Assoc(")) {
+            continue;
+        }
         for t in f.params.iter().map(|x| &x.1).chain(std::iter::once(&f.ret)).chain(f.self_ty.iter()) {
             let mut deps = Vec::new();
             named_in(t, &mut deps);
@@ -1722,6 +1728,60 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
             tv.entry(id).or_insert(Ty::Unit);
         }
     }
+    let mut body = body;
+    // methods of several impls whose receiver type a later use decided: the impl that fits it
+    for (ph, cands, recv) in std::mem::take(&mut x.pending_overloads) {
+        let recv = x.deep(&recv);
+        let mut chosen = None;
+        for c in &cands {
+            let Some(st) = g.funcs[c].self_ty.clone() else { continue };
+            let mut map = HashMap::new();
+            crate::ext::match_ty(&st, &recv, &mut map);
+            let st2 = subst(&st, &map);
+            // the impl's bounds must hold too (`impl<T: MyCopy> Foo for Vec<T>` is not for Vec<Box<i32>>)
+            let bounds_ok = g.bounds.get(c).map_or(true, |bs| bs.iter().all(|(p, tr)| !g.traits.contains(tr) || map.get(p).map_or(true, |pt| {
+                let pt = x.deep(pt);
+                g.impls.contains(&(crate::syntax::type_key(&pt), tr.clone())) || g.blanket.iter().any(|(bt, _)| bt == tr)
+            })));
+            if !has_var(&st2) && x.fits(&st2, &recv) && bounds_ok {
+                let ga: Vec<Ty> = g.funcs[c].generics.iter().map(|gn| map.get(gn).cloned().unwrap_or(Ty::Unit)).collect();
+                chosen = Some((c.clone(), ga));
+                break;
+            }
+        }
+        let (c, ga) = chosen.ok_or("cannot tell which impl's method to call")?;
+        let cname = x.request(&c, &ga);
+        body = body.replace(&ph, &cname);
+        for hb in x.helper_bodies.iter_mut() {
+            *hb = hb.replace(&ph, &cname);
+        }
+    }
+    // `Trait::f()` calls whose Self a later use decided
+    for (ph, t, m) in std::mem::take(&mut x.pending_statics) {
+        let t = x.deep(&t);
+        let full = format!("{}::{}", crate::syntax::type_key(&t), m);
+        if !g.funcs.contains_key(&full) {
+            return Err(format!("cannot tell which type's {} to call", m));
+        }
+        let cname = x.request(&full, &[]);
+        body = body.replace(&ph, &format!("{}()", cname));
+        for hb in x.helper_bodies.iter_mut() {
+            *hb = hb.replace(&ph, &format!("{}()", cname));
+        }
+    }
+    // `Default::default()` values whose type a later use decided
+    let mut k = 0;
+    while k < x.pending_defaults.len() {
+        let (ph, t) = x.pending_defaults[k].clone();
+        k += 1;
+        let t = x.deep(&t);
+        x.use_ty(&t);
+        let code = x.default_code(&t)?;
+        body = body.replace(&ph, &code);
+        for hb in x.helper_bodies.iter_mut() {
+            *hb = hb.replace(&ph, &code);
+        }
+    }
     let mut defs = Vec::new();
     let mut seen = HashSet::new();
     let used = std::mem::take(&mut x.used);
@@ -1979,6 +2039,9 @@ pub struct Fx<'a> {
     pub promote: bool, // const/static initializer: borrowed temporaries live forever (rvalue static promotion)
     pub defer_temps: Option<Vec<(String, String)>>, // temporaries of a block's tail call chain: (declaration, drop)
     pub cast_defaults: Vec<(Ty, Ty)>, // `p as *const _` left open for later uses; the operand's type if none decides
+    pub pending_defaults: Vec<(String, Ty)>, // `Default::default()` before its type is known: placeholder, type
+    pub pending_statics: Vec<(String, Ty, String)>, // `Trait::f()` before Self is known: placeholder, Self, f
+    pub pending_overloads: Vec<(String, Vec<String>, Ty)>, // a method of several impls before the receiver is known
 }
 
 pub fn is_flex(t: &Ty) -> bool {
@@ -2015,7 +2078,7 @@ impl<'a> Fx<'a> {
             scope_unlocks: HashMap::new(),
             freeable: HashSet::new(),
             promote: false,
-            defer_temps: None, cast_defaults: vec![],
+            defer_temps: None, cast_defaults: vec![], pending_defaults: vec![], pending_statics: vec![], pending_overloads: vec![],
             flags: HashSet::new(),
             moved_fields: HashMap::new(),
             pending_clears: vec![],
@@ -4050,12 +4113,28 @@ impl<'a> Fx<'a> {
                 };
                 // an array literal owns its elements
                 self.consume(&xs[0], &t0);
-                let mut parts = vec![self.slot(c0, &t0)];
+                let mut t0 = t0;
+                let mut raw = vec![c0];
                 for x in &xs[1..] {
-                    let (c, _) = self.expr_coerce(x, &t0)?;
+                    let (c, _) = match self.expr_coerce(x, &t0) {
+                        Ok(r) => r,
+                        // a later element of a more general type (`[&s, "foo"]`): the earlier ones coerce to it
+                        Err(e) if hint.is_none() && matches!(self.resolve(&t0), Ty::Ref(..)) => {
+                            let (c, t) = self.expr(x, None)?;
+                            let mut redone = Vec::new();
+                            for r in &raw {
+                                redone.push(self.coerce(r, &t0, &t).ok_or(e.clone())?);
+                            }
+                            raw = redone;
+                            t0 = t;
+                            (c, t0.clone())
+                        }
+                        Err(e) => return Err(e),
+                    };
                     self.consume(x, &t0);
-                    parts.push(self.slot(c, &t0));
+                    raw.push(c);
                 }
+                let parts: Vec<String> = raw.into_iter().map(|c| self.slot(c, &t0)).collect();
                 let t = Ty::Array(Box::new(t0), xs.len());
                 self.use_ty(&t);
                 (format!("(({}){{ .a = {{ {} }} }})", cty(&t), parts.join(", ")), t)
@@ -4517,8 +4596,10 @@ impl<'a> Fx<'a> {
                 // std generic functions as values: size_of::<T> etc.
                 let short = n.trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("mem::");
                 if matches!(short, "size_of" | "align_of") && !self.g.funcs.contains_key(n.as_str()) {
+                    // a function item with nothing captured: a `fn() -> usize` value
                     let call = Expr::Call(n.clone(), targs.clone(), vec![]);
-                    return self.expr(&Expr::Closure(vec![], Box::new(call)), expect);
+                    let fp = Ty::FnPtr(vec![], Box::new(Ty::Int("usize")));
+                    return self.expr_coerce(&Expr::Closure(vec![], Box::new(call)), &fp);
                 }
                 // a user generic function with explicit type arguments
                 if let Some(f) = self.g.funcs.get(&self.norm(n)) {
@@ -4928,12 +5009,29 @@ impl<'a> Fx<'a> {
         r
     }
 
-    fn if_else(&mut self, cc: String, tc: String, tt: Ty, el: Option<&Expr>, expect: Option<&Ty>) -> R<(String, Ty)> {
+    fn if_else(&mut self, cc: String, mut tc: String, mut tt: Ty, el: Option<&Expr>, expect: Option<&Ty>) -> R<(String, Ty)> {
         let (ec, et) = match el {
             Some(x) => {
-                let hint = if self.resolve(&tt) == Ty::Never { expect.cloned() } else { Some(tt.clone()) };
+                let from_then = self.resolve(&tt) != Ty::Never;
+                let hint = if !from_then { expect.cloned() } else { Some(tt.clone()) };
                 match &hint {
-                    Some(h) if !matches!(self.resolve(h), Ty::Unit | Ty::Var(_)) => self.expr_coerce(x, &h.clone())?,
+                    Some(h) if !matches!(self.resolve(h), Ty::Unit | Ty::Var(_)) => match self.expr_coerce(x, &h.clone()) {
+                        Ok(r) => r,
+                        // the else branch may be the more general type (`if c { &s } else { "foo" }`): the then
+                        // branch coerces to it
+                        Err(e) if from_then && matches!(self.resolve(h), Ty::Ref(..)) => {
+                            let (ec, et) = self.expr(x, None)?;
+                            match self.coerce(&tc, &tt, &et) {
+                                Some(c2) => {
+                                    tc = c2;
+                                    tt = et.clone();
+                                    (ec, et)
+                                }
+                                None => return Err(e),
+                            }
+                        }
+                        Err(e) => return Err(e),
+                    },
                     _ => self.expr(x, hint.as_ref())?,
                 }
             }
@@ -6670,6 +6768,7 @@ impl<'a> Fx<'a> {
                         parts[k].3 = c;
                         parts[k].4 = bt.clone();
                     }
+                    hint = Some(bt.clone());
                     bt.clone()
                 }
             };
