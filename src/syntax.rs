@@ -477,6 +477,7 @@ pub struct Func {
     pub self_ty: Option<Ty>,      // the impl's target type (may mention generics)
     pub trait_name: Option<String>,
     pub fn_bounds: Vec<(String, Ty)>, // `F: Fn(A) -> R` bounds on the fn's own generic parameters
+    pub assoc_bounds: Vec<(String, String, Ty)>, // `P: Trait<Name = T>` bounds (fn and impl generics): <P>::Name == T
     pub src_hash: u64, // hash of the function's tokens (after macro expansion), for the lowering cache
 }
 
@@ -554,6 +555,8 @@ pub struct Parser<'a> {
     alias_src: std::rc::Rc<HashMap<String, Vec<Tok>>>,          // every item-level `type X = ..;`, for aliases used before their declaration
     mod_names: Vec<String>,                                     // the enclosing `mod` blocks, for module_path!
     fn_bound_pos: Vec<(String, usize)>, // (generic parameter, token index of its Fn(..) bound)
+    assoc_bound_pos: Vec<(String, String, usize)>, // (parameter, associated type, token index of the bound type)
+    impl_assoc_bounds: Vec<(String, String, usize)>, // the same, declared on the enclosing impl
     thread_locals: std::collections::HashSet<String>, // statics declared by thread_local! (KEY.with(f) is f(&KEY))
     dup_items: std::rc::Rc<std::collections::HashSet<String>>, // item names declared more than once (outside impls)
     renames: usize,
@@ -630,7 +633,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![] };
+    let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![] };
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![] };
     while p.peek() != &Tok::Eof {
         p.skip_attrs()?;
@@ -681,6 +684,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         } else if p.is_kw("impl") {
             p.i += 1;
+            p.assoc_bound_pos.clear();
             let ig = p.generics()?;
             p.gparams = ig.clone();
             let first = p.ty()?;
@@ -695,6 +699,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 (None, first)
             };
             p.where_clause()?;
+            p.impl_assoc_bounds = std::mem::take(&mut p.assoc_bound_pos);
             let owner = type_key(&target);
             p.expect("{")?;
             prog.impls.push((trait_name.clone(), target.clone(), ig.clone()));
@@ -757,6 +762,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 }
                 prog.funcs.push(f);
             }
+            p.impl_assoc_bounds.clear();
             p.self_ty = None;
             p.self_name = None;
             p.gparams.clear();
@@ -2241,6 +2247,11 @@ impl<'a> Parser<'a> {
                             self.fn_bound_pos.push((n.clone(), self.i));
                         }
                     }
+                    if depth == 1 && matches!(self.peek_at(1), Tok::P("=")) {
+                        if let (Tok::Ident(a), Some(n)) = (self.peek().clone(), v.last()) {
+                            self.assoc_bound_pos.push((n.clone(), a, self.i + 2));
+                        }
+                    }
                     match self.peek() {
                         Tok::P("<") => depth += 1,
                         Tok::P(">") if depth == 0 => break,
@@ -2293,6 +2304,11 @@ impl<'a> Parser<'a> {
                     Tok::P(">>") => depth -= 2,
                     Tok::P(",") if depth == 0 => cur = None,
                     Tok::Ident(n) if depth == 0 && cur.is_none() && matches!(self.peek_at(1), Tok::P(":")) => cur = Some(n),
+                    Tok::Ident(a) if depth == 1 && matches!(self.peek_at(1), Tok::P("=")) => {
+                        if let Some(n) = &cur {
+                            self.assoc_bound_pos.push((n.clone(), a, self.i + 2));
+                        }
+                    }
                     Tok::Ident(k) if depth == 0 && (k == "Fn" || k == "FnMut" || k == "FnOnce") && matches!(self.peek_at(1), Tok::P("(")) => {
                         if let Some(n) = &cur {
                             self.fn_bound_pos.push((n.clone(), self.i));
@@ -2328,6 +2344,7 @@ impl<'a> Parser<'a> {
         }
         let base = self.ident()?;
         self.fn_bound_pos.clear();
+        self.assoc_bound_pos.clear();
         let own = self.generics()?;
         let mut generics = outer.clone();
         generics.extend(own);
@@ -2396,6 +2413,18 @@ impl<'a> Parser<'a> {
             }
             self.i = save;
         }
+        let mut assoc_bounds = Vec::new();
+        let mut abs = std::mem::take(&mut self.assoc_bound_pos);
+        abs.extend(self.impl_assoc_bounds.iter().cloned());
+        for (n, a, pos) in abs {
+            let save = self.i;
+            self.i = pos;
+            if let Ok(t) = self.ty() {
+                assoc_bounds.push((n, a, t));
+            }
+            self.gt = false;
+            self.i = save;
+        }
         let name = match &owner {
             Some(o) => format!("{}::{}", o, base),
             None => base,
@@ -2409,7 +2438,7 @@ impl<'a> Parser<'a> {
             format!("{:?}", &self.t[tok_start..self.i]).hash(&mut h);
             h.finish()
         };
-        Ok((Func { name, self_kind, owner, params, ret, body, generics, self_ty, trait_name: None, fn_bounds, src_hash }, has_body))
+        Ok((Func { name, self_kind, owner, params, ret, body, generics, self_ty, trait_name: None, fn_bounds, assoc_bounds, src_hash }, has_body))
     }
 
     // ---- patterns
@@ -3978,7 +4007,7 @@ impl<'a> Parser<'a> {
     fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
         let mut t = toks.to_vec();
         t.push(Tok::Eof);
-        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], thread_locals: self.thread_locals.clone(), dup_items: self.dup_items.clone(), renames: 0, macro_block: false }
+        Parser { pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: self.thread_locals.clone(), dup_items: self.dup_items.clone(), renames: 0, macro_block: false }
     }
 
     // resolve named constants, tuple fields and array indexing down to a literal-ish expression

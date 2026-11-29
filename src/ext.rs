@@ -246,6 +246,14 @@ impl<'a> Fx<'a> {
             self.consume(a, &ct);
             cs.push(self.slot(c, p));
         }
+        // `P: Trait<Name = T>`: once P is known, T is P's associated type
+        for (pn, an, bt) in &f.assoc_bounds {
+            let Some(pt) = map.get(pn) else { continue };
+            if let Some(at) = self.assoc_of(pt, an) {
+                let want = self.norm_ty(&subst(bt, &map));
+                let _ = self.unify(&want, &at, "associated type bound");
+            }
+        }
         let cname = self.request(name, &gargs);
         let ret = self.norm_ty(&ret);
         if let Some((pre, glue)) = temp_drop {
