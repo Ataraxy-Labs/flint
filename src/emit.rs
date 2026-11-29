@@ -385,6 +385,25 @@ pub fn globals(p: &Program) -> R<Globals> {
         }
         trait_supers.insert(t.name.clone(), out);
     }
+    // `dyn Foo<A>`: Foo's methods with its parameters replaced, implemented by every type with `impl Foo<A>`
+    let mut traits: HashSet<String> = traits;
+    for (spec, base, args) in crate::syntax::DYN_SPECS.lock().unwrap().iter() {
+        let Some(t) = p.traits.iter().find(|t| &t.name == base) else { continue };
+        let m: HashMap<String, Ty> = t.generics.iter().cloned().zip(args.iter().cloned()).collect();
+        let sigs: Vec<Func> = trait_sigs.get(base).cloned().unwrap_or_default().into_iter().map(|mut f| {
+            f.params = f.params.iter().map(|(q, ty)| (q.clone(), subst(ty, &m))).collect();
+            f.ret = subst(&f.ret, &m);
+            f
+        }).collect();
+        trait_sigs.insert(spec.clone(), sigs);
+        trait_supers.insert(spec.clone(), trait_supers.get(base).cloned().unwrap_or_default());
+        traits.insert(spec.clone());
+        for (ii, (tr, target, _)) in p.impls.iter().enumerate() {
+            if tr.as_deref() == Some(base.as_str()) && p.impl_targs.get(ii).map_or(false, |ta| ta == args) {
+                impls.insert((crate::syntax::type_key(target), spec.clone()));
+            }
+        }
+    }
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
     let mut assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)> = p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect();
     assoc.entry(("FlIter".into(), "Item".into())).or_insert((Ty::Param("T".into()), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
@@ -1344,11 +1363,13 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
             }
         }
     }
-    for (n, t, e) in &all_consts {
+    for (ci, (n, t, e)) in all_consts.iter().enumerate() {
         if g.inline_consts.contains_key(n) {
             continue;
         }
         let mut x = Fx::new(g, Ty::Unit, HashMap::new());
+        // a const is a macro expanded inside functions: its local names and labels must not collide with theirs
+        x.n = 900_000 + ci * 10_000;
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in const {}: {}", n, m))?;
         let c = x.settle(c)?;
         init_support(&mut x, &mut h)?;
@@ -5097,6 +5118,17 @@ impl<'a> Fx<'a> {
                 let io = self.eq_code(&format!("{}.u.ok", a), &format!("{}.u.ok", b), o)?;
                 let ie = self.eq_code(&format!("{}.u.err", a), &format!("{}.u.err", b), e)?;
                 format!("({0}.tag == {1}.tag && ({0}.tag ? {3} : {2}))", a, b, io, ie)
+            }
+            // a hand-written `impl PartialEq` (not derived): call it, also for values nested in derived types
+            Ty::Named(_) | Ty::App(..) if self.g.funcs.get(&format!("{}::eq", crate::syntax::type_key(&t))).map_or(false, |f| f.trait_name.as_deref() == Some("PartialEq")) => {
+                match self.resolve_method(&t, "eq")? {
+                    Some((name, gargs)) => {
+                        let cname = self.request(&name, &gargs);
+                        let ct = cty(&t);
+                        format!("({{ {0} __ea = {1}; {0} __eb = {2}; {3}(&__ea, &__eb); }})", ct, a, b, cname)
+                    }
+                    None => return Err(format!("cannot compare {}", show(&t))),
+                }
             }
             Ty::Named(_) | Ty::App(..) if !self.expand_here(&t) => {
                 let h = self.helper("eq", &t)?;
