@@ -882,6 +882,7 @@ pub fn static_defs(p: &Program, g: &Globals) -> R<String> {
     let mut init = String::new();
     for (n, t, e) in &p.statics {
         let mut x = Fx::new(g, Ty::Unit, HashMap::new());
+        x.in_static = true;
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in static {}: {}", n, m))?;
         let c = x.settle(c)?;
         let helpers = format!("{}{}", x.helper_protos.concat(), x.helper_bodies.concat());
@@ -1250,6 +1251,7 @@ pub struct Fx<'a> {
     pub freeable: HashSet<String>, // C names of locals that are only borrowed after their declaration
     pub pending_free: Option<String>,
     pub ret_label: Option<String>, // `return` inside an inlined closure body breaks out of this labeled block
+    pub in_static: bool, // emitting a static's initializer: borrowed temporaries need static storage
     pub move_caps: HashMap<usize, Vec<(String, Ty, String)>>, // per `move` closure: (name, type, its own copy)
     pub ret_base: usize,           // scopes below this belong to an enclosing function (closure bodies)
 }
@@ -1289,6 +1291,7 @@ impl<'a> Fx<'a> {
             ret_label: None,
             ret_base: 0,
             move_caps: HashMap::new(),
+            in_static: false,
         }
     }
 
@@ -2714,7 +2717,26 @@ impl<'a> Fx<'a> {
                 if matches!(self.resolve(&t), Ty::Unit) {
                     return Ok((format!("({{ {}; (void*)&fl_unit; }})", c), Ty::Ref(Box::new(Ty::Unit), *m)));
                 }
-                let code = if is_lvalue(x) { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) };
+                let place = matches!(&**x, Expr::Var(_) | Expr::Field(..) | Expr::Index(..) | Expr::Deref(_)) && !c.starts_with("((") && {
+                    // rooted in a variable or static (a const is a fresh value at each use)
+                    let mut r = &**x;
+                    while let Expr::Field(b, _) | Expr::Index(b, _) = r {
+                        r = b;
+                    }
+                    match r {
+                        Expr::Var(n) => self.lookup(n).is_some() || self.g.statics.contains_key(n),
+                        _ => true,
+                    }
+                };
+                let code = if self.in_static && !place {
+                    format!("({{ static {} __st; __st = {}; &__st; }})", cty(&t), c)
+                } else if is_lvalue(x) {
+                    format!("(&{})", c)
+                } else if self.in_static {
+                    format!("({{ static {} __st; __st = {}; &__st; }})", cty(&t), c)
+                } else {
+                    format!("(&(({}[1]){{ {} }})[0])", cty(&t), c)
+                };
                 (code, Ty::Ref(Box::new(t), *m))
             }
             Expr::Deref(x) => {

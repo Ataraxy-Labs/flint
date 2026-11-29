@@ -1265,6 +1265,35 @@ impl<'a> Parser<'a> {
     // move the item at i to the end of the token stream: it is parsed as a top-level item (names are flattened)
     fn hoist_item(&mut self) {
         let start = self.i;
+        // a local static / const whose name is declared more than once: give it a name of its own, used for the
+        // rest of the enclosing block
+        if let (Tok::Ident(k), Tok::Ident(n)) = (self.peek().clone(), self.peek_at(1).clone()) {
+            let n = if n == "mut" { match self.peek_at(2) { Tok::Ident(x) => x.clone(), _ => n } } else { n };
+            if (k == "static" || k == "const") && n != "_" {
+                let decls = self.t.windows(3).filter(|w| matches!(&w[0], Tok::Ident(x) if x == "static" || x == "const") && (w[1] == Tok::Ident(n.clone()) || (w[1] == Tok::Ident("mut".into()) && w[2] == Tok::Ident(n.clone())))).count();
+                if decls > 1 {
+                    self.impl_n += 1;
+                    let fresh = format!("{}__l{}", n, self.impl_n);
+                    let mut depth = 0i32;
+                    let mut j = start;
+                    while j < self.t.len() {
+                        match &self.t[j] {
+                            Tok::P("{") => depth += 1,
+                            Tok::P("}") => {
+                                if depth == 0 {
+                                    break;
+                                }
+                                depth -= 1;
+                            }
+                            Tok::Ident(x) if *x == n && !matches!(self.t.get(j.wrapping_sub(1)), Some(Tok::P(".")) | Some(Tok::P("::"))) => self.t[j] = Tok::Ident(fresh.clone()),
+                            Tok::Eof => break,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                }
+            }
+        }
         let semi_only = matches!(self.peek(), Tok::Ident(s) if s == "const" || s == "static" || s == "type");
         let mut j = start;
         let mut depth = 0i32;
