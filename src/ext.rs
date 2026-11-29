@@ -1467,7 +1467,7 @@ impl<'a> Fx<'a> {
                 };
                 let bt = Ty::Boxed(Box::new(t.clone()));
                 self.use_ty(&t);
-                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), bt)
+                (format!("({{ {0}* __b = fl_alloc(sizeof({0}), _Alignof({0})); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), bt)
             }
             ("mem::size_of" | "size_of" | "mem::align_of" | "align_of", 0) if !self.g.funcs.contains_key(name) => {
                 let t = targs.first().cloned().ok_or("size_of needs a type: size_of::<T>()")?;
