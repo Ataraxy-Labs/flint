@@ -1926,6 +1926,35 @@ impl<'a> Fx<'a> {
                         }
                     }
                 }
+                // `let x = &temp...;`: the borrowed temporary lives (and drops) with the enclosing block
+                if let Expr::Ref(..) = e {
+                    let mut path: Vec<Expr> = Vec::new();
+                    let mut cur = e.clone();
+                    loop {
+                        match cur {
+                            Expr::Ref(_, ref b) | Expr::Field(ref b, _) => {
+                                let nb = (**b).clone();
+                                path.push(cur.clone());
+                                cur = nb;
+                            }
+                            _ => break,
+                        }
+                    }
+                    if !path.is_empty() {
+                        if let Some((decl, var)) = self.hoist_temp(&cur)? {
+                            let mut rebuilt = var;
+                            for outer in path.into_iter().rev() {
+                                rebuilt = match outer {
+                                    Expr::Ref(m, _) => Expr::Ref(m, Box::new(rebuilt)),
+                                    Expr::Field(_, f) => Expr::Field(Box::new(rebuilt), f),
+                                    _ => unreachable!(),
+                                };
+                            }
+                            let rest = self.stmt_inner(&Stmt::Let(p.clone(), t.clone(), Some(rebuilt)))?;
+                            return Ok(format!("{}{}", decl, rest));
+                        }
+                    }
+                }
                 if let (Expr::Closure(ps, body), Pat::Bind(n)) = (e, p) {
                     self.closures.push((ps.clone(), (**body).clone()));
                     let id = self.closures.len() - 1;
@@ -2081,6 +2110,30 @@ impl<'a> Fx<'a> {
     // the scope a closure body is expanded in: its own copies of moved-in captures, if it has any
     pub fn closure_scope(&self, id: usize) -> Option<Vec<(String, Ty, String)>> {
         self.move_caps.get(&id).cloned()
+    }
+
+    // an rvalue with a destructor that a borrow keeps alive: evaluated into a variable of the current scope (so it
+    // drops with the scope); returns the declaration and an expression naming it
+    pub fn hoist_temp(&mut self, e: &Expr) -> R<Option<(String, Expr)>> {
+        if !matches!(e, Expr::StructLit(..) | Expr::Call(..) | Expr::MCall(..) | Expr::Tuple(_) | Expr::Array(_) | Expr::VecLit(_)) {
+            return Ok(None);
+        }
+        let (pu, moved, nclos) = (self.pending_unlocks.len(), self.moved.clone(), self.closures.len());
+        let (c, t) = self.expr(e, None)?;
+        let dt = self.deep(&t);
+        if has_var(&dt) || !needs_drop_glue(self.g, &dt, 0) {
+            // no destructor: the caller evaluates it as usual, so undo what this evaluation recorded
+            self.pending_unlocks.truncate(pu);
+            self.moved = moved;
+            self.closures.truncate(nclos);
+            return Ok(None);
+        }
+        self.n += 1;
+        let name = format!("__tmp{}", self.n);
+        let cn = self.fresh("ltmp");
+        self.use_ty(&dt);
+        self.scopes.last_mut().unwrap().push((name.clone(), dt.clone(), cn.clone()));
+        Ok(Some((format!("{} {} = {}; ", cty(&dt), cn, c), Expr::Var(name))))
     }
 
     // a statement's value that nothing keeps: a temporary (not a place) whose type has drop glue is dropped now

@@ -2551,6 +2551,17 @@ impl<'a> Fx<'a> {
     }
 
     pub fn for_loop(&mut self, label: Option<String>, p: &Pat, it: &Expr, b: &Block) -> R<(String, Ty)> {
+        // `for x in &temp`: the temporary lives through the loop and drops after it
+        if let Expr::Ref(m, inner) = it {
+            if let Some((decl, var)) = self.hoist_temp(inner)? {
+                let (code, t) = self.for_loop(label, p, &Expr::Ref(*m, Box::new(var.clone())), b)?;
+                let Expr::Var(vn) = &var else { unreachable!() };
+                let (vt, cn) = self.lookup(vn).unwrap();
+                let glue = self.drop_glue(&cn, &vt)?;
+                self.moved.insert(cn, vn.clone());
+                return Ok((format!("({{ {}{}; {}}})", decl, code, glue), t));
+            }
+        }
         let chain = if is_chain(it) || self.user_iter(it) { it.clone() } else { Expr::MCall(Box::new(it.clone()), "into_iter".into(), vec![], vec![]) };
         let r = self.pipeline(&chain, Terminal::For(label, p.clone(), b.clone()), None)?;
         // `for x in v` moves v (its elements now belong to the loop)
