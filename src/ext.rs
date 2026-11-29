@@ -1997,29 +1997,40 @@ impl<'a> Fx<'a> {
         if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
             return Ok((rc, rt));
         }
-        // a method implemented on Box<T> itself (before auto-deref to T)
-        if let Ty::Boxed(inner) = self.resolve(&rt) {
-            let ik = self.resolve(&inner);
-            if let Ty::Int(n) = &ik {
-                if n.starts_with('?') {
-                    const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16"];
-                    if let Some(k) = INTS.iter().find(|k| self.g.funcs.contains_key(&format!("Box_{}::{}", k, m))) {
-                        self.unify(&Ty::Int(k), &ik, "method receiver")?;
+        // a method implemented on Box<T> itself (before auto-deref to T), at any depth of boxes
+        {
+            let (mut bc0, mut bt0) = (rc.clone(), self.resolve(&rt));
+            while let Ty::Ref(i, _) = bt0.clone() {
+                if !matches!(self.resolve(&i), Ty::Boxed(_)) {
+                    break;
+                }
+                bc0 = format!("(*{})", bc0);
+                bt0 = self.resolve(&i);
+            }
+            while let Ty::Boxed(inner) = bt0.clone() {
+                let ik = self.resolve(&inner);
+                if let Ty::Int(n) = &ik {
+                    if n.starts_with('?') {
+                        const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16"];
+                        if let Some(k) = INTS.iter().find(|k| self.g.funcs.contains_key(&format!("Box_{}::{}", k, m))) {
+                            self.unify(&Ty::Int(k), &ik, "method receiver")?;
+                        }
                     }
                 }
-            }
-            let bt0 = self.deep(&rt);
-            let key = crate::syntax::type_key(&bt0);
-            let cand = [format!("{}::{}", key, m), "Box___any::".to_string() + m];
-            if let Some(name) = cand.iter().find(|c| self.g.funcs.contains_key(*c)).cloned() {
-                let f = &self.g.funcs[&name];
-                let mut map: HashMap<String, Ty> = HashMap::new();
-                if let Some(st) = &f.self_ty {
-                    match_ty(st, &self.resolve(&rt), &mut map);
+                let key = crate::syntax::type_key(&self.deep(&bt0));
+                let cand = [format!("{}::{}", key, m), "Box___any::".to_string() + m];
+                if let Some(name) = cand.iter().find(|c| self.g.funcs.contains_key(*c)).cloned() {
+                    let f = &self.g.funcs[&name];
+                    let mut map: HashMap<String, Ty> = HashMap::new();
+                    if let Some(st) = &f.self_ty {
+                        match_ty(st, &bt0, &mut map);
+                    }
+                    let gargs: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
+                    let lv = is_lvalue(recv) || bc0.starts_with("(*");
+                    return self.call_fn(&name, gargs, Some((bc0, bt0, lv)), args, expect);
                 }
-                let gargs: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
-                let lv = is_lvalue(recv);
-                return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
+                bc0 = format!("(*{})", bc0);
+                bt0 = ik;
             }
         }
         if m == "clone" && args.is_empty() {
@@ -2093,7 +2104,7 @@ impl<'a> Fx<'a> {
             return Ok((code, bt.clone()));
         }
         if let Ty::Map(..) | Ty::Set(..) = bt {
-            if !matches!(m, "iter" | "keys" | "values") {
+            if !matches!(m, "iter" | "keys" | "values" | "borrow" | "borrow_mut") {
                 return self.map_method(&bc, &bt, lv || bc.starts_with("(*"), m, args, expect);
             }
         }
