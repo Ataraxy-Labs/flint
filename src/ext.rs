@@ -1228,8 +1228,13 @@ impl<'a> Fx<'a> {
                 let t = match &exp {
                     Some(t @ Ty::Ptr(..)) => t.clone(),
                     Some(Ty::Ref(i, m)) => Ty::Ptr(i.clone(), *m),
+                    _ if targs.len() == 1 => Ty::Ptr(Box::new(self.src_ty(&targs[0])), n.ends_with("mut")),
                     _ => Ty::Ptr(Box::new(self.new_var()), n.ends_with("mut")),
                 };
+                if let (Some(ta), Ty::Ptr(i, _)) = (targs.first(), &t) {
+                    let ta = self.src_ty(ta);
+                    self.unify(i, &ta, "ptr::null")?;
+                }
                 self.use_ty(&t);
                 (format!("(({})0)", cty(&self.deep(&t))), t)
             }
@@ -2338,17 +2343,32 @@ impl<'a> Fx<'a> {
             }
             ("as_ptr", 0) => (rc.to_string(), Ty::Ptr(Box::new(inner.clone()), true)),
             ("is_aligned", 0) => (format!("(((uintptr_t)({}) % _Alignof({})) == 0)", rc, cty(&self.deep(inner))), Ty::Bool),
-            ("offset_from", 1) => {
+            ("offset_from" | "offset_from_unsigned" | "sub_ptr" | "byte_offset_from" | "byte_offset_from_unsigned", 1) => {
                 let (o, _) = self.expr(&args[0], None)?;
-                (format!("((int64_t)(({}) - ({})))", rc, o), Ty::Int("isize"))
+                if m.starts_with("byte_") {
+                    return Ok(Some((format!("((int64_t)((uintptr_t)({}) - (uintptr_t)({})))", rc, o), Ty::Int(if m.ends_with("unsigned") { "usize" } else { "isize" }))));
+                }
+                if m != "offset_from" && !rust_zst(self, inner) {
+                    return Ok(Some((format!("({{ __auto_type __pa = {}; ((uint64_t)((uintptr_t)__pa - (uintptr_t)({})) / sizeof(*__pa)); }})", rc, o), Ty::Int("usize"))));
+                }
+                // the distance in elements, from the two addresses (no C pointer arithmetic: the pointers may be anywhere)
+                if rust_zst(self, inner) {
+                    (format!("((void)({}), (void)({}), (int64_t)0)", rc, o), Ty::Int("isize"))
+                } else {
+                    (format!("({{ __auto_type __pa = {}; ((int64_t)((uintptr_t)__pa - (uintptr_t)({})) / (int64_t)sizeof(*__pa)); }})", rc, o), Ty::Int("isize"))
+                }
             }
             (_, 1) if matches!(base, "add" | "offset" | "sub") => {
                 let (k, _) = self.expr(&args[0], Some(&Ty::Int(if base == "offset" { "isize" } else { "usize" })))?;
                 let op = if base == "sub" { "-" } else { "+" };
                 if byte {
-                    (format!("(({})((char*)({}) {} ({})))", cty(&self.deep(&pt)), rc, op, k), pt)
+                    (format!("(({})((uintptr_t)({}) {} (uintptr_t)({})))", cty(&self.deep(&pt)), rc, op, k), pt)
+                } else if rust_zst(self, inner) {
+                    // a pointer to a zero-sized type does not move
+                    (format!("({{ __auto_type __pa = {}; (void)({}); __pa; }})", rc, k), pt)
                 } else {
-                    (format!("(({}) {} ({}))", rc, op, k), pt)
+                    // on the address, so wrapping_* and out-of-bounds offsets are defined
+                    (format!("({{ __auto_type __pa = {}; (__typeof__(__pa))((uintptr_t)__pa {} (uintptr_t)({}) * sizeof(*__pa)); }})", rc, op, k), pt)
                 }
             }
             _ => return Ok(None),
@@ -5686,4 +5706,13 @@ pub fn match_ty(pat: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
         }
         _ => {}
     }
+}
+
+// whether a raw pointer's pointee is known to be zero-sized (so pointer arithmetic leaves the address alone)
+fn rust_zst(fx: &Fx, t: &Ty) -> bool {
+    let t = fx.deep(t);
+    if has_var(&t) {
+        return false;
+    }
+    matches!(t, Ty::Unit) || matches!(rust_layout(&t, fx.g), Some((0, _, _)))
 }

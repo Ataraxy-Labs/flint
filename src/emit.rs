@@ -1405,6 +1405,7 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         // a const is a macro expanded inside functions: its local names and labels must not collide with theirs
         x.n = 900_000 + ci * 10_000;
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in const {}: {}", n, m))?;
+        x.apply_cast_defaults();
         let c = x.settle(c)?;
         init_support(&mut x, &mut h)?;
         let cn = n.replace("::", "__");
@@ -1470,6 +1471,7 @@ pub fn static_defs(p: &Program, g: &Globals) -> R<String> {
         let mut x = Fx::new(g, Ty::Unit, HashMap::new());
         x.promote = true;
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in static {}: {}", n, m))?;
+        x.apply_cast_defaults();
         let c = x.settle(c)?;
         init_support(&mut x, &mut out)?;
         let cn = format!("g_{}", n.replace("::", "__"));
@@ -2240,6 +2242,17 @@ impl<'a> Fx<'a> {
         let mut n = self.tv_n.borrow_mut();
         *n += 1;
         Ty::Var(*n)
+    }
+
+    // `as *const _` casts no later use decided: the operand's pointee
+    pub fn apply_cast_defaults(&mut self) {
+        for (t, f) in std::mem::take(&mut self.cast_defaults) {
+            if let Ty::Ref(ti, _) = self.resolve(&t) {
+                if matches!(self.resolve(&ti), Ty::Var(_)) {
+                    let _ = self.unify(&t, &f, "cast");
+                }
+            }
+        }
     }
 
     pub fn settle(&self, text: String) -> R<String> {
@@ -4274,6 +4287,10 @@ impl<'a> Fx<'a> {
                     return Ok((code, Ty::Ref(Box::new(Ty::Str), false)));
                 }
                 if matches!(self.resolve(&t), Ty::Unit) {
+                    // a unit field of a place has an address inside that place
+                    if matches!(&**x, Expr::Field(..)) && is_lvalue(x) && c.contains(".m_") {
+                        return Ok((format!("((void*)&({}))", c), Ty::Ref(Box::new(Ty::Unit), *m)));
+                    }
                     return Ok((format!("({{ {}; (void*)&fl_unit; }})", c), Ty::Ref(Box::new(Ty::Unit), *m)));
                 }
                 // an unsized value (a slice tail, an unsized struct) is already its fat pointer
@@ -4409,13 +4426,32 @@ impl<'a> Fx<'a> {
                 };
                 // a slice pointer cast to another slice pointer type reinterprets it (handled below), it is not a coercion
                 let slice_to_slice = matches!(self.resolve(&t), Ty::Ref(ref i, _) if matches!(self.resolve(i), Ty::Slice(_)))
-                    && matches!(self.peek_ty(x).map(|f| self.resolve(&f)), Some(Ty::Ref(ref i, _)) if matches!(self.resolve(i), Ty::Slice(_)));
+                    && matches!(self.peek_ty(x).map(|f| self.resolve(&f)), Some(Ty::Ref(ref i, _) | Ty::Ptr(ref i, _)) if matches!(self.resolve(i), Ty::Slice(_)));
                 let unsize = unsize && !slice_to_slice;
+                // a raw pointer operand: unsizing (*const [T; N] as *const [T], *const T as *const dyn Tr) where that
+                // coercion exists, the pointer cast rules below otherwise
+                let mut pre: Option<(String, Ty)> = None;
+                if matches!(self.resolve(&t), Ty::Ref(..)) {
+                    if let Some(Ty::Ptr(a, pm)) = self.peek_ty(x) {
+                        let (c, _) = self.expr(x, None)?;
+                        let from = Ty::Ref(a, pm);
+                        if unsize && !self.fits(&t, &from) {
+                            if let Some(cc) = self.coerce(&c, &from, &t) {
+                                return Ok((cc, t.clone()));
+                            }
+                        }
+                        pre = Some((c, Ty::Ptr(Box::new(match from { Ty::Ref(a, _) => *a, _ => unreachable!() }), pm)));
+                    }
+                }
+                let unsize = unsize && pre.is_none();
                 if unsize {
                     // `x as Box<dyn Tr>` / `&x as &dyn Tr` / `f as fn(A) -> R`: the same coercion a typed binding does
                     return self.expr_coerce(x, &t);
                 }
-                let (c, from) = self.expr(x, None)?;
+                let (c, from) = match pre {
+                    Some(p) => p,
+                    None => self.expr(x, None)?,
+                };
                 // a raw pointer source casts like a pointer (its address is the value)
                 let from_ptr = matches!(self.resolve(&from), Ty::Ptr(..));
                 let from = match self.resolve(&from) {
@@ -4495,6 +4531,14 @@ impl<'a> Fx<'a> {
                         (c, t.clone())
                     }
                     (Ty::FnPtr(..), Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
+                    // a function pointer cast to a thin raw pointer: its address
+                    (Ty::FnPtr(..), Ty::Ref(ti, _)) if !matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_) | Ty::Str) => {
+                        if matches!(self.resolve(ti), Ty::Var(_)) {
+                            self.unify(ti, &Ty::Unit, "cast")?;
+                        }
+                        self.use_ty(&t);
+                        (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone())
+                    }
                     (Ty::Ref(a, _) | Ty::Boxed(a), Ty::Ref(b, _) | Ty::Boxed(b)) if matches!(**b, Ty::Dyn(_)) && !matches!(self.resolve(a), Ty::Dyn(_)) => {
                         // `x as &dyn Trait`
                         let c2 = self.coerce(&c, &from, &t).ok_or_else(|| format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t)))?;

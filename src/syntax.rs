@@ -4165,6 +4165,10 @@ impl<'a> Parser<'a> {
             Tok::ByteStr(s) => {
                 // b"..." is a &[u8; N]
                 self.i += 1;
+                if s.is_empty() {
+                    // no element says the type: b"" is a &[u8; 0]
+                    return Ok(Expr::Ref(false, Box::new(Expr::Cast(Box::new(Expr::Array(vec![])), Ty::Array(Box::new(Ty::Int("u8")), 0)))));
+                }
                 Ok(Expr::Ref(false, Box::new(Expr::Array(s.chars().map(|b| Expr::Int(format!("{}u8", b as u32))).collect()))))
             }
             Tok::P("(") => {
