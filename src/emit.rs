@@ -3103,8 +3103,18 @@ impl<'a> Fx<'a> {
                         let _ = self.unify(t0, &ty, "value");
                     }
                 }
+                let annotated = t.is_some();
                 let ty = if holes && self.fits(t.as_ref().unwrap(), &ty) { ty } else { t.unwrap_or(ty) };
                 let rty = self.resolve(&ty);
+                if rty == Ty::Never && !annotated {
+                    // `let c = panic!();`: c is never read at run time; its type is whatever its uses want
+                    if let Pat::Bind(n) = p {
+                        let v = self.new_var();
+                        let code = format!("(*({}*)0)", cty(&v));
+                        self.scopes.last_mut().unwrap().push((n.clone(), v, code));
+                    }
+                    return Ok(format!("{};", c));
+                }
                 if rty == Ty::Unit || rty == Ty::Never {
                     if let Pat::Bind(n) = p {
                         self.scopes.last_mut().unwrap().push((n.clone(), Ty::Unit, "0".into()));
@@ -3670,6 +3680,19 @@ impl<'a> Fx<'a> {
             if let Stmt::Expr(Expr::Return(_) | Expr::Break(..) | Expr::Continue(_)) = st {
                 diverges = true;
             }
+            // a nested block (a macro's expansion) that unconditionally breaks / returns
+            fn jumps(b: &Block) -> bool {
+                b.stmts.iter().any(|s| match s {
+                    Stmt::Expr(Expr::Return(_) | Expr::Break(..) | Expr::Continue(_)) => true,
+                    Stmt::Expr(Expr::Block(ib)) => jumps(ib),
+                    _ => false,
+                }) || matches!(b.tail.as_deref(), Some(Expr::Return(_) | Expr::Break(..) | Expr::Continue(_)))
+            }
+            if let Stmt::Expr(Expr::Block(ib)) = st {
+                if jumps(ib) {
+                    diverges = true;
+                }
+            }
             if let Stmt::Expr(Expr::Macro(m, _)) = st {
                 if matches!(m.as_str(), "panic" | "unreachable" | "todo" | "unimplemented") {
                     diverges = true;
@@ -3677,6 +3700,12 @@ impl<'a> Fx<'a> {
             }
             if let Stmt::Expr(Expr::Loop(None, lb)) = st {
                 if !crate::ext::loop_breaks(lb) {
+                    diverges = true;
+                }
+            }
+            // a call to a function that never returns (`fn my_err(..) -> !`)
+            if let Stmt::Expr(Expr::Call(n, _, _)) = st {
+                if self.lookup(n).is_none() && self.g.funcs.get(&self.norm(n)).map_or(false, |f| f.ret == Ty::Never) {
                     diverges = true;
                 }
             }
@@ -4729,6 +4758,10 @@ impl<'a> Fx<'a> {
                 self.loops[k].valued = true;
                 let (c, t) = self.expr(v, Some(&rt))?;
                 self.unify(&rt, &t, "break value")?;
+                if matches!(self.resolve(&t), Ty::Unit | Ty::Never) {
+                    // `break 'a ()`: nothing to store
+                    return Ok((format!("({{ {}; {}goto {}; }})", c, drops, target), Ty::Never));
+                }
                 Ok((format!("({{ {} = {}; {}goto {}; }})", rv, c, drops, target), Ty::Never))
             }
         }
@@ -6446,6 +6479,8 @@ impl<'a> Fx<'a> {
                     let before = self.pending_unlocks.len();
                     let (gc, gt) = self.expr(gx, Some(&Ty::Bool))?;
                     self.unify(&Ty::Bool, &gt, "match guard")?;
+                    // a diverging guard (`x if return`): still a condition in C
+                    let gc = if self.resolve(&gt) == Ty::Never { format!("({{ {}; 0; }})", gc) } else { gc };
                     // temporaries of the guard (mutex guards) end with it
                     let un: Vec<String> = self.pending_unlocks.drain(before..).collect();
                     if un.is_empty() { gc } else { format!("({{ bool __g = {}; {} __g; }})", gc, un.join(" ")) }
