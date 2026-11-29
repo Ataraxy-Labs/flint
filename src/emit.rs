@@ -3214,6 +3214,7 @@ impl<'a> Fx<'a> {
                 match self.resolve(&t) {
                     Ty::Ref(i, _) | Ty::Boxed(i) => (format!("(*{})", c), *i),
                     Ty::String => (format!("({}).p", c), Ty::Str), // *String: str
+                    t @ (Ty::FnBox(..) | Ty::FnPtr(..)) => (c, t), // (*boxed_fn)(x): the same callable
                     Ty::Str => (c, Ty::Str),
                     Ty::Var(_) => return Err("type annotations needed before dereferencing".into()),
                     t => return Err(format!("cannot dereference {}", show(&self.deep(&t)))),
