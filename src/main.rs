@@ -283,6 +283,18 @@ fn main() {
         let p2 = syntax::parse(&lx2).unwrap_or_else(|e| fail(e));
         prog.funcs.extend(p2.funcs);
     }
+    if prog.funcs.iter().any(|f| f.name == "main" && f.ret == syntax::Ty::Int("u8")) {
+        // fn main() -> ExitCode: exit with the returned status
+        let extra = "fn main() { let c = __flint_user_main(); std::process::exit(c as i32); }";
+        for f in prog.funcs.iter_mut() {
+            if f.name == "main" {
+                f.name = "__flint_user_main".into();
+            }
+        }
+        let lx2 = syntax::lex(extra).unwrap_or_else(|e| fail(e));
+        let p2 = syntax::parse(&lx2).unwrap_or_else(|e| fail(e));
+        prog.funcs.extend(p2.funcs);
+    }
     let g = emit::globals(&prog).unwrap_or_else(|e| fail(e));
     let header = emit::header(&prog, &g).unwrap_or_else(|e| fail(e));
     let t_front = t0.elapsed();

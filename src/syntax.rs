@@ -1361,6 +1361,19 @@ impl<'a> Parser<'a> {
             }
             self.i = save;
         }
+        if self.is_kw("impl") && self.in_ret && matches!(self.peek_at(1), Tok::Ident(k) if k == "Termination" || k == "std") && {
+            let mut k = self.i + 1;
+            while matches!(self.t.get(k), Some(Tok::Ident(_))) && self.t.get(k + 1) == Some(&Tok::P("::")) {
+                k += 2;
+            }
+            self.t.get(k) == Some(&Tok::Ident("Termination".into()))
+        } {
+            // `-> impl Termination` (main): the unit status
+            while !matches!(self.peek(), Tok::P("{") | Tok::P(";") | Tok::Eof) && !self.is_kw("where") {
+                self.i += 1;
+            }
+            return Ok(Ty::Unit);
+        }
         if self.is_kw("impl") {
             // `impl Trait` in an argument: an anonymous generic parameter of the function
             self.i += 1;
@@ -1567,6 +1580,7 @@ impl<'a> Parser<'a> {
             "Sender" | "Receiver" | "SyncSender" => Ty::Rc(Box::new(Ty::Vec(Box::new(self.type_args()?.remove(0))))),
             "JoinHandle" => Ty::Rc(Box::new(Ty::App("JoinHandle".into(), vec![self.type_args()?.remove(0)]))),
             "Duration" => Ty::Int("u64"), // microseconds
+            "ExitCode" => Ty::Int("u8"),  // std::process::ExitCode: the exit status
             // VecDeque and LinkedList are Vecs (front operations shift)
             "VecDeque" | "LinkedList" if self.is("<") && !self.struct_names.contains(&short) => Ty::Vec(Box::new(self.type_args()?.remove(0))),
             "Weak" => return Err(self.err(&format!("{} is not supported yet", short))),
@@ -4044,6 +4058,19 @@ impl<'a> Parser<'a> {
                             }
                             name = format!("{}::{}", k.rsplit("::").next().unwrap(), rest);
                         }
+                    }
+                }
+                if !self.struct_names.contains("ExitCode") {
+                    match name.as_str() {
+                        "ExitCode::SUCCESS" | "process::ExitCode::SUCCESS" | "std::process::ExitCode::SUCCESS" => return Ok(Expr::Int("0u8".into())),
+                        "ExitCode::FAILURE" | "process::ExitCode::FAILURE" | "std::process::ExitCode::FAILURE" => return Ok(Expr::Int("1u8".into())),
+                        "ExitCode::from" if self.is("(") => {
+                            let mut a = self.args()?;
+                            if a.len() == 1 {
+                                return Ok(Expr::Cast(Box::new(a.remove(0)), Ty::Int("u8")));
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 if self.is("(") {
