@@ -25,11 +25,11 @@
  "tests/ui/cast/cast-region-to-uint.rs": {
   "status": "diff",
   "msg": "exit 0 vs 0",
-  "detail": "&x=16f48a4b0\n"
+  "detail": "&x=16bcd64a0\n"
  },
  "tests/ui/cast/supported-cast.rs": {
-  "status": "diff",
-  "msg": "exit -11 vs 0",
+  "status": "compile",
+  "msg": "error: in fn main: unknown type",
   "detail": ""
  },
  "tests/ui/closures/2229_closure_analysis/migrations/no_migrations.rs": {
@@ -60,9 +60,7 @@
   "detail": ""
  },
  "tests/ui/consts/promoted_const_call4.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/static-raw-pointer-interning.rs": {
   "status": "pass"
@@ -80,22 +78,16 @@
   "status": "pass"
  },
  "tests/ui/drop/drop-count-assertion-16151.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/drop/dropflag-reinit-in-loop.rs": {
   "status": "pass"
  },
  "tests/ui/drop/for-expr-temporary-drop-scope.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/drop/same-alloca-reassigned-match-binding-16151.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/drop/struct-field-drop-order.rs": {
   "status": "pass"
@@ -120,14 +112,10 @@
   "detail": ""
  },
  "tests/ui/for-loop-while/cleanup-rvalue-during-if-and-while.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/for-loop-while/for-loop-lifetime-of-unbound-values.rs": {
-  "status": "diff",
-  "msg": "exit 101 vs 0",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/functions-closures/clone-closure.rs": {
   "status": "pass"
@@ -144,9 +132,7 @@
   "status": "pass"
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-closure-lifetime-infer.rs": {
-  "status": "diff",
-  "msg": "exit 0 vs 0",
-  "detail": "LifetimeStruct(PhantomData)\n"
+  "status": "pass"
  },
  "tests/ui/hygiene/hygienic-labels-in-let.rs": {
   "status": "pass"
