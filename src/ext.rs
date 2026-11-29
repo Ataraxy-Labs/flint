@@ -365,6 +365,14 @@ impl<'a> Fx<'a> {
             self.consume(a, &ct);
             cs.push(self.slot(c, p));
         }
+        // `P: Trait<Name = T>`: once P is known, T is P's associated type
+        for (pn, an, bt) in &f.assoc_bounds {
+            let Some(pt) = map.get(pn) else { continue };
+            if let Some(at) = self.assoc_of(pt, an) {
+                let want = self.norm_ty(&subst(bt, &map));
+                let _ = self.unify(&want, &at, "associated type bound");
+            }
+        }
         self.default_by_bounds(name, &gargs)?;
         let cname = self.request(name, &gargs);
         let ret = self.norm_ty(&ret);
@@ -939,6 +947,11 @@ impl<'a> Fx<'a> {
                 (format!("({{ uint64_t __us = {}; struct timespec __ts = {{ (time_t)(__us / 1000000), (long)(__us % 1000000) * 1000 }}; nanosleep(&__ts, 0); }})", c), Ty::Unit)
             }
             ("time::Duration::from_secs" | "Duration::from_secs", 1) => (format!("((uint64_t)({}) * 1000000ULL)", self.expr_coerce(&args[0], &Ty::Int("u64"))?.0), Ty::Int("u64")),
+            ("time::Duration::new" | "Duration::new", 2) => {
+                let (a, _) = self.expr_coerce(&args[0], &Ty::Int("u64"))?;
+                let (b, _) = self.expr_coerce(&args[1], &Ty::Int("u32"))?;
+                (format!("((uint64_t)({}) * 1000000ULL + (uint64_t)({}) / 1000ULL)", a, b), Ty::Int("u64"))
+            }
             ("time::Duration::from_millis" | "Duration::from_millis", 1) => (format!("((uint64_t)({}) * 1000ULL)", self.expr_coerce(&args[0], &Ty::Int("u64"))?.0), Ty::Int("u64")),
             ("time::Duration::from_micros" | "Duration::from_micros", 1) => (self.expr_coerce(&args[0], &Ty::Int("u64"))?.0, Ty::Int("u64")),
             ("sync::mpsc::channel" | "mpsc::channel" | "channel", 0) => {
@@ -1121,7 +1134,7 @@ impl<'a> Fx<'a> {
             }
             ("Rc::new" | "Arc::new" | "sync::Arc::new" | "rc::Rc::new", 1) => {
                 let hint = match &exp {
-                    Some(Ty::Ref(i, _)) => Some((**i).clone()),
+                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) => Some((**i).clone()),
                     _ => None,
                 };
                 let (c, t) = match &hint {
@@ -2186,6 +2199,17 @@ impl<'a> Fx<'a> {
             }
         }
         if m == "clone" && args.is_empty() {
+            // (&Rc<T>).clone() / (&&Rc<T>).clone(): copy the pointer behind the references
+            let (mut c0, mut t0) = (rc.clone(), self.raw(&rt));
+            while let Ty::Ref(i, _) = t0.clone() {
+                c0 = format!("(*{})", c0);
+                t0 = self.raw(&i);
+            }
+            if let Ty::Rc(_) = t0 {
+                return Ok((c0, t0));
+            }
+        }
+        if m == "clone" && args.is_empty() {
             // Box<T>::clone: a fresh box holding a clone of the contents
             let (mut c0, mut t0) = (rc.clone(), self.resolve(&rt));
             while let Ty::Ref(i, _) = t0.clone() {
@@ -2206,6 +2230,27 @@ impl<'a> Fx<'a> {
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) = &bt {
             if let Ty::Dyn(tr) = &**d {
+                if tr == "Any" && !self.g.trait_sigs.contains_key("Any") && matches!(m, "is" | "downcast_ref" | "downcast_mut" | "downcast") && targs.len() == 1 {
+                    // the vtable's one entry tags the concrete type
+                    let want = self.src_ty(&targs[0]);
+                    let tag = format!("fl_vt_Any_{}", mangle(&self.deep(&want)));
+                    self.vtable("Any", &want)?;
+                    let test = format!("(__ad.vt == {})", tag);
+                    self.use_ty(&want);
+                    return Ok(match m {
+                        "is" => (format!("({{ fl_dyn __ad = {}; {}; }})", bc, test), Ty::Bool),
+                        "downcast" => {
+                            let rt = Ty::Res(Box::new(Ty::Boxed(Box::new(want.clone()))), Box::new(bt.clone()));
+                            self.use_ty(&rt);
+                            (format!("({{ fl_dyn __ad = {0}; {1} ? ({2}){{ .tag = 0, .u.ok = ({3}*)__ad.d }} : ({2}){{ .tag = 1, .u.err = __ad }}; }})", bc, test, cty(&rt), cty(&want)), rt)
+                        }
+                        _ => {
+                            let rt = Ty::Opt(Box::new(Ty::Ref(Box::new(want.clone()), m == "downcast_mut")));
+                            self.use_ty(&rt);
+                            (format!("({{ fl_dyn __ad = {0}; {1} ? ({2}){{ .tag = 1, .val = ({3}*)__ad.d }} : ({2}){{ .tag = 0 }}; }})", bc, test, cty(&rt), cty(&want)), rt)
+                        }
+                    });
+                }
                 return self.dyn_call(&bc, tr, m, args);
             }
         }
