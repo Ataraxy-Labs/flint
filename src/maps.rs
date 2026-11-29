@@ -417,6 +417,26 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
     // ---- dyn Trait
     pub fn vtable(&mut self, tr: &str, concrete: &Ty) -> R<String> {
         let concrete = self.deep(concrete);
+        if matches!(tr, "Send" | "Sync" | "Unpin" | "Any") && !self.g.trait_sigs.contains_key(tr) {
+            // marker traits (and Any): no methods; the one entry identifies the concrete type
+            let name = format!("fl_vt_{}_{}", tr, mangle(&concrete));
+            if self.helper_done.insert(name.clone()) {
+                self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic const char {0}_tag = 0;\nstatic const void* {0}[] = {{ (const void*)&{0}_tag }};\n#endif\n", format!("fl_vt_Any_{}", mangle(&concrete))));
+            }
+            return Ok(format!("fl_vt_Any_{}", mangle(&concrete)));
+        }
+        if matches!(tr, "Debug" | "Display") && !self.g.trait_sigs.contains_key(tr) {
+            // dyn Debug / dyn Display: one entry, a function printing the value to a stream
+            let name = format!("fl_vt_{}_{}", tr, mangle(&concrete));
+            if self.helper_done.insert(name.clone()) {
+                let sp = Spec { debug: tr == "Debug", ..Default::default() };
+                self.use_ty(&concrete);
+                let body = self.display_code("(*__v)", &concrete, &sp, "__s")?;
+                let f = format!("{}_f", name);
+                self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic void {1}(const void* __p, FILE* __s) {{ const {2}* __v = (const {2}*)__p; {3} }}\nstatic const void* {0}[] = {{ (const void*){1} }};\n#endif\n", name, f, cty(&concrete), body));
+            }
+            return Ok(name);
+        }
         let name = format!("fl_vt_{}_{}", tr, mangle(&concrete));
         if self.helper_done.insert(name.clone()) {
             let sigs = self.g.trait_sigs.get(tr).cloned().ok_or_else(|| format!("unknown trait {}", tr))?;
@@ -425,6 +445,14 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 let m = f.name.rsplit("::").next().unwrap();
                 let lookup = if tr == "Debug" && m == "fmt" { "fmt_dbg" } else { m };
                 let found = self.resolve_method(&concrete, lookup).and_then(|r| r.ok_or_else(|| format!("{} does not implement {}::{}", show(&concrete), tr, m)));
+                // `self: Box<Self>` methods live on Box<T>; the object's data pointer is that box
+                let found = match found {
+                    Err(e) => match self.resolve_method(&Ty::Boxed(Box::new(concrete.clone())), lookup) {
+                        Ok(Some(x)) => Ok(x),
+                        _ => Err(e),
+                    },
+                    ok => ok,
+                };
                 let (fname_, gargs) = match found {
                     Ok(x) => x,
                     Err(e) => {
@@ -434,6 +462,13 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 };
                 let cname = self.request(&fname_, &gargs);
                 entries.push(format!("(const void*){}", cname));
+            }
+            // then the supertraits' vtables, so a trait object can be upcast
+            for sup in self.g.trait_supers.get(tr).cloned().unwrap_or_default() {
+                match self.vtable(&sup, &concrete) {
+                    Ok(v) => entries.push(format!("(const void*){}", v)),
+                    Err(_) => entries.push("0".into()),
+                }
             }
             if entries.is_empty() {
                 entries.push("0".into());
@@ -447,9 +482,10 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
         let sigs = self.g.trait_sigs.get(tr).cloned().ok_or_else(|| format!("unknown trait {}", tr))?;
         let k = sigs.iter().position(|f| f.name.rsplit("::").next() == Some(m)).ok_or_else(|| format!("trait {} has no method {}", tr, m))?;
         let f = &sigs[k];
-        if f.self_kind == Some(SelfKind::Value) || f.self_kind.is_none() {
+        if f.self_kind.is_none() {
             return Err(format!("{}::{} cannot be called on a trait object", tr, m));
         }
+        // by-value self on a trait object only type-checks as `self: Box<Self>`: the data pointer is the box
         if f.params.len() != args.len() {
             return Err(format!("{} takes {} arguments, given {}", m, f.params.len(), args.len()));
         }
@@ -468,7 +504,8 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
     // ---- operator overloading: a + b on user types calls Add::add (etc.)
     pub fn user_op(&mut self, op: &str, lc: &str, lt: &Ty, rc: &str, rt: &Ty) -> R<Option<(String, Ty)>> {
         let lt = self.resolve(lt);
-        if !matches!(lt, Ty::Named(_) | Ty::App(..)) {
+        // a primitive on the left (`impl Mul<Foo> for f64`) only with a user type on the right
+        if !matches!(lt, Ty::Named(_) | Ty::App(..)) && !matches!(self.resolve(rt), Ty::Named(_) | Ty::App(..)) {
             return Ok(None);
         }
         let m = match op {
@@ -482,6 +519,8 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             "&" => "bitand",
             "|" => "bitor",
             "^" => "bitxor",
+            "<<" => "shl",
+            ">>" => "shr",
             _ => return Ok(None),
         };
         let Some((name0, _)) = self.resolve_method(&lt, m)? else { return Ok(None) };
@@ -496,7 +535,15 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
         };
         let mut vals = Vec::new();
         if op != "neg" && op != "!" {
-            vals.push((rc.to_string(), rt.clone()));
+            // `impl Add<&Foo> for &Foo`: the operands were dereferenced for lookup; pass the right one by reference again
+            let by_ref = matches!(self.g.funcs[&name].params.first().map(|p| &p.1), Some(Ty::Ref(..)));
+            let rtr = self.resolve(rt);
+            if by_ref && !matches!(rtr, Ty::Ref(..)) {
+                self.use_ty(&rtr);
+                vals.push((format!("(&(({}[1]){{ {} }})[0])", cty(&rtr), rc), Ty::Ref(Box::new(rtr), false)));
+            } else {
+                vals.push((rc.to_string(), rt.clone()));
+            }
         }
         Ok(Some(self.call_with_codes(&name, gargs, (lc.to_string(), lt.clone(), false), vals)?))
     }
