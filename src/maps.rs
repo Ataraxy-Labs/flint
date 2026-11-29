@@ -488,7 +488,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
         }
         let name = format!("fl_vt_{}_{}", tr, mangle(&concrete));
         if self.helper_done.insert(name.clone()) {
-            let sigs = self.g.trait_sigs.get(tr).cloned().ok_or_else(|| format!("unknown trait {}", tr))?;
+            let sigs = self.sigs_of(tr).ok_or_else(|| format!("unknown trait {}", tr))?;
             let mut entries = Vec::new();
             for f in &sigs {
                 let m = f.name.rsplit("::").next().unwrap();
@@ -518,7 +518,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 entries.push(format!("(const void*){}", cname));
             }
             // then the supertraits' vtables, so a trait object can be upcast
-            for sup in self.g.trait_supers.get(tr).cloned().unwrap_or_default() {
+            for sup in self.supers_of(tr) {
                 match self.vtable(&sup, &concrete) {
                     Ok(v) => entries.push(format!("(const void*){}", v)),
                     Err(_) => entries.push("0".into()),
@@ -555,7 +555,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
     }
 
     pub fn dyn_call(&mut self, c: &str, tr: &str, m: &str, args: &[Expr]) -> R<(String, Ty)> {
-        let sigs = self.g.trait_sigs.get(tr).cloned().ok_or_else(|| format!("unknown trait {}", tr))?;
+        let sigs = self.sigs_of(tr).ok_or_else(|| format!("unknown trait {}", tr))?;
         let k = sigs.iter().position(|f| f.name.rsplit("::").next() == Some(m)).ok_or_else(|| format!("trait {} has no method {}", tr, m))?;
         let f = &sigs[k];
         if f.self_kind.is_none() {

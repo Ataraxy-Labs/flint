@@ -283,6 +283,9 @@ impl<'a> Fx<'a> {
         let key = crate::syntax::type_key(&t);
         let name = if self.g.funcs.contains_key(&format!("{}::{}", key, m)) {
             format!("{}::{}", key, m)
+        } else if matches!(&t, Ty::Boxed(i) if !matches!(**i, Ty::Dyn(_))) && self.g.funcs.contains_key(&format!("Box___any::{}", m)) {
+            // `impl<A> Tr for Box<A>`
+            format!("Box___any::{}", m)
         } else if !matches!(t, Ty::Var(_)) && self.g.funcs.contains_key(&format!("__any::{}", m)) {
             format!("__any::{}", m)
         } else {
@@ -354,6 +357,13 @@ impl<'a> Fx<'a> {
                 inner = self.resolve(&i);
             }
             if !matches!(&inner, Ty::Int(n) if n.starts_with('?')) {
+                // a compound type with literals still open (`(1, 2)` for `T: Trait`): the one impl that fits decides
+                let d = format!("{:?}", self.deep_open(a));
+                if d.contains("(\"?") {
+                    for tr in bs.iter().filter(|(p, t)| p == gn && g.traits.contains(t)).map(|(_, t)| t.clone()).collect::<Vec<_>>() {
+                        self.settle_by_trait(a, &tr, 0);
+                    }
+                }
                 continue;
             }
             let trs: Vec<&String> = bs.iter().filter(|(p, t)| p == gn && g.traits.contains(t)).map(|(_, t)| t).collect();
@@ -366,6 +376,50 @@ impl<'a> Fx<'a> {
             }
         }
         Ok(())
+    }
+
+    // a type with literals still open that must implement `tr`: the one impl that fits decides it, and that
+    // impl's own bounds decide its parameters in turn (`F<F<{integer}>>: Ser` with `impl<A: Ser> Ser for F<A>`)
+    fn settle_by_trait(&mut self, a: &Ty, tr: &str, depth: usize) {
+        let g = self.g;
+        if depth > 6 {
+            return;
+        }
+        let at = self.resolve(a);
+        if let Ty::Int(n) = &at {
+            if n.starts_with('?') {
+                const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16"];
+                if let Some(k) = INTS.iter().find(|k| self.implements(k, tr, 0)) {
+                    let _ = self.unify(&Ty::Int(k), a, "trait bound");
+                }
+            }
+            return;
+        }
+        if !format!("{:?}", self.deep_open(a)).contains("(\"?") {
+            return;
+        }
+        let mut fit = Vec::new();
+        for (k, (itr, target, ig, _)) in g.trait_impls.iter().enumerate() {
+            if itr != tr || matches!(target, Ty::Param(_)) {
+                continue;
+            }
+            let fresh: HashMap<String, Ty> = ig.iter().map(|x| (x.clone(), self.new_var())).collect();
+            let t = subst(target, &fresh);
+            if self.fits(&t, a) {
+                fit.push((t, fresh, k));
+            }
+        }
+        if fit.len() == 1 {
+            let (t, fresh, k) = fit.remove(0);
+            let _ = self.unify(&t, a, "trait bound");
+            for (p, btr) in g.trait_impl_bounds.get(k).cloned().unwrap_or_default() {
+                if let Some(pt) = fresh.get(&p) {
+                    if g.traits.contains(&btr) {
+                        self.settle_by_trait(pt, &btr, depth + 1);
+                    }
+                }
+            }
+        }
     }
 
     // does a type implement Clone? (user types: derived or implemented; containers: when their contents do)
@@ -552,6 +606,7 @@ impl<'a> Fx<'a> {
         self.default_by_bounds(name, &gargs)?;
         let cname = self.request(name, &gargs);
         let ret = self.norm_ty(&ret);
+        let ret = self.concrete_dyns(&ret, &map);
         if let Some((pre, glue)) = temp_drop {
             let call = format!("{}({})", cname, cs.join(", "));
             return Ok((if matches!(self.resolve(&ret), Ty::Unit | Ty::Never) {
@@ -565,6 +620,13 @@ impl<'a> Fx<'a> {
 
     fn adapt_receiver(&mut self, mut c: String, t: Ty, lv: bool, sk: SelfKind, owner: &Ty) -> R<String> {
         let mut t = self.resolve(&t);
+        // `&self` of an impl for a reference type (`impl Tr for &u32`) called on that reference: its address
+        if let (Ty::Ref(oi, _), SelfKind::Ref | SelfKind::RefMut, Ty::Ref(ti, _)) = (self.resolve(owner), sk, &t) {
+            if !matches!(self.resolve(&oi), Ty::Ref(..) | Ty::Dyn(_)) && !matches!(self.resolve(ti), Ty::Ref(..)) && self.fits(&oi, ti) {
+                self.unify(&oi, ti, "method receiver")?;
+                return Ok(if lv { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) });
+            }
+        }
         // an impl for [T] called on an array or Vec: pass a slice of it
         if let (Ty::Slice(oe), SelfKind::Ref | SelfKind::RefMut) = (self.resolve(owner), sk) {
             let (dc, dt) = self.deref_code(&c, &t);
@@ -2938,7 +3000,9 @@ impl<'a> Fx<'a> {
                     }
                 }
                 let key = crate::syntax::type_key(&self.deep(&bt0));
-                let cand = [format!("{}::{}", key, m), "Box___any::".to_string() + m];
+                // `impl<A> Tr for Box<A>` needs a sized A: a boxed trait object goes on to its own methods
+                let any_ok = !matches!(self.resolve(&inner), Ty::Dyn(_));
+                let cand = [format!("{}::{}", key, m), if any_ok { "Box___any::".to_string() + m } else { String::new() }];
                 if let Some(name) = cand.iter().find(|c| self.g.funcs.contains_key(*c)).cloned() {
                     let f = &self.g.funcs[&name];
                     let mut map: HashMap<String, Ty> = HashMap::new();
@@ -3150,7 +3214,9 @@ impl<'a> Fx<'a> {
             if let Some((name, gargs)) = self.resolve_method(&bt, m)? {
                 // an inherent std method (slice.iter(), v.len()) wins over a user trait method of the same name
                 let inherent = matches!(bt, Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) | Ty::Str | Ty::String | Ty::Opt(_)) || matches!(&bt, Ty::Ref(i, _) if matches!(**i, Ty::Slice(_)));
-                let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next") || (matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains") && !matches!(bt, Ty::Opt(_))));
+                // iterator adapters and consumers (map, filter, sum, ..) are Option's own methods, not a Vec's or a slice's
+                let seq_like = !matches!(bt, Ty::Opt(_));
+                let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || (!seq_like && (ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next"))) || (matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains" | "iter" | "into_iter") && seq_like));
                 if !shadowed {
                     let (name, gargs) = self.overload_by_self(&name, gargs, &bt);
                     self.apply_targs(&name, &gargs, &targs)?;
