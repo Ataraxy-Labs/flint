@@ -5120,6 +5120,39 @@ impl<'a> Fx<'a> {
         let mut ty = Ty::Never;
         let mut parts = Vec::new();
         let mut hint = expect.cloned();
+        let closure_arity = |x: &Self, e: &Expr| -> Option<usize> {
+            match e {
+                Expr::Closure(ps, _) => Some(ps.len()),
+                Expr::Var(n) => match x.lookup(n) {
+                    Some((Ty::Closure(id), _)) if id < GLOBAL_CLOSURE => Some(x.closures[id].0.len()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        let clos: Vec<usize> = arms.iter().filter_map(|a| closure_arity(self, &a.2)).collect();
+        let same_var = {
+            let names: Vec<&String> = arms.iter().filter_map(|a| if let Expr::Var(n) = &a.2 { Some(n) } else { None }).collect();
+            names.len() == clos.len() && names.windows(2).all(|w| w[0] == w[1])
+        };
+        if hint.is_none() && !same_var && clos.len() >= 2 && clos.iter().all(|k| *k == clos[0]) && arms.iter().all(|a| closure_arity(self, &a.2).is_some() || matches!(a.2, Expr::Macro(..))) {
+            // several closures in one match: they meet at a fn pointer type
+            hint = Some(Ty::FnPtr((0..clos[0]).map(|_| self.new_var()).collect(), Box::new(self.new_var())));
+        }
+        if hint.is_none() && arms.iter().any(|a| matches!(a.2, Expr::Closure(..))) {
+            // arms mixing closures and fn items: the closures become fn pointers of the fn item's type
+            for a in arms {
+                if let Expr::Var(n) = &a.2 {
+                    let nn = self.norm(n);
+                    if self.lookup(n).is_none() && self.g.funcs.get(nn.as_str()).map_or(false, |f| f.generics.is_empty() && f.self_kind.is_none()) {
+                        if let Ok((_, t @ Ty::FnPtr(..))) = self.var(n, None) {
+                            hint = Some(t);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         let before = self.moved.clone();
         let mut all_moved = before.clone();
         for (p, guard, body) in arms {
