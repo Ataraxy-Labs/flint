@@ -3894,7 +3894,7 @@ impl<'a> Fx<'a> {
                     parts.push(format!(".m_{} = {}.m_{}", f, tmp, f));
                 }
             }
-        } else if fs.len() != fields.len() {
+        } else if fs.len() != fields.len() && !(fs.len() == 1 && self.g.structs.get(n).map_or(false, |d| d.union)) {
             return Err(format!("{} literal needs all {} fields", n, fields.len()));
         }
         if let Some((k, _)) = &target {
