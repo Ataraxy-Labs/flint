@@ -288,6 +288,24 @@ impl<'a> Fx<'a> {
         } else {
             return Ok(None);
         };
+        // an inherent method and a trait method on a reference type (`impl Tr for &&Foo`): autoderef reaches the
+        // receiver's own type first
+        let name = {
+            let depth = |t: &Ty| {
+                let mut d = 0;
+                let mut t = t.clone();
+                while let Ty::Ref(i, _) = t {
+                    d += 1;
+                    t = *i;
+                }
+                d
+            };
+            let tr = format!("{}__trait", name);
+            match (self.g.funcs.get(&tr).and_then(|f| f.self_ty.clone()), self.g.funcs[&name].self_ty.clone()) {
+                (Some(ts), Some(is)) if depth(&ts) > 0 && depth(&ts) == depth(&self.deep(&raw_t)) && depth(&is) != depth(&ts) => tr,
+                _ => name,
+            }
+        };
         let f = &self.g.funcs[&name];
         let mut map: HashMap<String, Ty> = HashMap::new();
         if let Some(st) = &f.self_ty {
@@ -389,6 +407,16 @@ impl<'a> Fx<'a> {
             };
             let typed = bound.clone().and_then(|bt| self.closure_against_bound(a, &bt));
             let a = typed.as_ref().unwrap_or(a);
+            // a float literal for a parameter bounded by user traits takes the float type implementing them
+            if let (Expr::Float(lit), Ty::Param(pn), Ty::Var(_)) = (a, &f.params[k].1, self.resolve(p)) {
+                if !lit.ends_with("f32") && !lit.ends_with("f64") {
+                    let trs: Vec<String> = self.g.bounds.get(name).map(|bs| bs.iter().filter(|(q, t)| q == pn && self.g.traits.contains(t)).map(|(_, t)| t.clone()).collect()).unwrap_or_default();
+                    let has = |k: &str| !trs.is_empty() && trs.iter().all(|t| self.g.impls.contains(&(k.to_string(), t.clone())));
+                    if has("f32") && !has("f64") {
+                        self.unify(&Ty::Float("f32"), p, "trait bound")?;
+                    }
+                }
+            }
             let (c, ct) = self.expr_coerce(a, p)?;
             // an iterator for an `Iterator<Item = X>`-bounded parameter: the bound settles its item type
             if let Some(Ty::App(bn, ba)) = bound.as_ref().map(|b| self.resolve(b)) {
@@ -2664,6 +2692,24 @@ impl<'a> Fx<'a> {
         }
         if let Ty::Named(_) | Ty::App(..) = &bt {
             if let Some((name0, _)) = self.resolve_method(&bt, m)? {
+                // `impl Tr for &&Foo` next to an inherent Foo method: the receiver's own reference depth decides
+                let name0 = {
+                    let depth = |t: &Ty| {
+                        let mut d = 0;
+                        let mut t = t.clone();
+                        while let Ty::Ref(i, _) = t {
+                            d += 1;
+                            t = *i;
+                        }
+                        d
+                    };
+                    let tr = format!("{}__trait", name0);
+                    let rd = depth(&self.deep(&rt));
+                    match (self.g.funcs.get(&tr).and_then(|f| f.self_ty.clone()), self.g.funcs.get(&name0).and_then(|f| f.self_ty.clone())) {
+                        (Some(ts), Some(is)) if depth(&ts) > 0 && depth(&ts) == rd && depth(&is) != rd => tr,
+                        _ => name0,
+                    }
+                };
                 let name = if self.g.overloads.contains_key(&name0) {
                     if args.is_empty() {
                         // no arguments to go by: choose by the type the caller expects back
