@@ -396,6 +396,27 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             }
             return Ok(format!("fl_vt_Any_{}", mangle(&concrete)));
         }
+        if tr == "Write" && !self.g.trait_sigs.contains_key(tr) {
+            // dyn io::Write: one entry writing n bytes, for the writers flint knows
+            let name = format!("fl_vt_Write_{}", mangle(&concrete));
+            if self.helper_done.insert(name.clone()) {
+                let body = match &concrete {
+                    Ty::Named(n) if n == "Stdout" => "fwrite(__p, 1, __n, stdout); return __n;".to_string(),
+                    Ty::Named(n) if n == "Stderr" => "fwrite(__p, 1, __n, stderr); return __n;".to_string(),
+                    Ty::Vec(e) if matches!(**e, Ty::Int("u8")) => {
+                        self.use_ty(&concrete);
+                        format!("{0}* __v = ({0}*)__self; __v->p = fl_grow(__v->p, &__v->cap, __v->len + __n, 1); memcpy(__v->p + __v->len, __p, __n); __v->len += __n; return __n;", cty(&concrete))
+                    }
+                    _ => {
+                        self.helper_done.remove(&name);
+                        return Err(format!("{} cannot be used as a dyn Write yet", show(&concrete)));
+                    }
+                };
+                let dropf = self.dyn_drop_fn(&concrete)?;
+                self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic size_t {0}_w(void* __self, const uint8_t* __p, size_t __n) {{ (void)__self; {1} }}\nstatic const void* {0}[] = {{ (const void*){0}_w, {2} }};\n#endif\n", name, body, dropf));
+            }
+            return Ok(name);
+        }
         if matches!(tr, "Debug" | "Display") && !self.g.trait_sigs.contains_key(tr) {
             // dyn Debug / dyn Display: one entry, a function printing the value to a stream
             let name = format!("fl_vt_{}_{}", tr, mangle(&concrete));

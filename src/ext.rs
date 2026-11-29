@@ -2094,7 +2094,9 @@ impl<'a> Fx<'a> {
         // raw-pointer arithmetic and access (references and raw pointers share a representation)
         if matches!(m, "add" | "offset" | "sub" | "wrapping_add" | "is_null" | "read" | "write" | "cast" | "offset_from") && !matches!(recv, Expr::Ref(..)) {
             if let Ty::Ref(inner, _) = self.resolve(&rt) {
-                if self.resolve_method(&self.resolve(&inner), m)?.is_none() || m == "is_null" || m == "read" {
+                let inner_r = self.resolve(&inner);
+                let real_writer = matches!(&inner_r, Ty::Dyn(_) | Ty::Vec(_)) || matches!(&inner_r, Ty::Named(n) if n == "Stdout");
+                if !real_writer && (self.resolve_method(&inner_r, m)?.is_none() || m == "is_null" || m == "read") {
                     return Ok(match (m, args.len()) {
                         ("is_null", 0) => (format!("((void*)({}) == 0)", rc), Ty::Bool),
                         ("read", 0) => (format!("(*({}))", rc), (*inner).clone()),
@@ -2193,6 +2195,20 @@ impl<'a> Fx<'a> {
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) = &bt {
             if let Ty::Dyn(tr) = &**d {
+                if tr == "Write" && !self.g.trait_sigs.contains_key("Write") && matches!(m, "write" | "write_all" | "flush") {
+                    let w = format!("((size_t (*)(void*, const uint8_t*, size_t))__dw.vt[0])");
+                    let ok = if m == "write" { Ty::Int("usize") } else { Ty::Unit };
+                    let rt = Ty::Res(Box::new(ok), Box::new(Ty::Named("IoError".into())));
+                    self.use_ty(&rt);
+                    if m == "flush" {
+                        return Ok((format!("({{ fflush(stdout); ({}){{ .tag = 0 }}; }})", cty(&rt)), rt));
+                    }
+                    let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
+                    self.use_ty(&st);
+                    let (b, _) = self.expr_coerce(args.first().ok_or("write needs a buffer")?, &st)?;
+                    let val = if m == "write" { ".u.ok = __wn" } else { ".tag = 0" };
+                    return Ok((format!("({{ fl_dyn __dw = {}; {} __wb = {}; size_t __wn = {}(__dw.d, __wb.p, __wb.len); (void)__wn; ({}){{ {} }}; }})", bc, cty(&st), b, w, cty(&rt), val), rt));
+                }
                 if tr == "Any" && !self.g.trait_sigs.contains_key("Any") && matches!(m, "is" | "downcast_ref" | "downcast_mut" | "downcast") && targs.len() == 1 {
                     // the vtable's one entry tags the concrete type
                     let want = self.src_ty(&targs[0]);
@@ -3115,6 +3131,14 @@ impl<'a> Fx<'a> {
                         let rt = rt_io(self, Ty::Unit);
                         (format!("({{ fflush(stdout); ({}){{ .tag = 0 }}; }})", cty(&rt)), rt)
                     }
+                    ("write" | "write_all", 1) => {
+                        let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
+                        self.use_ty(&st);
+                        let (b, _) = self.expr_coerce(&args[0], &st)?;
+                        let rt = rt_io(self, if m == "write" { Ty::Int("usize") } else { Ty::Unit });
+                        let val = if m == "write" { ".u.ok = __b.len" } else { ".tag = 0" };
+                        (format!("({{ {} __b = {}; fwrite(__b.p, 1, __b.len, stdout); ({}){{ {} }}; }})", cty(&st), b, cty(&rt), val), rt)
+                    }
                     _ => return Err(format!("no method `{}` on {}", m, n)),
                 }
             }
@@ -3294,6 +3318,20 @@ impl<'a> Fx<'a> {
                 }
                 return self.seq_method(c, &t, lv, m2, &a2, expect);
             }
+        }
+        if is_vec && lv && matches!(el, Ty::Int("u8")) && matches!((m, args.len()), ("write" | "write_all", 1) | ("flush", 0)) {
+            // io::Write for Vec<u8>: append the bytes
+            let ok = if m == "write" { Ty::Int("usize") } else { Ty::Unit };
+            let rt = Ty::Res(Box::new(ok), Box::new(Ty::Named("IoError".into())));
+            self.use_ty(&rt);
+            if m == "flush" {
+                return Ok((format!("(({}){{ .tag = 0 }})", cty(&rt)), rt));
+            }
+            let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
+            self.use_ty(&st);
+            let (b, _) = self.expr_coerce(&args[0], &st)?;
+            let val = if m == "write" { ".u.ok = __b.len" } else { ".tag = 0" };
+            return Ok((format!("({{ {0}* __v = &{1}; {2} __b = {3}; __v->p = fl_grow(__v->p, &__v->cap, __v->len + __b.len, 1); memcpy(__v->p + __v->len, __b.p, __b.len); __v->len += __b.len; ({4}){{ {5} }}; }})", cty(&t), c, cty(&st), b, cty(&rt), val), rt));
         }
         if is_vec && args.is_empty() && matches!(m, "into_boxed_slice" | "into_vec") {
             return Ok((c.to_string(), t)); // Box<[T]> is represented as Vec<T>

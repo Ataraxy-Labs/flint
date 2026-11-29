@@ -1981,6 +1981,16 @@ impl<'a> Fx<'a> {
     // implicit conversions at coercion sites: &String -> &str, &Vec<T> / &[T; N] -> &[T], &Box<T> -> &T, &&T -> &T
     pub fn coerce(&mut self, code: &str, from: &Ty, to: &Ty) -> Option<String> {
         let (from, to) = (self.resolve(from), self.resolve(to));
+        // &Box<dyn Tr> -> &dyn Tr: the box already is the object
+        if let (Ty::Ref(a, _), Ty::Ref(b, _)) = (&from, &to) {
+            if let (Ty::Boxed(ai), Ty::Dyn(tb)) = (self.resolve(a), self.resolve(b)) {
+                if let Ty::Dyn(ta) = self.resolve(&ai) {
+                    if ta == tb {
+                        return Some(format!("(*{})", code));
+                    }
+                }
+            }
+        }
         // &dyn Sub -> &dyn Super (Box too): the sub-trait's vtable holds its supertraits' vtables after its methods
         if let (Ty::Boxed(a) | Ty::Ref(a, _), Ty::Boxed(b) | Ty::Ref(b, _)) = (&from, &to) {
             if let (Ty::Dyn(ta), Ty::Dyn(tb)) = (self.resolve(a), self.resolve(b)) {
@@ -3392,6 +3402,11 @@ impl<'a> Fx<'a> {
                     Ty::Ref(i, true) if matches!(self.resolve(&i), Ty::String) => {
                         let parts = self.format(&f, args, "__ms")?;
                         (format!("({{ fl_string* __ws = {}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {} fclose(__ms); fl_str_push_str(__ws, __mb, __ml); free(__mb); ({}){{ .tag = 0 }}; }})", tc, parts.join(" "), cty(&rt)), rt)
+                    }
+                    Ty::Ref(i, _) | Ty::Boxed(i) if matches!(self.resolve(&i), Ty::Dyn(ref d) if d == "Write") => {
+                        // a dyn io::Write: format, then hand the bytes to the object's write entry
+                        let parts = self.format(&f, args, "__ms")?;
+                        (format!("({{ fl_dyn __dw = {}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {} fclose(__ms); ((size_t (*)(void*, const uint8_t*, size_t))__dw.vt[0])(__dw.d, (const uint8_t*)__mb, __ml); free(__mb); ({}){{ .tag = 0 }}; }})", tc, parts.join(" "), cty(&rt)), rt)
                     }
                     t => return Err(format!("write! needs a Formatter or &mut String, found {}", show(&self.deep(&t)))),
                 }
