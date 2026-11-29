@@ -940,6 +940,25 @@ impl<'a> Fx<'a> {
     // `Type::f(..)`, `Trait::f(..)`, `module::Type::f(..)` that no user function is filed under
     fn call_fallback(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
         let Some((owner, m)) = name.rsplit_once("::") else { return Ok(None) };
+        // `T::f()` for a type only a blanket impl (`impl<T: Bar> Foo for T`) gives f
+        let blanket = format!("__any::{}", m);
+        if owner != "__other" && self.g.funcs.contains_key(&blanket) {
+            if let Some(ot) = self.path_type(owner, &[], None) {
+                let f = &self.g.funcs[&blanket];
+                if let Some(Ty::Param(sp)) = f.self_ty.clone() {
+                    let gargs: Vec<Ty> = f.generics.iter().map(|g| if *g == sp { ot.clone() } else { self.new_var() }).collect();
+                    let own = crate::emit::targ_offset(f, targs.len());
+                    for (k, t) in targs.iter().enumerate() {
+                        if let Some(v) = gargs.get(own + k) {
+                            self.unify(v, t, "type argument")?;
+                        }
+                    }
+                    if f.self_kind.is_none() {
+                        return self.call_fn(&blanket, gargs, None, args, expect).map(Some);
+                    }
+                }
+            }
+        }
         // `<_>::f()`: the type comes from the expected result
         if owner == "__other" {
             if let Some(want) = expect.map(|t| self.resolve(t)).filter(|t| !matches!(t, Ty::Var(_))) {
@@ -1009,6 +1028,18 @@ impl<'a> Fx<'a> {
                     if self.g.funcs.contains_key(&full) {
                         return self.call(&full, targs, args, expect).map(Some);
                     }
+                    // Self inside the result (`fn from(i: i32) -> Option<Self>`): read it off the expected type
+                    let sig = self.g.trait_sigs[seg].iter().find(|f| f.name.rsplit("::").next() == Some(m) && f.self_kind.is_none()).cloned();
+                    if let Some(sig) = sig {
+                        let mut found: HashMap<String, Ty> = HashMap::new();
+                        match_ty(&sig.ret, &self.deep(&want), &mut found);
+                        if let Some(st) = found.get("Self").filter(|t| !matches!(t, Ty::Var(_))) {
+                            let full = format!("{}::{}", crate::syntax::type_key(st), m);
+                            if self.g.funcs.contains_key(&full) {
+                                return self.call(&full, targs, args, expect).map(Some);
+                            }
+                        }
+                    }
                 }
             }
             // only one type implements it: that one
@@ -1073,6 +1104,19 @@ impl<'a> Fx<'a> {
 
     fn std_call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
         let n = name.trim_start_matches("self::").trim_start_matches("crate::").trim_start_matches("::").trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("alloc::").trim_start_matches("collections::").trim_start_matches("rc::").trim_start_matches("cell::");
+        if n == "__into_ret" && args.len() == 1 {
+            // the body of a `-> impl Into<X>` function: already an X (literals typed by X), else converted
+            let want = expect.cloned().unwrap_or_else(|| self.new_var());
+            let (c, t) = self.expr(&args[0], Some(&want))?;
+            if self.fits(&want, &t) {
+                self.unify(&want, &t, "impl Into result")?;
+                return Ok(Some((c, t)));
+            }
+            let tmp = self.fresh("ir");
+            self.scopes.last_mut().unwrap().push((tmp.clone(), t.clone(), tmp.clone()));
+            let (cc, ct) = self.method(&Expr::Var(tmp.clone()), "into", &[], &[], Some(&want))?;
+            return Ok(Some((format!("({{ {} {} = {}; {}; }})", cty(&self.resolve(&t)), tmp, c, cc), ct)));
+        }
         if n == "__qpath" && !targs.is_empty() && !args.is_empty() {
             let owner = self.deep(&self.src_ty(&targs[0]));
             let Expr::Var(m) = &args[0] else { return Err("bad qualified path".into()) };
@@ -2773,6 +2817,8 @@ impl<'a> Fx<'a> {
         let parse_hint = if matches!(m, "unwrap" | "expect" | "unwrap_or") { expect.cloned() } else { None };
         let (rc, rt) = match (recv, &parse_hint) {
             (Expr::MCall(r2, pm, pt, pa), Some(h)) if pm == "parse" && pt.is_empty() && pa.is_empty() => self.parse_call(r2, Some(h.clone()))?,
+            // `Trait::f(..).unwrap()` with a known result: the call may need it to pick Self (`NumCast::from(1).unwrap()`)
+            (Expr::Call(cn, _, _), Some(h)) if m != "unwrap_or" && cn.contains("::") && !matches!(self.resolve(h), Ty::Var(_)) && self.g.trait_sigs.contains_key(cn.rsplit_once("::").unwrap().0.rsplit("::").next().unwrap_or("")) => self.expr(recv, Some(&Ty::Opt(Box::new(h.clone()))))?,
             _ => self.expr(recv, None)?,
         };
         // an unsized [T] value (a slice tail of an unsized struct) is its fat pointer: methods see a &[T]
@@ -4573,6 +4619,17 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let ot = opt(self, Ty::Ref(Box::new(el.clone()), m.ends_with("_mut")));
                 let idx = if m.starts_with("first") { "0".to_string() } else { format!("{} - 1", len) };
                 (wrap(format!("{0} ? ({1}){{ .tag = 1, .val = &{2}[{3}] }} : ({1}){{ .tag = 0 }};", len, cty(&ot), p, idx)), ot)
+            }
+            ("get" | "get_mut", 1) if matches!(&args[0], Expr::Range(..)) => {
+                // `v.get(a..b)`: the subslice when the range is in bounds
+                let Expr::Range(lo, hi, incl) = &args[0] else { unreachable!() };
+                let open = |x: &Expr| matches!(x, Expr::Var(v) if v == "..");
+                let lc = if open(lo) { "0".to_string() } else { self.expr_coerce(lo, &Ty::Int("usize"))?.0 };
+                let hc = if open(hi) { format!("({})", len) } else { format!("(({}){})", self.expr_coerce(hi, &Ty::Int("usize"))?.0, if *incl { " + 1" } else { "" }) };
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "get_mut");
+                self.use_ty(&st);
+                let ot = opt(self, st.clone());
+                (wrap(format!("uint64_t __lo = {}, __hi = {}; __lo <= __hi && __hi <= {} ? ({}){{ .tag = 1, .val = ({}){{ &{}[__lo], __hi - __lo }} }} : ({}){{ .tag = 0 }};", lc, hc, len, cty(&ot), cty(&st), p, cty(&ot))), ot)
             }
             ("get" | "get_mut", 1) => {
                 let (i, _) = self.expr_coerce(&args[0], &Ty::Int("usize"))?;

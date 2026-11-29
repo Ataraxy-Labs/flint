@@ -38,6 +38,11 @@ pub static CLONE_DERIVES: std::sync::LazyLock<std::sync::Mutex<std::collections:
 // methods with `where Self: Sized` (never called through a trait object, so not in its vtable)
 pub static SIZED_SELF: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
+// `NAME__l3`: a local item renamed for its block
+fn unhygiene_l(n: &str) -> bool {
+    ["__l", "__in"].iter().any(|sep| matches!(n.rsplit_once(sep), Some((b, k)) if !b.is_empty() && !k.is_empty() && k.bytes().all(|c| c.is_ascii_digit())))
+}
+
 // bounds with trait arguments (`V: A<T>`, `G: GetRef<'a, isize>`), by function: (parameter, trait, arguments)
 pub static BOUND_ARGS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<(String, String, Vec<Ty>)>>>> = std::sync::LazyLock::new(Default::default);
 thread_local! {
@@ -1696,7 +1701,7 @@ impl<'a> Parser<'a> {
             }
             return Ok(t);
         }
-        if self.is_kw("impl") && matches!(self.peek_at(1), Tok::Ident(k) if k == "Iterator" || k == "DoubleEndedIterator" || k == "ExactSizeIterator") && matches!(self.peek_at(2), Tok::P("<")) {
+        if self.is_kw("impl") && matches!(self.peek_at(1), Tok::Ident(k) if (k == "Iterator" || k == "DoubleEndedIterator" || k == "ExactSizeIterator") && !self.declares_trait(k)) && matches!(self.peek_at(2), Tok::P("<")) {
             let save = self.i;
             self.i += 1;
             if let Ok(Ty::App(n, a)) = self.dyn_trait() {
@@ -2358,7 +2363,7 @@ impl<'a> Parser<'a> {
             item = self.last_item.take();
             binds = std::mem::replace(&mut self.last_binds, saved);
         }
-        if let (Some(t), true) = (&item, matches!(n.as_str(), "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator")) {
+        if let (Some(t), true) = (&item, matches!(n.as_str(), "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator") && !self.declares_trait(&n)) {
             // an iterator object: a materialised sequence with a cursor
             let t = t.clone();
             while self.eat("+") {
@@ -2381,7 +2386,7 @@ impl<'a> Parser<'a> {
         // `dyn Foo<isize>`: a copy of Foo specialised to these type arguments (built in globals)
         // `dyn Foo<A = Bar>`: the associated types the object fixes are part of the specialisation
         let binds: Vec<(String, Ty)> = binds.into_iter().filter(|(b, t)| !b.is_empty() && !matches!(t, Ty::Param(_) | Ty::Var(_))).collect();
-        if (!targs.is_empty() || !binds.is_empty()) && !targs.iter().any(|t| matches!(t, Ty::Param(_) | Ty::Var(_))) {
+        if (!targs.is_empty() || !binds.is_empty()) && !targs.iter().any(|t| matches!(t, Ty::Param(_) | Ty::Var(_))) && self.declares_trait(&n) {
             let key = format!("{:?}{:?}", targs, binds);
             let mut specs = DYN_SPECS.lock().unwrap();
             let mut all_binds = DYN_BINDS.lock().unwrap();
@@ -3197,7 +3202,7 @@ impl<'a> Parser<'a> {
         let has_body = !self.eat(";");
         let mut body = if has_body { self.block()? } else { Block { stmts: vec![], tail: None } };
         if into_ret && has_body {
-            body = Block { stmts: vec![], tail: Some(Box::new(Expr::MCall(Box::new(Expr::Block(body)), "into".into(), vec![], vec![]))) };
+            body = Block { stmts: vec![], tail: Some(Box::new(Expr::Call("__into_ret".into(), vec![], vec![Expr::Block(body)]))) };
         }
         self.gparams = saved;
         let src_hash = {
@@ -5245,6 +5250,11 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // does the program declare its own trait of this name (shadowing std's)?
+    fn declares_trait(&self, n: &str) -> bool {
+        self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if k == "trait" && x == n))
+    }
+
     // the value of a named constant standing alone as a generic argument (`::<FOUR>`, `::<N>` with a local const N)
     fn named_const_arg(&self) -> Option<i128> {
         let Tok::Ident(n) = self.peek() else { return None };
@@ -5297,6 +5307,27 @@ impl<'a> Parser<'a> {
                 };
                 let n = &n2;
                 match self.const_toks.get(n.as_str()).or_else(|| if n.contains("::") && !self.const_toks.contains_key(n.as_str()) && self.const_toks.keys().any(|k| k.ends_with(&format!("::{}", last)) && k != last) && n.split("::").count() >= 2 { None } else { self.const_toks.get(last) }) {
+                    None if unhygiene_l(n) => {
+                        // a block-local constant renamed for its block (`FOO__l2`): its own declaration
+                        let k = self.t.windows(3).position(|w| matches!(w, [Tok::Ident(c), Tok::Ident(x), Tok::P(":")] if c == "const" && x == n))?;
+                        let mut j = k + 3;
+                        while j < self.t.len() && self.t[j] != Tok::P("=") {
+                            j += 1;
+                        }
+                        let mut depth = 0i32;
+                        let mut toks = Vec::new();
+                        for t in self.t.iter().skip(j + 1) {
+                            match t {
+                                Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
+                                Tok::P(")") | Tok::P("]") | Tok::P("}") => depth -= 1,
+                                Tok::P(";") if depth == 0 => break,
+                                Tok::Eof => return None,
+                                _ => {}
+                            }
+                            toks.push(t.clone());
+                        }
+                        self.const_value_of(&toks, d)
+                    }
                     Some(Some(toks)) => {
                         thread_local!(static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
                         if DEPTH.with(|x| x.get()) > 32 {
