@@ -725,6 +725,17 @@ pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
 }
 
 fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
+    if let Ty::Ref(i, _) = t {
+        if let Ty::Slice(e) = &**i {
+            // a slice reference is a small struct: define it outright
+            fwd_def(e, out, seen);
+            let n = cty(&Ty::Ref(i.clone(), false));
+            if seen.insert(n.clone()) {
+                out.push(format!("#ifndef D_{0}\n#define D_{0}\ntypedef struct {0} {{ {1}* p; uint64_t len; }} {0};\n#endif\n", n, fty(e)));
+            }
+            return;
+        }
+    }
     if let Ty::Ref(i, _) | Ty::Rc(i) | Ty::Boxed(i) = t {
         return fwd_def(i, out, seen);
     }
