@@ -1500,6 +1500,7 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
             x.scopes[0].push((n, bt, c));
         }
     }
+    let n_params = x.scopes[0].len();
     check_borrows(&f.body)?;
     // parameters taken by value are owned here: free them at the end if the body only borrows them
     for (p, _) in &f.params {
@@ -1521,7 +1522,16 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     }
     if let Some(t) = &f.body.tail {
         if ret != Ty::Unit && ret != Ty::Never {
-            let (c, ty) = x.expr_coerce(t, &ret)?;
+            // temporaries of a plain call chain in the tail drop after the function's locals (as in rustc)
+            if plain_chain(t) {
+                x.defer_temps = Some(vec![]);
+            }
+            let r = x.expr_coerce(t, &ret);
+            let deferred = x.defer_temps.take().unwrap_or_default();
+            let (c, ty) = r?;
+            for (d, _) in &deferred {
+                body.push_str(&format!("  {}\n", d));
+            }
             x.consume(t, &ty);
             let cl: Vec<String> = std::mem::take(&mut x.pending_clears);
             if !cl.is_empty() {
@@ -1530,8 +1540,14 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
             if x.resolve(&ty) == Ty::Never {
                 body.push_str(&format!("  {};\n", c));
             } else {
+                // locals drop first, then the tail's temporaries, then the parameters
                 let scope = x.scopes[0].clone();
-                let drops = x.drop_calls(&scope)?;
+                let np = n_params.min(scope.len());
+                let mut drops = x.drop_calls(&scope[np..])?;
+                for (_, glue) in deferred.iter().rev() {
+                    drops.push_str(glue);
+                }
+                drops.push_str(&x.drop_calls(&scope[..np])?);
                 if drops.is_empty() {
                     body.push_str(&format!("  return {};\n", c));
                 } else {
@@ -1830,6 +1846,7 @@ pub struct Fx<'a> {
     pub flags: HashSet<String>,        // locals with a runtime drop flag `df_<cname>` (dropped only while it is 1)
     pub pending_clears: Vec<String>,   // flag clears for moves in the expression being emitted
     pub promote: bool, // const/static initializer: borrowed temporaries live forever (rvalue static promotion)
+    pub defer_temps: Option<Vec<(String, String)>>, // temporaries of a block's tail call chain: (declaration, drop)
     pub cast_defaults: Vec<(Ty, Ty)>, // `p as *const _` left open for later uses; the operand's type if none decides
 }
 
@@ -1867,7 +1884,7 @@ impl<'a> Fx<'a> {
             scope_unlocks: HashMap::new(),
             freeable: HashSet::new(),
             promote: false,
-            cast_defaults: vec![],
+            defer_temps: None, cast_defaults: vec![],
             flags: HashSet::new(),
             moved_fields: HashMap::new(),
             pending_clears: vec![],
@@ -3007,6 +3024,19 @@ impl<'a> Fx<'a> {
                     line.push_str(&format!(" {};", vdecl(&self.resolve(&bt), &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
+                // destructuring a temporary: the parts the pattern does not bind (`_`, `..`) drop at the end of the `let`
+                if !is_lvalue(e) && !addr && !pat_has_ref(p) && !has_var(&self.deep(&ty)) && needs_drop_glue(self.g, &self.deep(&ty), 0) {
+                    let bound = |q: &Pat| !matches!(q, Pat::Wild | Pat::Rest(None));
+                    let paths: Option<Vec<Vec<String>>> = match p {
+                        Pat::Tuple(ps) => Some(ps.iter().enumerate().filter(|(_, q)| bound(q)).map(|(k, _)| vec![k.to_string()]).collect()),
+                        Pat::Struct(_, fs, _) => Some(fs.iter().filter(|(_, q)| bound(q)).map(|(f, _)| vec![f.clone()]).collect()),
+                        _ => None,
+                    };
+                    if let Some(paths) = paths {
+                        let rt = self.deep(&ty);
+                        line.push_str(&format!(" {}", self.drop_glue_except(&tmp0, &rt, &paths)?));
+                    }
+                }
                 Ok(line)
             }
             Stmt::Expr(e) => {
@@ -3482,7 +3512,17 @@ impl<'a> Fx<'a> {
             Some(t) => {
                 let before = self.pending_unlocks.len();
                 let clears_before = self.pending_clears.len();
-                let (c, ty) = self.expr(t, expect)?;
+                let outer_defer = self.defer_temps.take();
+                if plain_chain(t) {
+                    self.defer_temps = Some(vec![]);
+                }
+                let r = self.expr(t, expect);
+                let deferred = std::mem::replace(&mut self.defer_temps, outer_defer).unwrap_or_default();
+                let (c, ty) = r?;
+                for (d, _) in &deferred {
+                    s.push_str(d);
+                    s.push(' ');
+                }
                 self.consume(t, &ty);
                 if self.pending_clears.len() > clears_before {
                     let cl: Vec<String> = self.pending_clears.drain(clears_before..).collect();
@@ -3493,6 +3533,9 @@ impl<'a> Fx<'a> {
                 let mut drops = self.drop_calls(&scope)?;
                 let temps: Vec<String> = self.pending_unlocks.drain(before..).collect();
                 drops.push_str(&temps.join(" "));
+                for (_, glue) in deferred.iter().rev() {
+                    drops.push_str(glue);
+                }
                 drops.push_str(&self.take_unlocks(self.scopes.len()));
                 if drops.is_empty() || matches!(self.resolve(&ty), Ty::Never) {
                     s.push_str(&c);
@@ -3767,7 +3810,15 @@ impl<'a> Fx<'a> {
                     self.use_ty(&rt);
                     let tmp = self.fresh("da");
                     let body = self.destructure_assign(l, &tmp, &rt)?;
-                    return Ok((format!("({{ {} {} = {}; {} }})", cty(&rt), tmp, rc, body), Ty::Unit));
+                    // parts of a tuple value assigned to `_` drop at the end of the statement
+                    let mut rest = String::new();
+                    if let (Expr::Tuple(es), Ty::Tuple(ts)) = (&**l, &rt) {
+                        if es.len() == ts.len() && !is_lvalue(r) && !has_var(&self.deep(&rt)) {
+                            let paths: Vec<Vec<String>> = es.iter().enumerate().filter(|(_, e)| !matches!(e, Expr::Var(v) if v == "_")).map(|(k, _)| vec![k.to_string()]).collect();
+                            rest = self.drop_glue_except(&tmp, &self.deep(&rt), &paths)?;
+                        }
+                    }
+                    return Ok((format!("({{ {} {} = {}; {} {} }})", cty(&rt), tmp, rc, body, rest), Ty::Unit));
                 }
                 if !is_lvalue(l) && !through_call {
                     return Err("can only assign to a variable, field, index or *reference".into());
@@ -5824,14 +5875,25 @@ impl<'a> Fx<'a> {
                 if !is_lvalue(l) {
                     return Err("can only assign to a variable, field, index or *reference".into());
                 }
+                let mut flag = None;
                 if let Expr::Var(n) = l {
                     if let Some((_, c)) = self.lookup(n) {
                         self.moved.remove(&c);
+                        if self.flags.contains(&c) {
+                            flag = Some(c);
+                        }
                     }
                 }
                 let (lc, lt) = self.expr(l, None)?;
                 self.unify(&lt, &ty, "assignment")?;
-                out.push_str(&format!("{} = {}; ", lc, code));
+                match flag {
+                    // a local with a drop flag: drop what it held, take the new value, mark it live
+                    Some(c) => {
+                        let glue = self.drop_glue(&lc, &self.deep(&ty))?;
+                        out.push_str(&format!("if (df_{c}) {{ {} }} {} = {}; df_{c} = 1; ", glue, lc, code, c = c));
+                    }
+                    None => out.push_str(&format!("{} = {}; ", lc, code)),
+                }
             }
         }
         Ok(out)
@@ -7068,5 +7130,17 @@ pub fn rust_type_name_plain(t: &Ty) -> String {
         Ty::Named(n) => n.clone(),
         Ty::App(n, a) => format!("{}<{}>", n, a.iter().map(rust_type_name_plain).collect::<Vec<_>>().join(", ")),
         t => show(t),
+    }
+}
+
+// a tail expression made only of calls, method calls, fields and operators (no closures, loops or blocks):
+// its temporaries can be declared in the block and dropped after the block's locals, as Rust does
+pub fn plain_chain(e: &Expr) -> bool {
+    match e {
+        Expr::MCall(r, _, _, a) => plain_chain(r) && a.iter().all(plain_chain),
+        Expr::Call(_, _, a) => a.iter().all(plain_chain),
+        Expr::Field(b, _) => plain_chain(b),
+        Expr::Var(_) | Expr::Int(_) | Expr::Str(_) | Expr::Bool(_) => true,
+        _ => false,
     }
 }

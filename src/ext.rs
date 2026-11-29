@@ -386,7 +386,13 @@ impl<'a> Fx<'a> {
                 if !lv && sk != SelfKind::Value && !has_var(&drt) && !matches!(drt, Ty::Ref(..)) && crate::emit::needs_drop_glue(self.g, &drt, 0) {
                     let tmp = self.fresh("rtmp");
                     let glue = self.drop_glue(&tmp, &drt)?;
-                    temp_drop = Some((format!("{} {} = {}; ", cty(&drt), tmp, rc), glue));
+                    if let Some(v) = self.defer_temps.as_mut() {
+                        // a block's tail expression: the temporary lives until after the block's locals drop
+                        v.push((format!("{} {};", cty(&drt), tmp), glue));
+                        temp_drop = Some((format!("{} = {}; ", tmp, rc), String::new()));
+                    } else {
+                        temp_drop = Some((format!("{} {} = {}; ", cty(&drt), tmp, rc), glue));
+                    }
                     cs.push(self.adapt_receiver(tmp, rt, true, sk, &owner)?);
                 } else {
                     cs.push(self.adapt_receiver(rc, rt, lv, sk, &owner)?);
