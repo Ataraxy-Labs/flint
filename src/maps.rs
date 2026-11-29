@@ -5,6 +5,7 @@
 
 use crate::emit::*;
 use crate::syntax::*;
+use std::collections::HashMap;
 
 impl<'a> Fx<'a> {
     // ---- module paths: geometry::shapes::area -> area, if that is what exists
@@ -179,7 +180,7 @@ impl<'a> Fx<'a> {
         } else if let Some(vs) = enum_variants(self.g, t) {
             s.push_str(&format!("__h = {}.tag; ", c));
             for (k, (vn, fs, _)) in vs.iter().enumerate() {
-                s.push_str(&format!("if ({}.tag == {}) {{ ", c, k));
+                s.push_str(&format!("if ({}.tag == {}) {{ ", c, crate::emit::enum_tag(self.g, t, k)));
                 for (f, ft) in fs {
                     s.push_str(&format!("__h = __h * 31 + {}; ", self.hash_code(&format!("{}.u.v_{}.m_{}", c, vn, f), ft)?));
                 }
@@ -473,7 +474,8 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             }
             return Ok(name);
         }
-        if matches!(tr, "Debug" | "Display") && !self.g.trait_sigs.contains_key(tr) {
+        // dyn ToString: the Display printer (to_string formats into a buffer through it)
+        if matches!(tr, "Debug" | "Display" | "ToString") && !self.g.trait_sigs.contains_key(tr) {
             // dyn Debug / dyn Display: one entry, a function printing the value to a stream
             let name = format!("fl_vt_{}_{}", tr, mangle(&concrete));
             if self.helper_done.insert(name.clone()) {
@@ -514,6 +516,32 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                         return Err(e);
                     }
                 };
+                // `dyn Getter<(i32,), (i32,)>` over `impl<X> Getter<X, X> for Identity`: the object's trait
+                // arguments bind the impl's generics
+                if let Some((base, sargs)) = crate::syntax::dyn_args(tr) {
+                    let mut map: HashMap<String, Ty> = HashMap::new();
+                    for (itr, target, ig, itargs) in &self.g.trait_impls {
+                        if *itr != base || itargs.len() != sargs.len() {
+                            continue;
+                        }
+                        let fresh: HashMap<String, Ty> = ig.iter().map(|g| (g.clone(), self.new_var())).collect();
+                        if !self.fits(&subst(target, &fresh), &concrete) {
+                            continue;
+                        }
+                        crate::ext::match_ty(target, &concrete, &mut map);
+                        for (p, a) in itargs.iter().zip(&sargs) {
+                            crate::ext::match_ty(p, a, &mut map);
+                        }
+                        break;
+                    }
+                    if let Some(fd) = self.g.funcs.get(&fname_) {
+                        for (gn, ga) in fd.generics.clone().iter().zip(&gargs) {
+                            if let Some(t) = map.get(gn) {
+                                let _ = self.unify(ga, t, "trait object arguments");
+                            }
+                        }
+                    }
+                }
                 let cname = self.request(&fname_, &gargs);
                 entries.push(format!("(const void*){}", cname));
             }

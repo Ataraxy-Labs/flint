@@ -548,7 +548,10 @@ impl<'a> Fx<'a> {
                     }
                     cs.push(self.adapt_receiver(tmp, rt, true, sk, &owner)?);
                 } else {
-                    cs.push(self.adapt_receiver(rc, rt, lv, sk, &owner)?);
+                    let rcode = self.adapt_receiver(rc, rt, lv, sk, &owner)?;
+                    // a unit `self` by value is a byte in C
+                    let rcode = if sk == SelfKind::Value { self.slot(rcode, &owner) } else { rcode };
+                    cs.push(rcode);
                 }
             }
             (Some(_), None) => return Err(format!("{} is an associated function, call it as {}(..)", name, name)),
@@ -877,7 +880,7 @@ impl<'a> Fx<'a> {
                 return Err(format!("{} takes {} values, given {}", name, fs.len(), args.len()));
             }
             let vn = name.rsplit("::").next().unwrap();
-            let mut parts = vec![format!(".tag = {}", k)];
+            let mut parts = vec![crate::emit::enum_tag_init(self.g, &self.deep(&ety), &crate::emit::enum_tag(self.g, &self.deep(&ety), k), vn)];
             for ((f, ft), a) in fs.iter().zip(args) {
                 let (c, _) = self.expr_coerce(a, ft)?;
                 let c = self.slot(c, ft);
@@ -1047,6 +1050,10 @@ impl<'a> Fx<'a> {
     // `Type::f(..)`, `Trait::f(..)`, `module::Type::f(..)` that no user function is filed under
     fn call_fallback(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
         let Some((owner, m)) = name.rsplit_once("::") else { return Ok(None) };
+        // `<dyn Tr>::m(x, ..)`: the trait's method called on x
+        if owner.starts_with("dyn_") && !args.is_empty() && !self.g.funcs.contains_key(name) {
+            return self.method(&args[0], m, targs, &args[1..], expect).map(Some);
+        }
         // `T::f()` for a type only a blanket impl (`impl<T: Bar> Foo for T`) gives f
         let blanket = format!("__any::{}", m);
         if owner != "__other" && self.g.funcs.contains_key(&blanket) {
@@ -1950,6 +1957,33 @@ impl<'a> Fx<'a> {
                 // an unsized struct's storage holds its sized prefix
                 let ct = if crate::emit::unsized_app(&self.deep(&t)) { format!("struct {}", crate::emit::unsized_store(&self.deep(&t))) } else { cty(&t) };
                 (format!("((uint64_t)__builtin_offsetof({}, {}))", ct, fields.join(".")), Ty::Int("usize"))
+            }
+            ("__repeat_array", 2) if matches!(&args[1], Expr::Var(v) if v == "_") => {
+                // `[x; _]`: the length comes from the array type the context settles; the code reads it off the
+                // type (sizeof) once that is known
+                let hint = match exp.clone().map(|t| self.resolve(&t)) {
+                    Some(Ty::Array(e, _) | Ty::ArrayN(e, _)) => Some(*e),
+                    _ => None,
+                };
+                let (xc, xt) = match &hint {
+                    Some(h) => self.expr_coerce(&args[0], h)?,
+                    None => self.expr(&args[0], None)?,
+                };
+                if let Some(Ty::Array(_, n)) = exp.clone().map(|t| self.resolve(&t)) {
+                    let t = Ty::Array(Box::new(xt.clone()), n);
+                    self.use_ty(&t);
+                    let cl = self.clone_code("__x", &xt)?;
+                    return Ok(Some((format!("({{ {0} __r; {1} __x = {2}; for (uint64_t __k = 0; __k < {3}; __k++) __r.a[__k] = {4}; __r; }})", cty(&t), fty(&xt), self.slot(xc.clone(), &xt), n, cl), t)));
+                }
+                let v = self.new_var();
+                let shape = Ty::ArrayN(Box::new(xt.clone()), Box::new(self.new_var()));
+                self.unify(&v, &shape, "array repeat")?;
+                if let Some(e) = exp.clone() {
+                    self.unify(&e, &v, "array repeat")?;
+                }
+                self.used.push(v.clone());
+                let cl = self.clone_code("__x", &xt)?;
+                (format!("({{ {0} __r; {1} __x = {2}; for (uint64_t __k = 0; __k < sizeof __r.a / sizeof __r.a[0]; __k++) __r.a[__k] = {3}; __r; }})", cty(&v), fty(&xt), self.slot(xc.clone(), &xt), cl), v)
             }
             ("__repeat_array", 2) => {
                 let (xc, xt) = self.expr(&args[0], None)?;
@@ -3172,6 +3206,12 @@ impl<'a> Fx<'a> {
                 if !self.is_clone_ty(&self.deep(&inner)) {
                     return Ok((rc, self.resolve(&rt)));
                 }
+                // the context wants the reference itself (`T::clone` in generic code with T = &X): copy it
+                if let Some(Ty::Ref(w, false)) = expect.map(|e| self.resolve(e)) {
+                    if !matches!(self.resolve(&w), Ty::Var(_)) && self.deep(&w) == self.deep(&inner) {
+                        return Ok((rc, self.resolve(&rt)));
+                    }
+                }
             }
         }
         // `(*boxed_dyn).m()`: the trait object is the fat pointer that was dereferenced
@@ -3254,12 +3294,19 @@ impl<'a> Fx<'a> {
                 bt0 = self.resolve(&i);
             }
             while let Ty::Boxed(inner) = bt0.clone() {
+                // an integer literal at the bottom of the boxes: the integer type a method at this depth is for
                 let ik = self.resolve(&inner);
-                if let Ty::Int(n) = &ik {
+                let mut depth = 1;
+                let mut bottom = ik.clone();
+                while let Ty::Boxed(i2) = bottom.clone() {
+                    depth += 1;
+                    bottom = self.resolve(&i2);
+                }
+                if let Ty::Int(n) = &bottom {
                     if n.starts_with('?') {
                         const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16"];
-                        if let Some(k) = INTS.iter().find(|k| self.g.funcs.contains_key(&format!("Box_{}::{}", k, m))) {
-                            self.unify(&Ty::Int(k), &ik, "method receiver")?;
+                        if let Some(k) = INTS.iter().find(|k| (1..=depth).any(|d| self.g.funcs.contains_key(&format!("{}{}::{}", "Box_".repeat(d), k, m)))) {
+                            self.unify(&Ty::Int(k), &bottom, "method receiver")?;
                         }
                     }
                 }
@@ -3313,6 +3360,10 @@ impl<'a> Fx<'a> {
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) = &bt {
             if let Ty::Dyn(tr) = &**d {
+                if matches!(tr.as_str(), "ToString" | "Display") && m == "to_string" && args.is_empty() && !self.g.trait_sigs.contains_key(tr.as_str()) {
+                    // the object's printer, into a buffer
+                    return Ok((format!("({{ fl_dyn __d = {}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); ((void (*)(const void*, FILE*))__d.vt[0])(__d.d, __ms); fclose(__ms); (fl_string){{ __mb, __ml, __ml + 1 }}; }})", bc), Ty::String));
+                }
                 if tr == "Write" && !self.g.trait_sigs.contains_key("Write") && matches!(m, "write" | "write_all" | "flush") {
                     let w = format!("((size_t (*)(void*, const uint8_t*, size_t))__dw.vt[0])");
                     let ok = if m == "write" { Ty::Int("usize") } else { Ty::Unit };
@@ -3522,6 +3573,28 @@ impl<'a> Fx<'a> {
                         }
                     }
                     let (name, gargs) = self.overload_by_self(&name, gargs, &bt);
+                    // impls of one generic trait for the same type (`impl CompareTo<i64> for i64` and
+                    // `CompareTo<u64>`): the arguments pick the impl
+                    if cands.len() > 1 && !args.is_empty() && targs.is_empty() {
+                        let ats: Vec<Option<Ty>> = args.iter().map(|a| self.peek_ty(a).map(|t| self.deep(&t))).collect();
+                        let pick: Vec<String> = cands.iter().filter(|c| {
+                            let f = &self.g.funcs[*c];
+                            let st_ok = f.self_ty.as_ref().map_or(false, |st| {
+                                let fresh: HashMap<String, Ty> = f.generics.iter().map(|g| (g.clone(), self.new_var())).collect();
+                                self.fits(&subst(st, &fresh), &bt)
+                            });
+                            st_ok && f.params.len() == args.len() && f.params.iter().zip(&ats).all(|((_, pt), at)| at.as_ref().map_or(true, |at| !has_var(pt) && self.fits(pt, at) || has_var(pt)))
+                        }).cloned().collect();
+                        if pick.len() == 1 && pick[0] != name {
+                            let f = self.g.funcs[&pick[0]].clone();
+                            let mut map = HashMap::new();
+                            if let Some(st) = &f.self_ty {
+                                match_ty(st, &bt, &mut map);
+                            }
+                            let g2: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
+                            return self.call_fn(&pick[0], g2, Some((rc, rt, lv)), args, expect);
+                        }
+                    }
                     self.apply_targs(&name, &gargs, &targs)?;
                     return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
                 }
@@ -3763,7 +3836,13 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 if !matches!(m, "map" | "filter" | "filter_map" | "inspect" | "take_while" | "skip_while" | "map_while" | "cycle") && !self.needs_lazy(r) {
                     return Ok(None);
                 }
+                // the wanted item type (`Box<dyn Iterator<Item = usize>>`), before any literal's type is fixed
+                let hint = self.iter_hint.take();
+                if let (Some(h), true) = (&hint, matches!(m, "filter" | "inspect" | "take_while" | "skip_while" | "take" | "skip" | "step_by" | "fuse" | "cycle" | "chain")) {
+                    self.iter_hint = Some(h.clone());
+                }
                 let (ic, el) = self.iter_value(r)?;
+                self.iter_hint = None;
                 let (nx, fill) = self.iter_helpers(&el)?;
                 let itc = cty(&Ty::App("FlIter".into(), vec![el.clone()]));
                 let otc = cty(&some(&el));
@@ -3772,6 +3851,9 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let node = match (m, a.len()) {
                     ("map", 1) => {
                         let rv = self.new_var();
+                        if let Some(h) = &hint {
+                            let _ = self.unify(&rv, h, "iterator item");
+                        }
                         let (fc, ft) = self.adapter_fn(&a[0], vec![el.clone()], rv.clone())?;
                         let b = self.deep(&rv);
                         let obc = cty(&some(&b));
