@@ -1272,6 +1272,15 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 (format!("({{ uint32_t __d = {}, __r = {}; ({}){{ .tag = __d < __r, .val = __d < 10 ? '0' + __d : 'a' + __d - 10 }}; }})", c, r, cty(&t)), t)
             }
+            (_, 1) if matches!(n.rsplit_once("::").map(|p| p.1), Some("from_be_bytes" | "from_le_bytes" | "from_ne_bytes")) && matches!(n.split("::").next(), Some("i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "i128" | "u128")) => {
+                let tn = n.split("::").next().unwrap();
+                let t = Ty::Int(Box::leak(tn.to_string().into_boxed_str()));
+                let nb = (int_bits(&t) / 8) as usize;
+                let at = Ty::Array(Box::new(Ty::Int("u8")), nb);
+                let (a, _) = self.expr_coerce(&args[0], &at)?;
+                let idx = if n.ends_with("from_be_bytes") { format!("{} - 1 - __k", nb) } else { "__k".to_string() };
+                (format!("({{ {0} __a = {1}; fl_u128 __v = 0; for (int __k = 0; __k < {2}; __k++) __v |= (fl_u128)__a.a[{3}] << (8 * __k); ({4})__v; }})", cty(&at), a, nb, idx, cty(&t)), t)
+            }
             ("f64::from_bits" | "f32::from_bits", 1) => {
                 if n.starts_with("f32") {
                     let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u32"))?;
@@ -2642,14 +2651,15 @@ impl<'a> Fx<'a> {
                     "wrapping_sub" => "-",
                     _ => "*",
                 };
-                (format!("(({})((uint64_t)({}) {} (uint64_t)({})))", ct, c, op, o), t.clone())
+                (format!("(({})((fl_u128)({}) {} (fl_u128)({})))", ct, c, op, o), t.clone())
             }
             (Ty::Int(_), "checked_add" | "checked_sub" | "checked_mul" | "checked_div", 1) => {
                 let o = arg(self, 0, &t)?;
                 let rt = Ty::Opt(Box::new(t.clone()));
                 self.use_ty(&rt);
                 if m == "checked_div" {
-                    (format!("({{ {0} __x = {1}, __y = {2}; ({3}){{ .tag = __y != 0, .val = __y ? __x / __y : 0 }}; }})", ct, c, o, cty(&rt)), rt)
+                    let min_ok = if signed(&t) { format!(" && !(__x == ({0})(({0})1 << {1}) && __y == -1)", ct, int_bits(&t) - 1) } else { String::new() };
+                    (format!("({{ {0} __x = {1}, __y = {2}; bool __ok = __y != 0{4}; ({3}){{ .tag = __ok, .val = __ok ? __x / __y : 0 }}; }})", ct, c, o, cty(&rt), min_ok), rt)
                 } else {
                     let b = match m {
                         "checked_add" => "__builtin_add_overflow",
@@ -2670,7 +2680,7 @@ impl<'a> Fx<'a> {
                     let bits = int_bits(&t);
                     (format!("(({})(({0})1 << {}))", ct, bits - 1), format!("(({0})~(({0})1 << {1}))", ct, bits - 1))
                 } else {
-                    ("0".to_string(), format!("(({})~0ULL)", ct))
+                    ("0".to_string(), format!("(~({})0)", ct))
                 };
                 let high_when = match m {
                     "saturating_add" => "(__y > 0)",
@@ -2716,6 +2726,69 @@ impl<'a> Fx<'a> {
                     (format!("({{ {0} __x = {1}; uint32_t __n = {2}; {3}; }})", ct, c, o, shifted), t.clone())
                 }
             }
+            (Ty::Int(_), "overflowing_shl" | "overflowing_shr", 1) => {
+                let o = arg(self, 0, &Ty::Int("u32"))?;
+                let bits = int_bits(&t);
+                let tt = Ty::Tuple(vec![t.clone(), Ty::Bool]);
+                self.use_ty(&tt);
+                let shifted = if m.ends_with("shl") { format!("(({0})((fl_u128)__x << (__n % {1})))", ct, bits) } else { format!("(({0})(__x >> (__n % {1})))", ct, bits) };
+                (format!("({{ {0} __x = {1}; uint32_t __n = {2}; ({3}){{ .m_0 = {4}, .m_1 = __n >= {5} }}; }})", ct, c, o, cty(&tt), shifted, bits), tt)
+            }
+            (Ty::Int(_), "checked_abs" | "wrapping_abs" | "overflowing_abs" | "saturating_abs" | "overflowing_neg" | "saturating_neg" | "unsigned_abs", 0) => {
+                let bits = int_bits(&t);
+                let min = if signed(&t) { format!("(({0})(({0})1 << {1}))", ct, bits - 1) } else { "0".to_string() };
+                let max = if signed(&t) { format!("(({0})~(({0})1 << {1}))", ct, bits - 1) } else { format!("(~({})0)", ct) };
+                let neg = m.ends_with("neg");
+                let val = if neg { format!("(({0})(({0}u)0 - ({0}u)__x))", ct) } else { format!("(__x < 0 ? ({0})(({0}u)0 - ({0}u)__x) : __x)", ct) };
+                let ut = match &t { Ty::Int(n) => Ty::Int(Box::leak(n.replace('i', "u").into_boxed_str())), _ => t.clone() };
+                let val = val.replace(&format!("{}u", ct), &cty(&ut));
+                let over = if neg { if signed(&t) { format!("__x == {}", min) } else { "__x != 0".to_string() } } else { format!("__x == {}", min) };
+                match m {
+                    "checked_abs" => {
+                        let rt = Ty::Opt(Box::new(t.clone()));
+                        self.use_ty(&rt);
+                        (format!("({{ {0} __x = {1}; ({2}){{ .tag = !({3}), .val = {4} }}; }})", ct, c, cty(&rt), over, val), rt)
+                    }
+                    "overflowing_abs" | "overflowing_neg" => {
+                        let tt = Ty::Tuple(vec![t.clone(), Ty::Bool]);
+                        self.use_ty(&tt);
+                        (format!("({{ {0} __x = {1}; ({2}){{ .m_0 = {4}, .m_1 = {3} }}; }})", ct, c, cty(&tt), over, val), tt)
+                    }
+                    "saturating_abs" => (format!("({{ {0} __x = {1}; ({2}) ? {3} : {4}; }})", ct, c, over, max, val), t.clone()),
+                    "saturating_neg" => (format!("({{ {0} __x = {1}; ({2}) ? {3} : {4}; }})", ct, c, over, if signed(&t) { max.clone() } else { "0".into() }, val), t.clone()),
+                    "unsigned_abs" => (format!("({{ {0} __x = {1}; ({2})(__x < 0 ? ({2})0 - ({2})__x : ({2})__x); }})", ct, c, cty(&ut)), ut),
+                    _ => (format!("({{ {0} __x = {1}; {2}; }})", ct, c, val), t.clone()),
+                }
+            }
+            (Ty::Int(_), "to_be_bytes" | "to_le_bytes" | "to_ne_bytes", 0) => {
+                let n = (int_bits(&t) / 8) as usize;
+                let at = Ty::Array(Box::new(Ty::Int("u8")), n);
+                self.use_ty(&at);
+                let idx = if m == "to_be_bytes" { format!("{} - 1 - __k", n) } else { "__k".to_string() };
+                (format!("({{ fl_u128 __v = (fl_u128)({1}); {0} __a; for (int __k = 0; __k < {2}; __k++) __a.a[{3}] = (uint8_t)(__v >> (8 * __k)); __a; }})", cty(&at), c, n, idx), at)
+            }
+            (Ty::Int(_), "wrapping_div_euclid" | "wrapping_rem_euclid" | "overflowing_div" | "overflowing_rem" | "overflowing_div_euclid" | "overflowing_rem_euclid", 1) => {
+                let o = arg(self, 0, &t)?;
+                let div = m.contains("div");
+                let euclid = m.ends_with("euclid");
+                let min = if signed(&t) { format!("(({0})(({0})1 << {1}))", ct, int_bits(&t) - 1) } else { "0".to_string() };
+                let over = if signed(&t) { format!("(__x == {} && __y == -1)", min) } else { "0".to_string() };
+                let op = match (div, euclid) {
+                    (true, false) => "__x / __y".to_string(),
+                    (false, false) => "__x % __y".to_string(),
+                    (true, true) => format!("({{ {0} __q = __x / __y; if (__x % __y < 0) __q = __y > 0 ? __q - 1 : __q + 1; __q; }})", ct),
+                    (false, true) => format!("({{ {0} __r = __x % __y; if (__r < 0) __r = __y < 0 ? __r - __y : __r + __y; __r; }})", ct),
+                };
+                let ov_val = if div { min.clone() } else { "0".to_string() };
+                let body = format!("{0} __x = {1}, __y = {2}; if (__y == 0) fl_panic(\"attempt to divide by zero\"); bool __o = {3}; {0} __r = __o ? {4} : {5};", ct, c, o, over, ov_val, op);
+                if m.starts_with("wrapping") {
+                    (format!("({{ {} __r; }})", body), t.clone())
+                } else {
+                    let tt = Ty::Tuple(vec![t.clone(), Ty::Bool]);
+                    self.use_ty(&tt);
+                    (format!("({{ {} ({}){{ .m_0 = __r, .m_1 = __o }}; }})", body, cty(&tt)), tt)
+                }
+            }
             (Ty::Int(_), "wrapping_neg", 0) => (format!("(({0})(0ULL - (uint64_t)({1})))", ct, c), t.clone()),
             (Ty::Int(_), "wrapping_div" | "wrapping_rem", 1) => {
                 let o = arg(self, 0, &t)?;
@@ -2743,7 +2816,7 @@ impl<'a> Fx<'a> {
                             let bits = int_bits(&t);
                             (format!("(({})(({0})1 << {}))", ct, bits - 1), format!("(({0})~(({0})1 << {1}))", ct, bits - 1))
                         } else {
-                            ("0".to_string(), format!("(({})~0ULL)", ct))
+                            ("0".to_string(), format!("(~({})0)", ct))
                         };
                         (format!("({{ {0} __o ? ((__b < 0 && ({1} & 1)) ? {2} : {3}) : __r; }})", core, e, lo, hi), t.clone())
                     }
