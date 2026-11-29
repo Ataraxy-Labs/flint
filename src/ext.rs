@@ -526,7 +526,10 @@ impl<'a> Fx<'a> {
                     }
                     cs.push(self.adapt_receiver(tmp, rt, true, sk, &owner)?);
                 } else {
-                    cs.push(self.adapt_receiver(rc, rt, lv, sk, &owner)?);
+                    let rcode = self.adapt_receiver(rc, rt, lv, sk, &owner)?;
+                    // a unit `self` by value is a byte in C
+                    let rcode = if sk == SelfKind::Value { self.slot(rcode, &owner) } else { rcode };
+                    cs.push(rcode);
                 }
             }
             (Some(_), None) => return Err(format!("{} is an associated function, call it as {}(..)", name, name)),
@@ -1147,6 +1150,15 @@ impl<'a> Fx<'a> {
                         }
                     }
                 }
+                // `let f2 = Float::two_pi();`: Self is whatever a later use makes the result (the call is
+                // chosen once the function's types are settled)
+                if args.is_empty() && targs.is_empty() && matches!(&sig.ret, Ty::Param(p) if p == "Self") && impls.len() > 1 {
+                    let t = expect.cloned().unwrap_or_else(|| self.new_var());
+                    self.n += 1;
+                    let ph = format!("__FLSTATIC{}__", self.n);
+                    self.pending_statics.push((ph.clone(), t.clone(), m.to_string()));
+                    return Ok(Some((ph, t)));
+                }
             }
         }
         if self.g.traits.contains(seg) || STD_TRAITS.contains(&seg) {
@@ -1195,6 +1207,40 @@ impl<'a> Fx<'a> {
             self.scopes.last_mut().unwrap().push((tmp.clone(), t.clone(), tmp.clone()));
             let (cc, ct) = self.method(&Expr::Var(tmp.clone()), "into", &[], &[], Some(&want))?;
             return Ok(Some((format!("({{ {} {} = {}; {}; }})", cty(&self.resolve(&t)), tmp, c, cc), ct)));
+        }
+        if n == "__qtrait" && targs.len() >= 2 && !args.is_empty() {
+            let owner = self.deep(&self.src_ty(&targs[0]));
+            let Ty::App(tn, ta) = &targs[1] else { return Err("bad qualified path".into()) };
+            let ta: Vec<Ty> = ta.iter().map(|t| self.src_ty(t)).collect();
+            let Expr::Var(m) = &args[0] else { return Err("bad qualified path".into()) };
+            let full = format!("{}::{}", type_key(&owner), m);
+            let Some(f) = self.g.funcs.get(&full).cloned().filter(|f| f.self_kind.is_none()) else {
+                // a method (UFCS with a receiver) or not a function of that type: the ordinary path call
+                return self.call(&full, &targs[2..], &args[1..], expect).map(Some);
+            };
+            let mut map: HashMap<String, Ty> = HashMap::new();
+            let mut impl_gen: Vec<String> = Vec::new();
+            for (itr, target, ig, itargs) in &self.g.trait_impls {
+                if itr != tn || itargs.len() != ta.len() || !self.fits(&subst(target, &ig.iter().map(|g| (g.clone(), self.new_var())).collect()), &owner) {
+                    continue;
+                }
+                match_ty(target, &owner, &mut map);
+                for (p, a) in itargs.iter().zip(&ta) {
+                    match_ty(p, a, &mut map);
+                }
+                impl_gen = ig.clone();
+                break;
+            }
+            let own_start = impl_gen.len();
+            let mut gargs: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
+            for (k, t) in targs[2..].iter().enumerate() {
+                if let Some(v) = gargs.get_mut(own_start + k) {
+                    let t = self.src_ty(t);
+                    self.unify(v, &t, "type argument")?;
+                    *v = t;
+                }
+            }
+            return self.call_fn(&full, gargs, None, &args[1..], expect).map(Some);
         }
         if n == "__qpath" && !targs.is_empty() && !args.is_empty() {
             let owner = self.deep(&self.src_ty(&targs[0]));
@@ -1905,8 +1951,17 @@ impl<'a> Fx<'a> {
                 (format!("({{ {0}* __a = {1}; {0} __o = *__a; *__a = {2}; __o; }})", cty(&inner), a, d), inner)
             }
             ("Default::default", 0) => {
-                let t = exp.clone().ok_or("cannot infer the type of Default::default() here")?;
-                (self.default_code(&t)?, t)
+                match exp.clone().filter(|t| !matches!(self.resolve(t), Ty::Var(_))) {
+                    Some(t) => (self.default_code(&t)?, t),
+                    None => {
+                        // the type comes from a later use (`[("a", Default::default()), (&s, &s)]`)
+                        let t = exp.clone().unwrap_or_else(|| self.new_var());
+                        self.n += 1;
+                        let ph = format!("__FLDEFAULT{}__", self.n);
+                        self.pending_defaults.push((ph.clone(), t.clone()));
+                        (ph, t)
+                    }
+                }
             }
             ("char::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
@@ -2979,6 +3034,12 @@ impl<'a> Fx<'a> {
                 if !self.is_clone_ty(&self.deep(&inner)) {
                     return Ok((rc, self.resolve(&rt)));
                 }
+                // the context wants the reference itself (`T::clone` in generic code with T = &X): copy it
+                if let Some(Ty::Ref(w, false)) = expect.map(|e| self.resolve(e)) {
+                    if !matches!(self.resolve(&w), Ty::Var(_)) && self.deep(&w) == self.deep(&inner) {
+                        return Ok((rc, self.resolve(&rt)));
+                    }
+                }
             }
         }
         // `(*boxed_dyn).m()`: the trait object is the fat pointer that was dereferenced
@@ -3120,6 +3181,10 @@ impl<'a> Fx<'a> {
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) = &bt {
             if let Ty::Dyn(tr) = &**d {
+                if matches!(tr.as_str(), "ToString" | "Display") && m == "to_string" && args.is_empty() && !self.g.trait_sigs.contains_key(tr.as_str()) {
+                    // the object's printer, into a buffer
+                    return Ok((format!("({{ fl_dyn __d = {}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); ((void (*)(const void*, FILE*))__d.vt[0])(__d.d, __ms); fclose(__ms); (fl_string){{ __mb, __ml, __ml + 1 }}; }})", bc), Ty::String));
+                }
                 if tr == "Write" && !self.g.trait_sigs.contains_key("Write") && matches!(m, "write" | "write_all" | "flush") {
                     let w = format!("((size_t (*)(void*, const uint8_t*, size_t))__dw.vt[0])");
                     let ok = if m == "write" { Ty::Int("usize") } else { Ty::Unit };
@@ -3289,6 +3354,40 @@ impl<'a> Fx<'a> {
                 let seq_like = !matches!(bt, Ty::Opt(_));
                 let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || (!seq_like && (ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next"))) || (matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains" | "iter" | "into_iter") && seq_like));
                 if !shadowed {
+                    // impls for several element types (`impl Foo for Vec<u32>`, `for Vec<i32>`) on a receiver whose
+                    // element type a later line decides: the call is settled with the function's types
+                    let cands: Vec<String> = self.g.overloads.get(&name).cloned().unwrap_or_default();
+                    if cands.len() > 1 && has_var(&self.deep(&bt)) && targs.is_empty() {
+                        let fits: Vec<String> = cands.iter().filter(|c| {
+                            let Some(st) = self.g.funcs[*c].self_ty.clone() else { return false };
+                            let fresh: HashMap<String, Ty> = self.g.funcs[*c].generics.iter().map(|g| (g.clone(), self.new_var())).collect();
+                            self.fits(&subst(&st, &fresh), &bt)
+                        }).cloned().collect();
+                        if fits.len() > 1 {
+                            let first = fits[0].clone();
+                            let fresh: Vec<Ty> = self.g.funcs[&first].generics.iter().map(|_| self.new_var()).collect();
+                            let cname = crate::emit::inst_name(&first, &fresh.iter().map(|t| self.deep(t)).collect::<Vec<_>>());
+                            // typed against the first impl without fixing the receiver: its own copy of the self type
+                            let fm: HashMap<String, Ty> = self.g.funcs[&first].generics.iter().cloned().zip(fresh.iter().cloned()).collect();
+                            let st = subst(self.g.funcs[&first].self_ty.as_ref().unwrap(), &fm);
+                            let rt2 = match self.resolve(&rt) { Ty::Ref(_, mm) if !matches!(st, Ty::Ref(..)) => Ty::Ref(Box::new(st), mm), _ => st };
+                            let mark = self.reqs.len();
+                            let (code, t) = self.call_fn(&first, fresh, Some((rc, rt2, lv)), args, expect)?;
+                            // only the impl chosen at the end is instantiated
+                            let mut k = mark;
+                            while k < self.reqs.len() {
+                                if self.reqs[k].0 == first {
+                                    self.reqs.remove(k);
+                                } else {
+                                    k += 1;
+                                }
+                            }
+                            self.n += 1;
+                            let ph = format!("__FLOVL{}__", self.n);
+                            self.pending_overloads.push((ph.clone(), fits, bt.clone()));
+                            return Ok((code.replacen(&cname, &ph, 1), t));
+                        }
+                    }
                     let (name, gargs) = self.overload_by_self(&name, gargs, &bt);
                     self.apply_targs(&name, &gargs, &targs)?;
                     return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
@@ -4990,6 +5089,10 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
     // ---- for loops and iterator chains
     // is `e` (a variable or a call) a value of a user type that implements Iterator?
     pub fn user_iter(&self, e: &Expr) -> bool {
+        // a program with its own `trait Iterator` has no std iterators of its own types
+        if self.g.traits.contains("Iterator") {
+            return false;
+        }
         let t = match e {
             Expr::Var(n) => self.lookup(n).map(|(t, _)| self.resolve(&t)),
             Expr::Call(n, _, _) => {
