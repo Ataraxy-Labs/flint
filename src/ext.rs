@@ -2634,7 +2634,8 @@ impl<'a> Fx<'a> {
                 ("filter", 1) => {
                     let f = self.callable(&a[0])?;
                     let (c, _) = self.invoke(&f, vec![(format!("(&{})", elem), Ty::Ref(Box::new(ety.clone()), false))])?;
-                    body.push_str(&format!("if (!({})) goto {}; ", c, cont));
+                    let glue = self.drop_glue(&elem, &ety)?;
+                    body.push_str(&format!("if (!({})) {{ {}goto {}; }} ", c, glue, cont));
                 }
                 ("filter_map", 1) => {
                     let f = self.callable(&a[0])?;
@@ -2679,12 +2680,14 @@ impl<'a> Fx<'a> {
                 ("take_while" | "skip_while", 1) => {
                     let f = self.callable(&a[0])?;
                     let (c, _) = self.invoke(&f, vec![(format!("(&{})", elem), Ty::Ref(Box::new(ety.clone()), false))])?;
+                    // an owned element the adapter discards is dropped
+                    let glue = self.drop_glue(&elem, &ety)?;
                     if m == "take_while" {
-                        body.push_str(&format!("if (!({})) goto {}; ", c, brk));
+                        body.push_str(&format!("if (!({})) {{ {}goto {}; }} ", c, glue, brk));
                     } else {
                         let s = self.fresh("sw");
                         setup.push_str(&format!("bool {} = 1; ", s));
-                        body.push_str(&format!("if ({0} && ({1})) goto {2}; {0} = 0; ", s, c, cont));
+                        body.push_str(&format!("if ({0} && ({1})) {{ {3}goto {2}; }} {0} = 0; ", s, c, cont, glue));
                     }
                 }
                 ("inspect", 1) => {
