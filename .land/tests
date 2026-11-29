@@ -2,4 +2,4 @@
 build      .               -          RUSTUP_HOME=/opt/rustup cargo build --release --offline  ;; keep
 regress    .               -          RUSTUP_HOME=/opt/rustup ./regress.sh                    ;; after=build
 reject     .               -          ./reject.sh                                             ;; after=build
-rustc-ui   conformance/ui  **/*.rs    python3 ../check.py {file}                              ;; after=build
+rustc-ui   conformance/ui  **/*.rs    python3 ../check.py {files}                             ;; after=build
