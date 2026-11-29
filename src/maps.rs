@@ -132,6 +132,7 @@ impl<'a> Fx<'a> {
             Ty::Str => format!("({{ const char* __hs = {}; fl_hash_bytes(__hs, strlen(__hs)); }})", c),
             Ty::String => format!("fl_hash_bytes(({0}).p, ({0}).len)", c),
             Ty::Unit => "0".into(),
+            Ty::Ptr(..) => format!("((uint64_t)(uintptr_t)({}))", c),
             Ty::Ref(i, _) | Ty::Boxed(i) => self.hash_code(&format!("(*{})", c), i)?,
             Ty::Tuple(ts) => {
                 let mut s = String::from("({ uint64_t __h = 17; ");
