@@ -344,11 +344,19 @@ impl<'a> Fx<'a> {
                 continue;
             }
             const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16"];
-            if let Some(k) = INTS.iter().find(|k| trs.iter().all(|t| g.impls.contains(&(k.to_string(), (*t).clone())))) {
+            if let Some(k) = INTS.iter().find(|k| trs.iter().all(|t| self.implements(k, t, 0))) {
                 self.unify(&Ty::Int(k), &inner, "trait bound")?;
             }
         }
         Ok(())
+    }
+
+    // does the type named `key` implement trait `tr`: directly, or through a blanket impl whose bounds it meets?
+    pub fn implements(&self, key: &str, tr: &str, depth: usize) -> bool {
+        if self.g.impls.contains(&(key.to_string(), tr.to_string())) {
+            return true;
+        }
+        depth < 4 && self.g.blanket.iter().any(|(t, bs)| t == tr && !bs.is_empty() && bs.iter().all(|b| !self.g.traits.contains(b) || self.implements(key, b, depth + 1)))
     }
 
     // may a blanket impl (`impl<T: Bound> Tr for T`) supply method `m` for the user type `key`?
