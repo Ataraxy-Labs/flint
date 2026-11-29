@@ -2759,7 +2759,7 @@ impl<'a> Parser<'a> {
                 Tok::P("}") | Tok::P(")") | Tok::P("]") => depth -= 1,
                 Tok::Ident(kw) if depth == 1 && matches!(kw.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "static" | "const" | "type") => {
                     if let Some(Tok::Ident(n)) = self.t.get(k + 1) {
-                        if (all || self.dup_items.contains(n)) && !names.contains(n) && self.t[k - 1] != Tok::P("$") && !(kw == "const" && n == "fn") {
+                        if (all || self.dup_items.contains(n)) && !names.contains(n) && self.t[k - 1] != Tok::P("$") && !(kw == "const" && n == "fn") && !(matches!(kw.as_str(), "const" | "static") && matches!(self.t[k - 1], Tok::P("*") | Tok::P("&"))) {
                             names.push(n.clone());
                         }
                     }
