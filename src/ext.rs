@@ -1090,7 +1090,7 @@ impl<'a> Fx<'a> {
             }
             ("Rc::new" | "Arc::new" | "sync::Arc::new" | "rc::Rc::new", 1) => {
                 let hint = match &exp {
-                    Some(Ty::Ref(i, _)) => Some((**i).clone()),
+                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) => Some((**i).clone()),
                     _ => None,
                 };
                 let (c, t) = match &hint {
@@ -2154,6 +2154,27 @@ impl<'a> Fx<'a> {
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) = &bt {
             if let Ty::Dyn(tr) = &**d {
+                if tr == "Any" && !self.g.trait_sigs.contains_key("Any") && matches!(m, "is" | "downcast_ref" | "downcast_mut" | "downcast") && targs.len() == 1 {
+                    // the vtable's one entry tags the concrete type
+                    let want = self.src_ty(&targs[0]);
+                    let tag = format!("fl_vt_Any_{}", mangle(&self.deep(&want)));
+                    self.vtable("Any", &want)?;
+                    let test = format!("(__ad.vt == {})", tag);
+                    self.use_ty(&want);
+                    return Ok(match m {
+                        "is" => (format!("({{ fl_dyn __ad = {}; {}; }})", bc, test), Ty::Bool),
+                        "downcast" => {
+                            let rt = Ty::Res(Box::new(Ty::Boxed(Box::new(want.clone()))), Box::new(bt.clone()));
+                            self.use_ty(&rt);
+                            (format!("({{ fl_dyn __ad = {0}; {1} ? ({2}){{ .tag = 0, .u.ok = ({3}*)__ad.d }} : ({2}){{ .tag = 1, .u.err = __ad }}; }})", bc, test, cty(&rt), cty(&want)), rt)
+                        }
+                        _ => {
+                            let rt = Ty::Opt(Box::new(Ty::Ref(Box::new(want.clone()), m == "downcast_mut")));
+                            self.use_ty(&rt);
+                            (format!("({{ fl_dyn __ad = {0}; {1} ? ({2}){{ .tag = 1, .val = ({3}*)__ad.d }} : ({2}){{ .tag = 0 }}; }})", bc, test, cty(&rt), cty(&want)), rt)
+                        }
+                    });
+                }
                 return self.dyn_call(&bc, tr, m, args);
             }
         }

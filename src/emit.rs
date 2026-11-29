@@ -374,6 +374,7 @@ pub fn mangle(t: &Ty) -> String {
 
 pub fn cty(t: &Ty) -> String {
     match t {
+        Ty::Rc(i) if matches!(**i, Ty::Dyn(_)) => "fl_dyn".into(), // Rc<dyn Trait>: (box pointer, vtable)
         Ty::Rc(i) => format!("{}*", cty(i)),
         Ty::Int(n) if n.starts_with('?') => format!("__FLEX{}__", &n[1..]),
         Ty::Int(n) => ity(n).into(),
@@ -2828,7 +2829,14 @@ impl<'a> Fx<'a> {
                     self.use_ty(&t);
                     return Ok((format!("(({}){{ 0 }})", cty(&t)), t));
                 }
-                let (c0, t0) = self.expr(&xs[0], hint.as_ref())?;
+                let (c0, t0) = match &hint {
+                    // a known element type: each element coerces to it ([&dyn Tr; N], [Box<dyn Fn()>; N], ..)
+                    Some(h) if !has_var(&self.deep(h)) => {
+                        let (c, _) = self.expr_coerce(&xs[0], h)?;
+                        (c, h.clone())
+                    }
+                    _ => self.expr(&xs[0], hint.as_ref())?,
+                };
                 let mut parts = vec![self.slot(c0, &t0)];
                 for x in &xs[1..] {
                     let (c, _) = self.expr_coerce(x, &t0)?;
@@ -3102,6 +3110,11 @@ impl<'a> Fx<'a> {
                 }
                 let inner = match expect.map(|t| self.resolve(t)) {
                     Some(Ty::Ref(i, _)) if !matches!(self.resolve(&i), Ty::Slice(_) | Ty::Dyn(_) | Ty::Str) => Some((*i).clone()),
+                    // &[a, b] where &[E] is expected: the array's elements are E
+                    Some(Ty::Ref(i, _)) if matches!((self.resolve(&i), &**x), (Ty::Slice(_), Expr::Array(_))) => match (self.resolve(&i), &**x) {
+                        (Ty::Slice(e), Expr::Array(xs)) => Some(Ty::Array(e, xs.len())),
+                        _ => None,
+                    },
                     _ => None,
                 };
                 let (c, t) = self.expr(x, inner.as_ref())?;
