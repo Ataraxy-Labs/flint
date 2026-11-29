@@ -31,6 +31,7 @@ pub fn rust_type_name(g: &Globals, t: &Ty) -> String {
     let list = |ts: &[Ty]| ts.iter().map(|x| rust_type_name(g, x)).collect::<Vec<_>>().join(", ");
     match t {
         Ty::Int(n) if n.starts_with('?') => "i32".into(),
+        Ty::Float(n) if n.starts_with('?') => "f64".into(),
         Ty::Int(n) | Ty::Float(n) => n.to_string(),
         Ty::Bool => "bool".into(),
         Ty::Char => "char".into(),
@@ -364,7 +365,7 @@ pub fn globals(p: &Program) -> R<Globals> {
                 continue;
             }
             let user = p.traits.iter().find(|x| x.name == sn);
-            if user.is_none() && !matches!(sn.as_str(), "Debug" | "Display" | "Any" | "Send" | "Sync") {
+            if user.is_none() && !matches!(sn.as_str(), "Debug" | "Display" | "Any" | "Send" | "Sync" | "PartialEq") {
                 continue;
             }
             out.push(sn.clone());
@@ -464,6 +465,7 @@ pub fn mangle(t: &Ty) -> String {
     match t {
         Ty::Int(n) if n.starts_with('?') => format!("__FLEX{}__", &n[1..]),
         Ty::Int(n) => ity(n).into(),
+        Ty::Float(n) if n.starts_with('?') => format!("__FLEXFM{}__", &n[1..]),
         Ty::Float(n) => n.to_string(),
         Ty::Bool => "b".into(),
         Ty::Char => "c".into(),
@@ -504,6 +506,7 @@ pub fn cty(t: &Ty) -> String {
         Ty::Rc(i) => format!("{}*", cty(i)),
         Ty::Int(n) if n.starts_with('?') => format!("__FLEX{}__", &n[1..]),
         Ty::Int(n) => ity(n).into(),
+        Ty::Float(n) if n.starts_with('?') => format!("__FLEXFC{}__", &n[1..]),
         Ty::Float(n) => if *n == "f32" { "float" } else { "double" }.into(),
         Ty::Bool => "bool".into(),
         Ty::Char => "uint32_t".into(),
@@ -1583,7 +1586,23 @@ pub fn has_var(t: &Ty) -> bool {
 }
 
 fn diverges_block(b: &Block) -> bool {
-    b.stmts.iter().any(|s| matches!(s, Stmt::Expr(Expr::Return(_))) || matches!(s, Stmt::Expr(Expr::Macro(m, _)) if m != "__move") || matches!(s, Stmt::Expr(Expr::Loop(None, lb)) if !crate::ext::loop_breaks(lb)))
+    b.stmts.iter().any(|s| matches!(s, Stmt::Expr(Expr::Return(_))) || matches!(s, Stmt::Expr(Expr::Macro(m, _)) if m != "__move") || matches!(s, Stmt::Expr(Expr::Loop(None, lb)) if !crate::ext::loop_breaks(lb)) || matches!(s, Stmt::Expr(e) | Stmt::Let(_, _, Some(e)) if always_diverges(e)))
+}
+
+// does evaluating e always leave the function (a `return` / panic in a part that is always evaluated)?
+fn always_diverges(e: &Expr) -> bool {
+    match e {
+        Expr::Return(_) => true,
+        Expr::Macro(m, _) => matches!(m.as_str(), "panic" | "unreachable" | "todo" | "unimplemented"),
+        Expr::StructLit(_, fs) => fs.iter().any(|(_, x)| always_diverges(x)),
+        Expr::Tuple(xs) | Expr::Array(xs) | Expr::Call(_, _, xs) | Expr::VecLit(xs) => xs.iter().any(always_diverges),
+        Expr::IfLet(_, c, _, _) | Expr::If(c, _, _) | Expr::Match(c, _) => always_diverges(c),
+        Expr::Bin(op, a, b) => always_diverges(a) || (!matches!(*op, "&&" | "||") && always_diverges(b)),
+        Expr::Un(_, a) | Expr::Ref(_, a) | Expr::Deref(a) | Expr::Cast(a, _) | Expr::Field(a, _) => always_diverges(a),
+        Expr::MCall(r, _, _, xs) => always_diverges(r) || xs.iter().any(always_diverges),
+        Expr::Block(b) => diverges_block(b) || b.tail.as_deref().map_or(false, always_diverges),
+        _ => false,
+    }
 }
 
 // does a pattern contain a `ref` / `ref mut` binding (which must alias the matched place, not a copy)?
@@ -2074,7 +2093,16 @@ impl<'a> Fx<'a> {
                 (Some(x), Some(y)) => x.min(y),
             };
             out.push_str(&rest[..p]);
-            if rest[p..].starts_with("__FLEX") {
+            if rest[p..].starts_with("__FLEXF") {
+                // a float literal's type: C name (FC) or mangled name (FM)
+                let kind = &rest[p + 7..p + 8];
+                let after = &rest[p + 8..];
+                let end = after.find("__").unwrap();
+                let id: &'static str = Box::leak(format!("?{}", &after[..end]).into_boxed_str());
+                let t = self.deep(&Ty::Float(id));
+                out.push_str(&if kind == "C" { cty(&t) } else { mangle(&t) });
+                rest = &after[end + 2..];
+            } else if rest[p..].starts_with("__FLEX") {
                 let after = &rest[p + 6..];
                 let end = after.find("__").unwrap();
                 let id: &'static str = Box::leak(format!("?{}", &after[..end]).into_boxed_str());
@@ -2124,7 +2152,7 @@ impl<'a> Fx<'a> {
         let mut t = t.clone();
         loop {
             match &t {
-                Ty::Int(n) if n.starts_with('?') => match self.flex.borrow().get(*n) {
+                Ty::Int(n) | Ty::Float(n) if n.starts_with('?') => match self.flex.borrow().get(*n) {
                     Some(u) => t = u.clone(),
                     None => return t,
                 },
@@ -2263,6 +2291,7 @@ impl<'a> Fx<'a> {
     pub fn deep(&self, t: &Ty) -> Ty {
         match self.resolve(t) {
             Ty::Int(n) if n.starts_with('?') => Ty::Int("i32"),
+            Ty::Float(n) if n.starts_with('?') => Ty::Float("f64"),
             Ty::Ref(i, m) => Ty::Ref(Box::new(self.deep(&i)), m),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| self.deep(x)).collect()),
             Ty::Array(i, n) => Ty::Array(Box::new(self.deep(&i)), n),
@@ -2311,6 +2340,14 @@ impl<'a> Fx<'a> {
             }
             (_, Ty::Var(b)) => {
                 self.tvars.borrow_mut().insert(*b, want.clone());
+                Ok(())
+            }
+            (Ty::Float(w), Ty::Float(g)) if g.starts_with('?') => {
+                self.flex.borrow_mut().insert(g.to_string(), Ty::Float(w));
+                Ok(())
+            }
+            (Ty::Float(w), Ty::Float(_)) if w.starts_with('?') => {
+                self.flex.borrow_mut().insert(w.to_string(), got.clone());
                 Ok(())
             }
             (Ty::Int(w), Ty::Int(g)) if is_flex(&got) => {
@@ -2373,6 +2410,7 @@ impl<'a> Fx<'a> {
             _ if w == g => true,
             (Ty::Var(_), _) | (_, Ty::Var(_)) | (_, Ty::Never) => true,
             (Ty::Int(_), Ty::Int(_)) => is_flex(&w) || is_flex(&g),
+            (Ty::Float(a), Ty::Float(b)) if a.starts_with('?') || b.starts_with('?') => true,
             (Ty::Ref(a, ma), Ty::Ref(b, mb)) | (Ty::Ptr(a, ma), Ty::Ptr(b, mb)) | (Ty::Ptr(a, ma), Ty::Ref(b, mb)) => (!*ma || *mb) && self.fits(a, b),
             (Ty::Tuple(a), Ty::Tuple(b)) | (Ty::App(_, a), Ty::App(_, b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.fits(x, y)) && (!matches!(w, Ty::App(..)) || matches!((&w, &g), (Ty::App(n, _), Ty::App(m, _)) if n == m)),
             (Ty::Array(a, n), Ty::Array(b, m)) => n == m && self.fits(a, b),
@@ -2836,9 +2874,11 @@ impl<'a> Fx<'a> {
                     self.scopes.last_mut().unwrap().push((n.clone(), Ty::Closure(id), "0".into()));
                     return Ok(line);
                 }
+                let hint = if t.is_none() { self.pat_type_hint(p) } else { None };
                 let holes = t.as_ref().map_or(false, |t| has_var(&self.deep_open(t)));
                 let (c, ty) = match &t {
                     Some(t) => self.expr_coerce(e, t)?,
+                    None if hint.is_some() => self.expr(e, hint.as_ref())?,
                     None => self.expr(e, None)?,
                 };
                 // a partial annotation (`HashMap<_, _>`): the value's type fills in its holes, and names the variable
@@ -3460,12 +3500,18 @@ impl<'a> Fx<'a> {
             Expr::Int(s) => self.int_lit(s, expect)?,
             Expr::Float(s) => {
                 let f32_ = s.ends_with("f32") || matches!(expect.map(|t| self.resolve(t)), Some(Ty::Float("f32")));
+                let f64_ = s.ends_with("f64") || matches!(expect.map(|t| self.resolve(t)), Some(Ty::Float("f64")));
                 let d = s.trim_end_matches("f64").trim_end_matches("f32");
                 let d = if d.contains('.') || d.contains('e') || d.contains('E') { d.to_string() } else { format!("{}.0", d) };
                 if f32_ {
                     (format!("{}f", d), Ty::Float("f32"))
-                } else {
+                } else if f64_ {
                     (d, Ty::Float("f64"))
+                } else {
+                    // an unsuffixed float literal: f64 unless something later pins it to f32
+                    let Ty::Int(id) = self.new_flex() else { unreachable!() };
+                    let t = Ty::Float(id);
+                    (format!("(({})({}))", cty(&t), d), t)
                 }
             }
             Expr::Bool(b) => ((if *b { "true" } else { "false" }).into(), Ty::Bool),
@@ -3751,6 +3797,8 @@ impl<'a> Fx<'a> {
             }
             Expr::IfLet(p, scrut, t, el) => {
                 let (sc, st) = self.expr(scrut, None)?;
+                // a diverging or unit scrutinee: evaluate it, then match a char placeholder
+                let (sc, st) = if matches!(self.resolve(&st), Ty::Never | Ty::Unit) { (format!("({{ {}; (char)0; }})", sc), Ty::Unit) } else { (sc, st) };
                 let tmp = self.fresh("iflet");
                 self.scopes.push(vec![]);
                 let (conds, binds) = self.pat_test(p, &tmp, &st, false, false)?;
@@ -3772,12 +3820,12 @@ impl<'a> Fx<'a> {
                 let ty = self.join(&tt, &et, "if let branches")?;
                 let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
                 if matches!(self.resolve(&ty), Ty::Unit | Ty::Never) {
-                    (format!("({{ {} {} = {}; if ({}) {{ {}{}; }} else {{ {}; }} }})", cty(&st), tmp, sc, cond, pre, tc, ec), ty)
+                    (format!("({{ {} {} = {}; if ({}) {{ {}{}; }} else {{ {}; }} }})", fty(&st), tmp, sc, cond, pre, tc, ec), ty)
                 } else {
                     let v = self.fresh("r");
                     let set = |x: &Self, c: &str, t: &Ty| if x.resolve(t) == Ty::Never { format!("{};", c) } else { format!("{} = {};", v, c) };
                     let (s1, s2) = (set(self, &tc, &tt), set(self, &ec, &et));
-                    (format!("({{ {} {} = {}; {} {}; if ({}) {{ {}{} }} else {{ {} }} {}; }})", cty(&st), tmp, sc, cty(&ty), v, cond, pre, s1, s2, v), ty)
+                    (format!("({{ {} {} = {}; {} {}; if ({}) {{ {}{} }} else {{ {} }} {}; }})", fty(&st), tmp, sc, cty(&ty), v, cond, pre, s1, s2, v), ty)
                 }
             }
             Expr::While(label, c, b) => {
@@ -4659,7 +4707,44 @@ impl<'a> Fx<'a> {
         })
     }
 
+    // the type a destructuring pattern names (`let S { .. } = e`, `let (S(a), b) = e`): a hint for e
+    pub fn pat_type_hint(&self, p: &Pat) -> Option<Ty> {
+        match p {
+            Pat::Struct(name, _, _) | Pat::Variant(name, _) => {
+                let n = self.norm(name);
+                let d = self.g.structs.get(n.as_str())?;
+                Some(if d.generics.is_empty() { Ty::Named(n.clone()) } else { Ty::App(n.clone(), d.generics.iter().map(|_| self.new_var()).collect()) })
+            }
+            Pat::Tuple(ps) if !ps.iter().any(|q| matches!(q, Pat::Rest(_))) => {
+                let ts: Vec<Option<Ty>> = ps.iter().map(|q| self.pat_type_hint(q)).collect();
+                if ts.iter().all(|t| t.is_none()) {
+                    return None;
+                }
+                Some(Ty::Tuple(ts.into_iter().map(|t| t.unwrap_or_else(|| self.new_var())).collect()))
+            }
+            _ => None,
+        }
+    }
+
     fn binop(&mut self, op: &'static str, l: &Expr, r: &Expr, expect: Option<&Ty>) -> R<(String, Ty)> {
+        if matches!(op, "==" | "!=") {
+            if let Expr::Deref(x) = l {
+                // `*obj == v` on a trait object whose trait has PartialEq as a supertrait: the vtable's eq entry
+                let (xc, xt) = self.expr(x, None)?;
+                if let Ty::Ref(i, _) | Ty::Boxed(i) = self.resolve(&xt) {
+                    if let Ty::Dyn(tr) = self.resolve(&i) {
+                        if let Some(k) = self.g.trait_supers.get(&tr).and_then(|v| v.iter().position(|x| x == "PartialEq")) {
+                            let base = self.g.trait_sigs.get(&tr).map_or(0, |v| v.len());
+                            let (rc, rt) = self.expr(r, None)?;
+                            let (rc, rt) = self.deref_code(&rc, &rt);
+                            let rt = self.deep(&rt);
+                            let neg = if op == "!=" { "!" } else { "" };
+                            return Ok((format!("({{ fl_dyn __qd = {}; {} __qr = {}; {}((bool (*)(const void*, const void*))((const void**)__qd.vt[{}])[0])(__qd.d, &__qr); }})", xc, fty(&rt), rc, neg, base + k), Ty::Bool));
+                        }
+                    }
+                }
+            }
+        }
         let cmp = matches!(op, "==" | "!=" | "<" | ">" | "<=" | ">=");
         let logic = matches!(op, "&&" | "||");
         let shift = matches!(op, "<<" | ">>");
@@ -5561,6 +5646,18 @@ impl<'a> Fx<'a> {
                 }
             }
             Pat::Struct(name, fs, rest) => {
+                // a struct pattern against a not-yet-known type names that type
+                let ty = if let Ty::Var(_) = ty {
+                    match self.pat_type_hint(p) {
+                        Some(h) => {
+                            self.unify(&ty, &h, "pattern")?;
+                            self.resolve(&ty)
+                        }
+                        None => ty,
+                    }
+                } else {
+                    ty
+                };
                 let (fields, prefix, cond) = if let Some((ety, k, _)) = self.variant(name, Some(&ty)) {
                     self.unify(&ty, &ety, "pattern")?;
                     let vn = name.rsplit("::").next().unwrap();
@@ -6167,7 +6264,20 @@ impl<'a> Fx<'a> {
                 if args.len() < 2 {
                     return Err(format!("{}! needs two values", name));
                 }
-                let lit_first = matches!(args[0], Expr::Int(_) | Expr::Float(_));
+                if let Expr::Deref(x) = &args[0] {
+                    // `assert_eq!(*obj, v)` on a trait object: compare through its PartialEq supertrait
+                    let (_, xt) = self.expr(x, None)?;
+                    if let Ty::Ref(i, _) | Ty::Boxed(i) = self.resolve(&xt) {
+                        if let Ty::Dyn(tr) = self.resolve(&i) {
+                            if self.g.trait_supers.get(&tr).map_or(false, |v| v.iter().any(|x| x == "PartialEq")) {
+                                let op: &'static str = if name == "assert_eq" { "==" } else { "!=" };
+                                return self.mac("assert", &[Expr::Bin(op, Box::new(args[0].clone()), Box::new(args[1].clone()))]);
+                            }
+                        }
+                    }
+                }
+                // a literal, or an argument-less method call whose impl the other side's type picks, is checked second
+                let lit_first = matches!(args[0], Expr::Int(_) | Expr::Float(_)) || (matches!(&args[0], Expr::MCall(_, _, ta, a) if a.is_empty() && ta.is_empty()) && matches!(&args[1], Expr::Var(_)));
                 let (a, at, b, bt) = if lit_first {
                     let (b, bt) = self.expr(&args[1], None)?;
                     let (a, at) = self.expr(&args[0], Some(&bt))?;
@@ -6267,6 +6377,7 @@ pub fn needs_deep_clone(g: &Globals, t: &Ty, depth: usize) -> bool {
 pub fn show(t: &Ty) -> String {
     match t {
         Ty::Int(n) if n.starts_with('?') => "{integer}".into(),
+        Ty::Float(n) if n.starts_with('?') => "{float}".into(),
         Ty::Int(n) | Ty::Float(n) => n.to_string(),
         Ty::Bool => "bool".into(),
         Ty::Char => "char".into(),
