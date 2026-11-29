@@ -176,7 +176,7 @@ impl<'a> Fx<'a> {
         let key = crate::syntax::type_key(&t);
         let name = if self.g.funcs.contains_key(&format!("{}::{}", key, m)) {
             format!("{}::{}", key, m)
-        } else if !matches!(t, Ty::Named(_) | Ty::App(..) | Ty::Var(_)) && self.g.funcs.contains_key(&format!("__any::{}", m)) {
+        } else if !matches!(t, Ty::Var(_)) && self.g.funcs.contains_key(&format!("__any::{}", m)) {
             format!("__any::{}", m)
         } else {
             return Ok(None);
@@ -296,6 +296,9 @@ impl<'a> Fx<'a> {
             }
             _ => {
                 self.unify(owner, &t, "method receiver")?;
+                if matches!(self.resolve(&t), Ty::Unit | Ty::Never) {
+                    return Ok(format!("({{ {}; (void*)&fl_unit; }})", c));
+                }
                 Ok(if lv { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) })
             }
         }
@@ -361,7 +364,7 @@ impl<'a> Fx<'a> {
                     };
                     let ot = Ty::Opt(Box::new(t.clone()));
                     self.use_ty(&ot);
-                    let v = if self.resolve(&t) == Ty::Unit { "0".to_string() } else { c };
+                    let v = self.slot(c, &t);
                     (format!("(({}){{ .tag = 1, .val = {} }})", cty(&ot), v), ot)
                 }
                 _ => {
@@ -373,7 +376,7 @@ impl<'a> Fx<'a> {
                     let (c, t) = self.expr_coerce(&args[0], &want)?;
                     let rt = Ty::Res(Box::new(ok), Box::new(err));
                     self.use_ty(&rt);
-                    let v = if self.resolve(&t) == Ty::Unit { "0".to_string() } else { c };
+                    let v = self.slot(c, &t);
                     (format!("(({}){{ .tag = {}, .u.{} = {} }})", cty(&rt), tag, field, v), rt)
                 }
             });
@@ -409,6 +412,7 @@ impl<'a> Fx<'a> {
                 let mut parts = Vec::new();
                 for ((f, ft), a) in fs.iter().zip(args) {
                     let (c, _) = self.expr_coerce(a, ft)?;
+                    let c = self.slot(c, ft);
                     parts.push(format!(".m_{} = {}", f, c));
                 }
                 self.use_ty(&ty);
@@ -662,7 +666,7 @@ impl<'a> Fx<'a> {
                     None => self.expr(&args[0], None)?,
                 };
                 self.use_ty(&t);
-                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), c), Ty::Rc(Box::new(t)))
+                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), Ty::Rc(Box::new(t)))
             }
             ("Rc::clone" | "Arc::clone", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
@@ -732,7 +736,7 @@ impl<'a> Fx<'a> {
                 };
                 let bt = Ty::Boxed(Box::new(t.clone()));
                 self.use_ty(&t);
-                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), c), bt)
+                (format!("({{ {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), bt)
             }
             ("mem::size_of" | "size_of" | "mem::align_of" | "align_of", 0) if !self.g.funcs.contains_key(name) => {
                 let t = targs.first().cloned().ok_or("size_of needs a type: size_of::<T>()")?;
@@ -755,7 +759,7 @@ impl<'a> Fx<'a> {
                 let to = targs.get(1).cloned().or_else(|| exp.clone()).ok_or("transmute needs a target type")?;
                 let to = self.resolve(&to);
                 self.use_ty(&to);
-                (format!("({{ union {{ {} a; {} b; }} __u; __u.a = {}; __u.b; }})", fty(&self.resolve(&from)), fty(&to), c), to)
+                (format!("({{ union {{ {} a; {} b; }} __u; __u.a = {}; __u.b; }})", fty(&self.resolve(&from)), fty(&to), self.slot(c, &from)), to)
             }
             ("mem::zeroed" | "zeroed" | "mem::uninitialized", 0) => {
                 let t = targs.first().cloned().or_else(|| exp.clone()).ok_or("mem::zeroed needs a type")?;
@@ -1069,7 +1073,7 @@ impl<'a> Fx<'a> {
             let (_, binds) = self.pat_test(p, &format!("__ca{}", i), pt, false, true)?;
             for (n, bt, bc) in binds {
                 let cn = self.fresh(&n);
-                pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, bc));
+                pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &bc)));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
         }
@@ -1286,7 +1290,9 @@ impl<'a> Fx<'a> {
     }
 
     pub fn apply_closure(&mut self, id: usize, args: Vec<(String, Ty)>) -> R<(String, Ty)> {
-        let (ps, body) = self.closures[id].clone();
+        let Some((ps, body)) = self.closures.get(id).cloned() else {
+            return Err("this use of a closure value (through a trait object or generic impl) is not supported yet".into());
+        };
         if ps.len() != args.len() {
             return Err(format!("closure takes {} arguments, given {}", ps.len(), args.len()));
         }
@@ -1302,7 +1308,7 @@ impl<'a> Fx<'a> {
             let (_, binds) = self.pat_test(p, &tmp, &t, false, true)?;
             for (n, bt, bc) in binds {
                 let cn = self.fresh(&n);
-                pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, bc));
+                pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &bc)));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
         }
@@ -1718,7 +1724,7 @@ impl<'a> Fx<'a> {
                 self.unify(&t, &ot, m)?;
                 let (a, b) = (self.fresh("ca"), self.fresh("cb"));
                 let cmp = self.cmp_code(&a, &b, &t)?;
-                let ord = format!("({{ {0} {1} = {2}; {0} {3} = {4}; (S_Ordering){{ .tag = (uint32_t)(({5}) + 1) }}; }})", cty(&t), a, c, b, o, cmp);
+                let ord = format!("({{ {0} {1} = {2}; {0} {3} = {4}; (S_Ordering){{ .tag = (uint32_t)(({5}) + 1) }}; }})", fty(&t), a, sval(&t, &c), b, sval(&t, &o), cmp);
                 if m == "partial_cmp" {
                     let ot = Ty::Opt(Box::new(Ty::Named("Ordering".into())));
                     self.use_ty(&ot);
@@ -1750,7 +1756,7 @@ impl<'a> Fx<'a> {
                 self.unify(&t, &ot, m)?;
                 let (a, b) = (self.fresh("ea"), self.fresh("eb"));
                 let eq = self.eq_code(&a, &b, &t)?;
-                return Ok((format!("({{ {0} {1} = {2}; {0} {3} = {4}; {6}({5}); }})", cty(&t), a, c, b, o, eq, if m == "ne" { "!" } else { "" }), Ty::Bool));
+                return Ok((format!("({{ {0} {1} = {2}; {0} {3} = {4}; {6}({5}); }})", fty(&t), a, sval(&t, &c), b, sval(&t, &o), eq, if m == "ne" { "!" } else { "" }), Ty::Bool));
             }
             _ => {}
         }
@@ -1911,6 +1917,7 @@ impl<'a> Fx<'a> {
                 let f = self.callable(&args[0])?;
                 let (d, dt) = self.invoke(&f, vec![])?;
                 self.unify(i, &dt, "unwrap_or_else")?;
+                let d = self.never_as(&d, &dt, i);
                 let tmp = self.fresh("o");
                 (format!("({{ {} {} = {}; {}.tag ? {}.val : ({}); }})", ct, tmp, c, tmp, tmp, d), (**i).clone())
             }
@@ -2000,6 +2007,7 @@ impl<'a> Fx<'a> {
                 let f = self.callable(&args[0])?;
                 let (d, dt) = self.invoke(&f, vec![(format!("{}.u.err", tmp), (**e).clone())])?;
                 self.unify(o, &dt, "unwrap_or_else")?;
+                let d = self.never_as(&d, &dt, o);
                 (format!("({{ {} {} = {}; !{}.tag ? {}.u.ok : ({}); }})", ct, tmp, c, tmp, tmp, d), (**o).clone())
             }
             (Ty::Res(o, e), "ok" | "err", 0) => {
@@ -2259,10 +2267,12 @@ impl<'a> Fx<'a> {
                     return Err("push needs a mutable Vec place".into());
                 }
                 let (x, _) = self.expr_coerce(&args[0], &el)?;
+                let x = self.slot(x, &el);
                 (format!("({{ {0} __x = {1}; {2} {3}->p = fl_grow({3}->p, &{3}->cap, {3}->len + 1, sizeof *{3}->p); {3}->p[{3}->len++] = __x; }})", fty(&el), x, bind, base), Ty::Unit)
             }
             ("send", 1) if is_vec => {
                 let (x, _) = self.expr_coerce(&args[0], &el)?;
+                let x = self.slot(x, &el);
                 let rt = Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Unit));
                 self.use_ty(&rt);
                 (format!("({{ {0} __x = {1}; {2} fl_chan_acquire(); {3}->p = fl_grow({3}->p, &{3}->cap, {3}->len + 1, sizeof *{3}->p); {3}->p[{3}->len++] = __x; fl_chan_release(); ({4}){{ .tag = 0 }}; }})", fty(&el), x, bind, base, cty(&rt)), rt)
@@ -2291,6 +2301,7 @@ impl<'a> Fx<'a> {
             ("insert", 2) if is_vec => {
                 let (i, _) = self.expr_coerce(&args[0], &Ty::Int("usize"))?;
                 let (x, _) = self.expr_coerce(&args[1], &el)?;
+                let x = self.slot(x, &el);
                 (wrap(format!("uint64_t __i = {1}; {2} __x = {3}; if (__i > {0}->len) fl_panic(\"insertion index is out of bounds\"); {0}->p = fl_grow({0}->p, &{0}->cap, {0}->len + 1, sizeof *{0}->p); memmove({0}->p + __i + 1, {0}->p + __i, ({0}->len - __i) * sizeof *{0}->p); {0}->p[__i] = __x; {0}->len++;", base, i, fty(&el), x)), Ty::Unit)
             }
             ("remove", 1) if is_vec => {
@@ -2325,7 +2336,8 @@ impl<'a> Fx<'a> {
             ("fill", 1) => {
                 need_mut("fill")?;
                 let (x, _) = self.expr_coerce(&args[0], &el)?;
-                (wrap(format!("{} __x = {}; for (uint64_t __k = 0; __k < {}; __k++) {}[__k] = __x;", fty(&el), x, len, p)), Ty::Unit)
+                let x = self.slot(x, &el);
+                (wrap(format!("{} __x = {}; for (uint64_t __k = 0; __k < {}; __k++) {}[__k] = __x;", fty(&el), self.slot(x, &el), len, p)), Ty::Unit)
             }
             ("sort" | "sort_unstable", 0) => {
                 need_mut("sort")?;
@@ -2416,7 +2428,7 @@ impl<'a> Fx<'a> {
             }
             ("iter" | "iter_mut" | "into_iter", 0) => return Err(format!("store or return of an iterator is not supported yet; consume it with a for loop or .collect()")),
             ("as_ptr" | "as_mut_ptr", 0) => (wrap(format!("{};", p)), Ty::Ref(Box::new(el.clone()), m == "as_mut_ptr")),
-            ("as_slice" | "as_mut_slice", 0) => {
+            ("as_slice" | "as_mut_slice" | "to_bytes_with_nul", 0) => {
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice");
                 self.use_ty(&st);
                 (wrap(format!("({}){{ {}, {} }};", cty(&st), p, len)), st)
@@ -2527,7 +2539,7 @@ impl<'a> Fx<'a> {
                     let (c, t) = self.invoke(&f, vec![(elem.clone(), ety.clone())])?;
                     let v = self.fresh("mp");
                     self.use_ty(&t);
-                    body.push_str(&format!("{} {} = {}; ", cty(&t), v, c));
+                    body.push_str(&format!("{}; ", vdecl(&self.resolve(&t), &v, &c)));
                     elem = v;
                     ety = t;
                 }
@@ -2824,7 +2836,7 @@ impl<'a> Fx<'a> {
                         let ety = if mode == 0 { (**inner).clone() } else { Ty::Ref(inner.clone(), mode == 2) };
                         let v = self.fresh("ov");
                         let ecode = if mode == 0 { format!("{}.val", base) } else { format!("(&{}.val)", base) };
-                        Ok(Source { setup: format!("{} {} = {}; ", cty(&bt), base, bc), head: format!("for (int {k} = {base}.tag; {k}; {k} = 0)"), init: format!("{} {} = {}; ", cty(&ety), v, ecode), elem: v, elem_ty: ety })
+                        Ok(Source { setup: format!("{}; ", vdecl(&bt, &base, &bc)), head: format!("for (int {k} = {base}.tag; {k}; {k} = 0)"), init: format!("{} {} = {}; ", cty(&ety), v, ecode), elem: v, elem_ty: ety })
                     }
                     ("iter" | "iter_mut" | "into_iter" | "keys" | "values" | "values_mut" | "drain", Ty::Map(kt, vt, _)) => {
                         let mt = bt.clone();
@@ -2977,7 +2989,7 @@ impl<'a> Fx<'a> {
                 let mut pre = String::new();
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
-                    pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, code));
+                    pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
                 let (bc, _) = self.block(b, None)?;
