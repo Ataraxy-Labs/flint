@@ -75,6 +75,13 @@ impl<'a> Fx<'a> {
             return name.to_string();
         }
         let parts: Vec<&str> = name.split("::").collect();
+        if parts.len() == 3 {
+            // Type::Trait::CONST without a trait-specific constant: Type::CONST
+            let c = format!("{}::{}", parts[0], parts[2]);
+            if self.g.consts.contains_key(&c) && !self.g.consts.contains_key(&format!("{}::{}", parts[1], parts[2])) {
+                return c;
+            }
+        }
         for k in 1..parts.len() {
             let c = parts[k..].join("::");
             if k + 1 < parts.len() && self.g.funcs.contains_key(&c) {

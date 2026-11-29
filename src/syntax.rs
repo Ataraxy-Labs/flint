@@ -639,6 +639,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         }
     }
     let mut p = Parser { t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, self_box: false };
+    let mut deferred_consts: Vec<(String, Ty, Expr)> = Vec::new();
     let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![], bounds: HashMap::new() };
     while p.peek() != &Tok::Eof {
         p.bounds.clear();
@@ -755,7 +756,13 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     p.expect("=")?;
                     let e = p.expr()?;
                     p.expect(";")?;
-                    prog.consts.push((format!("{}::{}", owner, n), t, e));
+                    if let Some(tn) = &trait_name {
+                        // a trait impl's const: `<T as Tr>::N` names it; `T::N` only if no inherent const does
+                        prog.consts.push((format!("{}::{}::{}", owner, tn, n), t.clone(), e.clone()));
+                        deferred_consts.push((format!("{}::{}", owner, n), t, e));
+                    } else {
+                        prog.consts.push((format!("{}::{}", owner, n), t, e));
+                    }
                     continue;
                 }
                 if p.eat(";") {
@@ -958,6 +965,11 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             return Err(p.err(&format!("`{:?}` items are not supported yet", p.peek())));
         } else {
             return Err(p.err("expected an item (fn, struct, enum, impl, const)"));
+        }
+    }
+    for c in deferred_consts {
+        if !prog.consts.iter().any(|x| x.0 == c.0) {
+            prog.consts.push(c);
         }
     }
     prog.uses.extend(std::mem::take(&mut p.local_uses));
@@ -3736,11 +3748,15 @@ impl<'a> Parser<'a> {
                 // <Type as Trait>::name  /  <Type>::name
                 self.i += 1;
                 let mut t = self.ty()?;
+                let mut via_trait = None;
                 if self.eat_kw("as") {
                     if self.gt {
                         return Err(self.err("expected a trait after `as`"));
                     }
-                    let _ = self.ty()?;
+                    via_trait = match self.ty()? {
+                        Ty::Named(n) | Ty::App(n, _) => Some(n.rsplit("::").next().unwrap_or(&n).to_string()),
+                        _ => None,
+                    };
                 }
                 if self.gt {
                     self.gt = false;
@@ -3765,6 +3781,10 @@ impl<'a> Parser<'a> {
                 if self.is("(") {
                     let a = self.args()?;
                     return Ok(Expr::Call(name, targs, a));
+                }
+                if let (Some(tr), true) = (via_trait, m.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')) {
+                    // <T as Tr>::CONST: the trait impl's constant (falls back to T::CONST)
+                    return Ok(Expr::Var(format!("{}::{}::{}", owner, tr, m)));
                 }
                 Ok(Expr::Var(name))
             }
