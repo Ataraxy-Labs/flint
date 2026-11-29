@@ -27,6 +27,11 @@ pub static REPRS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<Strin
 // trait objects of generic traits: (specialised trait name, trait, type arguments)
 pub static DYN_SPECS: std::sync::LazyLock<std::sync::Mutex<Vec<(String, String, Vec<Ty>)>>> = std::sync::LazyLock::new(Default::default);
 
+thread_local! {
+    // the type arguments of the last pattern path with a turbofish (`Foo::<i32>(a, b)`): (path, arguments)
+    static PAT_TARGS: std::cell::RefCell<Option<(String, Vec<Ty>)>> = const { std::cell::RefCell::new(None) };
+}
+
 // bounds with trait arguments (`V: A<T>`, `G: GetRef<'a, isize>`), by function: (parameter, trait, arguments)
 pub static BOUND_ARGS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<(String, String, Vec<Ty>)>>>> = std::sync::LazyLock::new(Default::default);
 thread_local! {
@@ -2984,16 +2989,37 @@ impl<'a> Parser<'a> {
         }
         let mut bound_args = Vec::new();
         for (n, tr, pos) in BOUND_ARG_POS.with(|b| std::mem::take(&mut *b.borrow_mut())) {
-            let save = self.i;
-            self.i = pos;
-            self.last_item = None;
-            if let Ok(a) = self.type_args() {
-                if !a.is_empty() {
+            // parsed from a copy of the argument list: parsing in place could split a `>>` token
+            let mut depth = 0i32;
+            let mut toks = Vec::new();
+            for t in self.t.iter().skip(pos) {
+                match t {
+                    Tok::P("<") => depth += 1,
+                    Tok::P(">") => depth -= 1,
+                    Tok::P(">>") if depth == 1 => {
+                        toks.push(Tok::P(">"));
+                        depth = 0;
+                        break;
+                    }
+                    Tok::P(">>") => depth -= 2,
+                    Tok::P("{") | Tok::P(";") | Tok::Eof => break,
+                    _ => {}
+                }
+                if depth == 0 {
+                    toks.push(t.clone());
+                    break;
+                }
+                toks.push(t.clone());
+            }
+            if depth != 0 || toks.first() != Some(&Tok::P("<")) {
+                continue;
+            }
+            let mut sp = self.sub_parser(&toks);
+            if let Ok(a) = sp.type_args() {
+                if !a.is_empty() && !a.iter().any(|t| matches!(t, Ty::Var(_))) {
                     bound_args.push((n, tr, a));
                 }
             }
-            self.gt = false;
-            self.i = save;
         }
         let mut assoc_bounds = Vec::new();
         let mut abs = std::mem::take(&mut self.assoc_bound_pos);
@@ -3234,7 +3260,8 @@ impl<'a> Parser<'a> {
         }
         while self.eat("::") {
             if self.is("<") {
-                self.type_args()?;
+                let ta = self.type_args()?;
+                PAT_TARGS.with(|p| *p.borrow_mut() = Some((name.clone(), ta)));
                 continue;
             }
             name = format!("{}::{}", name, self.ident()?);
@@ -3509,8 +3536,17 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if self.eat_kw("let") {
+                PAT_TARGS.with(|p| *p.borrow_mut() = None);
                 let pat = self.pat()?;
-                let t = if self.eat(":") { Some(self.ty()?) } else { None };
+                let mut t = if self.eat(":") { Some(self.ty()?) } else { None };
+                // `let S::<A>(x, y) = ..`: the pattern's type arguments give the value's type
+                if t.is_none() {
+                    if let (Some((pn, ta)), Pat::Variant(n, _) | Pat::Struct(n, _, _)) = (PAT_TARGS.with(|p| p.borrow_mut().take()), &pat) {
+                        if pn == *n && self.struct_names.contains(n) && !ta.is_empty() && !ta.iter().any(|x| matches!(x, Ty::Var(_))) {
+                            t = Some(Ty::App(pn, ta));
+                        }
+                    }
+                }
                 let init = if self.eat("=") { Some(self.expr()?) } else { None };
                 if self.eat_kw("else") {
                     let els = self.block()?;
