@@ -2746,7 +2746,13 @@ impl<'a> Fx<'a> {
 
     // implicit conversions at coercion sites: &String -> &str, &Vec<T> / &[T; N] -> &[T], &Box<T> -> &T, &&T -> &T
     pub fn coerce(&mut self, code: &str, from: &Ty, to: &Ty) -> Option<String> {
-        let (from, to) = (self.resolve(from), self.resolve(to));
+        // one level inside the pointer resolved too (`fn(&T)` with T = dyn Tr bound later)
+        let shallow = |x: &Self, t: &Ty| match x.resolve(t) {
+            Ty::Ref(i, m) => Ty::Ref(Box::new(x.resolve(&i)), m),
+            Ty::Boxed(i) => Ty::Boxed(Box::new(x.resolve(&i))),
+            t => t,
+        };
+        let (from, to) = (shallow(self, from), shallow(self, to));
         // &Box<dyn Tr> -> &dyn Tr: the box already is the object
         if let (Ty::Ref(a, _), Ty::Ref(b, _)) = (&from, &to) {
             if let (Ty::Boxed(ai), Ty::Dyn(tb)) = (self.resolve(a), self.resolve(b)) {
