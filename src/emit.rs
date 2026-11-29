@@ -136,6 +136,31 @@ pub fn unsized_elem(t: &Ty) -> Option<Ty> {
     }
 }
 
+// an unsized struct S<..dyn Tr..> (through nested tails): the trait
+pub fn unsized_dyn(t: &Ty) -> Option<String> {
+    match t {
+        Ty::App(n, a) => match a.get(unsized_tail_of(n)?)? {
+            Ty::Dyn(tr) => Some(tr.clone()),
+            inner @ Ty::App(..) => unsized_dyn(inner),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+// a struct with an unsized tail (a slice or a trait object): its references are fat
+pub fn unsized_app(t: &Ty) -> bool {
+    unsized_elem(t).is_some() || unsized_dyn(t).is_some()
+}
+
+// the C name of an unsized struct's storage (its sized prefix; a slice tail as a flexible array)
+pub fn unsized_store(t: &Ty) -> String {
+    match t {
+        Ty::App(n, a) => format!("S_{}__{}", n, a.iter().map(mangle).collect::<Vec<_>>().join("_")),
+        _ => String::new(),
+    }
+}
+
 pub fn globals(p: &Program) -> R<Globals> {
     let mut structs = HashMap::new();
     for s in &p.structs {
@@ -468,7 +493,7 @@ pub fn mangle(t: &Ty) -> String {
 pub fn cty(t: &Ty) -> String {
     match t {
         Ty::Rc(i) if matches!(**i, Ty::Dyn(_)) => "fl_dyn".into(), // Rc<dyn Trait>: (box pointer, vtable)
-        Ty::Rc(i) if unsized_elem(i).is_some() => format!("T_dst_{}", mangle(i)),
+        Ty::Rc(i) if unsized_app(i) => format!("T_dst_{}", mangle(i)),
         Ty::Rc(i) => format!("{}*", cty(i)),
         Ty::Int(n) if n.starts_with('?') => format!("__FLEX{}__", &n[1..]),
         Ty::Int(n) => ity(n).into(),
@@ -478,8 +503,8 @@ pub fn cty(t: &Ty) -> String {
         Ty::Str => "const char*".into(),
         Ty::Unit | Ty::Never => "void".into(),
         Ty::Named(n) => format!("S_{}", n),
-        Ty::Ref(i, _) | Ty::Boxed(i) if unsized_elem(i).is_some() => format!("T_dst_{}", mangle(i)),
-        Ty::App(..) if unsized_elem(t).is_some() => format!("T_dst_{}", mangle(t)),
+        Ty::Ref(i, _) | Ty::Boxed(i) if unsized_app(i) => format!("T_dst_{}", mangle(i)),
+        Ty::App(..) if unsized_app(t) => format!("T_dst_{}", mangle(t)),
         Ty::Ref(i, _) => match &**i {
             Ty::Slice(e) => format!("T_sl_{}", mangle(e)),
             Ty::Formatter => "FILE*".into(),
@@ -888,9 +913,32 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
     }
     // an unsized struct (slice tail): its storage struct (flexible array member) and the fat pointer
     if let Ty::Ref(i, _) | Ty::Boxed(i) = t {
-        if unsized_elem(i).is_some() {
+        if unsized_app(i) {
             return composite_defs(i, g, out, seen);
         }
+    }
+    if unsized_dyn(t).is_some() {
+        // a trait-object tail: storage holds the sized prefix (`_end` marks where it stops); the fat pointer is
+        // (object start, vtable, alignment of the concrete tail) so the tail's offset can be computed
+        let store = unsized_store(t);
+        let fat = cty(t);
+        if !seen.insert(fat.clone()) {
+            return;
+        }
+        let fs = struct_fields(g, t).map(|f| f.0).unwrap_or_default();
+        let mut body = String::new();
+        for (k, (f, ft)) in fs.iter().enumerate() {
+            if k + 1 == fs.len() {
+                if let Ty::App(..) = ft {
+                    composite_defs(ft, g, out, seen); // the inner storage, for its alignment
+                }
+            } else {
+                composite_defs(ft, g, out, seen);
+                body.push_str(&format!(" {} m_{};", fty(ft), f));
+            }
+        }
+        out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{{1} char _end[0]; }};\ntypedef struct {2} {{ char* p; const void** vt; uint64_t al; }} {2};\n#endif\n", store, body, fat));
+        return;
     }
     if let Some(e) = unsized_elem(t) {
         let Ty::App(n, a) = t else { return };
@@ -2318,6 +2366,36 @@ impl<'a> Fx<'a> {
                 }
             }
         }
+        // &S<A> -> &S<dyn Tr> (Box, Rc too): the fat pointer carries the vtable and the tail's alignment
+        if let (Ty::Ref(a, _) | Ty::Boxed(a), Ty::Ref(b, _) | Ty::Boxed(b)) = (&from, &to) {
+            if matches!(from, Ty::Boxed(_)) == matches!(to, Ty::Boxed(_)) && unsized_dyn(&self.deep(b)).is_some() && !unsized_app(&self.deep(a)) {
+                let (mut x, mut y) = (self.resolve(a), self.resolve(b));
+                let leaf = loop {
+                    match (x, y) {
+                        (Ty::App(m, xa), Ty::App(m2, ya)) if m == m2 => {
+                            let k = unsized_tail_of(&m)?;
+                            let (xk, yk) = (self.resolve(xa.get(k)?), self.resolve(ya.get(k)?));
+                            if let Ty::Dyn(tr) = &yk {
+                                break (xk.clone(), tr.clone());
+                            }
+                            for (i, (p, q)) in xa.iter().zip(&ya).enumerate() {
+                                if i != k {
+                                    let _ = self.unify(q, p, "unsizing");
+                                }
+                            }
+                            x = xk;
+                            y = yk;
+                        }
+                        _ => return None,
+                    }
+                };
+                let (conc, tr) = leaf;
+                let vt = self.vtable(&tr, &conc).ok()?;
+                self.use_ty(&to);
+                self.use_ty(&from);
+                return Some(format!("(({}){{ (char*)({}), {}, _Alignof({}) }})", cty(&self.deep(&to)), code, vt, fty(&self.deep(&conc))));
+            }
+        }
         // &S<[E; N]> -> &S<[E]> (Box too): the fat pointer carries the length
         if let (Ty::Ref(a, _) | Ty::Boxed(a), Ty::Ref(b, _) | Ty::Boxed(b)) = (&from, &to) {
             if matches!(from, Ty::Boxed(_)) == matches!(to, Ty::Boxed(_)) {
@@ -2520,7 +2598,7 @@ impl<'a> Fx<'a> {
         loop {
             match t {
                 // an unsized struct's reference is its fat pointer, the same representation as the value
-                Ty::Ref(ref i, _) | Ty::Boxed(ref i) if unsized_elem(&self.deep(i)).is_some() => {
+                Ty::Ref(ref i, _) | Ty::Boxed(ref i) if unsized_app(&self.deep(i)) => {
                     t = self.resolve(i);
                 }
                 Ty::Ref(ref i, _) if !matches!(**i, Ty::Slice(_) | Ty::Formatter | Ty::Dyn(_)) => {
@@ -2897,6 +2975,51 @@ impl<'a> Fx<'a> {
         Ok(Some((format!("{} {} = {}; ", cty(&dt), cn, c), Expr::Var(name))))
     }
 
+    // a field of an unsized struct (slice or trait-object tail), read through its fat pointer
+    pub fn unsized_field(&mut self, c: &str, t: &Ty, f: &str) -> R<Option<(String, Ty)>> {
+                // a field of a struct with a trait-object tail
+                if unsized_dyn(&self.deep(&t)).is_some() {
+                    let dt = self.deep(&t);
+                    let store = unsized_store(&dt);
+                    let fs = struct_fields(self.g, &dt).map(|f| f.0).unwrap_or_default();
+                    let k = fs.iter().position(|(n, _)| n == f).ok_or_else(|| format!("no field {} on {}", f, show(&dt)))?;
+                    let ft = fs[k].1.clone();
+                    if k + 1 < fs.len() {
+                        return Ok(Some((format!("((struct {}*)({}).p)->m_{}", store, c, f), ft)));
+                    }
+                    // the tail starts at the end of the prefix, rounded up to its alignment
+                    let tmp = self.fresh("dt");
+                    let al = match &ft {
+                        Ty::App(..) => format!("({0}.al > _Alignof(struct {1}) ? {0}.al : _Alignof(struct {1}))", tmp, unsized_store(&ft)),
+                        _ => format!("{}.al", tmp),
+                    };
+                    let at = format!("{0}.p + ((__builtin_offsetof(struct {1}, _end) + {2} - 1) / {2} * {2})", tmp, store, al);
+                    self.use_ty(&ft);
+                    return Ok(Some((match &ft {
+                        Ty::Dyn(_) => format!("({{ __auto_type {} = {}; (fl_dyn){{ (void*)({}), {}.vt }}; }})", tmp, c, at, tmp),
+                        _ => format!("({{ __auto_type {} = {}; ({}){{ {}, {}.vt, {}.al }}; }})", tmp, c, cty(&ft), at, tmp, tmp),
+                    }, ft)));
+                }
+                // a field of an unsized struct, through its fat pointer
+                if let Some(e) = unsized_elem(&self.deep(&t)) {
+                    let dt = self.deep(&t);
+                    let fs = struct_fields(self.g, &dt).map(|f| f.0).unwrap_or_default();
+                    let k = fs.iter().position(|(n, _)| n == f).ok_or_else(|| format!("no field {} on {}", f, show(&dt)))?;
+                    let ft = fs[k].1.clone();
+                    if k + 1 < fs.len() {
+                        return Ok(Some((format!("({}).p->m_{}", c, f), ft)));
+                    }
+                    self.use_ty(&ft);
+                    if let Ty::Slice(_) = ft {
+                        let st = Ty::Ref(Box::new(Ty::Slice(Box::new(e))), true);
+                        self.use_ty(&st);
+                        return Ok(Some((format!("(({}){{ ({}).p->m_{}, ({}).len }})", cty(&st), c, f, c), ft)));
+                    }
+                    return Ok(Some((format!("(({}){{ (void*)&({}).p->m_{}, ({}).len }})", cty(&ft), c, f, c), ft)));
+                }
+        Ok(None)
+    }
+
     // a statement's value that nothing keeps: a temporary (not a place) whose type has drop glue is dropped now
     pub fn drop_temp(&mut self, e: &Expr, c: String, t: &Ty) -> R<String> {
         let temp = match e {
@@ -2922,6 +3045,49 @@ impl<'a> Fx<'a> {
     }
 
     // where a trait object's vtable keeps the concrete type's drop glue: after the methods and supertrait vtables
+    // drop an unsized struct through its fat pointer: its Drop impl, then its fields (the tail through the vtable
+    // or element by element)
+    pub fn unsized_drop(&mut self, c: &str, t: &Ty) -> R<String> {
+        let t = self.deep(t);
+        let mut s = String::new();
+        if let Ty::App(n, _) = &t {
+            if self.g.impls.contains(&(n.clone(), "Drop".into())) {
+                if let Some((name, gargs)) = self.resolve_method(&t, "drop")? {
+                    let cname = self.request(&name, &gargs);
+                    s.push_str(&format!("{}({}); ", cname, c));
+                }
+            }
+        }
+        let fs = struct_fields(self.g, &t).map(|f| f.0).unwrap_or_default();
+        for (k, (f, ft)) in fs.iter().enumerate() {
+            let Some((fc, _)) = self.unsized_field(c, &t, f)? else { continue };
+            if k + 1 < fs.len() {
+                let tmp = self.fresh("uf");
+                let g = self.drop_glue(&format!("(*{})", tmp), ft)?;
+                if !g.is_empty() {
+                    s.push_str(&format!("{{ __auto_type {} = &({}); {}}} ", tmp, fc, g));
+                }
+                continue;
+            }
+            match self.resolve(ft) {
+                Ty::Dyn(tr) => {
+                    let k = self.dyn_drop_index(&tr);
+                    s.push_str(&format!("{{ fl_dyn __ud = {}; void (*__df)(void*) = (void (*)(void*))__ud.vt[{}]; if (__df) __df(__ud.d); }} ", fc, k));
+                }
+                Ty::Slice(e) => {
+                    let k = self.fresh("uk");
+                    let g = self.drop_glue(&format!("__us.p[{}]", k), &e)?;
+                    if !g.is_empty() {
+                        s.push_str(&format!("{{ __auto_type __us = {}; for (uint64_t {k} = 0; {k} < __us.len; {k}++) {{ {g}}} }} ", fc));
+                    }
+                }
+                inner if unsized_app(&inner) => s.push_str(&self.unsized_drop(&fc, &inner)?),
+                _ => {}
+            }
+        }
+        Ok(s)
+    }
+
     pub fn dyn_drop_index(&self, tr: &str) -> usize {
         match self.g.trait_sigs.get(tr) {
             Some(sigs) => sigs.len() + self.g.trait_supers.get(tr).map_or(0, |v| v.len()),
@@ -2976,7 +3142,7 @@ impl<'a> Fx<'a> {
                 let inner = self.drop_glue(&format!("({}).a[{}]", c, k), e)?;
                 format!("for (uint64_t {k} = 0; {k} < {n}; {k}++) {{ {inner}}} ")
             }
-            Ty::Boxed(i) if unsized_elem(i).is_some() => String::new(),
+            Ty::Boxed(i) if unsized_app(i) => self.unsized_drop(c, i)?,
             Ty::Boxed(i) if matches!(**i, Ty::Dyn(_)) => {
                 let Ty::Dyn(tr) = &**i else { unreachable!() };
                 let k = self.dyn_drop_index(tr);
@@ -3059,7 +3225,7 @@ impl<'a> Fx<'a> {
                 let lp = if inner.is_empty() { String::new() } else { format!("for (uint64_t {k} = 0; {k} < ({c}).len; {k}++) {{ {inner}}} ") };
                 format!("{}free(({}).p); ", lp, c)
             }
-            Ty::Boxed(i) if unsized_elem(i).is_some() => format!("free(({}).p); ", c),
+            Ty::Boxed(i) if unsized_app(i) => format!("free(({}).p); ", c),
             Ty::Boxed(i) if !matches!(**i, Ty::Dyn(_)) => {
                 let inner = self.free_code(&format!("(*{})", c), i)?;
                 format!("{}free({}); ", inner, c)
@@ -3279,22 +3445,8 @@ impl<'a> Fx<'a> {
                 let wm = self.want_mut;
                 let (c, t) = self.expr(x, None)?;
                 let (c, t) = self.deref_code(&c, &t);
-                // a field of an unsized struct, through its fat pointer
-                if let Some(e) = unsized_elem(&self.deep(&t)) {
-                    let dt = self.deep(&t);
-                    let fs = struct_fields(self.g, &dt).map(|f| f.0).unwrap_or_default();
-                    let k = fs.iter().position(|(n, _)| n == f).ok_or_else(|| format!("no field {} on {}", f, show(&dt)))?;
-                    let ft = fs[k].1.clone();
-                    if k + 1 < fs.len() {
-                        return Ok((format!("({}).p->m_{}", c, f), ft));
-                    }
-                    self.use_ty(&ft);
-                    if let Ty::Slice(_) = ft {
-                        let st = Ty::Ref(Box::new(Ty::Slice(Box::new(e))), true);
-                        self.use_ty(&st);
-                        return Ok((format!("(({}){{ ({}).p->m_{}, ({}).len }})", cty(&st), c, f, c), ft));
-                    }
-                    return Ok((format!("(({}){{ (void*)&({}).p->m_{}, ({}).len }})", cty(&ft), c, f, c), ft));
+                if let Some(r) = self.unsized_field(&c, &t, f)? {
+                    return Ok(r);
                 }
                 if let Ty::Named(n) | Ty::App(n, _) = &t {
                     // a field the type does not have, through its Deref target (x.f is (*x).f)
@@ -3698,7 +3850,7 @@ impl<'a> Fx<'a> {
                     });
                 }
                 let inner = match expect.map(|t| self.resolve(t)) {
-                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(&i), Ty::Slice(_) | Ty::Dyn(_) | Ty::Str) && unsized_elem(&self.deep(&i)).is_none() => Some((*i).clone()),
+                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(&i), Ty::Slice(_) | Ty::Dyn(_) | Ty::Str) && !unsized_app(&self.deep(&i)) => Some((*i).clone()),
                     // &[a, b] where &[E] is expected: the array's elements are E
                     Some(Ty::Ref(i, _)) if matches!((self.resolve(&i), &**x), (Ty::Slice(_), Expr::Array(_))) => match (self.resolve(&i), &**x) {
                         (Ty::Slice(e), Expr::Array(xs)) => Some(Ty::Array(e, xs.len())),
@@ -3719,7 +3871,7 @@ impl<'a> Fx<'a> {
                     return Ok((format!("({{ {}; (void*)&fl_unit; }})", c), Ty::Ref(Box::new(Ty::Unit), *m)));
                 }
                 // an unsized value (a slice tail, an unsized struct) is already its fat pointer
-                if matches!(self.resolve(&t), Ty::Slice(_)) && matches!(&**x, Expr::Field(..)) || unsized_elem(&self.deep(&t)).is_some() {
+                if matches!(self.resolve(&t), Ty::Slice(_) | Ty::Dyn(_)) && matches!(&**x, Expr::Field(..)) || unsized_app(&self.deep(&t)) {
                     return Ok((c, Ty::Ref(Box::new(t), *m)));
                 }
                 // a function item is not a place: `&f` points at a temporary fn pointer
@@ -3766,7 +3918,7 @@ impl<'a> Fx<'a> {
                 match self.resolve(&t) {
                     // `[T]` shares the fat representation of `&[T]`
                     Ty::Ref(i, _) | Ty::Ptr(i, _) if matches!(self.resolve(&i), Ty::Slice(_)) => (c, *i),
-                    Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Ptr(i, _) if unsized_elem(&self.deep(&i)).is_some() => (c, *i),
+                    Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Ptr(i, _) if unsized_app(&self.deep(&i)) => (c, *i),
                     Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Ptr(i, _) => (format!("(*{})", c), *i),
                     Ty::String => (format!("({}).p", c), Ty::Str), // *String: str
                     Ty::Vec(e) => {
@@ -3844,7 +3996,7 @@ impl<'a> Fx<'a> {
                     return Ok((c, rt));
                 }
                 let unsize = match self.resolve(&t) {
-                    Ty::Boxed(i) | Ty::Ref(i, _) | Ty::Rc(i) => matches!(self.resolve(&i), Ty::Dyn(_) | Ty::Slice(_)) || unsized_elem(&self.deep(&i)).is_some(),
+                    Ty::Boxed(i) | Ty::Ref(i, _) | Ty::Rc(i) => matches!(self.resolve(&i), Ty::Dyn(_) | Ty::Slice(_)) || unsized_app(&self.deep(&i)),
                     Ty::FnPtr(..) | Ty::FnBox(..) | Ty::Vec(_) | Ty::Var(_) => true,
                     Ty::Named(_) | Ty::App(..) | Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::String => true,
                     _ => false,
@@ -4997,13 +5149,13 @@ impl<'a> Fx<'a> {
                 return Ok((conds, binds));
             }
             // an unsized value is already its fat pointer
-            let unsized_v = matches!(self.resolve(&ty), Ty::Slice(_)) || unsized_elem(&self.deep(&ty)).is_some();
+            let unsized_v = matches!(self.resolve(&ty), Ty::Slice(_) | Ty::Dyn(_)) || unsized_app(&self.deep(&ty));
             binds.push((n.clone(), Ty::Ref(Box::new(ty.clone()), *m), if unsized_v { code.to_string() } else { format!("(&{})", code) }));
             return Ok((conds, binds));
         }
         if let Ty::Ref(inner, _) | Ty::Boxed(inner) = &ty {
             let boxed = matches!(ty, Ty::Boxed(_));
-            let slice = matches!(**inner, Ty::Slice(_)) || unsized_elem(&self.deep(inner)).is_some();
+            let slice = matches!(**inner, Ty::Slice(_)) || unsized_app(&self.deep(inner));
             match p {
                 Pat::Bind(n) => {
                     binds.push((n.clone(), if by_ref { Ty::Ref(Box::new(ty.clone()), false) } else { ty.clone() }, if by_ref { format!("(&{})", code) } else { code.to_string() }));
@@ -5311,9 +5463,14 @@ impl<'a> Fx<'a> {
                 if !rest && fs.len() != fields.len() && !(is_union && fs.len() == 1) {
                     return Err(format!("pattern {} must list every field or end with `..`", name));
                 }
+                let unsized_v = unsized_app(&self.deep(&ty));
                 for (f, q) in fs {
                     let ft = fields.iter().find(|(k, _)| k == f).map(|(_, t)| t.clone()).ok_or_else(|| format!("no field {} in {}", f, name))?;
-                    let (c, b) = self.pat_test(q, &format!("{}m_{}", prefix, f), &ft, by_ref, false)?;
+                    let fc = match unsized_v {
+                        true => self.unsized_field(code, &ty, f)?.map(|x| x.0).unwrap_or_default(),
+                        false => format!("{}m_{}", prefix, f),
+                    };
+                    let (c, b) = self.pat_test(q, &fc, &ft, by_ref, false)?;
                     conds.extend(c);
                     binds.extend(b);
                 }
@@ -5951,6 +6108,7 @@ pub fn needs_drop_glue(g: &Globals, t: &Ty, depth: usize) -> bool {
     match t {
         Ty::Vec(i) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Map(_, i, _) => needs_drop_glue(g, i, depth + 1),
         Ty::Boxed(i) if matches!(**i, Ty::Dyn(_)) => true, // the vtable's drop entry decides
+        Ty::Boxed(i) if unsized_dyn(i).is_some() => true,
         Ty::Boxed(i) => needs_drop_glue(g, i, depth + 1),
         Ty::Tuple(ts) => ts.iter().any(|x| needs_drop_glue(g, x, depth + 1)),
         Ty::Res(a, b) => needs_drop_glue(g, a, depth + 1) || needs_drop_glue(g, b, depth + 1),

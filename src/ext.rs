@@ -490,7 +490,7 @@ impl<'a> Fx<'a> {
             match t.clone() {
                 Ty::Ref(i, _) | Ty::Boxed(i) if matches!(self.resolve(&i), Ty::Ref(..) | Ty::Boxed(_)) || sk == SelfKind::Value => {
                     // an unsized struct's pointer is its value representation
-                    if crate::emit::unsized_elem(&self.deep(&i)).is_none() {
+                    if !crate::emit::unsized_app(&self.deep(&i)) {
                         c = format!("(*{})", c);
                     }
                     t = self.resolve(&i);
@@ -1303,7 +1303,7 @@ impl<'a> Fx<'a> {
             }
             ("Rc::new" | "Arc::new" | "sync::Arc::new" | "rc::Rc::new", 1) => {
                 let hint = match &exp {
-                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) && crate::emit::unsized_elem(&self.deep(i)).is_none() => Some((**i).clone()),
+                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) && !crate::emit::unsized_app(&self.deep(i)) => Some((**i).clone()),
                     _ => None,
                 };
                 let (c, t) = match &hint {
@@ -1372,7 +1372,7 @@ impl<'a> Fx<'a> {
             }
             ("Box::new", 1) => {
                 let hint = match &exp {
-                    Some(Ty::Boxed(i)) if !matches!(**i, Ty::Dyn(_)) && crate::emit::unsized_elem(&self.deep(i)).is_none() => Some((**i).clone()),
+                    Some(Ty::Boxed(i)) if !matches!(**i, Ty::Dyn(_)) && !crate::emit::unsized_app(&self.deep(i)) => Some((**i).clone()),
                     _ => None,
                 };
                 let hint = hint.or_else(|| targs.first().map(|t| self.src_ty(t)));
@@ -2399,6 +2399,7 @@ impl<'a> Fx<'a> {
         // an unsized [T] value (a slice tail of an unsized struct) is its fat pointer: methods see a &[T]
         let rt = match self.resolve(&rt) {
             Ty::Slice(e) => Ty::Ref(Box::new(Ty::Slice(e)), true),
+            Ty::Dyn(tr) => Ty::Ref(Box::new(Ty::Dyn(tr)), true), // a trait-object tail value: its fl_dyn
             _ => rt,
         };
         // raw-pointer arithmetic and access (references and raw pointers share a representation)
