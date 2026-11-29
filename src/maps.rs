@@ -391,7 +391,8 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             // marker traits (and Any): no methods; the one entry identifies the concrete type
             let name = format!("fl_vt_{}_{}", tr, mangle(&concrete));
             if self.helper_done.insert(name.clone()) {
-                self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic const char {0}_tag = 0;\nstatic const void* {0}[] = {{ (const void*)&{0}_tag }};\n#endif\n", format!("fl_vt_Any_{}", mangle(&concrete))));
+                let dropf = self.dyn_drop_fn(&concrete)?;
+                self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic const char {0}_tag = 0;\nstatic const void* {0}[] = {{ (const void*)&{0}_tag, {1} }};\n#endif\n", format!("fl_vt_Any_{}", mangle(&concrete)), dropf));
             }
             return Ok(format!("fl_vt_Any_{}", mangle(&concrete)));
         }
@@ -403,7 +404,8 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 self.use_ty(&concrete);
                 let body = self.display_code("(*__v)", &concrete, &sp, "__s")?;
                 let f = format!("{}_f", name);
-                self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic void {1}(const void* __p, FILE* __s) {{ const {2}* __v = (const {2}*)__p; {3} }}\nstatic const void* {0}[] = {{ (const void*){1} }};\n#endif\n", name, f, cty(&concrete), body));
+                let dropf = self.dyn_drop_fn(&concrete)?;
+                self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic void {1}(const void* __p, FILE* __s) {{ const {2}* __v = (const {2}*)__p; {3} }}\nstatic const void* {0}[] = {{ (const void*){1}, {4} }};\n#endif\n", name, f, cty(&concrete), body, dropf));
             }
             return Ok(name);
         }
@@ -440,12 +442,34 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                     Err(_) => entries.push("0".into()),
                 }
             }
+            entries.push(self.dyn_drop_fn(&concrete)?);
             if entries.is_empty() {
                 entries.push("0".into());
             }
             self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic const void* {0}[] = {{ {1} }};\n#endif\n", name, entries.join(", ")));
         }
         Ok(format!("{}", name))
+    }
+
+    // a vtable's drop entry: the concrete type's drop glue behind a void*, or 0 when it has none
+    pub fn dyn_drop_fn(&mut self, concrete: &Ty) -> R<String> {
+        // followed by the concrete type's size and alignment (size_of_val / align_of_val on the object)
+        let (sz, al) = match rust_layout(concrete, self.g) {
+            Some((sz, al, _)) => (sz.to_string(), al.to_string()),
+            None => (format!("sizeof({})", fty(concrete)), format!("_Alignof({})", fty(concrete))),
+        };
+        let layout = format!(", (const void*)(uintptr_t)({}), (const void*)(uintptr_t)({})", sz, al);
+        if !needs_drop_glue(self.g, concrete, 0) {
+            return Ok(format!("0{}", layout));
+        }
+        let name = format!("fl_dropv_{}", mangle(concrete));
+        if self.helper_done.insert(name.clone()) {
+            self.use_ty(concrete);
+            let glue = self.drop_glue("(*__v)", concrete)?;
+            self.helper_protos.push(format!("#ifndef HP_{0}\n#define HP_{0}\nstatic void {0}(void* __p);\n#endif\n", name));
+            self.helper_bodies.push(format!("#ifndef HB_{0}\n#define HB_{0}\nstatic void {0}(void* __p) {{ {1}* __v = ({1}*)__p; {2} }}\n#endif\n", name, cty(concrete), glue));
+        }
+        Ok(format!("(const void*){}{}", name, layout))
     }
 
     pub fn dyn_call(&mut self, c: &str, tr: &str, m: &str, args: &[Expr]) -> R<(String, Ty)> {

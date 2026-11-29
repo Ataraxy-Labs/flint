@@ -2518,6 +2518,14 @@ impl<'a> Fx<'a> {
         Ok(format!("{};", c))
     }
 
+    // where a trait object's vtable keeps the concrete type's drop glue: after the methods and supertrait vtables
+    pub fn dyn_drop_index(&self, tr: &str) -> usize {
+        match self.g.trait_sigs.get(tr) {
+            Some(sigs) => sigs.len() + self.g.trait_supers.get(tr).map_or(0, |v| v.len()),
+            None => 1, // Debug / Display / Any / Send / Sync: one entry before it
+        }
+    }
+
     // run the destructors a value owns (its own Drop impl, then its fields', elements', payloads'); `c` is an lvalue
     pub fn drop_glue(&mut self, c: &str, t: &Ty) -> R<String> {
         let t = self.deep(t);
@@ -2538,6 +2546,11 @@ impl<'a> Fx<'a> {
                 let k = self.fresh("dk");
                 let inner = self.drop_glue(&format!("({}).a[{}]", c, k), e)?;
                 format!("for (uint64_t {k} = 0; {k} < {n}; {k}++) {{ {inner}}} ")
+            }
+            Ty::Boxed(i) if matches!(**i, Ty::Dyn(_)) => {
+                let Ty::Dyn(tr) = &**i else { unreachable!() };
+                let k = self.dyn_drop_index(tr);
+                format!("{{ fl_dyn __dg = {}; void (*__df)(void*) = (void (*)(void*))__dg.vt[{}]; if (__df) __df(__dg.d); }} ", c, k)
             }
             Ty::Boxed(i) => self.drop_glue(&format!("(*{})", c), i)?,
             Ty::Opt(i) => format!("if (({}).tag) {{ {}}} ", c, self.drop_glue(&format!("({}).val", c), i)?),
@@ -5087,7 +5100,8 @@ pub fn needs_drop_glue(g: &Globals, t: &Ty, depth: usize) -> bool {
     }
     match t {
         Ty::Vec(i) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Map(_, i, _) => needs_drop_glue(g, i, depth + 1),
-        Ty::Boxed(i) => !matches!(**i, Ty::Dyn(_)) && needs_drop_glue(g, i, depth + 1),
+        Ty::Boxed(i) if matches!(**i, Ty::Dyn(_)) => true, // the vtable's drop entry decides
+        Ty::Boxed(i) => needs_drop_glue(g, i, depth + 1),
         Ty::Tuple(ts) => ts.iter().any(|x| needs_drop_glue(g, x, depth + 1)),
         Ty::Res(a, b) => needs_drop_glue(g, a, depth + 1) || needs_drop_glue(g, b, depth + 1),
         Ty::Named(n) | Ty::App(n, _) => {

@@ -1181,7 +1181,14 @@ impl<'a> Fx<'a> {
                 (if matches!(t, Ty::Unit | Ty::Never) { "((uint64_t)0)".to_string() } else { format!("((uint64_t){}({}))", k, cty(&t)) }, Ty::Int("usize"))
             }
             ("mem::size_of_val" | "size_of_val" | "mem::align_of_val", 1) if !self.g.funcs.contains_key(name) => {
-                let (_, t) = self.expr(&args[0], None)?;
+                let (c, t) = self.expr(&args[0], None)?;
+                if let Ty::Ref(i, _) | Ty::Boxed(i) = self.resolve(&t) {
+                    if let Ty::Dyn(tr) = self.resolve(&i) {
+                        // the vtable keeps the concrete size and alignment after its drop entry
+                        let k = self.dyn_drop_index(&tr) + if n.ends_with("align_of_val") { 2 } else { 1 };
+                        return Ok(Some((format!("((uint64_t)(uintptr_t)({}).vt[{}])", c, k), Ty::Int("usize"))));
+                    }
+                }
                 let t = match self.resolve(&t) {
                     Ty::Ref(i, _) => *i,
                     t => t,
