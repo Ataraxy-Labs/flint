@@ -812,6 +812,18 @@ impl<'a> Fx<'a> {
 
     fn std_call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
         let n = name.trim_start_matches("self::").trim_start_matches("crate::").trim_start_matches("::").trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("alloc::").trim_start_matches("collections::").trim_start_matches("rc::").trim_start_matches("cell::");
+        // <[T]>::into_vec(boxed array): the items in a Vec
+        if n == "slice::into_vec" && args.len() == 1 {
+            let (c, t) = self.expr(&args[0], None)?;
+            let want = Ty::Vec(Box::new(self.new_var()));
+            if let Some(code) = self.array_to_vec(&c, &t, &want)? {
+                let w = self.resolve(&want);
+                return Ok(Some((code, w)));
+            }
+            if let Ty::Vec(_) = self.resolve(&t) {
+                return Ok(Some((c, t)));
+            }
+        }
         // iterator sources used as values (stored, passed, returned): lazy iterator objects
         if matches!(n, "iter::from_fn" | "iter::repeat_with" | "iter::successors" | "iter::repeat" | "from_fn" | "repeat_with" | "successors") {
             let e = Expr::Call(format!("iter::{}", n.trim_start_matches("iter::")), targs.to_vec(), args.to_vec());
@@ -2441,7 +2453,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                         let (fc, ft) = self.adapter_fn(&a[0], vec![], r.clone())?;
                         let t = self.deep(&r);
                         let otc = cty(&some(&t));
-                        let (code, it) = self.lazy_node("repw", &t, vec![(cty(&ft), "f".into(), fc)], format!("return ({otc}){{ .tag = 1, .val = s->f.f(s->f.env) }};"));
+                        let (code, it) = self.lazy_node("repw", &t, vec![(cty(&ft), "f".into(), fc)], format!("return ({otc}){{ .tag = 1, .val = {} }};", sval(&self.resolve(&t), "s->f.f(s->f.env)")));
                         Ok(Some((code, it)))
                     }
                     ("from_fn", 1) => {
@@ -2485,7 +2497,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                         let (fc, ft) = self.adapter_fn(&a[0], vec![el.clone()], rv.clone())?;
                         let b = self.deep(&rv);
                         let obc = cty(&some(&b));
-                        self.lazy_node("map", &b, vec![inner, (cty(&ft), "f".into(), fc)], format!("{otc} o = {next}; if (!o.tag) return ({obc}){{ .tag = 0 }}; return ({obc}){{ .tag = 1, .val = s->f.f(s->f.env, o.val) }};"))
+                        self.lazy_node("map", &b, vec![inner, (cty(&ft), "f".into(), fc)], format!("{otc} o = {next}; if (!o.tag) return ({obc}){{ .tag = 0 }}; return ({obc}){{ .tag = 1, .val = {} }};", sval(&self.resolve(&b), "s->f.f(s->f.env, o.val)")))
                     }
                     ("filter", 1) => {
                         let (fc, ft) = self.adapter_fn(&a[0], vec![Ty::Ref(Box::new(el.clone()), false)], Ty::Bool)?;
