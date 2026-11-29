@@ -1342,7 +1342,23 @@ pub fn has_var(t: &Ty) -> bool {
 }
 
 fn diverges_block(b: &Block) -> bool {
-    b.stmts.iter().any(|s| matches!(s, Stmt::Expr(Expr::Return(_))) || matches!(s, Stmt::Expr(Expr::Macro(m, _)) if m != "__move") || matches!(s, Stmt::Expr(Expr::Loop(None, lb)) if !crate::ext::loop_breaks(lb)))
+    b.stmts.iter().any(|s| matches!(s, Stmt::Expr(Expr::Return(_))) || matches!(s, Stmt::Expr(Expr::Macro(m, _)) if m != "__move") || matches!(s, Stmt::Expr(Expr::Loop(None, lb)) if !crate::ext::loop_breaks(lb)) || matches!(s, Stmt::Expr(e) | Stmt::Let(_, _, Some(e)) if always_diverges(e)))
+}
+
+// does evaluating e always leave the function (a `return` / panic in a part that is always evaluated)?
+fn always_diverges(e: &Expr) -> bool {
+    match e {
+        Expr::Return(_) => true,
+        Expr::Macro(m, _) => matches!(m.as_str(), "panic" | "unreachable" | "todo" | "unimplemented"),
+        Expr::StructLit(_, fs) => fs.iter().any(|(_, x)| always_diverges(x)),
+        Expr::Tuple(xs) | Expr::Array(xs) | Expr::Call(_, _, xs) | Expr::VecLit(xs) => xs.iter().any(always_diverges),
+        Expr::IfLet(_, c, _, _) | Expr::If(c, _, _) | Expr::Match(c, _) => always_diverges(c),
+        Expr::Bin(op, a, b) => always_diverges(a) || (!matches!(*op, "&&" | "||") && always_diverges(b)),
+        Expr::Un(_, a) | Expr::Ref(_, a) | Expr::Deref(a) | Expr::Cast(a, _) | Expr::Field(a, _) => always_diverges(a),
+        Expr::MCall(r, _, _, xs) => always_diverges(r) || xs.iter().any(always_diverges),
+        Expr::Block(b) => diverges_block(b) || b.tail.as_deref().map_or(false, always_diverges),
+        _ => false,
+    }
 }
 
 // does a pattern contain a `ref` / `ref mut` binding (which must alias the matched place, not a copy)?
@@ -3286,6 +3302,8 @@ impl<'a> Fx<'a> {
             }
             Expr::IfLet(p, scrut, t, el) => {
                 let (sc, st) = self.expr(scrut, None)?;
+                // a diverging or unit scrutinee: evaluate it, then match a char placeholder
+                let (sc, st) = if matches!(self.resolve(&st), Ty::Never | Ty::Unit) { (format!("({{ {}; (char)0; }})", sc), Ty::Unit) } else { (sc, st) };
                 let tmp = self.fresh("iflet");
                 self.scopes.push(vec![]);
                 let (conds, binds) = self.pat_test(p, &tmp, &st, false, false)?;
@@ -3307,12 +3325,12 @@ impl<'a> Fx<'a> {
                 let ty = self.join(&tt, &et, "if let branches")?;
                 let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
                 if matches!(self.resolve(&ty), Ty::Unit | Ty::Never) {
-                    (format!("({{ {} {} = {}; if ({}) {{ {}{}; }} else {{ {}; }} }})", cty(&st), tmp, sc, cond, pre, tc, ec), ty)
+                    (format!("({{ {} {} = {}; if ({}) {{ {}{}; }} else {{ {}; }} }})", fty(&st), tmp, sc, cond, pre, tc, ec), ty)
                 } else {
                     let v = self.fresh("r");
                     let set = |x: &Self, c: &str, t: &Ty| if x.resolve(t) == Ty::Never { format!("{};", c) } else { format!("{} = {};", v, c) };
                     let (s1, s2) = (set(self, &tc, &tt), set(self, &ec, &et));
-                    (format!("({{ {} {} = {}; {} {}; if ({}) {{ {}{} }} else {{ {} }} {}; }})", cty(&st), tmp, sc, cty(&ty), v, cond, pre, s1, s2, v), ty)
+                    (format!("({{ {} {} = {}; {} {}; if ({}) {{ {}{} }} else {{ {} }} {}; }})", fty(&st), tmp, sc, cty(&ty), v, cond, pre, s1, s2, v), ty)
                 }
             }
             Expr::While(label, c, b) => {
