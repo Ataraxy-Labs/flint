@@ -1056,6 +1056,11 @@ impl<'a> Fx<'a> {
                 (format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), v), rt)
             }
             ("panic::AssertUnwindSafe" | "AssertUnwindSafe", 1) if !self.g.structs.contains_key("AssertUnwindSafe") => self.expr(&args[0], expect)?,
+            ("Duration::new" | "time::Duration::new", 2) => {
+                let (a, _) = self.expr_coerce(&args[0], &Ty::Int("u64"))?;
+                let (b, _) = self.expr_coerce(&args[1], &Ty::Int("u32"))?;
+                (format!("((uint64_t)({}) * 1000000ULL + (uint64_t)({}) / 1000ULL)", a, b), Ty::Int("u64"))
+            }
             ("ExitCode::from" | "process::ExitCode::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
                 (c, Ty::Int("u8"))
@@ -3076,6 +3081,13 @@ impl<'a> Fx<'a> {
                 }
                 (format!("({{ {0}* __o = &{1}; __o->tag ? ({2}){{ .tag = 1, .val = &__o->val }} : ({2}){{ .tag = 0 }}; }})", ct, c, cty(&ot)), ot)
             }
+            (Ty::Res(a, b), "as_ref" | "as_mut", 0) => {
+                let rt = Ty::Res(Box::new(Ty::Ref(a.clone(), m == "as_mut")), Box::new(Ty::Ref(b.clone(), m == "as_mut")));
+                self.use_ty(&rt);
+                let bind = if lv { format!("{0}* __o = &{1};", ct, c) } else { format!("{0} __ov = {1}; {0}* __o = &__ov;", ct, c) };
+                (format!("({{ {0} __o->tag ? ({1}){{ .tag = 1, .u.err = &__o->u.err }} : ({1}){{ .tag = 0, .u.ok = &__o->u.ok }}; }})", bind, cty(&rt)), rt)
+            }
+            (Ty::Named(_) | Ty::App(..), "as_ref" | "as_mut", 0) if lv => (format!("(&{})", c), Ty::Ref(Box::new(t.clone()), m == "as_mut")),
             (Ty::Opt(_), "take", 0) => {
                 if !lv {
                     return Err(".take() needs a place".into());
