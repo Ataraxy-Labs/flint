@@ -3073,6 +3073,13 @@ impl<'a> Parser<'a> {
             }
             self.skip_attrs()?;
             if std::mem::take(&mut self.cfg_off) {
+                // a configured-out statement: an if / match / loop chain spans several braces
+                let at = self.i;
+                if self.block_like_start() && !self.is("{") && self.block_like_expr().is_ok() {
+                    self.eat(";");
+                    continue;
+                }
+                self.i = at;
                 self.skip_item();
                 continue;
             }
@@ -3497,7 +3504,11 @@ impl<'a> Parser<'a> {
         self.no_struct = false;
         let mut a = Vec::new();
         while !self.eat(")") {
-            a.push(self.expr()?);
+            let off = self.cfg_elem_off()?;
+            let e = self.expr()?;
+            if !off {
+                a.push(e);
+            }
             if !self.eat(",") {
                 self.expect(")")?;
                 break;
@@ -3505,6 +3516,15 @@ impl<'a> Parser<'a> {
         }
         self.no_struct = saved;
         Ok(a)
+    }
+
+    // attributes on a list element (`f(a, #[cfg(x)] b)`): is the element configured out?
+    fn cfg_elem_off(&mut self) -> R<bool> {
+        if !self.is("#") {
+            return Ok(false);
+        }
+        self.skip_attrs()?;
+        Ok(std::mem::take(&mut self.cfg_off))
     }
 
     fn cond(&mut self) -> R<Expr> {
@@ -3576,19 +3596,25 @@ impl<'a> Parser<'a> {
                 self.no_struct = false;
                 let mut v = Vec::new();
                 let mut trailing = false;
+                let mut commas = false;
                 while !self.eat(")") {
-                    v.push(self.expr()?);
+                    let off = self.cfg_elem_off()?;
+                    let e = self.expr()?;
+                    if !off {
+                        v.push(e);
+                    }
                     trailing = false;
                     if !self.eat(",") {
                         self.expect(")")?;
                         break;
                     }
                     trailing = true;
+                    commas = true;
                 }
                 self.no_struct = saved;
                 Ok(match v.len() {
                     0 => Expr::Block(Block { stmts: vec![], tail: None }),
-                    1 if !trailing => v.pop().unwrap(),
+                    1 if !trailing && !commas => v.pop().unwrap(),
                     _ => Expr::Tuple(v),
                 })
             }
@@ -3596,7 +3622,14 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 let saved = self.no_struct;
                 self.no_struct = false;
+                let first_off = self.cfg_elem_off()?;
                 let first = if self.is("]") { None } else { Some(self.expr()?) };
+                let first = if first_off {
+                    self.eat(",");
+                    None
+                } else {
+                    first
+                };
                 if let Some(f) = &first {
                     if self.eat(";") {
                         let len = self.expr()?;
@@ -3620,7 +3653,11 @@ impl<'a> Parser<'a> {
                     self.expect(",")?;
                 }
                 while !self.eat("]") {
-                    v.push(self.expr()?);
+                    let off = self.cfg_elem_off()?;
+                    let e = self.expr()?;
+                    if !off {
+                        v.push(e);
+                    }
                     if !self.eat(",") {
                         self.expect("]")?;
                         break;
