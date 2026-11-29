@@ -1604,6 +1604,15 @@ impl<'a> Fx<'a> {
                         return Ok(Some((format!("((uint64_t)(uintptr_t)({}).vt[{}])", c, k), Ty::Int("usize"))));
                     }
                 }
+                // an unsized struct: its sized prefix, then the tail the fat pointer describes
+                if let Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Ptr(i, _) = self.resolve(&t) {
+                    let it = self.deep(&i);
+                    if crate::emit::unsized_app(&it) {
+                        self.use_ty(&Ty::Ref(Box::new(it.clone()), false));
+                        let (sz, al) = self.unsized_size_align(&c, &it)?;
+                        return Ok(Some((if n.ends_with("align_of_val") { al } else { sz }, Ty::Int("usize"))));
+                    }
+                }
                 let t = match self.resolve(&t) {
                     Ty::Ref(i, _) => *i,
                     t => t,
@@ -2303,6 +2312,46 @@ impl<'a> Fx<'a> {
                 None
             }
             None => Some(Expr::Closure(ps2, Box::new(body))),
+        }
+    }
+
+    // size and alignment (as C expressions) of the unsized struct value behind the fat pointer `c`
+    pub fn unsized_size_align(&mut self, c: &str, t: &Ty) -> R<(String, String)> {
+        // the chain of structs down to the unsized tail, and the field path to it
+        let mut stores = Vec::new();
+        let mut path = Vec::new();
+        let mut cur = t.clone();
+        let leaf = loop {
+            let fs = struct_fields(self.g, &cur).map(|f| f.0).unwrap_or_default();
+            let Some((f, ft)) = fs.last().cloned() else { return Err(format!("{} has no unsized tail", show(&cur))) };
+            stores.push(crate::emit::unsized_store(&cur));
+            path.push(format!("m_{}", f));
+            match ft {
+                Ty::App(..) => cur = ft,
+                other => break other,
+            }
+        };
+        match leaf {
+            Ty::Slice(e) => {
+                let al = format!("((uint64_t)_Alignof(struct {}))", stores[0]);
+                let sz = format!("({{ uint64_t __a = _Alignof(struct {0}); uint64_t __s = __builtin_offsetof(struct {0}, {1}) + ({2}).len * sizeof({3}); (__s + __a - 1) / __a * __a; }})", stores[0], path.join("."), c, fty(&self.deep(&e)));
+                Ok((sz, al))
+            }
+            Ty::Dyn(tr) => {
+                let k = self.dyn_drop_index(&tr);
+                // alignment: the largest of every prefix's and the concrete tail's
+                let mut al = "__sv.al".to_string();
+                let mut offs = Vec::new();
+                for st in stores.iter().rev() {
+                    // this level's tail starts after its prefix, rounded up to everything below it
+                    offs.push(format!("((__builtin_offsetof(struct {0}, _end) + {1} - 1) / {1} * {1})", st, al));
+                    al = format!("FL_MAXU({}, (uint64_t)_Alignof(struct {}))", al, st);
+                }
+                let pre = format!("__auto_type __sv = {}; uint64_t __a = {};", c, al);
+                let sz = format!("({{ {} uint64_t __s = {} + (uint64_t)(uintptr_t)__sv.vt[{}]; (__s + __a - 1) / __a * __a; }})", pre, offs.join(" + "), k + 1);
+                Ok((sz, format!("({{ {} __a; }})", pre)))
+            }
+            other => Err(format!("size of unsized {} is not supported", show(&other))),
         }
     }
 

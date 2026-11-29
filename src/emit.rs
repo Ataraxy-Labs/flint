@@ -990,7 +990,7 @@ pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
 }
 
 fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
-    if let Ty::Ref(i, _) = t {
+    if let Ty::Ref(i, _) | Ty::Ptr(i, _) = t {
         if let Ty::Slice(e) = &**i {
             // a slice reference is a small struct: define it outright
             fwd_def(e, out, seen);
