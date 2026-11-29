@@ -895,6 +895,9 @@ impl<'a> Parser<'a> {
                 ts.push(self.ty()?);
                 if !self.eat(",") {
                     self.expect(")")?;
+                    if ts.len() == 1 {
+                        return Ok(ts.pop().unwrap()); // `(T)` is just T; `(T,)` is a one-tuple
+                    }
                     break;
                 }
             }

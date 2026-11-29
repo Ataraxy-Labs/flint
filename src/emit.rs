@@ -2382,6 +2382,16 @@ impl<'a> Fx<'a> {
             }
             Expr::Cast(x, t) => {
                 let t = self.src_ty(t);
+                let unsize = match self.resolve(&t) {
+                    Ty::Boxed(i) | Ty::Ref(i, _) | Ty::Rc(i) => matches!(self.resolve(&i), Ty::Dyn(_) | Ty::Slice(_)),
+                    Ty::FnPtr(..) | Ty::FnBox(..) | Ty::Vec(_) | Ty::Var(_) => true,
+                    Ty::Named(_) | Ty::App(..) | Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::String => true,
+                    _ => false,
+                };
+                if unsize {
+                    // `x as Box<dyn Tr>` / `&x as &dyn Tr` / `f as fn(A) -> R`: the same coercion a typed binding does
+                    return self.expr_coerce(x, &t);
+                }
                 let (c, from) = self.expr(x, None)?;
                 // `p as *const T as usize`: the inner cast made a raw pointer, its address is the value
                 let raw_src = matches!(&**x, Expr::Cast(_, Ty::Ref(..)));
@@ -2857,7 +2867,7 @@ impl<'a> Fx<'a> {
     pub fn eq_code(&mut self, a: &str, b: &str, t: &Ty) -> R<String> {
         let t = self.deep(t);
         Ok(match &t {
-            Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool => format!("({} == {})", a, b),
+            Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool | Ty::FnPtr(..) => format!("({} == {})", a, b),
             Ty::Str => format!("(strcmp({}, {}) == 0)", a, b),
             Ty::String => format!("({0}.len == {1}.len && memcmp({0}.p, {1}.p, {0}.len) == 0)", a, b),
             Ty::Unit => "1".into(),
