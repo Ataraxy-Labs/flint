@@ -351,6 +351,41 @@ impl<'a> Fx<'a> {
         Ok(())
     }
 
+    // `P: Tr<A..>` with P or A still open: the one impl of Tr that fits decides them
+    fn infer_by_bound_args(&mut self, name: &str, map: &HashMap<String, Ty>) {
+        let Some(bas) = crate::syntax::BOUND_ARGS.lock().unwrap().get(name).cloned() else { return };
+        for (pn, tr, args) in bas {
+            let Some(pt) = map.get(&pn) else { continue };
+            let want: Vec<Ty> = args.iter().map(|a| self.norm_ty(&subst(a, map))).collect();
+            let open = |t: &Ty| {
+                let d = format!("{:?}", t);
+                d.contains("Var(") || d.contains("(\"?")
+            };
+            if !open(&self.deep_open(pt)) && !want.iter().any(|a| open(&self.deep_open(a))) {
+                continue;
+            }
+            let mut fit: Vec<(Ty, Vec<Ty>)> = Vec::new();
+            for (itr, target, ig, itargs) in &self.g.trait_impls {
+                if itr != &tr || itargs.len() != want.len() {
+                    continue;
+                }
+                let fresh: HashMap<String, Ty> = ig.iter().map(|g| (g.clone(), self.new_var())).collect();
+                let t = subst(target, &fresh);
+                let a: Vec<Ty> = itargs.iter().map(|x| subst(x, &fresh)).collect();
+                if self.fits(&t, pt) && a.iter().zip(&want).all(|(x, y)| self.fits(x, y)) {
+                    fit.push((t, a));
+                }
+            }
+            if fit.len() == 1 {
+                let (t, a) = fit.remove(0);
+                let _ = self.unify(&t, pt, "trait bound");
+                for (x, y) in a.iter().zip(&want) {
+                    let _ = self.unify(x, y, "trait bound");
+                }
+            }
+        }
+    }
+
     // does the type named `key` implement trait `tr`: directly, or through a blanket impl whose bounds it meets?
     pub fn implements(&self, key: &str, tr: &str, depth: usize) -> bool {
         if self.g.impls.contains(&(key.to_string(), tr.to_string())) {
@@ -457,6 +492,25 @@ impl<'a> Fx<'a> {
                 let _ = self.unify(&want, &at, "associated type bound");
             }
         }
+        // return-position `impl Trait`: the type the callee's body returns
+        let rpit: Vec<usize> = f.generics.iter().enumerate().filter(|(i, gn)| gn.starts_with("__impl") && matches!(gargs.get(*i).map(|t| self.resolve(t)), Some(Ty::Var(_))) && !f.params.iter().any(|(_, pt)| mentions_param(pt, gn))).map(|(i, _)| i).collect();
+        if !rpit.is_empty() {
+            let probe_args: Vec<Ty> = gargs.iter().enumerate().map(|(i, t)| if rpit.contains(&i) { Ty::Var(u32::MAX) } else { self.deep(t) }).collect();
+            if !probe_args.iter().enumerate().any(|(i, t)| !rpit.contains(&i) && has_var(t)) {
+                if let Some(rt) = crate::emit::rpit_type(f, self.g, &probe_args) {
+                    // the body's type is the whole return type: match it against the declared shape
+                    let mut found: HashMap<String, Ty> = HashMap::new();
+                    let pat = subst(&f.ret, &f.generics.iter().enumerate().map(|(i, gn)| (gn.clone(), if rpit.contains(&i) { Ty::Param(gn.clone()) } else { probe_args[i].clone() })).collect());
+                    match_ty(&pat, &rt, &mut found);
+                    for &i in &rpit {
+                        if let Some(t) = found.get(&f.generics[i]) {
+                            let _ = self.unify(&gargs[i], t, "impl Trait result");
+                        }
+                    }
+                }
+            }
+        }
+        self.infer_by_bound_args(name, &map);
         self.default_by_bounds(name, &gargs)?;
         let cname = self.request(name, &gargs);
         let ret = self.norm_ty(&ret);
@@ -810,7 +864,7 @@ impl<'a> Fx<'a> {
         }
         let gargs: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
         if !targs.is_empty() {
-            let own = f.generics.len().saturating_sub(targs.len());
+            let own = crate::emit::targ_offset(f, targs.len());
             for (k, t) in targs.iter().enumerate() {
                 if let Some(v) = gargs.get(own + k) {
                     self.unify(v, t, "type argument")?;
@@ -1561,7 +1615,8 @@ impl<'a> Fx<'a> {
             }
             ("mem::zeroed" | "zeroed" | "mem::uninitialized", 0) => {
                 // no type to go by (`unsafe { mem::zeroed() }` as a statement): it is () there
-                let t = targs.first().cloned().or_else(|| exp.clone()).unwrap_or(Ty::Unit);
+                // nothing to go by yet: a later use decides (`let mut res = zeroed(); .. &mut res as *mut [T; N]`), else ()
+                let t = targs.first().cloned().or_else(|| exp.clone()).unwrap_or_else(|| self.new_var());
                 if matches!(self.resolve(&t), Ty::Unit) {
                     return Ok(Some(("((void)0)".to_string(), Ty::Unit)));
                 }
@@ -2853,7 +2908,7 @@ impl<'a> Fx<'a> {
                 };
                 if !targs.is_empty() {
                     let f = &self.g.funcs[&name];
-                    let own = f.generics.len().saturating_sub(targs.len());
+                    let own = crate::emit::targ_offset(f, targs.len());
                     for (k, t) in targs.iter().enumerate() {
                         if let Some(v) = gargs.get(own + k) {
                             self.unify(v, t, "type argument")?;
@@ -2916,7 +2971,7 @@ impl<'a> Fx<'a> {
         if targs.is_empty() {
             return Ok(());
         }
-        let own = self.g.funcs[name].generics.len().saturating_sub(targs.len());
+        let own = crate::emit::targ_offset(&self.g.funcs[name], targs.len());
         for (k, t) in targs.iter().enumerate() {
             if let Some(v) = gargs.get(own + k) {
                 self.unify(v, t, "type argument")?;
@@ -3507,6 +3562,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let to = self.resolve(expect.unwrap());
                 return Ok((format!("(({})({}))", cty(&to), c), to));
             }
+            // T: Into<T>: a value already of the wanted type
+            ("into", 0) if expect.map_or(false, |e| !matches!(self.resolve(e), Ty::Var(_)) && self.deep(e) == self.deep(&t)) => return Ok((c.to_string(), t.clone())),
             ("into", 0) if expect.map_or(false, |e| matches!(self.resolve(e), Ty::Named(_)) ) => {
                 let to = self.resolve(expect.unwrap());
                 if let Some(conv) = self.convert_into(c, &t, &to)? {
@@ -3531,6 +3588,13 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     let v = if self.resolve(&t) == Ty::Unit { "0".to_string() } else { c.to_string() };
                     return Ok((format!("(({}){{ .tag = 1, .val = {} }})", cty(&ot), v), ot));
                 }
+            }
+            // nothing decides the target (`f().into()` where f returns `impl Into<X>`, already converted to X): T: Into<T>
+            ("into", 0) if t != Ty::Str && expect.map_or(true, |e| matches!(self.resolve(e), Ty::Var(_))) => {
+                if let Some(e) = expect {
+                    self.unify(e, &t, "into")?;
+                }
+                return Ok((c.to_string(), t.clone()));
             }
             ("to_owned" | "to_string" | "into", 0) if t == Ty::Str => return Ok((format!("({{ const char* __t = {}; fl_str_from(__t, strlen(__t)); }})", c), Ty::String)),
             ("to_string", 0) => {
@@ -5587,6 +5651,11 @@ pub fn pat_names(p: &Pat) -> Vec<String> {
 }
 
 // bind the generic parameters of an impl target pattern (Vec<T>, Pair<A, B>, T) against an actual type
+// does a type mention the generic parameter `p`?
+fn mentions_param(t: &Ty, p: &str) -> bool {
+    format!("{:?}", t).contains(&format!("Param({:?})", p))
+}
+
 pub fn match_ty(pat: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
     match (pat, actual) {
         (Ty::Param(p), a) => {
