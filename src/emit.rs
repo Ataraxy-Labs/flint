@@ -31,6 +31,7 @@ pub fn rust_type_name(g: &Globals, t: &Ty) -> String {
     let list = |ts: &[Ty]| ts.iter().map(|x| rust_type_name(g, x)).collect::<Vec<_>>().join(", ");
     match t {
         Ty::Int(n) if n.starts_with('?') => "i32".into(),
+        Ty::Float(n) if n.starts_with('?') => "f64".into(),
         Ty::Int(n) | Ty::Float(n) => n.to_string(),
         Ty::Bool => "bool".into(),
         Ty::Char => "char".into(),
@@ -380,6 +381,7 @@ pub fn mangle(t: &Ty) -> String {
     match t {
         Ty::Int(n) if n.starts_with('?') => format!("__FLEX{}__", &n[1..]),
         Ty::Int(n) => ity(n).into(),
+        Ty::Float(n) if n.starts_with('?') => format!("__FLEXFM{}__", &n[1..]),
         Ty::Float(n) => n.to_string(),
         Ty::Bool => "b".into(),
         Ty::Char => "c".into(),
@@ -419,6 +421,7 @@ pub fn cty(t: &Ty) -> String {
         Ty::Rc(i) => format!("{}*", cty(i)),
         Ty::Int(n) if n.starts_with('?') => format!("__FLEX{}__", &n[1..]),
         Ty::Int(n) => ity(n).into(),
+        Ty::Float(n) if n.starts_with('?') => format!("__FLEXFC{}__", &n[1..]),
         Ty::Float(n) => if *n == "f32" { "float" } else { "double" }.into(),
         Ty::Bool => "bool".into(),
         Ty::Char => "uint32_t".into(),
@@ -1826,7 +1829,16 @@ impl<'a> Fx<'a> {
                 (Some(x), Some(y)) => x.min(y),
             };
             out.push_str(&rest[..p]);
-            if rest[p..].starts_with("__FLEX") {
+            if rest[p..].starts_with("__FLEXF") {
+                // a float literal's type: C name (FC) or mangled name (FM)
+                let kind = &rest[p + 7..p + 8];
+                let after = &rest[p + 8..];
+                let end = after.find("__").unwrap();
+                let id: &'static str = Box::leak(format!("?{}", &after[..end]).into_boxed_str());
+                let t = self.deep(&Ty::Float(id));
+                out.push_str(&if kind == "C" { cty(&t) } else { mangle(&t) });
+                rest = &after[end + 2..];
+            } else if rest[p..].starts_with("__FLEX") {
                 let after = &rest[p + 6..];
                 let end = after.find("__").unwrap();
                 let id: &'static str = Box::leak(format!("?{}", &after[..end]).into_boxed_str());
@@ -1872,7 +1884,7 @@ impl<'a> Fx<'a> {
         let mut t = t.clone();
         loop {
             match &t {
-                Ty::Int(n) if n.starts_with('?') => match self.flex.borrow().get(*n) {
+                Ty::Int(n) | Ty::Float(n) if n.starts_with('?') => match self.flex.borrow().get(*n) {
                     Some(u) => t = u.clone(),
                     None => return t,
                 },
@@ -1945,6 +1957,7 @@ impl<'a> Fx<'a> {
     pub fn deep(&self, t: &Ty) -> Ty {
         match self.resolve(t) {
             Ty::Int(n) if n.starts_with('?') => Ty::Int("i32"),
+            Ty::Float(n) if n.starts_with('?') => Ty::Float("f64"),
             Ty::Ref(i, m) => Ty::Ref(Box::new(self.deep(&i)), m),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| self.deep(x)).collect()),
             Ty::Array(i, n) => Ty::Array(Box::new(self.deep(&i)), n),
@@ -1983,6 +1996,14 @@ impl<'a> Fx<'a> {
             }
             (_, Ty::Var(b)) => {
                 self.tvars.borrow_mut().insert(*b, want.clone());
+                Ok(())
+            }
+            (Ty::Float(w), Ty::Float(g)) if g.starts_with('?') => {
+                self.flex.borrow_mut().insert(g.to_string(), Ty::Float(w));
+                Ok(())
+            }
+            (Ty::Float(w), Ty::Float(_)) if w.starts_with('?') => {
+                self.flex.borrow_mut().insert(w.to_string(), got.clone());
                 Ok(())
             }
             (Ty::Int(w), Ty::Int(g)) if is_flex(&got) => {
@@ -2045,6 +2066,7 @@ impl<'a> Fx<'a> {
             _ if w == g => true,
             (Ty::Var(_), _) | (_, Ty::Var(_)) | (_, Ty::Never) => true,
             (Ty::Int(_), Ty::Int(_)) => is_flex(&w) || is_flex(&g),
+            (Ty::Float(a), Ty::Float(b)) if a.starts_with('?') || b.starts_with('?') => true,
             (Ty::Ref(a, ma), Ty::Ref(b, mb)) | (Ty::Ptr(a, ma), Ty::Ptr(b, mb)) => (!*ma || *mb) && self.fits(a, b),
             (Ty::Tuple(a), Ty::Tuple(b)) | (Ty::App(_, a), Ty::App(_, b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.fits(x, y)) && (!matches!(w, Ty::App(..)) || matches!((&w, &g), (Ty::App(n, _), Ty::App(m, _)) if n == m)),
             (Ty::Array(a, n), Ty::Array(b, m)) => n == m && self.fits(a, b),
@@ -2970,12 +2992,18 @@ impl<'a> Fx<'a> {
             Expr::Int(s) => self.int_lit(s, expect)?,
             Expr::Float(s) => {
                 let f32_ = s.ends_with("f32") || matches!(expect.map(|t| self.resolve(t)), Some(Ty::Float("f32")));
+                let f64_ = s.ends_with("f64") || matches!(expect.map(|t| self.resolve(t)), Some(Ty::Float("f64")));
                 let d = s.trim_end_matches("f64").trim_end_matches("f32");
                 let d = if d.contains('.') || d.contains('e') || d.contains('E') { d.to_string() } else { format!("{}.0", d) };
                 if f32_ {
                     (format!("{}f", d), Ty::Float("f32"))
-                } else {
+                } else if f64_ {
                     (d, Ty::Float("f64"))
+                } else {
+                    // an unsuffixed float literal: f64 unless something later pins it to f32
+                    let Ty::Int(id) = self.new_flex() else { unreachable!() };
+                    let t = Ty::Float(id);
+                    (format!("(({})({}))", cty(&t), d), t)
                 }
             }
             Expr::Bool(b) => ((if *b { "true" } else { "false" }).into(), Ty::Bool),
@@ -5660,6 +5688,7 @@ pub fn needs_deep_clone(g: &Globals, t: &Ty, depth: usize) -> bool {
 pub fn show(t: &Ty) -> String {
     match t {
         Ty::Int(n) if n.starts_with('?') => "{integer}".into(),
+        Ty::Float(n) if n.starts_with('?') => "{float}".into(),
         Ty::Int(n) | Ty::Float(n) => n.to_string(),
         Ty::Bool => "bool".into(),
         Ty::Char => "char".into(),
