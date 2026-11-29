@@ -1575,6 +1575,10 @@ impl<'a> Parser<'a> {
                 };
                 Ty::App("FlIter".into(), vec![el])
             }
+            "Empty" | "Once" if self.is("<") && !self.struct_names.contains(&short) && (n.contains("iter::") || n == short) => {
+                let a = self.type_args()?;
+                Ty::App("FlIter".into(), vec![a.last().cloned().unwrap_or(Ty::Unit)])
+            }
             "Chars" if !self.struct_names.contains(&short) => {
                 if self.is("<") {
                     self.type_args()?;
@@ -3188,7 +3192,7 @@ impl<'a> Parser<'a> {
             match &self.t[k] {
                 Tok::P("{") | Tok::P("(") | Tok::P("[") => depth += 1,
                 Tok::P("}") | Tok::P(")") | Tok::P("]") => depth -= 1,
-                Tok::Ident(kw) if depth == 1 && matches!(kw.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "static" | "const" | "type") => {
+                Tok::Ident(kw) if depth == 1 && matches!(kw.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "static" | "const") => {
                     let after = self.t.get(k + 2).cloned().unwrap_or(Tok::Eof);
                     let is_item = match kw.as_str() {
                         "union" => matches!(after, Tok::P("{") | Tok::P("<")),
@@ -3227,6 +3231,14 @@ impl<'a> Parser<'a> {
     }
 
     fn block(&mut self) -> R<Block> {
+        // local type aliases and renamed imports are scoped to the block
+        let saved_aliases = self.aliases.clone();
+        let r = self.block_inner();
+        self.aliases = saved_aliases;
+        r
+    }
+
+    fn block_inner(&mut self) -> R<Block> {
         if self.is("{") {
             self.rename_block_items();
         }
@@ -3290,6 +3302,27 @@ impl<'a> Parser<'a> {
                 self.aliases.insert(n.clone(), t);
                 self.alias_params.insert(n, vec![]);
                 continue;
+            }
+            // a statement-position macro whose expansion declares items or `let` bindings: its statements belong to this block
+            if matches!(self.peek(), Tok::Ident(n) if self.macros.contains_key(n)) && self.peek_at(1) == &Tok::P("!") && matches!(self.peek_at(2), Tok::P("(") | Tok::P("[") | Tok::P("{")) {
+                let start = self.i;
+                let inv = 2 + tree_len(&self.t, start + 2);
+                let saved_t: Vec<Tok> = self.t[start..start + inv].to_vec();
+                let saved_p: Vec<usize> = self.pos[start..start + inv].to_vec();
+                let saved_exp = self.expansions;
+                let before = self.t.len();
+                if self.expand_at(false).is_ok() {
+                    let n_out = self.t.len() + inv - before;
+                    let first = self.t.get(start).cloned();
+                    let declares = n_out > 0 && matches!(&first, Some(Tok::Ident(k)) if matches!(k.as_str(), "let" | "fn" | "struct" | "enum" | "impl" | "trait" | "static" | "const" | "use" | "macro_rules"));
+                    if declares {
+                        continue;
+                    }
+                    self.t.splice(start..start + n_out, saved_t);
+                    self.pos.splice(start..start + n_out, saved_p);
+                    self.expansions = saved_exp;
+                }
+                self.i = start;
             }
             if self.item_starts_here() {
                 self.hoist_item();
@@ -4241,6 +4274,7 @@ impl<'a> Parser<'a> {
                         _ => return Err(self.err(&format!("macro {}! is not supported yet", s))),
                     });
                 }
+                let was_self = s == "Self";
                 let mut name = if s == "Self" { self.self_name.clone().ok_or_else(|| self.err("Self outside impl"))? } else { s };
                 if self.is("{") || self.is("::") || self.is("(") {
                     if let Some(n) = self.alias_head(&name) {
@@ -4261,7 +4295,7 @@ impl<'a> Parser<'a> {
                     name = format!("{}::{}", name, m);
                 }
                 // `Alias::f` / `Alias::Variant` through a type alias
-                if let Some((head, rest)) = name.split_once("::") {
+                if let Some((head, rest)) = name.split_once("::").filter(|_| !was_self) {
                     if let Some(at) = self.aliases.get(head) {
                         let k = type_key(at);
                         if !k.starts_with("__") && k != head {
