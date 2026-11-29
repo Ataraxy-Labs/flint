@@ -2736,6 +2736,7 @@ impl<'a> Fx<'a> {
         if is_flex(&t) && t.is_int() {
             let want = match expect.map(|e| self.resolve(e)) {
                 Some(e @ Ty::Int(_)) if !is_flex(&e) => e,
+                Some(Ty::Boxed(i) | Ty::Opt(i)) if m == "into" && matches!(self.resolve(&i), Ty::Int(_)) && !is_flex(&self.resolve(&i)) => self.resolve(&i),
                 _ => Ty::Int("i32"),
             };
             self.unify(&want, &t, m)?;
