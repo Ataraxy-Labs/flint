@@ -1060,7 +1060,7 @@ pub fn has_var(t: &Ty) -> bool {
 }
 
 fn diverges_block(b: &Block) -> bool {
-    b.stmts.iter().any(|s| matches!(s, Stmt::Expr(Expr::Return(_)) | Stmt::Expr(Expr::Macro(..))) || matches!(s, Stmt::Expr(Expr::Loop(None, lb)) if !crate::ext::loop_breaks(lb)))
+    b.stmts.iter().any(|s| matches!(s, Stmt::Expr(Expr::Return(_))) || matches!(s, Stmt::Expr(Expr::Macro(m, _)) if m != "__move") || matches!(s, Stmt::Expr(Expr::Loop(None, lb)) if !crate::ext::loop_breaks(lb)))
 }
 
 // does a pattern contain a `ref` / `ref mut` binding (which must alias the matched place, not a copy)?
@@ -1250,6 +1250,7 @@ pub struct Fx<'a> {
     pub freeable: HashSet<String>, // C names of locals that are only borrowed after their declaration
     pub pending_free: Option<String>,
     pub ret_label: Option<String>, // `return` inside an inlined closure body breaks out of this labeled block
+    pub move_caps: HashMap<usize, Vec<(String, Ty, String)>>, // per `move` closure: (name, type, its own copy)
     pub ret_base: usize,           // scopes below this belong to an enclosing function (closure bodies)
 }
 
@@ -1287,6 +1288,7 @@ impl<'a> Fx<'a> {
             pending_free: None,
             ret_label: None,
             ret_base: 0,
+            move_caps: HashMap::new(),
         }
     }
 
@@ -1897,11 +1899,36 @@ impl<'a> Fx<'a> {
                     self.scopes.last_mut().unwrap().push((n.clone(), t.clone(), cn.clone()));
                     return Ok(format!("{} {};", cty(&t), cn));
                 };
+                // cloning a `move` closure copies the state it owns
+                if let (Expr::MCall(r, m, _, a), Pat::Bind(n)) = (e, p) {
+                    if let (Expr::Var(x), true) = (&**r, m == "clone" && a.is_empty()) {
+                        if let Some((Ty::Closure(id), _)) = self.lookup(x) {
+                            if let Some(caps) = self.closure_scope(id) {
+                                let entry = self.closures[id].clone();
+                                self.closures.push(entry);
+                                let nid = self.closures.len() - 1;
+                                let mut line = String::new();
+                                let mut ncaps = Vec::new();
+                                for (cn, ct, cc) in caps {
+                                    let fresh = self.fresh(&format!("mv_{}", cn));
+                                    let rt = self.resolve(&ct);
+                                    let val = self.clone_code(&cc, &rt)?;
+                                    line.push_str(&format!("{} {} = {}; ", cty(&rt), fresh, val));
+                                    ncaps.push((cn, ct, fresh));
+                                }
+                                self.move_caps.insert(nid, ncaps);
+                                self.scopes.last_mut().unwrap().push((n.clone(), Ty::Closure(nid), "0".into()));
+                                return Ok(line);
+                            }
+                        }
+                    }
+                }
                 if let (Expr::Closure(ps, body), Pat::Bind(n)) = (e, p) {
                     self.closures.push((ps.clone(), (**body).clone()));
                     let id = self.closures.len() - 1;
+                    let line = self.move_captures(id)?;
                     self.scopes.last_mut().unwrap().push((n.clone(), Ty::Closure(id), "0".into()));
-                    return Ok(String::new());
+                    return Ok(line);
                 }
                 let (c, ty) = match &t {
                     Some(t) => self.expr_coerce(e, t)?,
@@ -2013,6 +2040,44 @@ impl<'a> Fx<'a> {
             }
         }
         Ok(s)
+    }
+
+    // a `move` closure bound by `let` gets its own copies of the variables it captures, made here; its body sees
+    // them (see closure_scope) in place of the originals
+    pub fn move_captures(&mut self, id: usize) -> R<String> {
+        let (ps, body) = self.closures[id].clone();
+        if !is_move_body(&body) {
+            return Ok(String::new());
+        }
+        let mut names = Vec::new();
+        crate::ext::free_vars(&body, &mut names);
+        let bound: Vec<String> = ps.iter().flat_map(|(p, _)| crate::ext::pat_names(p)).collect();
+        let mut line = String::new();
+        let mut caps = Vec::new();
+        for n in names {
+            if bound.contains(&n) || caps.iter().any(|(c, _, _): &(String, Ty, String)| *c == n) {
+                continue;
+            }
+            if let Some((t, code)) = self.lookup(&n) {
+                let rt = self.resolve(&t);
+                if matches!(rt, Ty::Unit | Ty::Never | Ty::Closure(_)) || code == "0" {
+                    continue;
+                }
+                let cn = self.fresh(&format!("mv_{}", n));
+                self.use_ty(&rt);
+                line.push_str(&format!("{} {} = {}; ", cty(&rt), cn, code));
+                let var = Expr::Var(n.clone());
+                self.consume(&var, &rt);
+                caps.push((n, t, cn));
+            }
+        }
+        self.move_caps.insert(id, caps);
+        Ok(line)
+    }
+
+    // the scope a closure body is expanded in: its own copies of moved-in captures, if it has any
+    pub fn closure_scope(&self, id: usize) -> Option<Vec<(String, Ty, String)>> {
+        self.move_caps.get(&id).cloned()
     }
 
     // a statement's value that nothing keeps: a temporary (not a place) whose type has drop glue is dropped now
@@ -4252,6 +4317,7 @@ impl<'a> Fx<'a> {
 
     fn mac(&mut self, name: &str, args: &[Expr]) -> R<(String, Ty)> {
         Ok(match name {
+            "__move" => ("((void)0)".into(), Ty::Unit),
             "panic" => (format!("({{ {} }})", self.panic_with(args, "explicit panic")?), Ty::Never),
             "unreachable" => (format!("({{ {} }})", self.panic_with(args, "internal error: entered unreachable code")?), Ty::Never),
             "todo" => (format!("({{ {} }})", self.panic_with(args, "not yet implemented")?), Ty::Never),
@@ -4874,4 +4940,8 @@ fn or_alternatives(p: &Pat) -> Vec<Pat> {
         Pat::At(n, q) => or_alternatives(q).into_iter().map(|a| Pat::At(n.clone(), Box::new(a))).collect(),
         _ => vec![p.clone()],
     }
+}
+
+pub fn is_move_body(b: &Expr) -> bool {
+    matches!(b, Expr::Block(bl) if matches!(bl.stmts.first(), Some(Stmt::Expr(Expr::Macro(m, _))) if m == "__move"))
 }
