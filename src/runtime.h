@@ -33,6 +33,14 @@ static void fl_f32(char* b, size_t n, float v, int dbg) {
   else { *o++ = '0'; *o++ = '.'; for (int i = 0; i < -ex - 1; i++) *o++ = '0'; for (int i = 0; i < nd; i++) *o++ = dig[i]; }
   *o = 0; (void)n;
 }
+typedef __int128 fl_i128;
+typedef unsigned __int128 fl_u128;
+static void fl_fmt128(char* b, fl_u128 v, int sgn, int plus) {
+  char t[48]; int n = 0, neg = sgn && (fl_i128)v < 0; if (neg) v = (fl_u128)(-(fl_i128)v);
+  do { t[n++] = '0' + (int)(v % 10); v /= 10; } while (v);
+  int k = 0; if (neg) b[k++] = '-'; else if (plus) b[k++] = '+';
+  while (n) b[k++] = t[--n]; b[k] = 0;
+}
 static int fl_utf8(char* b, uint32_t c) {
   if (c < 0x80) { b[0] = c; b[1] = 0; return 1; }
   if (c < 0x800) { b[0] = 0xC0 | (c >> 6); b[1] = 0x80 | (c & 63); b[2] = 0; return 2; }

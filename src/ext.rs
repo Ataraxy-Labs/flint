@@ -36,7 +36,7 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
     let (tn, k) = n.rsplit_once("::")?;
     let tn = tn.trim_start_matches("std::").trim_start_matches("core::");
     let tn = if tn == "consts" { "f64::consts" } else { tn };
-    const INTS: &[&str] = &["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"];
+    const INTS: &[&str] = &["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "i128", "u128"];
     if let Some(tn) = INTS.iter().find(|x| **x == tn) {
         let t = Ty::Int(tn);
         let bits = int_bits(&t);
@@ -44,7 +44,7 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
         let v = match (k, signed(&t)) {
             ("MAX", true) => format!("(({0})(~(({0})1 << {1})))", c, bits - 1),
             ("MIN", true) => format!("(({0})(({0})1 << {1}))", c, bits - 1),
-            ("MAX", false) => format!("(({})~0ULL)", c),
+            ("MAX", false) => format!("(~({})0)", c),
             ("MIN", false) => format!("(({})0)", c),
             ("BITS", _) => return Some((format!("((uint32_t){})", bits), Ty::Int("u32"))),
             _ => return None,
@@ -1292,7 +1292,7 @@ impl<'a> Fx<'a> {
                 };
                 return self.int_try_from(&args[0], &to).map(Some);
             }
-            (_, 1) if n.ends_with("::from") && matches!(n.split("::").next(), Some("i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "f64" | "f32")) => {
+            (_, 1) if n.ends_with("::from") && matches!(n.split("::").next(), Some("i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "i128" | "u128" | "f64" | "f32")) => {
                 let tn = n.split("::").next().unwrap();
                 let t = if tn.starts_with('f') { Ty::Float(if tn == "f32" { "f32" } else { "f64" }) } else { Ty::Int(Box::leak(tn.to_string().into_boxed_str())) };
                 let (c, _) = self.expr(&args[0], None)?;
