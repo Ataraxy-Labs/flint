@@ -237,6 +237,7 @@ fn main() {
     };
     let lx = syntax::lex(&src).unwrap_or_else(|e| fail(e));
     let mut prog = syntax::parse(&lx).unwrap_or_else(|e| fail(e));
+    syntax::add_range_prelude(&mut prog);
     if prog.funcs.iter().any(|f| f.name == "main" && matches!(f.ret, syntax::Ty::Res(..))) {
         // fn main() -> Result<..>: run it from a wrapper that reports Err the way Rust does
         let extra = "fn main() { match __flint_user_main() { Ok(_) => {} Err(e) => { eprintln!(\"Error: {:?}\", e); std::process::exit(1); } } }";
