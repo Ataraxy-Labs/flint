@@ -24,6 +24,9 @@ const PUNCT: &[&str] = &[
 // #[repr(..)] of each struct / enum by name: "C", "packed", "packed(2)", "align(16)", "u8", ..
 pub static REPRS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<String>>>> = std::sync::LazyLock::new(Default::default);
 
+// trait objects of generic traits: (specialised trait name, trait, type arguments)
+pub static DYN_SPECS: std::sync::LazyLock<std::sync::Mutex<Vec<(String, String, Vec<Ty>)>>> = std::sync::LazyLock::new(Default::default);
+
 pub fn reprs_of(name: &str) -> Vec<String> {
     REPRS.lock().unwrap().get(name).cloned().unwrap_or_default()
 }
@@ -2146,9 +2149,10 @@ impl<'a> Parser<'a> {
             n = self.ident()?;
         }
         let mut item = None;
+        let mut targs = Vec::new();
         if self.is("<") {
             self.last_item = None;
-            self.type_args()?;
+            targs = self.type_args()?;
             item = self.last_item.take();
         }
         if let (Some(t), true) = (&item, matches!(n.as_str(), "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator")) {
@@ -2170,6 +2174,20 @@ impl<'a> Parser<'a> {
             } else {
                 self.ident()?;
             }
+        }
+        // `dyn Foo<isize>`: a copy of Foo specialised to these type arguments (built in globals)
+        if !targs.is_empty() && !targs.iter().any(|t| matches!(t, Ty::Param(_) | Ty::Var(_))) {
+            let key = format!("{:?}", targs);
+            let mut specs = DYN_SPECS.lock().unwrap();
+            let name = match specs.iter().find(|s| s.1 == n && format!("{:?}", s.2) == key) {
+                Some(s) => s.0.clone(),
+                None => {
+                    let name = format!("{}__dyn{}", n, specs.len());
+                    specs.push((name.clone(), n.clone(), targs));
+                    name
+                }
+            };
+            return Ok(Ty::Dyn(name));
         }
         Ok(Ty::Dyn(n))
     }
