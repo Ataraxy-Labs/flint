@@ -5765,7 +5765,8 @@ impl<'a> Fx<'a> {
                         }
                     }
                 }
-                let lit_first = matches!(args[0], Expr::Int(_) | Expr::Float(_));
+                // a literal, or an argument-less method call whose impl the other side's type picks, is checked second
+                let lit_first = matches!(args[0], Expr::Int(_) | Expr::Float(_)) || (matches!(&args[0], Expr::MCall(_, _, ta, a) if a.is_empty() && ta.is_empty()) && matches!(&args[1], Expr::Var(_)));
                 let (a, at, b, bt) = if lit_first {
                     let (b, bt) = self.expr(&args[1], None)?;
                     let (a, at) = self.expr(&args[0], Some(&bt))?;
