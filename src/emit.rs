@@ -2984,7 +2984,7 @@ impl<'a> Fx<'a> {
                     });
                 }
                 let inner = match expect.map(|t| self.resolve(t)) {
-                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(&i), Ty::Slice(_)) => Some((*i).clone()),
+                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(&i), Ty::Slice(_) | Ty::Dyn(_) | Ty::Str) => Some((*i).clone()),
                     _ => None,
                 };
                 let (c, t) = self.expr(x, inner.as_ref())?;
@@ -4453,6 +4453,13 @@ impl<'a> Fx<'a> {
 
     pub fn display_code(&mut self, c: &str, t: &Ty, sp: &Spec, stream: &str) -> R<String> {
         let t = self.deep(t);
+        if let Ty::Ref(i, _) | Ty::Boxed(i) = &t {
+            if let Ty::Dyn(tr) = &**i {
+                if matches!(tr.as_str(), "Debug" | "Display") && !self.g.trait_sigs.contains_key(tr.as_str()) {
+                    return Ok(format!("{{ fl_dyn __dd = {}; ((void (*)(const void*, FILE*))__dd.vt[0])(__dd.d, {}); }}", c, stream));
+                }
+            }
+        }
         let w = sp.width_expr.clone().unwrap_or_else(|| sp.width.map_or(0, |w| w as i64).to_string());
         let (al, fill) = (if sp.align == '\0' { "0".to_string() } else { format!("'{}'", sp.align) }, if sp.zero { "'0'".to_string() } else { format!("'{}'", sp.fill) });
         if sp.debug && sp.alt {

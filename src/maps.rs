@@ -387,6 +387,18 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
     // ---- dyn Trait
     pub fn vtable(&mut self, tr: &str, concrete: &Ty) -> R<String> {
         let concrete = self.deep(concrete);
+        if matches!(tr, "Debug" | "Display") && !self.g.trait_sigs.contains_key(tr) {
+            // dyn Debug / dyn Display: one entry, a function printing the value to a stream
+            let name = format!("fl_vt_{}_{}", tr, mangle(&concrete));
+            if self.helper_done.insert(name.clone()) {
+                let sp = Spec { debug: tr == "Debug", ..Default::default() };
+                self.use_ty(&concrete);
+                let body = self.display_code("(*__v)", &concrete, &sp, "__s")?;
+                let f = format!("{}_f", name);
+                self.helper_bodies.push(format!("#ifndef HV_{0}\n#define HV_{0}\nstatic void {1}(const void* __p, FILE* __s) {{ const {2}* __v = (const {2}*)__p; {3} }}\nstatic const void* {0}[] = {{ (const void*){1} }};\n#endif\n", name, f, cty(&concrete), body));
+            }
+            return Ok(name);
+        }
         let name = format!("fl_vt_{}_{}", tr, mangle(&concrete));
         if self.helper_done.insert(name.clone()) {
             let sigs = self.g.trait_sigs.get(tr).cloned().ok_or_else(|| format!("unknown trait {}", tr))?;
