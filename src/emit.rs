@@ -74,6 +74,7 @@ pub struct Globals {
     pub impls: HashSet<(String, String)>, // (type name, trait)
     pub traits: HashSet<String>,
     pub trait_sigs: HashMap<String, Vec<Func>>,
+    pub trait_supers: HashMap<String, Vec<String>>, // every supertrait, transitively, in vtable order (for upcasting)
     pub closure_defs: RefCell<Vec<ClosureDef>>,
     pub externs: HashMap<String, Func>,
     pub overloads: HashMap<String, Vec<String>>,
@@ -268,10 +269,30 @@ pub fn globals(p: &Program) -> R<Globals> {
             }
         }
     }
+    // transitive supertraits that can have a vtable (user traits and the printing / marker ones), depth-first
+    let mut trait_supers: HashMap<String, Vec<String>> = HashMap::new();
+    for t in &p.traits {
+        let mut out: Vec<String> = Vec::new();
+        let mut todo: Vec<String> = t.supers.iter().rev().cloned().collect();
+        while let Some(sn) = todo.pop() {
+            if sn == t.name || out.contains(&sn) {
+                continue;
+            }
+            let user = p.traits.iter().find(|x| x.name == sn);
+            if user.is_none() && !matches!(sn.as_str(), "Debug" | "Display" | "Any" | "Send" | "Sync") {
+                continue;
+            }
+            out.push(sn.clone());
+            if let Some(st) = user {
+                todo.extend(st.supers.iter().rev().cloned());
+            }
+        }
+        trait_supers.insert(t.name.clone(), out);
+    }
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
     let mut assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)> = p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect();
     assoc.entry(("FlIter".into(), "Item".into())).or_insert((Ty::Param("T".into()), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, init_reqs: RefCell::new(vec![]) })
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, init_reqs: RefCell::new(vec![]) })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -392,6 +413,7 @@ pub fn mangle(t: &Ty) -> String {
 
 pub fn cty(t: &Ty) -> String {
     match t {
+        Ty::Rc(i) if matches!(**i, Ty::Dyn(_)) => "fl_dyn".into(), // Rc<dyn Trait>: (box pointer, vtable)
         Ty::Rc(i) => format!("{}*", cty(i)),
         Ty::Int(n) if n.starts_with('?') => format!("__FLEX{}__", &n[1..]),
         Ty::Int(n) => ity(n).into(),
@@ -793,6 +815,11 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
             if let Ty::FnPtr(..) | Ty::FnBox(..) = &**i {
                 // a function pointer typedef cannot be declared ahead: define it fully
                 return composite_defs(i, g, out, seen);
+            }
+            if let Ty::Ref(j, _) = &**i {
+                if let Ty::Slice(_) | Ty::FnPtr(..) | Ty::FnBox(..) = &**j {
+                    return composite_defs(i, g, out, seen); // &&[T]: the slice typedef must exist
+                }
             }
             if let Ty::Closure(id) = &**i {
                 if *id >= GLOBAL_CLOSURE {
@@ -1967,11 +1994,38 @@ impl<'a> Fx<'a> {
     // implicit conversions at coercion sites: &String -> &str, &Vec<T> / &[T; N] -> &[T], &Box<T> -> &T, &&T -> &T
     pub fn coerce(&mut self, code: &str, from: &Ty, to: &Ty) -> Option<String> {
         let (from, to) = (self.resolve(from), self.resolve(to));
+        // &dyn Sub -> &dyn Super (Box too): the sub-trait's vtable holds its supertraits' vtables after its methods
+        if let (Ty::Boxed(a) | Ty::Ref(a, _), Ty::Boxed(b) | Ty::Ref(b, _)) = (&from, &to) {
+            if let (Ty::Dyn(ta), Ty::Dyn(tb)) = (self.resolve(a), self.resolve(b)) {
+                if ta != tb {
+                    let base = self.g.trait_sigs.get(&ta).map_or(0, |v| v.len());
+                    let k = self.g.trait_supers.get(&ta)?.iter().position(|x| *x == tb)?;
+                    return Some(format!("({{ fl_dyn __up = {}; (fl_dyn){{ __up.d, (const void**)__up.vt[{}] }}; }})", code, base + k));
+                }
+            }
+        }
         // Box<T> -> Box<dyn Trait>, &T -> &dyn Trait
         if let (Ty::Boxed(a) | Ty::Ref(a, _), Ty::Boxed(b) | Ty::Ref(b, _)) = (&from, &to) {
             if let (false, Ty::Dyn(tr)) = (matches!(**a, Ty::Dyn(_)), &**b) {
+                if let Ty::Int(fl) = self.resolve(a) {
+                    if fl.starts_with('?') {
+                        // `&1 as &dyn Tr`: the integer type that implements Tr
+                        const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16", "i128", "u128"];
+                        if let Some(k) = INTS.iter().find(|k| self.g.impls.contains(&(k.to_string(), tr.clone()))) {
+                            let _ = self.unify(&Ty::Int(k), a, "trait object");
+                        }
+                    }
+                }
                 if matches!(from, Ty::Boxed(_)) == matches!(to, Ty::Boxed(_)) {
-                    let vt = self.vtable(tr, a).ok()?;
+                    let vt = match self.vtable(tr, a) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            if std::env::var("FLINT_DEBUG").is_ok() {
+                                eprintln!("vtable {} for {}: {}", tr, show(&self.deep(a)), e);
+                            }
+                            return None;
+                        }
+                    };
                     return Some(format!("((fl_dyn){{ (void*)({}), {} }})", code, vt));
                 }
             }
@@ -2845,7 +2899,14 @@ impl<'a> Fx<'a> {
                     self.use_ty(&t);
                     return Ok((format!("(({}){{ 0 }})", cty(&t)), t));
                 }
-                let (c0, t0) = self.expr(&xs[0], hint.as_ref())?;
+                let (c0, t0) = match &hint {
+                    // a known element type: each element coerces to it ([&dyn Tr; N], [Box<dyn Fn()>; N], ..)
+                    Some(h) if !has_var(&self.deep(h)) => {
+                        let (c, _) = self.expr_coerce(&xs[0], h)?;
+                        (c, h.clone())
+                    }
+                    _ => self.expr(&xs[0], hint.as_ref())?,
+                };
                 let mut parts = vec![self.slot(c0, &t0)];
                 for x in &xs[1..] {
                     let (c, _) = self.expr_coerce(x, &t0)?;
@@ -2938,7 +2999,7 @@ impl<'a> Fx<'a> {
                     let (rc, rt) = self.deref_code(&rc, &rt);
                     if let Ty::Named(_) | Ty::App(..) = self.resolve(&lt2) {
                         // AddAssign if implemented, else a = a + b
-                        let am = match bop { "+" => "add_assign", "-" => "sub_assign", "*" => "mul_assign", "/" => "div_assign", _ => "" };
+                        let am = match bop { "+" => "add_assign", "-" => "sub_assign", "*" => "mul_assign", "/" => "div_assign", "%" => "rem_assign", "&" => "bitand_assign", "|" => "bitor_assign", "^" => "bitxor_assign", "<<" => "shl_assign", ">>" => "shr_assign", _ => "" };
                         let rl = self.resolve(&lt2);
                         if let Some((name, gargs)) = self.resolve_method(&rl, am)? {
                             let (c, _) = self.call_with_codes(&name, gargs, (format!("(&{})", lc2), Ty::Ref(Box::new(rl.clone()), true), false), vec![(rc, rt)])?;
@@ -3120,7 +3181,12 @@ impl<'a> Fx<'a> {
                     });
                 }
                 let inner = match expect.map(|t| self.resolve(t)) {
-                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(&i), Ty::Slice(_)) => Some((*i).clone()),
+                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(&i), Ty::Slice(_) | Ty::Dyn(_) | Ty::Str) => Some((*i).clone()),
+                    // &[a, b] where &[E] is expected: the array's elements are E
+                    Some(Ty::Ref(i, _)) if matches!((self.resolve(&i), &**x), (Ty::Slice(_), Expr::Array(_))) => match (self.resolve(&i), &**x) {
+                        (Ty::Slice(e), Expr::Array(xs)) => Some(Ty::Array(e, xs.len())),
+                        _ => None,
+                    },
                     _ => None,
                 };
                 let (c, t) = self.expr(x, inner.as_ref())?;
@@ -3161,6 +3227,7 @@ impl<'a> Fx<'a> {
                 match self.resolve(&t) {
                     Ty::Ref(i, _) | Ty::Boxed(i) => (format!("(*{})", c), *i),
                     Ty::String => (format!("({}).p", c), Ty::Str), // *String: str
+                    t @ (Ty::FnBox(..) | Ty::FnPtr(..)) => (c, t), // (*boxed_fn)(x): the same callable
                     Ty::Str => (c, Ty::Str),
                     Ty::Var(_) => return Err("type annotations needed before dereferencing".into()),
                     t => return Err(format!("cannot dereference {}", show(&self.deep(&t)))),
@@ -4204,6 +4271,10 @@ impl<'a> Fx<'a> {
         if let (Pat::Bind(n), Ty::Rc(_), false) = (p, self.raw(ty), by_ref) {
             return Ok((vec![], vec![(n.clone(), self.raw(ty), code.to_string())]));
         }
+        if let (Pat::Bind(n) | Pat::RefBind(n, false), Ty::Rc(_), true) = (p, self.raw(ty), by_ref || matches!(p, Pat::RefBind(..))) {
+            // a reference to an Rc stays a reference to an Rc (so .clone() copies the pointer)
+            return Ok((vec![], vec![(n.clone(), Ty::Ref(Box::new(self.raw(ty)), false), format!("(&{})", code))]));
+        }
         let ty = self.resolve(ty);
         let mut conds = Vec::new();
         let mut binds = Vec::new();
@@ -4289,7 +4360,7 @@ impl<'a> Fx<'a> {
                     alts.push(if c.is_empty() { "1".to_string() } else { format!("({})", c.join(" && ")) });
                     alt_binds.push(b);
                 }
-                if !(irrefutable && self.or_covers(ps, &ty)) {
+                if !(irrefutable && (self.or_covers(ps, &ty) || alts.iter().any(|a| a == "1"))) {
                     conds.push(format!("({})", alts.join(" || ")));
                 }
                 // each alternative binds the same names: pick the binding of whichever alternative matched
@@ -4306,7 +4377,7 @@ impl<'a> Fx<'a> {
                 }
             }
             Pat::At(n, q) => {
-                let (c, b) = self.pat_test(q, code, &ty, by_ref, false)?;
+                let (c, b) = self.pat_test(q, code, &ty, by_ref, irrefutable)?;
                 conds.extend(c);
                 binds.extend(b);
                 if by_ref {
@@ -4704,6 +4775,13 @@ impl<'a> Fx<'a> {
 
     pub fn display_code(&mut self, c: &str, t: &Ty, sp: &Spec, stream: &str) -> R<String> {
         let t = self.deep(t);
+        if let Ty::Ref(i, _) | Ty::Boxed(i) = &t {
+            if let Ty::Dyn(tr) = &**i {
+                if matches!(tr.as_str(), "Debug" | "Display") && !self.g.trait_sigs.contains_key(tr.as_str()) {
+                    return Ok(format!("{{ fl_dyn __dd = {}; ((void (*)(const void*, FILE*))__dd.vt[0])(__dd.d, {}); }}", c, stream));
+                }
+            }
+        }
         let w = sp.width_expr.clone().unwrap_or_else(|| sp.width.map_or(0, |w| w as i64).to_string());
         let (al, fill) = (if sp.align == '\0' { "0".to_string() } else { format!("'{}'", sp.align) }, if sp.zero { "'0'".to_string() } else { format!("'{}'", sp.fill) });
         if sp.debug && sp.alt {

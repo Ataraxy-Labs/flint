@@ -355,6 +355,14 @@ impl<'a> Fx<'a> {
             self.consume(a, &ct);
             cs.push(self.slot(c, p));
         }
+        // `P: Trait<Name = T>`: once P is known, T is P's associated type
+        for (pn, an, bt) in &f.assoc_bounds {
+            let Some(pt) = map.get(pn) else { continue };
+            if let Some(at) = self.assoc_of(pt, an) {
+                let want = self.norm_ty(&subst(bt, &map));
+                let _ = self.unify(&want, &at, "associated type bound");
+            }
+        }
         self.default_by_bounds(name, &gargs)?;
         let cname = self.request(name, &gargs);
         let ret = self.norm_ty(&ret);
@@ -938,6 +946,11 @@ impl<'a> Fx<'a> {
                 (format!("({{ uint64_t __us = {}; struct timespec __ts = {{ (time_t)(__us / 1000000), (long)(__us % 1000000) * 1000 }}; nanosleep(&__ts, 0); }})", c), Ty::Unit)
             }
             ("time::Duration::from_secs" | "Duration::from_secs", 1) => (format!("((uint64_t)({}) * 1000000ULL)", self.expr_coerce(&args[0], &Ty::Int("u64"))?.0), Ty::Int("u64")),
+            ("time::Duration::new" | "Duration::new", 2) => {
+                let (a, _) = self.expr_coerce(&args[0], &Ty::Int("u64"))?;
+                let (b, _) = self.expr_coerce(&args[1], &Ty::Int("u32"))?;
+                (format!("((uint64_t)({}) * 1000000ULL + (uint64_t)({}) / 1000ULL)", a, b), Ty::Int("u64"))
+            }
             ("time::Duration::from_millis" | "Duration::from_millis", 1) => (format!("((uint64_t)({}) * 1000ULL)", self.expr_coerce(&args[0], &Ty::Int("u64"))?.0), Ty::Int("u64")),
             ("time::Duration::from_micros" | "Duration::from_micros", 1) => (self.expr_coerce(&args[0], &Ty::Int("u64"))?.0, Ty::Int("u64")),
             ("sync::mpsc::channel" | "mpsc::channel" | "channel", 0) => {
@@ -1160,7 +1173,7 @@ impl<'a> Fx<'a> {
             }
             ("Rc::new" | "Arc::new" | "sync::Arc::new" | "rc::Rc::new", 1) => {
                 let hint = match &exp {
-                    Some(Ty::Ref(i, _)) => Some((**i).clone()),
+                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) => Some((**i).clone()),
                     _ => None,
                 };
                 let (c, t) = match &hint {
@@ -2056,6 +2069,13 @@ impl<'a> Fx<'a> {
         let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el))), m);
         self.use_ty(&st);
         // the base must stay addressable: take its address when it is a place
+        let rv_array = matches!(t, Ty::Array(..)) && !(is_lvalue(base) || c.starts_with("(*"));
+        if rv_array {
+            // a temporary array: the slice outlives this expression, so the array lives on the heap
+            let bind = format!("{0}* {1}__p = malloc(sizeof({0})); *{1}__p = {2};", cty(&t), tmp, c);
+            let ptr = format!("{}__p->a", tmp);
+            return Ok((format!("({{ {} uint64_t __a = {}, __b = {}; fl_range_check(__a, __b, {}); ({}){{ {} + __a, __b - __a }}; }})", bind, lo_c, hi, len, cty(&st), ptr), st));
+        }
         let bind = if is_lvalue(base) || c.starts_with("(*") { format!("{0}* {1}__p = &{2}; {0} {1} = *{1}__p;", cty(&t), tmp, c) } else { format!("{} {} = {};", cty(&t), tmp, c) };
         let ptr = if is_lvalue(base) || c.starts_with("(*") { ptr.replacen(&tmp, &format!("{}__p->", tmp), 1).replace("->.", "->") } else { ptr };
         Ok((format!("({{ {} uint64_t __a = {}, __b = {}; fl_range_check(__a, __b, {}); ({}){{ {} + __a, __b - __a }}; }})", bind, lo_c, hi, len, cty(&st), ptr), st))
@@ -2242,6 +2262,17 @@ impl<'a> Fx<'a> {
             }
         }
         if m == "clone" && args.is_empty() {
+            // (&Rc<T>).clone() / (&&Rc<T>).clone(): copy the pointer behind the references
+            let (mut c0, mut t0) = (rc.clone(), self.raw(&rt));
+            while let Ty::Ref(i, _) = t0.clone() {
+                c0 = format!("(*{})", c0);
+                t0 = self.raw(&i);
+            }
+            if let Ty::Rc(_) = t0 {
+                return Ok((c0, t0));
+            }
+        }
+        if m == "clone" && args.is_empty() {
             // Box<T>::clone: a fresh box holding a clone of the contents
             let (mut c0, mut t0) = (rc.clone(), self.resolve(&rt));
             while let Ty::Ref(i, _) = t0.clone() {
@@ -2262,6 +2293,27 @@ impl<'a> Fx<'a> {
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) = &bt {
             if let Ty::Dyn(tr) = &**d {
+                if tr == "Any" && !self.g.trait_sigs.contains_key("Any") && matches!(m, "is" | "downcast_ref" | "downcast_mut" | "downcast") && targs.len() == 1 {
+                    // the vtable's one entry tags the concrete type
+                    let want = self.src_ty(&targs[0]);
+                    let tag = format!("fl_vt_Any_{}", mangle(&self.deep(&want)));
+                    self.vtable("Any", &want)?;
+                    let test = format!("(__ad.vt == {})", tag);
+                    self.use_ty(&want);
+                    return Ok(match m {
+                        "is" => (format!("({{ fl_dyn __ad = {}; {}; }})", bc, test), Ty::Bool),
+                        "downcast" => {
+                            let rt = Ty::Res(Box::new(Ty::Boxed(Box::new(want.clone()))), Box::new(bt.clone()));
+                            self.use_ty(&rt);
+                            (format!("({{ fl_dyn __ad = {0}; {1} ? ({2}){{ .tag = 0, .u.ok = ({3}*)__ad.d }} : ({2}){{ .tag = 1, .u.err = __ad }}; }})", bc, test, cty(&rt), cty(&want)), rt)
+                        }
+                        _ => {
+                            let rt = Ty::Opt(Box::new(Ty::Ref(Box::new(want.clone()), m == "downcast_mut")));
+                            self.use_ty(&rt);
+                            (format!("({{ fl_dyn __ad = {0}; {1} ? ({2}){{ .tag = 1, .val = ({3}*)__ad.d }} : ({2}){{ .tag = 0 }}; }})", bc, test, cty(&rt), cty(&want)), rt)
+                        }
+                    });
+                }
                 return self.dyn_call(&bc, tr, m, args);
             }
         }
@@ -2392,6 +2444,11 @@ impl<'a> Fx<'a> {
         }
         let blv = lv || bc.starts_with("(*");
         let r = self.builtin_method(&bc, &bt, blv, m, &targs, args, expect, recv);
+        // the integer helpers widen through 64 bits: 128-bit integers widen through 128
+        let r = match (r, &bt) {
+            (Ok((code, rt)), Ty::Int(k)) if k.ends_with("128") => Ok((code.replace("(uint64_t)", "(unsigned __int128)").replace("~0ULL", "~(unsigned __int128)0").replace("0ULL - ", "(unsigned __int128)0 - "), rt)),
+            (r, _) => r,
+        };
         match r {
             Err(e) if SOURCES.contains(&m) => self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec())).map_err(|_| e),
             r => r,
