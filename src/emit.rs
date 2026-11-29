@@ -5005,9 +5005,9 @@ impl<'a> Fx<'a> {
             _ => {}
         }
         let normed = self.norm(name);
-        // a generic unit struct as a value (`PhantomData::<T>`)
+        // a generic unit struct as a value (`PhantomData::<T>`), a tuple struct's constructor (`S::<I>(x)`)
         if let Some(d) = self.g.structs.get(&normed) {
-            if d.fields.is_empty() && d.generics.len() == targs.len() {
+            if (d.fields.is_empty() || d.tuple) && d.generics.len() == targs.len() {
                 return Some(Ty::App(normed.clone(), targs));
             }
         }
@@ -6051,6 +6051,12 @@ impl<'a> Fx<'a> {
                     }
                     _ => return Err(format!("pattern {} does not match type {}", name, show(&self.deep(&ty)))),
                 }
+            }
+            // `None { .. }` / `Option::None::<u8> { .. }`: Option's variants in braces
+            Pat::Struct(name, fs, _) if fs.is_empty() && matches!(name.trim_start_matches("std::").trim_start_matches("option::").trim_start_matches("Option::"), "None" | "Some") && !self.g.enums.contains_key("Option") => {
+                let vn = name.rsplit("::").next().unwrap().to_string();
+                let q = if vn == "None" { Pat::Variant(vn, vec![]) } else { Pat::Variant(vn, vec![Pat::Wild]) };
+                return self.pat_test(&q, code, &ty, by_ref, irrefutable);
             }
             Pat::Struct(name, fs, rest) => {
                 // a struct pattern against a not-yet-known type names that type
