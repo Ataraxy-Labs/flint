@@ -1262,6 +1262,23 @@ impl<'a> Fx<'a> {
                     (format!("({{ {0} __nz = {1}; ({2}){{ .tag = __nz != 0, .val = __nz }}; }})", cty(&self.resolve(&t)), c, cty(&ot)), ot)
                 }
             }
+            ("Weak::new" | "rc::Weak::new" | "sync::Weak::new", 0) if !self.g.funcs.contains_key(name) => {
+                let el = match (targs.first(), self.raw(expect.unwrap_or(&Ty::Unit))) {
+                    (Some(t), _) => t.clone(),
+                    (None, Ty::Rc(i)) => *i,
+                    _ => self.new_var(),
+                };
+                let t = Ty::Rc(Box::new(el));
+                (format!("(({})0)", cty(&self.resolve(&t))), t)
+            }
+            ("Rc::downgrade" | "Arc::downgrade" | "rc::Rc::downgrade" | "sync::Arc::downgrade", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let (c, t) = match self.raw(&t) {
+                    Ty::Ref(i, _) => (format!("(*{})", c), self.raw(&i)),
+                    t => (c, t),
+                };
+                (c, t)
+            }
             ("ExitCode::from" | "process::ExitCode::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
                 (c, Ty::Int("u8"))
@@ -2471,6 +2488,15 @@ impl<'a> Fx<'a> {
         // Rc::clone: copy the pointer
         if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
             return Ok((rc, rt));
+        }
+        // Weak::upgrade: the pointer if there is one
+        if m == "upgrade" && args.is_empty() {
+            if let Ty::Rc(i) = self.raw(&rt) {
+                let t = Ty::Rc(i);
+                let ot = Ty::Opt(Box::new(t.clone()));
+                self.use_ty(&ot);
+                return Ok((format!("({{ {0} __w = {1}; ({2}){{ .tag = __w != 0, .val = __w }}; }})", cty(&self.resolve(&t)), rc, cty(&ot)), ot));
+            }
         }
         // a method implemented on Box<T> itself (before auto-deref to T), at any depth of boxes
         {

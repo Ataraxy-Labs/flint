@@ -1730,7 +1730,8 @@ impl<'a> Parser<'a> {
             "ExitCode" => Ty::Int("u8"),  // std::process::ExitCode: the exit status
             // VecDeque and LinkedList are Vecs (front operations shift)
             "VecDeque" | "LinkedList" if self.is("<") && !self.struct_names.contains(&short) => Ty::Vec(Box::new(self.type_args()?.remove(0))),
-            "Weak" => return Err(self.err(&format!("{} is not supported yet", short))),
+            // Weak<T>: the same pointer as Rc<T> (null when empty)
+            "Weak" if self.is("<") && !self.struct_names.contains(&short) => Ty::Rc(Box::new(self.type_args()?.remove(0))),
             _ if self.gparams.iter().any(|g| *g == short) => Ty::Param(short),
             _ => {
                 if self.is("<") {
