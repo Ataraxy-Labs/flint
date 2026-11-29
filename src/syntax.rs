@@ -4288,7 +4288,14 @@ impl<'a> Parser<'a> {
                             break;
                         }
                     }
-                    return Ok(Expr::StructLit(name, fs));
+                    let lit = Expr::StructLit(name.clone(), fs);
+                    let real: Vec<Ty> = targs.iter().filter(|t| !matches!(t, Ty::Var(u32::MAX))).cloned().collect();
+                    if !real.is_empty() && real.len() == targs.len() && !name.contains("::") {
+                        // `S::<A> { .. }`: the type arguments are kept as the literal's declared type
+                        let tn = format!("__sl{}", self.i);
+                        return Ok(Expr::Block(Block { stmts: vec![Stmt::Let(Pat::Bind(tn.clone()), Some(Ty::App(name, targs)), Some(lit))], tail: Some(Box::new(Expr::Var(tn))) }));
+                    }
+                    return Ok(lit);
                 }
                 if !targs.is_empty() {
                     // `None::<T>` / `E::V::<T>` / `f::<T>` as a value: keep the type arguments as a marker cast
@@ -5552,6 +5559,37 @@ impl fmt::Debug for RangeFull {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "..") }
 }
 "#;
+
+// ManuallyDrop<T>: a one-field union, so its value is never dropped implicitly
+const MANUALLY_DROP_PRELUDE: &str = r#"
+pub union ManuallyDrop<T> { value: T }
+impl<T> ManuallyDrop<T> {
+    pub fn new(value: T) -> ManuallyDrop<T> { ManuallyDrop { value: value } }
+    pub fn into_inner(slot: ManuallyDrop<T>) -> T { unsafe { slot.value } }
+    pub unsafe fn take(slot: &mut ManuallyDrop<T>) -> T { std::ptr::read(&slot.value) }
+    pub unsafe fn drop(slot: &mut ManuallyDrop<T>) { std::mem::drop(std::ptr::read(&slot.value)) }
+}
+impl<T> std::ops::Deref for ManuallyDrop<T> {
+    type Target = T;
+    fn deref(&self) -> &T { unsafe { &self.value } }
+}
+impl<T> std::ops::DerefMut for ManuallyDrop<T> {
+    fn deref_mut(&mut self) -> &mut T { unsafe { &mut self.value } }
+}
+"#;
+
+pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
+    if !src.contains("ManuallyDrop") || prog.structs.iter().any(|s| s.name == "ManuallyDrop") {
+        return;
+    }
+    let Ok(lx) = lex(MANUALLY_DROP_PRELUDE) else { return };
+    let Ok(p) = parse(&lx) else { return };
+    prog.funcs.extend(p.funcs);
+    prog.structs.extend(p.structs);
+    prog.impls.extend(p.impls);
+    prog.impl_targs.extend(p.impl_targs);
+    prog.assoc.extend(p.assoc);
+}
 
 // add the range types unless the program defines types of the same names itself
 pub fn add_range_prelude(prog: &mut Program) {

@@ -223,6 +223,9 @@ impl<'a> Fx<'a> {
         if args.is_empty() {
             return fname(name);
         }
+        // associated types that are decidable now are named by what they are (the instance list resolves them too)
+        let args: Vec<Ty> = args.iter().map(|t| self.norm_ty(t)).collect();
+        let args = &args[..];
         self.reqs.push((name.to_string(), args.to_vec()));
         inst_name(name, args)
     }
@@ -1329,7 +1332,7 @@ impl<'a> Fx<'a> {
                 self.consume(&args[0], &t);
                 (format!("({{ (void)({}); }})", c), Ty::Unit)
             }
-            ("ManuallyDrop::new" | "mem::ManuallyDrop::new" | "UnsafeCell::new" | "cell::UnsafeCell::new" | "hint::black_box" | "black_box" | "convert::identity" | "identity", 1) if !self.g.funcs.contains_key(name) => return Ok(Some(match &exp {
+            ("UnsafeCell::new" | "cell::UnsafeCell::new" | "hint::black_box" | "black_box" | "convert::identity" | "identity", 1) if !self.g.funcs.contains_key(name) => return Ok(Some(match &exp {
                 Some(e) => self.expr_coerce(&args[0], &e.clone())?,
                 None => self.expr(&args[0], None)?,
             })),

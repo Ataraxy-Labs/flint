@@ -941,6 +941,10 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 if fs.is_empty() {
                     b.push_str(" char _unit;");
                 }
+                // a generic union: its fields share storage
+                if matches!(t, Ty::App(n, _) if g.structs.get(n).map_or(false, |d| d.union)) && !fs.is_empty() {
+                    b = format!(" union {{{} }};", b);
+                }
                 b
             } else {
                 let vs = enum_variants(g, t).unwrap_or_default();
@@ -1956,6 +1960,25 @@ impl<'a> Fx<'a> {
         Some(subst(&at, &map))
     }
 
+    // an associated type through its impl's template, with the base's unknowns left in place
+    pub fn assoc_template(&self, base: &Ty, n: &str) -> Option<Ty> {
+        let b = self.deep_open(base);
+        let (b, gat_args) = gat_split(&b);
+        if matches!(b, Ty::Var(_) | Ty::Param(_)) {
+            return None;
+        }
+        let key = crate::syntax::type_key(&b);
+        let (at, ig, target) = self.g.assoc.get(&(key, n.to_string()))?.clone();
+        let mut map: HashMap<String, Ty> = HashMap::new();
+        crate::ext::match_ty(&target, &b, &mut map);
+        gat_bind(&ig, &gat_args, &mut map);
+        let out = subst(&at, &map);
+        if matches!(out, Ty::Param(_)) || out == Ty::Assoc(Box::new(base.clone()), n.to_string()) {
+            return None;
+        }
+        Some(out)
+    }
+
     // like deep, but an integer literal's type stays undecided
     pub fn deep_open(&self, t: &Ty) -> Ty {
         match self.resolve(t) {
@@ -2005,6 +2028,16 @@ impl<'a> Fx<'a> {
         let (want, got) = (self.resolve(want), self.resolve(got));
         if want == got || got == Ty::Never || want == Ty::Never {
             return Ok(());
+        }
+        // `<B as Tr>::N` whose B still has unknowns: the impl's template (`type Item = T` for `impl<T> .. for X<T>`) relates them
+        for (a, b) in [(&want, &got), (&got, &want)] {
+            if let Ty::Assoc(base, n) = a {
+                if !matches!(b, Ty::Assoc(..)) {
+                    if let Some(t) = self.assoc_template(base, n) {
+                        return self.unify(&t, b, what);
+                    }
+                }
+            }
         }
         match (&want, &got) {
             (Ty::Var(a), _) => {
@@ -3005,6 +3038,14 @@ impl<'a> Fx<'a> {
             Expr::Field(x, f) => {
                 let (c, t) = self.expr(x, None)?;
                 let (c, t) = self.deref_code(&c, &t);
+                // a field of what a user Deref type points at (`wrapper.0` through Deref)
+                if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
+                    let has = struct_fields(self.g, &t).map_or(false, |(fs, _)| fs.iter().any(|(k, _)| k == f));
+                    if !has && self.g.impls.contains(&(n.clone(), "Deref".into())) {
+                        let d = Expr::MCall(x.clone(), "deref".into(), vec![], vec![]);
+                        return self.expr_inner(&Expr::Field(Box::new(Expr::Deref(Box::new(d))), f.clone()), expect);
+                    }
+                }
                 let ft = match &t {
                     Ty::Named(_) | Ty::App(..) => {
                         let (fs, _) = struct_fields(self.g, &t).ok_or_else(|| format!("no field {} on {}", f, show(&t)))?;
@@ -3421,6 +3462,15 @@ impl<'a> Fx<'a> {
                     t @ (Ty::FnBox(..) | Ty::FnPtr(..)) => (c, t), // (*boxed_fn)(x): the same callable
                     Ty::Str => (c, Ty::Str),
                     Ty::Var(_) => return Err("type annotations needed before dereferencing".into()),
+                    // a user smart pointer: *x is *Deref::deref(&x)
+                    Ty::Named(n) | Ty::App(n, _) if self.g.impls.contains(&(n.clone(), "Deref".into())) => {
+                        let d = Expr::MCall(x.clone(), "deref".into(), vec![], vec![]);
+                        let (dc, dt) = self.expr(&d, None)?;
+                        match self.resolve(&dt) {
+                            Ty::Ref(i, _) => (format!("(*{})", dc), *i),
+                            _ => return Err("deref() must return a reference".into()),
+                        }
+                    }
                     t => return Err(format!("cannot dereference {}", show(&self.deep(&t)))),
                 }
             }
