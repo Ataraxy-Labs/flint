@@ -1525,7 +1525,21 @@ impl<'a> Fx<'a> {
                 (format!("({{ const char* __d = {}; int __e = fl_write_file({}, __d, strlen(__d)); __e ? ({2}){{ .tag = 1, .u.err = {{ __e }} }} : ({2}){{ .tag = 0 }}; }})", d, path, cty(&rt)), rt)
             }
             ("Rc::new" | "Arc::new" | "sync::Arc::new" | "rc::Rc::new", 1) => {
+                // through RefCell::new / Cell::new (the cell is its contents)
+                let mut inner_arg = &args[0];
+                while let Expr::Call(f, _, a) = inner_arg {
+                    if a.len() == 1 && matches!(f.as_str(), "RefCell::new" | "Cell::new" | "cell::RefCell::new") {
+                        inner_arg = &a[0];
+                    } else {
+                        break;
+                    }
+                }
                 let hint = match &exp {
+                    // Rc<[T]> from an array: the array's elements are T, the caller unsizes it
+                    Some(Ty::Ref(i, _)) if matches!(self.resolve(i), Ty::Slice(_)) => match (self.resolve(i), inner_arg) {
+                        (Ty::Slice(e), Expr::Array(xs)) => Some(Ty::Array(e, xs.len())),
+                        _ => None,
+                    },
                     Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) && !crate::emit::unsized_app(&self.deep(i)) => Some((**i).clone()),
                     _ => None,
                 };
@@ -1678,7 +1692,9 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 let Expr::Str(path) = &args[0] else { return Err("offset_of! needs a field path".into()) };
                 let fields: Vec<String> = path.split('.').map(|f| format!("m_{}", f)).collect();
-                (format!("((uint64_t)__builtin_offsetof({}, {}))", cty(&t), fields.join(".")), Ty::Int("usize"))
+                // an unsized struct's storage holds its sized prefix
+                let ct = if crate::emit::unsized_app(&self.deep(&t)) { format!("struct {}", crate::emit::unsized_store(&self.deep(&t))) } else { cty(&t) };
+                (format!("((uint64_t)__builtin_offsetof({}, {}))", ct, fields.join(".")), Ty::Int("usize"))
             }
             ("__repeat_array", 2) => {
                 let (xc, xt) = self.expr(&args[0], None)?;
@@ -2552,6 +2568,9 @@ impl<'a> Fx<'a> {
                 let (ic, it) = self.expr(i, None)?;
                 let (rc, rty) = self.call_with_codes(&name, gargs, (c.clone(), rt.clone(), lv), vec![(ic, it)])?;
                 let inner = match self.resolve(&rty) {
+                    // an unsized Output (str, dyn Tr, [T]): the place is used through its fat pointer
+                    Ty::Str => return Ok((rc, Ty::Str)),
+                    Ty::Ref(x, _) if matches!(self.resolve(&x), Ty::Dyn(_) | Ty::Slice(_)) => return Ok((rc, *x)),
                     Ty::Ref(x, _) => *x,
                     _ => return Err("index() must return a reference".into()),
                 };

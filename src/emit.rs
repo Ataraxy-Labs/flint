@@ -1042,6 +1042,8 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
         }
         let fs = struct_fields(g, t).map(|f| f.0).unwrap_or_default();
         let mut body = String::new();
+        // the fat pointer first: a prefix field may hold one (`next: Option<&S<dyn Tr>>`)
+        out.push(format!("#ifndef P_{0}\n#define P_{0}\ntypedef struct {0} {{ char* p; const void** vt; uint64_t al; }} {0};\n#endif\n", fat));
         for (k, (f, ft)) in fs.iter().enumerate() {
             if k + 1 == fs.len() {
                 if let Ty::App(..) = ft {
@@ -1052,7 +1054,7 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 body.push_str(&format!(" {} m_{};", fty(ft), f));
             }
         }
-        out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{{1} char _end[0]; }};\ntypedef struct {2} {{ char* p; const void** vt; uint64_t al; }} {2};\n#endif\n", store, body, fat));
+        out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{{1} char _end[0]; }};\n#endif\n", store, body));
         return;
     }
     if let Some(e) = unsized_elem(t) {
@@ -1064,6 +1066,7 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
         }
         let fs = struct_fields(g, t).map(|f| f.0).unwrap_or_default();
         let mut body = String::new();
+        out.push(format!("#ifndef P_{0}\n#define P_{0}\ntypedef struct {0} {{ struct {1}* p; uint64_t len; }} {0};\n#endif\n", fat, store));
         for (k, (f, ft)) in fs.iter().enumerate() {
             if k + 1 == fs.len() {
                 match ft {
@@ -1085,7 +1088,7 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 body.push_str(&format!(" {} m_{};", fty(ft), f));
             }
         }
-        out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{{1} }};\ntypedef struct {2} {{ struct {0}* p; uint64_t len; }} {2};\n#endif\n", store, body, fat));
+        out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{{1} }};\n#endif\n", store, body));
         return;
     }
     match t {
@@ -3045,9 +3048,16 @@ impl<'a> Fx<'a> {
                     }
                 }
                 // `let x = &temp...;`: the borrowed temporary lives (and drops) with the enclosing block
-                if let Expr::Ref(..) = e {
+                // (`&temp as &Unsized` too: the cast is applied to the hoisted temporary's reference)
+                let mut casts: Vec<Ty> = Vec::new();
+                let mut core = e;
+                while let Expr::Cast(b, ct) = core {
+                    casts.push(ct.clone());
+                    core = &**b;
+                }
+                if let Expr::Ref(..) = core {
                     let mut path: Vec<Expr> = Vec::new();
-                    let mut cur = e.clone();
+                    let mut cur = core.clone();
                     loop {
                         match cur {
                             Expr::Ref(_, ref b) | Expr::Field(ref b, _) => {
@@ -3060,7 +3070,7 @@ impl<'a> Fx<'a> {
                     }
                     if !path.is_empty() {
                         // what the annotation says the borrowed temporary is (an array where a slice is declared)
-                        let hint = match (path.len(), t.as_ref().map(|t| self.resolve(t))) {
+                        let hint = match (path.len() + casts.len(), t.as_ref().map(|t| self.resolve(t))) {
                             (1, Some(Ty::Ref(i, _))) => match (self.resolve(&i), &cur) {
                                 (Ty::Slice(el), Expr::Array(xs)) => Some(Ty::Array(el, xs.len())),
                                 (Ty::Slice(_) | Ty::Dyn(_) | Ty::Str, _) => None,
@@ -3077,6 +3087,9 @@ impl<'a> Fx<'a> {
                                     Expr::Field(_, f) => Expr::Field(Box::new(rebuilt), f),
                                     _ => unreachable!(),
                                 };
+                            }
+                            for ct in casts.into_iter().rev() {
+                                rebuilt = Expr::Cast(Box::new(rebuilt), ct);
                             }
                             let rest = self.stmt_inner(&Stmt::Let(p.clone(), t.clone(), Some(rebuilt)))?;
                             return Ok(format!("{}{}", decl, rest));
@@ -4291,6 +4304,11 @@ impl<'a> Fx<'a> {
                         (Ty::Slice(e), Expr::Array(xs)) => Some(Ty::Array(e, xs.len())),
                         _ => None,
                     },
+                    // &{ [a, b] } / &if c { [..] } else { [..] } where &[E] is expected: the block's array has E elements
+                    Some(Ty::Ref(i, _)) if matches!((self.resolve(&i), &**x), (Ty::Slice(_), Expr::Block(_) | Expr::If(..) | Expr::Match(..))) => match (self.resolve(&i), self.peek_ty(x)) {
+                        (Ty::Slice(e), Some(Ty::Array(_, n))) => Some(Ty::Array(e, n)),
+                        _ => None,
+                    },
                     _ => None,
                 };
                 self.want_mut = *m;
@@ -4310,7 +4328,7 @@ impl<'a> Fx<'a> {
                 }
                 if self.resolve(&t) == Ty::Str && !m {
                     // &"lit" and &&str: keep a &&str
-                    let code = if is_lvalue(x) { format!("(&{})", c) } else { format!("(&((const char*[1]){{ {} }})[0])", c) };
+                    let code = if is_lvalue(x) && !c.starts_with("({") { format!("(&{})", c) } else { format!("(&((const char*[1]){{ {} }})[0])", c) };
                     return Ok((code, Ty::Ref(Box::new(Ty::Str), false)));
                 }
                 if matches!(self.resolve(&t), Ty::Unit) {
@@ -4321,7 +4339,7 @@ impl<'a> Fx<'a> {
                     return Ok((format!("({{ {}; (void*)&fl_unit; }})", c), Ty::Ref(Box::new(Ty::Unit), *m)));
                 }
                 // an unsized value (a slice tail, an unsized struct) is already its fat pointer
-                if matches!(self.resolve(&t), Ty::Slice(_) | Ty::Dyn(_)) && matches!(&**x, Expr::Field(..)) || unsized_app(&self.deep(&t)) {
+                if matches!(self.resolve(&t), Ty::Slice(_) | Ty::Dyn(_)) && matches!(&**x, Expr::Field(..) | Expr::Index(..)) || unsized_app(&self.deep(&t)) {
                     return Ok((c, Ty::Ref(Box::new(t), *m)));
                 }
                 // a function item is not a place: `&f` points at a temporary fn pointer
@@ -4587,6 +4605,25 @@ impl<'a> Fx<'a> {
                     (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(fi), Ty::Slice(_) | Ty::Dyn(_)) && !matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) => {
                         let fld = if matches!(self.resolve(fi), Ty::Slice(_)) { "p" } else { "d" };
                         (format!("(({})({}).{})", cty(&t), c, fld), t.clone())
+                    }
+                    // pointers to unsized structs: another struct with the same kind of tail keeps the metadata, a thin
+                    // pointer keeps the address
+                    (Ty::Ref(fi, _), Ty::Ref(ti, _)) if unsized_app(&self.deep(fi)) => {
+                        let (df, dt) = (self.deep(fi), self.deep(ti));
+                        self.use_ty(&t);
+                        let tmp = self.fresh("fp");
+                        let src = format!("__auto_type {} = {};", tmp, c);
+                        if unsized_elem(&df).is_some() && unsized_elem(&dt).is_some() {
+                            (format!("({{ {} (({}){{ (struct {}*){}.p, {}.len }}); }})", src, cty(&t), unsized_store(&dt), tmp, tmp), t.clone())
+                        } else if unsized_dyn(&df).is_some() && unsized_dyn(&dt).is_some() {
+                            (format!("({{ {} (({}){{ {}.p, {}.vt, {}.al }}); }})", src, cty(&t), tmp, tmp, tmp), t.clone())
+                        } else if let (Some(_), Ty::Slice(te)) = (unsized_elem(&df), &dt) {
+                            (format!("({{ {} (({}){{ ({}*){}.p, {}.len }}); }})", src, cty(&t), cty(te), tmp, tmp), t.clone())
+                        } else if !unsized_app(&dt) && !matches!(dt, Ty::Slice(_) | Ty::Dyn(_) | Ty::Str) {
+                            (format!("(({})({}).p)", cty(&t), c), t.clone())
+                        } else {
+                            return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t)));
+                        }
                     }
                     (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) && std::mem::discriminant(&self.resolve(fi)) != std::mem::discriminant(&self.resolve(ti)) => {
                         return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t)));
