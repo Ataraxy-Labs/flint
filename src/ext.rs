@@ -1062,6 +1062,36 @@ impl<'a> Fx<'a> {
                 (format!("((uint64_t)({}) * 1000000ULL + (uint64_t)({}) / 1000ULL)", a, b), Ty::Int("u64"))
             }
             ("DefaultHasher::new" | "SipHasher::new" | "SipHasher13::new" | "DefaultHasher::default" | "hash_map::DefaultHasher::new" | "hash::DefaultHasher::new" | "hash::SipHasher::new", 0) => ("((S_FlHasher){ .m_state = 0xcbf29ce484222325ULL })".into(), Ty::Named("FlHasher".into())),
+            ("NonNull::dangling" | "ptr::NonNull::dangling", 0) => {
+                let el = match (targs.first(), &exp) {
+                    (Some(t), _) => t.clone(),
+                    (None, Some(Ty::Ref(i, _))) => (**i).clone(),
+                    _ => self.new_var(),
+                };
+                let t = Ty::Ref(Box::new(el.clone()), true);
+                self.use_ty(&t);
+                match self.resolve(&el) {
+                    Ty::Slice(_) => (format!("(({}){{ (void*)8, 0 }})", cty(&t)), t),
+                    _ => (format!("(({})(uintptr_t)(_Alignof({})))", cty(&t), fty(&self.resolve(&el))), t),
+                }
+            }
+            ("NonNull::from" | "NonNull::new_unchecked" | "ptr::NonNull::from", 1) => {
+                let (c, t) = self.expr(&args[0], exp.as_ref())?;
+                match self.resolve(&t) {
+                    Ty::Ref(i, _) => (c, Ty::Ref(i, true)),
+                    other => return Err(format!("NonNull::from needs a reference, found {}", show(&other))),
+                }
+            }
+            ("NonNull::new" | "ptr::NonNull::new", 1) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let t = match self.resolve(&t) {
+                    Ty::Ref(i, _) => Ty::Ref(i, true),
+                    other => return Err(format!("NonNull::new needs a pointer, found {}", show(&other))),
+                };
+                let ot = Ty::Opt(Box::new(t.clone()));
+                self.use_ty(&ot);
+                (format!("({{ {0} __p = {1}; ({2}){{ .tag = __p != 0, .val = __p }}; }})", cty(&t), c, cty(&ot)), ot)
+            }
             ("ExitCode::from" | "process::ExitCode::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
                 (c, Ty::Int("u8"))
@@ -2125,7 +2155,15 @@ impl<'a> Fx<'a> {
             _ => self.expr(recv, None)?,
         };
         // raw-pointer arithmetic and access (references and raw pointers share a representation)
-        if matches!(m, "add" | "offset" | "sub" | "wrapping_add" | "is_null" | "read" | "write" | "cast" | "offset_from") && !matches!(recv, Expr::Ref(..)) {
+        // a raw pointer's as_ptr / as_mut_ptr (NonNull): the pointer itself
+        if matches!(m, "as_ptr") && args.is_empty() {
+            if let Ty::Ref(inner, _) = self.resolve(&rt) {
+                if matches!(self.resolve(&inner), Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Named(_) | Ty::Unit | Ty::Tuple(_)) && !matches!(recv, Expr::Ref(..)) && self.resolve_method(&self.resolve(&inner), m)?.is_none() {
+                    return Ok((rc, Ty::Ref(inner, true)));
+                }
+            }
+        }
+        if matches!(m, "add" | "offset" | "sub" | "wrapping_add" | "wrapping_sub" | "wrapping_offset" | "is_null" | "read" | "write" | "cast" | "offset_from") && !matches!(recv, Expr::Ref(..)) {
             if let Ty::Ref(inner, _) = self.resolve(&rt) {
                 if self.resolve_method(&self.resolve(&inner), m)?.is_none() || m == "is_null" || m == "read" {
                     return Ok(match (m, args.len()) {
@@ -2146,7 +2184,7 @@ impl<'a> Fx<'a> {
                         }
                         (_, 1) => {
                             let (k, _) = self.expr(&args[0], Some(&Ty::Int("isize")))?;
-                            let op = if m == "sub" { "-" } else { "+" };
+                            let op = if m == "sub" || m == "wrapping_sub" { "-" } else { "+" };
                             (format!("(({}) {} ({}))", rc, op, k), rt.clone())
                         }
                         _ => return Err(format!("raw pointer .{}() is not supported", m)),
