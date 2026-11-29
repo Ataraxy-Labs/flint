@@ -1183,6 +1183,8 @@ impl<'a> Fx<'a> {
                 if mv {
                     // a `move` closure handed straight to a function works on its own copy
                     inits.push(format!(".m_{} = &(({}[1]){{ {} }})[0]", n, cty(&t), code));
+                    let var = Expr::Var(n.clone());
+                    self.consume(&var, &t);
                 } else {
                     inits.push(format!(".m_{} = &{}", n, code));
                 }

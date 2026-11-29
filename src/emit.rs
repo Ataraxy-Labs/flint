@@ -2342,7 +2342,15 @@ impl<'a> Fx<'a> {
     pub fn drop_temp(&mut self, e: &Expr, c: String, t: &Ty) -> R<String> {
         let temp = match e {
             Expr::StructLit(..) | Expr::Call(..) | Expr::MCall(..) | Expr::Tuple(_) | Expr::Array(_) | Expr::VecLit(_) => true,
-            Expr::Var(n) => self.lookup(n).is_none(),
+            Expr::Var(n) => match self.lookup(n) {
+                None => true,
+                // `x;` moves x into a temporary that dies at once
+                Some((vt, _)) if !self.is_copy(&vt) => {
+                    self.consume(e, &vt);
+                    true
+                }
+                Some(_) => false,
+            },
             _ => false,
         };
         let rt = self.resolve(t);
@@ -2673,6 +2681,17 @@ impl<'a> Fx<'a> {
                     Ty::Var(_) => return Err(format!("type annotations needed to access field {}", f)),
                     _ => return Err(format!("no field {} on {}", f, show(&self.deep(&t)))),
                 };
+                // a field read from a constant of a type with a destructor: the constant is a temporary that drops
+                if let Expr::Var(n) = &**x {
+                    if self.lookup(n).is_none() && !self.g.statics.contains_key(n) && self.is_copy(&ft) && !self.promote {
+                        let dt = self.deep(&t);
+                        if !has_var(&dt) && needs_drop_glue(self.g, &dt, 0) {
+                            let tmp = self.fresh("ct");
+                            let glue = self.drop_glue(&tmp, &dt)?;
+                            return Ok((format!("({{ {} {} = {}; __auto_type __cf = {}.m_{}; {}__cf; }})", cty(&dt), tmp, c, tmp, f, glue), ft));
+                        }
+                    }
+                }
                 (format!("{}.m_{}", c, f), ft)
             }
             Expr::Index(a, i) => self.index(a, i)?,
