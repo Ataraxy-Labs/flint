@@ -158,6 +158,28 @@ pub enum Callable {
     Path(String),
 }
 
+// `(*PTR)` whose PTR is computed by a call: PTR, to be evaluated once
+fn once_ptr(c: &str) -> Option<&str> {
+    let inner = c.strip_prefix("(*")?.strip_suffix(')')?;
+    if !inner.contains("f_") {
+        return None;
+    }
+    let mut depth = 0i32;
+    for ch in inner.chars() {
+        match ch {
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth == 0 { Some(inner) } else { None }
+}
+
 impl<'a> Fx<'a> {
     // the declared type of a plain variable expression (keeps Rc), else unknown
     pub fn expr_type_raw(&self, e: &Expr) -> Ty {
@@ -1751,6 +1773,33 @@ impl<'a> Fx<'a> {
                 let t = self.src_ty(&targs[0]);
                 self.use_ty(&t);
                 let Expr::Str(path) = &args[0] else { return Err("offset_of! needs a field path".into()) };
+                // the offset rustc gives the field (its own field order), where that layout is modelled
+                let mut cur = self.deep(&t);
+                let mut total = Some(0u64);
+                for f in path.split('.') {
+                    let idx = match &cur {
+                        Ty::Tuple(_) => f.parse::<usize>().ok(),
+                        _ => crate::emit::struct_fields(self.g, &cur).and_then(|(fs, _)| fs.iter().position(|x| x.0 == f)),
+                    };
+                    let next = match (&cur, idx) {
+                        (Ty::Tuple(ts), Some(i)) => ts.get(i).cloned(),
+                        (_, Some(i)) => crate::emit::struct_fields(self.g, &cur).and_then(|(fs, _)| fs.get(i).map(|x| x.1.clone())),
+                        _ => None,
+                    };
+                    match (crate::emit::rust_offsets(&cur, self.g), idx, next) {
+                        (Some(offs), Some(i), Some(nt)) if i < offs.len() => {
+                            total = total.map(|x| x + offs[i]);
+                            cur = self.deep(&nt);
+                        }
+                        _ => {
+                            total = None;
+                            break;
+                        }
+                    }
+                }
+                if let Some(off) = total {
+                    return Ok(Some((format!("((uint64_t){}ULL)", off), Ty::Int("usize"))));
+                }
                 let fields: Vec<String> = path.split('.').map(|f| format!("m_{}", f)).collect();
                 // an unsized struct's storage holds its sized prefix
                 let ct = if crate::emit::unsized_app(&self.deep(&t)) { format!("struct {}", crate::emit::unsized_store(&self.deep(&t))) } else { cty(&t) };
@@ -2688,6 +2737,8 @@ impl<'a> Fx<'a> {
         let (code, el) = match self.resolve(&t) {
             Ty::Map(..) => return Err("internal: map index".into()),
             Ty::Array(el, n) => (format!("{}.a[fl_idx({}, {})]", c, ic, n), *el),
+            // a base reached through a call (`*x.deref()`) is evaluated once
+            Ty::Vec(el) if once_ptr(&c).is_some() => (format!("(*({{ __auto_type __ib = {}; &__ib->p[fl_idx({}, __ib->len)]; }}))", once_ptr(&c).unwrap(), ic), *el),
             Ty::Vec(el) => (format!("{0}.p[fl_idx({1}, {0}.len)]", c, ic), *el),
             Ty::Ref(s, _) if matches!(*s, Ty::Slice(_)) => {
                 let Ty::Slice(el) = *s else { unreachable!() };
@@ -2703,6 +2754,18 @@ impl<'a> Fx<'a> {
         } else {
             Ok((format!("({{ {}{}; }})", pre, code), el))
         }
+    }
+
+    // does the method `m` on a value of type `target` need it mutably (so a user Deref goes through deref_mut)?
+    pub fn method_mutates(&mut self, target: &Ty, m: &str) -> bool {
+        let t = self.resolve(target);
+        if let Ok(Some((name, _))) = self.resolve_method(&t, m) {
+            return self.g.funcs.get(&name).map_or(false, |f| f.self_kind == Some(SelfKind::RefMut));
+        }
+        if matches!(t, Ty::Named(_) | Ty::App(..)) {
+            return false;
+        }
+        matches!(m, "push" | "pop" | "insert" | "remove" | "clear" | "extend" | "extend_from_slice" | "append" | "truncate" | "sort" | "sort_by" | "sort_by_key" | "sort_unstable" | "sort_unstable_by" | "sort_unstable_by_key" | "dedup" | "dedup_by_key" | "reverse" | "swap" | "push_str" | "retain" | "drain" | "iter_mut" | "as_mut" | "as_mut_slice" | "as_mut_ptr" | "as_mut_str" | "get_mut" | "entry" | "resize" | "fill" | "last_mut" | "first_mut" | "split_at_mut" | "chunks_mut" | "swap_remove" | "reserve" | "shrink_to_fit" | "take" | "replace" | "get_or_insert" | "get_or_insert_with" | "push_back" | "push_front" | "pop_back" | "pop_front" | "make_ascii_uppercase" | "make_ascii_lowercase" | "values_mut" | "rotate_left" | "rotate_right" | "copy_from_slice" | "clone_from_slice" | "split_off" | "insert_str" | "remove_entry" | "or_insert" | "set_len")
     }
 
     pub fn slice(&mut self, base: &Expr, r: &Expr, m: bool) -> R<(String, Ty)> {
@@ -2806,7 +2869,16 @@ impl<'a> Fx<'a> {
                 }
             }
         }
-        let r = self.method_inner(recv, m, targs, args, expect)?;
+        let r = match self.method_inner(recv, m, targs, args, expect) {
+            // `o.as_deref()` is `o.as_ref().map(|x| x.deref())` (and the same mutably)
+            Err(e) if matches!(m, "as_deref" | "as_deref_mut") && args.is_empty() && e.starts_with("no method") => {
+                let (r, d) = if m == "as_deref" { ("as_ref", "deref") } else { ("as_mut", "deref_mut") };
+                let inner = Expr::MCall(Box::new(recv.clone()), r.into(), vec![], vec![]);
+                let f = Expr::Closure(vec![(Pat::Bind("__d".into()), None)], Box::new(Expr::MCall(Box::new(Expr::Var("__d".into())), d.into(), vec![], vec![])));
+                self.method_inner(&inner, "map", &[], &[f], expect).map_err(|_| e)?
+            }
+            r => r?,
+        };
         // a variable passed by value to a method is moved into it
         for a in args {
             if let Expr::Var(n) = a {
@@ -2867,7 +2939,22 @@ impl<'a> Fx<'a> {
             (Expr::MCall(r2, pm, pt, pa), Some(h)) if pm == "parse" && pt.is_empty() && pa.is_empty() => self.parse_call(r2, Some(h.clone()))?,
             // `Trait::f(..).unwrap()` with a known result: the call may need it to pick Self (`NumCast::from(1).unwrap()`)
             (Expr::Call(cn, _, _), Some(h)) if m != "unwrap_or" && cn.contains("::") && !matches!(self.resolve(h), Ty::Var(_)) && self.g.trait_sigs.contains_key(cn.rsplit_once("::").unwrap().0.rsplit("::").next().unwrap_or("")) => self.expr(recv, Some(&Ty::Opt(Box::new(h.clone()))))?,
-            _ => self.expr(recv, None)?,
+            _ => {
+                // `(*x).m()` where x has a user Deref and m needs the target mutably: the place comes from deref_mut
+                if let Expr::Deref(inner) = recv {
+                    let user = matches!(self.peek_ty(inner).map(|t| t.deref_all().clone()), Some(Ty::Named(n) | Ty::App(n, _)) if self.g.impls.contains(&(n.clone(), "DerefMut".into())));
+                    if user {
+                        if let Some(tt) = self.peek_ty(recv) {
+                            if self.method_mutates(&tt, m) {
+                                self.want_mut = true;
+                            }
+                        }
+                    }
+                }
+                let r = self.expr(recv, None);
+                self.want_mut = false;
+                r?
+            }
         };
         // an unsized [T] value (a slice tail of an unsized struct) is its fat pointer: methods see a &[T]
         // `r.clone()` on a reference to a type that is not Clone copies the reference (`&T: Clone`)
@@ -3202,7 +3289,13 @@ impl<'a> Fx<'a> {
             if m != "deref" && self.g.impls.contains(&(n.clone(), "Deref".into())) && self.resolve_method(&bt, "deref")?.is_some() {
                 let d = Expr::MCall(Box::new(recv.clone()), "deref".into(), vec![], vec![]);
                 let target = self.peek_ty(&d).map(|t| self.deref_code("", &t).1);
-                if target.map_or(false, |t| self.resolve(&t) != bt) {
+                if target.as_ref().map_or(false, |t| self.resolve(t) != bt) {
+                    // a method that needs the target mutably reaches it through DerefMut
+                    let tt = target.unwrap();
+                    if m != "deref_mut" && self.method_mutates(&tt, m) && self.resolve_method(&bt, "deref_mut")?.is_some() {
+                        let dm = Expr::MCall(Box::new(recv.clone()), "deref_mut".into(), vec![], vec![]);
+                        return self.method(&dm, m, &targs, args, expect);
+                    }
                     return self.method(&d, m, &targs, args, expect);
                 }
             }
@@ -4443,7 +4536,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
         Ok(match (m, nargs) {
             ("len" | "count_bytes", 0) => (if is_string { format!("({}).len", c) } else { format!("((uint64_t)strlen({}))", s) }, Ty::Int("usize")),
             ("is_empty", 0) => (format!("({}[0] == 0)", s), Ty::Bool),
-            ("as_str" | "as_ref" | "trim_matches_none" | "to_string_lossy", 0) => (s, Ty::Str),
+            ("as_str" | "as_ref" | "trim_matches_none" | "to_string_lossy" | "deref" | "borrow", 0) => (s, Ty::Str),
             ("as_ptr", 0) => (format!("((uint8_t*)({}))", s), Ty::Ptr(Box::new(Ty::Int("u8")), false)),
             ("to_str", 0) => {
                 let rt = Ty::Res(Box::new(Ty::Str), Box::new(Ty::Unit));
@@ -4845,8 +4938,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             }
             ("iter" | "iter_mut" | "into_iter", 0) => return Err(format!("store or return of an iterator is not supported yet; consume it with a for loop or .collect()")),
             ("as_ptr" | "as_mut_ptr", 0) => (wrap(format!("{};", p)), Ty::Ptr(Box::new(el.clone()), m == "as_mut_ptr")),
-            ("as_slice" | "as_mut_slice" | "to_bytes_with_nul", 0) => {
-                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice");
+            ("as_slice" | "as_mut_slice" | "to_bytes_with_nul" | "deref" | "deref_mut", 0) => {
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice" || m == "deref_mut");
                 self.use_ty(&st);
                 (wrap(format!("({}){{ {}, {} }};", cty(&st), p, len)), st)
             }

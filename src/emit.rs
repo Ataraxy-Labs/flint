@@ -998,6 +998,131 @@ pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
     })
 }
 
+// where rustc puts each field of a tuple or struct (in declaration order): fields are grouped by alignment
+// (arrays count by their size), larger groups first, and within a group the field with the largest niche goes to
+// the front, or to the back when that brings the niche nearer an edge of the type. A tuple's last field stays
+// last (it may be unsized), and `repr(C)` keeps declaration order. None for types whose layout is not modelled.
+pub fn rust_offsets(t: &Ty, g: &Globals) -> Option<Vec<u64>> {
+    rust_fields(t, g).map(|x| x.0)
+}
+
+// the largest niche of a type: (how many values it can hold, its offset, its size)
+fn rust_niche(t: &Ty, g: &Globals) -> Option<(u128, u64, u64)> {
+    let (_, _, count) = rust_layout(t, g)?;
+    if count == 0 {
+        return None;
+    }
+    match t {
+        Ty::Bool => Some((count, 0, 1)),
+        Ty::Char => Some((count, 0, 4)),
+        Ty::Array(i, k) if *k > 0 => rust_niche(i, g),
+        Ty::Tuple(_) => rust_fields(t, g)?.2,
+        Ty::Named(n) | Ty::App(n, _) if g.structs.contains_key(n) => rust_fields(t, g)?.2,
+        Ty::Named(_) | Ty::App(..) | Ty::Opt(_) | Ty::Res(..) => Some((count, 0, 1)),
+        _ => Some((count, 0, 8)),
+    }
+}
+
+// (field offsets in declaration order, size before tail padding, largest niche)
+fn rust_fields(t: &Ty, g: &Globals) -> Option<(Vec<u64>, u64, Option<(u128, u64, u64)>)> {
+    let (tys, last_fixed, reorder, pack): (Vec<Ty>, bool, bool, Option<u64>) = match t {
+        Ty::Tuple(ts) => (ts.clone(), true, true, None),
+        Ty::Named(n) | Ty::App(n, _) => {
+            let (fs, _) = struct_fields(g, t)?;
+            if g.structs.get(n).map_or(true, |d| d.union) {
+                return None;
+            }
+            let reprs = reprs_of(n);
+            let pack = reprs.iter().find_map(|r| if r == "packed" { Some(1) } else { r.strip_prefix("packed(").and_then(|x| x.trim_end_matches(')').parse().ok()) });
+            (fs.into_iter().map(|f| f.1).collect(), UNSIZED_TAIL.lock().unwrap().contains_key(n), !reprs.iter().any(|r| r == "C"), pack)
+        }
+        _ => return None,
+    };
+    let n = tys.len();
+    // an unsized tail comes last whatever it is
+    let unsized_last = last_fixed && tys.last().map_or(false, |x| matches!(x, Ty::Slice(_) | Ty::Str | Ty::Dyn(_)) || unsized_app(x));
+    let mut fl = Vec::new();
+    let mut niches = Vec::new();
+    for (k, x) in tys.iter().enumerate() {
+        if unsized_last && k + 1 == n {
+            fl.push((0, 1, 0));
+            niches.push(None);
+        } else {
+            fl.push(rust_layout(x, g)?);
+            niches.push(rust_niche(x, g));
+        }
+    }
+    let end = if last_fixed { n.saturating_sub(1) } else { n };
+    let max_align = fl[..end].iter().map(|f| f.1).max().unwrap_or(1);
+    let largest = niches[..end].iter().map(|x| x.map_or(0, |v| v.0)).max().unwrap_or(0);
+    let place = |start: bool| -> (Vec<u64>, u64, Option<(u128, u64, u64)>) {
+        let mut order: Vec<usize> = (0..n).collect();
+        if reorder && n > 1 {
+            let nsize = |i: usize| niches[i].map_or(0, |v| v.0);
+            let group = |i: usize| -> u64 {
+                let f = &fl[i];
+                match pack {
+                    Some(p) => f.1.min(p),
+                    None => {
+                        let by_size = f.1.max(f.0).trailing_zeros() as u64;
+                        if largest == 0 {
+                            by_size
+                        } else if start {
+                            by_size.min(max_align.trailing_zeros() as u64)
+                        } else if nsize(i) == largest {
+                            f.1.trailing_zeros() as u64
+                        } else {
+                            by_size
+                        }
+                    }
+                }
+            };
+            order[..end].sort_by_key(|&i| {
+                let inner = match niches[i] {
+                    Some((_, off, len)) => if start { off as i128 } else { -((fl[i].0 - len - off) as i128) - 1 },
+                    None => if start { 0 } else { -1 },
+                };
+                (std::cmp::Reverse(group(i)), if start { -(nsize(i).min(i128::MAX as u128) as i128) } else { nsize(i).min(i128::MAX as u128) as i128 }, inner)
+            });
+        }
+        let mut offs = vec![0u64; n];
+        let mut off = 0u64;
+        let mut niche: Option<(u128, u64, u64)> = None;
+        for i in order {
+            let a = pack.map_or(fl[i].1, |p| fl[i].1.min(p)).max(1);
+            off = (off + a - 1) / a * a;
+            offs[i] = off;
+            if let Some((c, o, l)) = niches[i] {
+                let better = match niche {
+                    None => true,
+                    Some((best, _, _)) => if start { c > best } else { c >= best },
+                };
+                if better {
+                    niche = Some((c, off + o, l));
+                }
+            }
+            off += fl[i].0;
+        }
+        (offs, off, niche)
+    };
+    let first = place(true);
+    if let (Some((_, head, len)), true, false) = (first.2, n > 1, last_fixed) {
+        let al = fl.iter().map(|f| pack.map_or(f.1, |p| f.1.min(p))).max().unwrap_or(1).max(1);
+        let size = (first.1 + al - 1) / al * al;
+        let tail = size.saturating_sub(head + len);
+        if head != 0 && tail > 0 {
+            // the niche sits inside: try it at the far end, and keep that if it lands nearer an edge
+            let alt = place(false);
+            if let Some((_, alt_head, _)) = alt.2 {
+                if alt_head > head && alt_head > tail {
+                    return Some(alt);
+                }
+            }
+        }
+    }
+    Some(first)
+}
+
 fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
     if let Ty::Ref(i, _) | Ty::Ptr(i, _) = t {
         if let Ty::Slice(e) = &**i {
@@ -1811,6 +1936,17 @@ pub fn pat_has_ref(p: &Pat) -> bool {
         Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().any(pat_has_ref),
         Pat::Struct(_, fs, _) => fs.iter().any(|(_, q)| pat_has_ref(q)),
         Pat::Ref(q) | Pat::At(_, q) => pat_has_ref(q),
+        _ => false,
+    }
+}
+
+// does the pattern bind anything by `ref mut` (the matched place is then borrowed mutably)?
+pub fn pat_has_ref_mut(p: &Pat) -> bool {
+    match p {
+        Pat::RefBind(_, m) => *m,
+        Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().any(pat_has_ref_mut),
+        Pat::Struct(_, fs, _) => fs.iter().any(|(_, q)| pat_has_ref_mut(q)),
+        Pat::Ref(q) | Pat::At(_, q) => pat_has_ref_mut(q),
         _ => false,
     }
 }
@@ -3186,11 +3322,15 @@ impl<'a> Fx<'a> {
                 }
                 let hint = if t.is_none() { self.pat_type_hint(p) } else { None };
                 let holes = t.as_ref().map_or(false, |t| has_var(&self.deep_open(t)));
-                let (c, ty) = match &t {
-                    Some(t) => self.expr_coerce(e, t)?,
-                    None if hint.is_some() => self.expr(e, hint.as_ref())?,
-                    None => self.expr(e, None)?,
+                // a `ref mut` binding borrows the place mutably (a user Deref goes through deref_mut)
+                self.want_mut = pat_has_ref_mut(p) && matches!(e, Expr::Deref(_));
+                let r = match &t {
+                    Some(t) => self.expr_coerce(e, t),
+                    None if hint.is_some() => self.expr(e, hint.as_ref()),
+                    None => self.expr(e, None),
                 };
+                self.want_mut = false;
+                let (c, ty) = r?;
                 // a partial annotation (`HashMap<_, _>`): the value's type fills in its holes, and names the variable
                 if let Some(t0) = &t {
                     if self.fits(t0, &ty) {
@@ -4335,18 +4475,45 @@ impl<'a> Fx<'a> {
                 };
                 let mut parts = Vec::new();
                 let mut tys = Vec::new();
+                // a later part may leave (`break`, `return`, `?`): the parts made so far are dropped on the way out
+                let guarded = xs.len() > 1 && xs[1..].iter().any(may_jump);
+                let marks = self.cleanups.len();
+                let depth = self.scopes.len();
+                let mut pre = String::new();
                 for (k, (x, h)) in xs.iter().zip(hints).enumerate() {
-                    let (c, t) = match &h {
-                        Some(h) => self.expr_coerce(x, h)?,
-                        None => self.expr(x, None)?,
+                    let r = match &h {
+                        Some(h) => self.expr_coerce(x, h),
+                        None => self.expr(x, None),
                     };
+                    if r.is_err() {
+                        self.cleanups.truncate(marks);
+                    }
+                    let (c, t) = r?;
                     self.consume(x, &t); // a tuple literal owns its parts
-                    let c = self.slot(c, &t);
-                    parts.push(format!(".m_{} = {}", k, c));
+                    let dt = self.deep(&t);
+                    if guarded && self.resolve(&t) == Ty::Never {
+                        pre.push_str(&format!("{}; ", c));
+                        parts.push(format!(".m_{} = 0", k));
+                    } else if guarded && !has_var(&dt) && !matches!(dt, Ty::Unit) {
+                        let e = self.fresh("el");
+                        pre.push_str(&format!("{} {} = {}; ", cty(&dt), e, c));
+                        if needs_drop_glue(self.g, &dt, 0) {
+                            let glue = self.drop_glue(&e, &dt)?;
+                            self.cleanups.push((depth, glue));
+                        }
+                        parts.push(format!(".m_{} = {}", k, e));
+                    } else {
+                        let c = self.slot(c, &t);
+                        parts.push(format!(".m_{} = {}", k, c));
+                    }
                     tys.push(t);
                 }
+                self.cleanups.truncate(marks);
                 let t = self.norm_ty(&Ty::Tuple(tys));
                 self.use_ty(&t);
+                if !pre.is_empty() {
+                    return Ok((format!("({{ {}(({}){{ {} }}); }})", pre, cty(&t), parts.join(", ")), t));
+                }
                 (format!("(({}){{ {} }})", cty(&t), parts.join(", ")), t)
             }
             Expr::Array(xs) => {
@@ -5312,8 +5479,13 @@ impl<'a> Fx<'a> {
                 let Some((rv, rt)) = self.loops[k].result.clone() else {
                     return Err("`break` with a value only works in `loop`".into());
                 };
-                self.loops[k].valued = true;
                 let (c, t) = self.expr(v, Some(&rt))?;
+                if self.resolve(&t) == Ty::Never {
+                    // `break 'a { return x }`: the value never arrives, so it says nothing about the block's type
+                    let drops = self.exit_drops(self.loops[k].depth)?;
+                    return Ok((format!("({{ {}; {}goto {}; }})", c, drops, target), Ty::Never));
+                }
+                self.loops[k].valued = true;
                 self.unify(&rt, &t, "break value")?;
                 // the value is made (and a local it names moved out) before the scopes it leaves end
                 self.consume(v, &t);
@@ -6347,7 +6519,27 @@ impl<'a> Fx<'a> {
         }
         self.use_ty(&ty);
         if let Some((tmp, bc)) = base_tmp {
-            return Ok((format!("({{ {}{} {} = {}; ({}){{ {} }}; }})", pre, cty(&ty), tmp, bc, cty(&ty), parts.join(", ")), ty));
+            let b = base.as_ref().unwrap();
+            let mut drops = String::new();
+            if is_lvalue(b) {
+                // the fields taken from a place move out of it; the rest stay there
+                for (f, ft) in &fields {
+                    if !fs.iter().any(|(x, _)| x == f) {
+                        self.consume(&Expr::Field(Box::new(b.clone()), f.clone()), &ft.clone());
+                    }
+                }
+            } else if matches!(b, Expr::Call(..) | Expr::MCall(..) | Expr::StructLit(..) | Expr::CallE(..)) {
+                // a temporary base: the fields the literal wrote itself are dropped with it
+                for (f, ft) in &fields {
+                    if fs.iter().any(|(x, _)| x == f) {
+                        drops.push_str(&self.drop_glue(&format!("{}.m_{}", tmp, f), ft)?);
+                    }
+                }
+            }
+            if drops.is_empty() {
+                return Ok((format!("({{ {}{} {} = {}; ({}){{ {} }}; }})", pre, cty(&ty), tmp, bc, cty(&ty), parts.join(", ")), ty));
+            }
+            return Ok((format!("({{ {}{} {} = {}; {} __fru = ({}){{ {} }}; {}__fru; }})", pre, cty(&ty), tmp, bc, cty(&ty), cty(&ty), parts.join(", "), drops), ty));
         }
         if !pre.is_empty() {
             return Ok((format!("({{ {}({}){{ {} }}; }})", pre, cty(&ty), parts.join(", ")), ty));
@@ -6947,7 +7139,11 @@ impl<'a> Fx<'a> {
             }
             return self.match_expr(scrut, &out, expect);
         }
-        let (sc, st, tmp_decls, tmp_drops) = self.scrutinee(scrut)?;
+        // a `ref mut` binding borrows the scrutinee place mutably (a user Deref goes through deref_mut)
+        self.want_mut = arms.iter().any(|a| pat_has_ref_mut(&a.0));
+        let r = self.scrutinee(scrut);
+        self.want_mut = false;
+        let (sc, st, tmp_decls, tmp_drops) = r?;
         let st = self.resolve(&st);
         let m = self.fresh("m");
         let alias = is_addressable(scrut) && arms.iter().any(|a| pat_has_ref(&a.0));
