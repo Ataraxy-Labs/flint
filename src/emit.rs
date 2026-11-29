@@ -3590,7 +3590,7 @@ impl<'a> Fx<'a> {
                     alts.push(if c.is_empty() { "1".to_string() } else { format!("({})", c.join(" && ")) });
                     alt_binds.push(b);
                 }
-                if !(irrefutable && self.or_covers(ps, &ty)) {
+                if !(irrefutable && (self.or_covers(ps, &ty) || alts.iter().any(|a| a == "1"))) {
                     conds.push(format!("({})", alts.join(" || ")));
                 }
                 // each alternative binds the same names: pick the binding of whichever alternative matched
@@ -3607,7 +3607,7 @@ impl<'a> Fx<'a> {
                 }
             }
             Pat::At(n, q) => {
-                let (c, b) = self.pat_test(q, code, &ty, by_ref, false)?;
+                let (c, b) = self.pat_test(q, code, &ty, by_ref, irrefutable)?;
                 conds.extend(c);
                 binds.extend(b);
                 if by_ref {
