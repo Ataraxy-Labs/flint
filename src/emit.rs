@@ -1957,8 +1957,25 @@ impl<'a> Fx<'a> {
         // Box<T> -> Box<dyn Trait>, &T -> &dyn Trait
         if let (Ty::Boxed(a) | Ty::Ref(a, _), Ty::Boxed(b) | Ty::Ref(b, _)) = (&from, &to) {
             if let (false, Ty::Dyn(tr)) = (matches!(**a, Ty::Dyn(_)), &**b) {
+                if let Ty::Int(fl) = self.resolve(a) {
+                    if fl.starts_with('?') {
+                        // `&1 as &dyn Tr`: the integer type that implements Tr
+                        const INTS: &[&str] = &["i32", "isize", "usize", "i64", "u64", "u32", "u8", "i8", "u16", "i16", "i128", "u128"];
+                        if let Some(k) = INTS.iter().find(|k| self.g.impls.contains(&(k.to_string(), tr.clone()))) {
+                            let _ = self.unify(&Ty::Int(k), a, "trait object");
+                        }
+                    }
+                }
                 if matches!(from, Ty::Boxed(_)) == matches!(to, Ty::Boxed(_)) {
-                    let vt = self.vtable(tr, a).ok()?;
+                    let vt = match self.vtable(tr, a) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            if std::env::var("FLINT_DEBUG").is_ok() {
+                                eprintln!("vtable {} for {}: {}", tr, show(&self.deep(a)), e);
+                            }
+                            return None;
+                        }
+                    };
                     return Some(format!("((fl_dyn){{ (void*)({}), {} }})", code, vt));
                 }
             }
