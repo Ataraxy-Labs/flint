@@ -2116,6 +2116,21 @@ impl<'a> Fx<'a> {
                     self.unify(s, &inner, "deref").ok()?;
                     return Some(format!("(&{})", c));
                 }
+                // deref coercion through a user Deref impl: &W -> &W::Target (DerefMut for &mut)
+                if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&inner) {
+                    if self.g.impls.contains(&(n.clone(), "Deref".into())) {
+                        let meth = if *m2 && self.resolve_method(&self.resolve(&inner), "deref_mut").ok()?.is_some() { "deref_mut" } else { "deref" };
+                        let (name, gargs) = self.resolve_method(&self.resolve(&inner), meth).ok()??;
+                        let (dc, dt) = self.call_with_codes(&name, gargs, (format!("(&{})", c), Ty::Ref(Box::new(self.resolve(&inner)), *m2), false), vec![]).ok()?;
+                        if let Ty::Ref(di, _) = self.resolve(&dt) {
+                            if self.fits(s, &di) {
+                                self.unify(s, &di, "deref").ok()?;
+                                return Some(dc);
+                            }
+                            return self.coerce(&dc, &Ty::Ref(di, *m2), &to);
+                        }
+                    }
+                }
                 let _ = i;
                 None
             }
