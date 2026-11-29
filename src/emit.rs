@@ -685,9 +685,11 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         }
         h.push_str(&format!("{} {}({});\n", cty(&f.ret), f.name, ps.join(", ")));
     }
+    let before = defs.len();
     for (_, t, _) in &p.statics {
         composite_defs(t, g, &mut defs, &mut seen);
     }
+    h.push_str(&defs[before..].concat());
     // statics: `extern` declarations here, definitions in the entry unit (see static_defs)
     for (n, t, _) in &p.statics {
         h.push_str(&format!("extern {} g_{};\n", fty(t), n.replace("::", "__")));

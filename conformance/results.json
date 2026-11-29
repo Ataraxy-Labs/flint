@@ -36,7 +36,7 @@
  },
  "tests/ui/array-slice-vec/vec-matching.rs": {
   "status": "compile",
-  "msg": "error: in fn b: type mismatch in value: expected [_], found [i32; 1]",
+  "msg": "error: in fn b_slice: slice pattern against [i32]",
   "detail": ""
  },
  "tests/ui/array-slice-vec/vec-repeat-with-cast.rs": {
@@ -53,7 +53,7 @@
  "tests/ui/associated-consts/assoc-const-in-static-array-size.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/c8cc34643713a4aa.59925.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-846a58caae553a49.h:213:8: error: unknown type name 'T_a3_uint8_t'; did you mean '__uint8_t'?\n  213 | extern T_a3_uint8_t g_STUFF;"
+  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/c8cc34643713a4aa.82757.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-846a58caae553a49.h:213:8: error: unknown type name 'T_a3_uint8_t'; did you mean '__uint8_t'?\n  213 | extern T_a3_uint8_t g_STUFF;"
  },
  "tests/ui/associated-consts/associated-const-const-eval.rs": {
   "status": "compile",
@@ -76,13 +76,13 @@
   "detail": ""
  },
  "tests/ui/associated-type-bounds/enum-bounds.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected <_>::As1, found bool",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/0c0e4e1bf742bdf9.82796.c:9:88: error: unknown type name 'UNRESOLVED_ASs_As1'\n    9 | struct S_En1__s { uint32_t tag; union { struct { const char* m_0; } v_Outest; struct { UNRESOLVED_ASs_As1 m_0; } v_Outer; struct { UNRESOLVED_ASASs_As1_As2 m_0; }"
  },
  "tests/ui/associated-type-bounds/rpit.rs": {
   "status": "compile",
-  "msg": "thread 'main' (11383931) panicked at src/syntax.rs:773:16:",
+  "msg": "thread 'main' (11872246) panicked at src/syntax.rs:848:16:",
   "detail": "index out of bounds: the len is 463 but the index is 463\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
  },
  "tests/ui/associated-type-bounds/struct-bounds.rs": {
@@ -103,7 +103,7 @@
  "tests/ui/associated-types/associated-types-region-erasure-issue-20582.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/8fede6f544d097f5.59942.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-0c07766b0b450b62.h:223:42: error: unknown type name 'UNRESOLVED_ASAFoo__e_Item'\n  223 | struct T_o_ASAFoo__e_Item { uint8_t tag; UNRESOLVED_ASAFoo"
+  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/100c501b0a449a43.82822.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-d49a8b18d1b8d1d8.h:223:39: error: unknown type name 'UNRESOLVED_ASNFoo_Item'\n  223 | struct T_o_ASNFoo_Item { uint8_t tag; UNRESOLVED_ASNFoo_Item "
  },
  "tests/ui/associated-types/issue-18655.rs": {
   "status": "pass"
@@ -119,9 +119,7 @@
   "detail": ""
  },
  "tests/ui/attributes/inner-attrs-impl-cfg.rs": {
-  "status": "compile",
-  "msg": "error: function Foo::method defined twice",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/binding/irrefutable-slice-patterns.rs": {
   "status": "compile",
@@ -129,17 +127,13 @@
   "detail": ""
  },
  "tests/ui/binding/match-beginning-vert.rs": {
-  "status": "compile",
-  "msg": "error: expected '=>' at byte 248 (found Int(\"1\")) (line 17)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/binding/mut-in-ident-patterns.rs": {
   "status": "pass"
  },
  "tests/ui/binding/optional_comma_in_match_arm.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: tuple pattern against ()",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/binding/pat-tuple-5.rs": {
   "status": "compile",
@@ -149,17 +143,15 @@
  "tests/ui/binding/zero_sized_subslice_match.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/08708a35ee38251f.60161.c:17:110: error: variable has incomplete type 'void'\n   17 |   ({ T_a2_u v_m_2 = v_x_1; if ((2 >= 1)) { T_sl_u v_y_5 = ((T_sl_u){ v_m_2.a + 1, 2 - 1 }); if (1) { ({ void v_l_6 = (*((void*)(({ v_x_1.a[fl_idx(((uint64_t)1ULL),"
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/5bc673bfeedc5c61.86420.c:17:103: error: variable has incomplete type 'void'\n   17 |   ({ T_a2_u v_m_2 = v_x_1; if (1) { T_sl_u v_y_5 = ((T_sl_u){ v_m_2.a + 1, 2 - 1 }); if (1) { ({ void v_l_6 = (*((void*)(({ v_x_1.a[fl_idx(((uint64_t)1ULL), 2)]; ("
  },
  "tests/ui/borrowck/borrowck-closures-slice-patterns-ok.rs": {
   "status": "compile",
-  "msg": "error: in fn arr_box_by_move: refutable pattern in `let` (use `if let` or `match`)",
+  "msg": "error: in fn arr_ref_by_mut: mem::swap needs two &mut",
   "detail": ""
  },
  "tests/ui/borrowck/borrowck-scope-of-deref-issue-4666.rs": {
-  "status": "compile",
-  "msg": "error: expected '<' at byte 204 (found P(\"{\")) (line 11)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/borrowck/borrowck-slice-pattern-element-loan-rpass.rs": {
   "status": "compile",
@@ -167,9 +159,7 @@
   "detail": ""
  },
  "tests/ui/borrowck/two-phase-multiple-activations.rs": {
-  "status": "compile",
-  "msg": "error: Result needs two type arguments at byte 137 (found P(\";\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/box/unit/basic-operations.rs": {
   "status": "compile",
@@ -192,9 +182,7 @@
   "detail": ""
  },
  "tests/ui/cfg/cfg-match-arm.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 130 (found P(\"#\")) (line 12)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/cfg/cfg_stmt_expr.rs": {
   "status": "compile",
@@ -202,9 +190,7 @@
   "detail": ""
  },
  "tests/ui/cfg/conditional-compilation-struct-11085.rs": {
-  "status": "compile",
-  "msg": "error: expected identifier at byte 377 (found P(\"#\")) (line 31)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/cfg/conditional-compile-arch.rs": {
   "status": "compile",
@@ -217,24 +203,18 @@
   "detail": ""
  },
  "tests/ui/cfg/struct-field-empty.rs": {
-  "status": "compile",
-  "msg": "error: no fn main",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/closures/2229_closure_analysis/issue-88118-2.rs": {
-  "status": "compile",
-  "msg": "error: expected '=>' at byte 189 (found Ident(\"_\")) (line 9)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/closures/2229_closure_analysis/migrations/insignificant_drop.rs": {
   "status": "compile",
-  "msg": "error: no rule of macro test_insig_dtor_for_type! matches this invocation at byte 725 (line 29)",
+  "msg": "error: function test_for_type defined twice",
   "detail": ""
  },
  "tests/ui/closures/2229_closure_analysis/run_pass/issue-88372.rs": {
-  "status": "compile",
-  "msg": "error: in fn solve::<closure>: refutable pattern in `let` (use `if let` or `match`)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/closures/2229_closure_analysis/run_pass/move_closure.rs": {
   "status": "compile",
@@ -255,9 +235,9 @@
   "detail": ""
  },
  "tests/ui/codegen/static-array-comparison-7012.rs": {
-  "status": "compile",
-  "msg": "error: in static test1: type mismatch in value: expected signature<>, found signature",
-  "detail": ""
+  "status": "diff",
+  "msg": "exit 0 vs 0",
+  "detail": "false\n"
  },
  "tests/ui/codemap_tests/utf8-bom.rs": {
   "status": "pass"
@@ -343,8 +323,8 @@
   "detail": ""
  },
  "tests/ui/consts/const-eval/strlen.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in assert_eq: expected &[u8], found [u8; 3]",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/consts/const-expr-in-fixed-length-vec.rs": {
@@ -421,14 +401,10 @@
   "detail": ""
  },
  "tests/ui/consts/const-region-ptrs-noncopy.rs": {
-  "status": "compile",
-  "msg": "error: in const y: type mismatch in value: expected Pair<>, found Pair",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-region-ptrs.rs": {
-  "status": "compile",
-  "msg": "error: in const y: type mismatch in value: expected Pair<>, found Pair",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/consts/const-size_of-align_of.rs": {
   "status": "compile",
@@ -490,7 +466,7 @@
  "tests/ui/consts/issue-23833.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/1bf49376b7b69460.61256.c:21:55: error: cannot take the address of an rvalue of type 'T_a126_uint32_t' (aka 'struct T_a126_uint32_t')\n   21 |   f_foo__rsl_uint32_t(({ T_a126_uint32_t* v_sl_1__p = &c_A_I8_T; T_a126_uint32_t v_sl_1 = *v_sl_1__p; uint"
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/1bf49376b7b69460.3304.c:21:55: error: cannot take the address of an rvalue of type 'T_a126_uint32_t' (aka 'struct T_a126_uint32_t')\n   21 |   f_foo__rsl_uint32_t(({ T_a126_uint32_t* v_sl_1__p = &c_A_I8_T; T_a126_uint32_t v_sl_1 = *v_sl_1__p; uint6"
  },
  "tests/ui/consts/issue-44255.rs": {
   "status": "compile",
@@ -529,7 +505,7 @@
  },
  "tests/ui/consts/static-mut-refs.rs": {
   "status": "compile",
-  "msg": "error: in static TEST_RAW: type mismatch in value: expected [isize], found _",
+  "msg": "error: type annotations needed: a value's type could not be inferred",
   "detail": ""
  },
  "tests/ui/consts/std/iter.rs": {
@@ -551,9 +527,9 @@
   "detail": ""
  },
  "tests/ui/derives/deriving-associated-types.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: cannot compare _",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/cf85f3a81438c626.3413.c:29:42: error: unknown type name 'UNRESOLVED_ASint32_t_Type'\n   29 | struct T_o_ASint32_t_Type { uint8_t tag; UNRESOLVED_ASint32_t_Type val; };\n      |                                          ^"
  },
  "tests/ui/derives/deriving-hash.rs": {
   "status": "compile",
@@ -577,7 +553,7 @@
  },
  "tests/ui/drop/drop-order-comparisons-let-chains.rs": {
   "status": "compile",
-  "msg": "error: expected '{' at byte 163 (found Ident(\"true\")) (line 9)",
+  "msg": "error: in fn t_guard_if_let_chains_then: no method `as_ref` with 0 argument(s) on Result<LogDrop, LogDrop> (not supported yet)",
   "detail": ""
  },
  "tests/ui/drop/dropck_legal_cycles.rs": {
@@ -587,18 +563,18 @@
  },
  "tests/ui/drop/if-let-guards-2.rs": {
   "status": "compile",
-  "msg": "error: expected '=>' at byte 766 (found Ident(\"_z\")) (line 30)",
+  "msg": "error: in fn main: ranges can only be used in `for` loops, iterator chains, slicing and patterns for now",
   "detail": ""
  },
  "tests/ui/drop/issue-23338-ensure-param-drop-order.rs": {
-  "status": "compile",
-  "msg": "error: expected '}' at byte 3713 (found P(\"<\")) (line 133)",
-  "detail": ""
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": "                                created empty log\n+-- Make D(da_0, 0)\n| +-- Make D(de_1, 1)\n| |                             calling foo\n| |                             entered foo\n| | +-- Make D(de_2,"
  },
  "tests/ui/drop/issue-23611-enum-swap-in-drop.rs": {
-  "status": "compile",
-  "msg": "error: expected '}' at byte 7652 (found P(\"<\")) (line 229)",
-  "detail": ""
+  "status": "diff",
+  "msg": "exit 101 vs 0",
+  "detail": "                                        created empty log\n+-- Make D(test_1, 10000000)\n| +-- Make D(g_b_5, 50000001)\n| |                                     in g_B(b2b0) from E::drop, b=b4b0\n| +-- Dro"
  },
  "tests/ui/dst/dst-coerce-rc.rs": {
   "status": "compile",
@@ -620,9 +596,9 @@
   "status": "pass"
  },
  "tests/ui/enum-discriminant/niche.rs": {
-  "status": "compile",
-  "msg": "error: type annotations needed: a value's type could not be inferred",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/889daa50b36aee21.4700.c:5:23: error: unknown type name 'S_E2__NInfallible'; did you mean 'S_Infallible'?\n    5 |   ({ uint64_t v_l_3 = c_MORE_OVERFLOW; uint64_t v_r_4 = ((uint64_t)0ULL); if (!((v_l_3 == v_r_4))) { char* __mb = 0; size_t __ml = 0; "
  },
  "tests/ui/enum/enum-discrim-width-stuff.rs": {
   "status": "compile",
@@ -636,9 +612,7 @@
   "status": "pass"
  },
  "tests/ui/env-macro/option_env-not-defined.rs": {
-  "status": "compile",
-  "msg": "error: macro option_env! is not supported yet at byte 83 (found P(\".\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/expr/if/attrs/gate-whole-expr.rs": {
   "status": "compile",
@@ -648,7 +622,7 @@
  "tests/ui/expr/if/if-ret.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/e8d9e9cb5fb3aa47.62193.c:5:6: error: statement requires expression of scalar type ('void' invalid)\n    5 |   ({ if (({ return; })) { ({ }); } else { ({ }); } });\n      |      ^   ~~~~~~~~~~~~~"
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/e8d9e9cb5fb3aa47.4884.c:5:6: error: statement requires expression of scalar type ('void' invalid)\n    5 |   ({ if (({ return; })) { ({ }); } else { ({ }); } });\n      |      ^   ~~~~~~~~~~~~~"
  },
  "tests/ui/extern/issue-10025.rs": {
   "status": "pass"
@@ -664,9 +638,7 @@
   "detail": ""
  },
  "tests/ui/for-loop-while/for-loop-macro.rs": {
-  "status": "compile",
-  "msg": "error: expected `in` at byte 121 (found P(\"!\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/foreign/foreign-mod-unused-const.rs": {
   "status": "pass"
@@ -681,17 +653,17 @@
  },
  "tests/ui/generic-associated-types/const-generics-gat-in-trait-return-type-1.rs": {
   "status": "compile",
-  "msg": "thread 'main' (11389726) has overflowed its stack",
+  "msg": "thread 'main' (11918196) has overflowed its stack",
   "detail": "fatal runtime error: stack overflow, aborting"
  },
  "tests/ui/generic-associated-types/const-generics-gat-in-trait-return-type-2.rs": {
   "status": "compile",
-  "msg": "thread 'main' (11389729) has overflowed its stack",
+  "msg": "thread 'main' (11918199) has overflowed its stack",
   "detail": "fatal runtime error: stack overflow, aborting"
  },
  "tests/ui/generic-associated-types/const-generics-gat-in-trait-return-type-3.rs": {
   "status": "compile",
-  "msg": "thread 'main' (11389732) has overflowed its stack",
+  "msg": "thread 'main' (11918202) has overflowed its stack",
   "detail": "fatal runtime error: stack overflow, aborting"
  },
  "tests/ui/generic-associated-types/streaming_iterator.rs": {
@@ -705,14 +677,10 @@
   "detail": ""
  },
  "tests/ui/half-open-range-patterns/range_pat_interactions0.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in assert_eq: expected Vec<i32>, found [i32; 4]",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/higher-ranked/trait-bounds/hrtb-opt-in-copy.rs": {
-  "status": "compile",
-  "msg": "error: expected '>' at byte 698 (found P(\"<\")) (line 25)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/hygiene/hygiene.rs": {
   "status": "compile",
@@ -720,19 +688,15 @@
   "detail": ""
  },
  "tests/ui/hygiene/issue-15221.rs": {
-  "status": "compile",
-  "msg": "error: expected ';' at byte 166 (found P(\"!\")) (line 13)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/hygiene/issue-29746.rs": {
   "status": "compile",
-  "msg": "error: no rule of macro zip! matches this invocation at byte 1073 (line 34)",
+  "msg": "error: in fn main: store or return of an iterator is not supported yet; consume it with a for loop or .collect()",
   "detail": ""
  },
  "tests/ui/impl-header-lifetime-elision/bare_type.rs": {
-  "status": "compile",
-  "msg": "error: expected '>' at byte 210 (found P(\"<\")) (line 9)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/impl-trait/closure-in-impl-trait.rs": {
   "status": "compile",
@@ -750,9 +714,7 @@
   "detail": ""
  },
  "tests/ui/include-macros/normalization.rs": {
-  "status": "compile",
-  "msg": "error: macro include_bytes! is not supported yet at byte 77 (found P(\"[\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/inline-const/const-expr-basic.rs": {
   "status": "pass"
@@ -809,30 +771,28 @@
  },
  "tests/ui/layout/null-pointer-optimization.rs": {
   "status": "compile",
-  "msg": "error: macro stringify! is not supported yet at byte 927 (found P(\")\")) (line 30)",
+  "msg": "error: in fn main: cannot cast fn() -> () as fn() -> ()",
   "detail": ""
  },
  "tests/ui/lexer/lexer-crlf-line-endings-string-literal-doc-comment.rs": {
-  "status": "compile",
-  "msg": "error: macro include_str! is not supported yet at byte 866 (found P(\";\")) (line 35)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/lexer/unicode-pattern-white-space.rs": {
   "status": "pass"
  },
  "tests/ui/lint/issue-49588-non-shorthand-field-patterns-in-pattern-macro.rs": {
-  "status": "compile",
-  "msg": "error: expected ';' at byte 222 (found P(\"!\")) (line 15)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/4bfae9345e1e93f7.6043.c:12:81: error: variable has incomplete type 'void'\n   12 |   S_Value__u v_let_1 = ((S_Value__u){ .m_value = ({ ({ }); (char)0; }) }); void v_value_2 = v_let_1.m_value;\n      |                                                 "
  },
  "tests/ui/lint/unused/no-unused-parens-return-block.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/d8ef6244d7b5a3ee.63210.c:4:11: error: variable has incomplete type 'void'\n    4 |   ({ void v_m_1 = ({ return; }); fl_panic(\"internal error: entered unreachable code: no match arm matched\"); v_mend_2: ; });\n      |           ^"
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/79be66ee5b3332b1.6052.c:5:6: error: statement requires expression of scalar type ('void' invalid)\n    5 |   ({ if (({ return; })) { ({ }); } else { ({ }); } });\n      |      ^   ~~~~~~~~~~~~~"
  },
  "tests/ui/liveness/var-defined-after-early-return.rs": {
   "status": "compile",
-  "msg": "error: Result needs two type arguments at byte 236 (found P(\"{\")) (line 9)",
+  "msg": "error: in fn bar: unknown function `Error::new`",
   "detail": ""
  },
  "tests/ui/macros/cfg-expr.rs": {
@@ -846,34 +806,22 @@
   "detail": ""
  },
  "tests/ui/macros/concat-rpass.rs": {
-  "status": "compile",
-  "msg": "error: macro concat! is not supported yet at byte 80 (found P(\",\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/html-literals.rs": {
-  "status": "compile",
-  "msg": "error: no rule of macro parse_node! matches this invocation at byte 1930 (line 81)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/issue-26322.rs": {
-  "status": "compile",
-  "msg": "error: macro column! is not supported yet at byte 278 (found P(\",\")) (line 19)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/issue-37175.rs": {
-  "status": "compile",
-  "msg": "error: no rule of macro m! matches this invocation at byte 95 (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/issue-5060.rs": {
-  "status": "compile",
-  "msg": "error: macro stringify! is not supported yet at byte 308 (found P(\")\")) (line 15)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/issue-8709.rs": {
-  "status": "compile",
-  "msg": "error: macro stringify! is not supported yet at byte 153 (found P(\"}\")) (line 12)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/macro-as-fn-body.rs": {
   "status": "compile",
@@ -881,9 +829,7 @@
   "detail": ""
  },
  "tests/ui/macros/macro-deep_expansion.rs": {
-  "status": "compile",
-  "msg": "error: macro concat! is not supported yet at byte 174 (found P(\",\")) (line 16)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/macro-doc-raw-str-hashes.rs": {
   "status": "compile",
@@ -891,17 +837,15 @@
   "detail": ""
  },
  "tests/ui/macros/macro-first-set.rs": {
-  "status": "compile",
-  "msg": "error: macro stringify! is not supported yet at byte 638 (found P(\"}\")) (line 29)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/11a34d4d8ab33235.6824.c:28:44: error: use of undeclared identifier 'S_'\n   28 |   ({ uint64_t v_l_3 = ({ ((uint64_t)sizeof(S_#5)); }); uint64_t v_r_4 = ((uint64_t)5ULL); if (!((v_l_3 == v_r_4))) { char* __mb = 0; size_t __ml = 0; FILE* __ms = open"
  },
  "tests/ui/macros/macro-in-array-len-expr.rs": {
   "status": "pass"
  },
  "tests/ui/macros/macro-in-or-pattern.rs": {
-  "status": "compile",
-  "msg": "error: expected ')' at byte 269 (found P(\"!\")) (line 11)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/macro-include-items.rs": {
   "status": "compile",
@@ -914,33 +858,25 @@
   "detail": ""
  },
  "tests/ui/macros/macro-nested_definition_issue-31946.rs": {
-  "status": "compile",
-  "msg": "error: macro concat! is not supported yet at byte 148 (found P(\"}\")) (line 7)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/macro-pat.rs": {
-  "status": "compile",
-  "msg": "error: expected '=>' at byte 412 (found P(\"!\")) (line 36)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/module-path-in-nested-modules.rs": {
-  "status": "compile",
-  "msg": "error: macro module_path! is not supported yet at byte 226 (found P(\"}\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/nested-macro-expansion.rs": {
-  "status": "compile",
-  "msg": "error: macro concat! is not supported yet at byte 123 (found P(\",\")) (line 5)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/macros/syntax-extension-source-utils.rs": {
   "status": "compile",
-  "msg": "error: macro module_path! is not supported yet at byte 139 (found P(\")\")) (line 8)",
+  "msg": "error: macro include! is not supported yet at byte 582 (found P(\".\")) (line 22)",
   "detail": ""
  },
  "tests/ui/macros/type-macros-hlist.rs": {
   "status": "compile",
-  "msg": "error: expected ';' at byte 2109 (found P(\"!\")) (line 67)",
+  "msg": "error: expected ')' at byte 2346 (found P(\"+\")) (line 74)",
   "detail": ""
  },
  "tests/ui/match/aggregate-array-eq.rs": {
@@ -996,13 +932,13 @@
  },
  "tests/ui/nll/issue-24535-allow-mutable-borrow-in-match-guard.rs": {
   "status": "compile",
-  "msg": "error: expected '=>' at byte 624 (found Ident(\"true\")) (line 29)",
+  "msg": "error: in fn rfcs_issue_1006_2: store or return of an iterator is not supported yet; consume it with a for loop or .collect()",
   "detail": ""
  },
  "tests/ui/nll/issue-45696-long-live-borrows-in-boxes.rs": {
-  "status": "compile",
-  "msg": "error: expected ')' at byte 893 (found P(\"<\")) (line 22)",
-  "detail": ""
+  "status": "cc",
+  "msg": "flint: internal error, the C backend rejected generated code:",
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/dc3cd3779e0f06f3.7691.c:80:6: error: unknown type name 'T_t3_uint32_t_int32_t_int32_t_e'; did you mean 'T_t3_uint32_t_uint32_t_uint32_t_e'?\n   80 |   ({ T_t3_uint32_t_int32_t_int32_t_e v_l_5 = ((T_t3_uint32_t_uint32_t_uint32_t_e){ .m_0 = v_x_1, .m"
  },
  "tests/ui/numbers-arithmetic/float-int-invalid-const-cast.rs": {
   "status": "compile",
@@ -1026,14 +962,14 @@
   "detail": ""
  },
  "tests/ui/packed/packed-struct-generic-size.rs": {
-  "status": "compile",
-  "msg": "error: no rule of macro check! matches this invocation at byte 486 (line 36)",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/packed/packed-with-inference-vars-issue-61402.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/718a111217436ec7.63491.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-7c2fc3e776436ac5.h:208:29: error: unknown type name 'UNRESOLVED_ASNS_Assoc'\n  208 | struct S_PackedAssocSized { UNRESOLVED_ASNS_Assoc* m_pos; };"
+  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/718a111217436ec7.7913.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-7c2fc3e776436ac5.h:208:29: error: unknown type name 'UNRESOLVED_ASNS_Assoc'\n  208 | struct S_PackedAssocSized { UNRESOLVED_ASNS_Assoc* m_pos; };"
  },
  "tests/ui/parallel-rustc/read-stolen-value-issue-111520.rs": {
   "status": "pass"
@@ -1041,7 +977,7 @@
  "tests/ui/parser/generics-rangle-eq-15043.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/cdd4c28d12e96224.63539.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-42f1ddd300c863d7.h:211:8: error: unknown type name 'S_S__AS_uint64_t_e'\n  211 | extern S_S__AS_uint64_t_e g_s1;"
+  "detail": "In file included from /Users/rohansharma/flint-parse/conformance/cache/obj/cdd4c28d12e96224.8099.c:1:\n/Users/rohansharma/flint-parse/conformance/cache/h-42f1ddd300c863d7.h:211:8: error: unknown type name 'S_S__AS_uint64_t_e'\n  211 | extern S_S__AS_uint64_t_e g_s1;"
  },
  "tests/ui/parser/macro/statement-boundaries.rs": {
   "status": "compile",
@@ -1067,7 +1003,7 @@
  },
  "tests/ui/pattern/issue-15080.rs": {
   "status": "compile",
-  "msg": "error: in fn main: type mismatch in value: expected [_], found [i32; 4]",
+  "msg": "error: in fn main: slice pattern against [i32]",
   "detail": ""
  },
  "tests/ui/pattern/issue-22546.rs": {
@@ -1076,13 +1012,11 @@
   "detail": ""
  },
  "tests/ui/pattern/issue-27320.rs": {
-  "status": "compile",
-  "msg": "error: expected '=>' at byte 182 (found P(\"!\")) (line 13)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/pattern/move-ref-patterns/move-ref-patterns-dynamic-semantics.rs": {
   "status": "compile",
-  "msg": "error: unknown type DropOrderListPtr in X",
+  "msg": "error: in fn main: unknown function `__other::default`",
   "detail": ""
  },
  "tests/ui/pattern/slice-pattern-recursion-15104.rs": {
@@ -1102,7 +1036,7 @@
  },
  "tests/ui/process/env-vars.rs": {
   "status": "compile",
-  "msg": "error: macro cfg! is not supported yet at byte 459 (found P(\"&&\")) (line 11)",
+  "msg": "error: in fn main: unknown function `vars_os`",
   "detail": ""
  },
  "tests/ui/reachable/diverging-expressions-unreachable-code.rs": {
@@ -1112,7 +1046,7 @@
  },
  "tests/ui/reachable/unreachable-code-diverging-expressions.rs": {
   "status": "compile",
-  "msg": "error: expected '=>' at byte 429 (found Ident(\"true\")) (line 31)",
+  "msg": "error: in fn call_id: type mismatch in value: expected bool, found ()",
   "detail": ""
  },
  "tests/ui/recursion/future-stream-buffer-unordered-40003.rs": {
@@ -1122,8 +1056,8 @@
  },
  "tests/ui/regions/regions-early-bound-used-in-bound-method.rs": {
   "status": "compile",
-  "msg": "thread 'main' (11392991) panicked at src/syntax.rs:1193:46:",
-  "detail": "removal index (is 0) should be < len (is 0)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+  "msg": "error: in fn main: type mismatch in method receiver: expected Box<>, found Box",
+  "detail": ""
  },
  "tests/ui/regions/regions-lifetime-nonfree-late-bound.rs": {
   "status": "compile",
@@ -1156,31 +1090,27 @@
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/general.rs": {
-  "status": "compile",
-  "msg": "error: in fn ref_some_or_none: type mismatch in value: expected &i32, found i32",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/slice-ok.rs": {
   "status": "pass"
  },
  "tests/ui/rfcs/rfc-2005-default-binding-mode/tuple.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: tuple pattern against ()",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-2091-track-caller/track-caller-ffi.rs": {
   "status": "compile",
-  "msg": "error: macro file! is not supported yet at byte 815 (found P(\")\")) (line 30)",
+  "msg": "error: in fn main: unknown function `Location::caller`",
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2091-track-caller/tracked-trait-impls.rs": {
   "status": "compile",
-  "msg": "error: macro file! is not supported yet at byte 424 (found P(\")\")) (line 19)",
+  "msg": "error: in fn bool::blanket_tracked: unknown function `std::panic::Location::caller`",
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2091-track-caller/tracked-trait-obj.rs": {
   "status": "compile",
-  "msg": "error: macro file! is not supported yet at byte 211 (found P(\")\")) (line 7)",
+  "msg": "error: in fn main: Tracked::track_caller_through_self cannot be called on a trait object",
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2151-raw-identifiers/basic.rs": {
@@ -1191,30 +1121,24 @@
  },
  "tests/ui/rfcs/rfc-2294-if-let-guard/run-pass.rs": {
   "status": "compile",
-  "msg": "error: expected '=>' at byte 327 (found Ident(\"Foo\")) (line 23)",
+  "msg": "error: in fn qux: no method `rotate_left` with 1 argument(s) on u8 (not supported yet)",
   "detail": ""
  },
  "tests/ui/rfcs/rfc-2497-if-let-chains/ast-lowering-does-not-wrap-let-chains.rs": {
-  "status": "compile",
-  "msg": "error: expected '{' at byte 179 (found Ident(\"y\")) (line 10)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-2497-if-let-chains/if_let_guard_indirect_let_chains.rs": {
-  "status": "compile",
-  "msg": "error: expected '=>' at byte 110 (found Ident(\"true\")) (line 6)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-2497-if-let-chains/then-else-blocks.rs": {
-  "status": "compile",
-  "msg": "error: expected '{' at byte 148 (found Ident(\"Some\")) (line 6)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/rfcs/rfc-3348-c-string-literals/basic.rs": {
   "status": "pass"
  },
  "tests/ui/rfcs/rfc-3348-c-string-literals/non-ascii.rs": {
-  "status": "compile",
-  "msg": "error: in fn main: type mismatch in assert_eq: expected &[u8], found [i32; 11]",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/self/arbitrary_self_types_nested.rs": {
@@ -1243,13 +1167,13 @@
   "detail": ""
  },
  "tests/ui/structs-enums/resource-in-struct.rs": {
-  "status": "compile",
-  "msg": "error: expected '}' at byte 217 (found P(\"<\")) (line 12)",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/structs-enums/small-enums-with-fields.rs": {
   "status": "compile",
-  "msg": "error: no rule of macro check! matches this invocation at byte 641 (line 27)",
+  "msg": "error: in fn main: type mismatch in assert_eq: expected Either<u8, i16>, found Option<u8>",
   "detail": ""
  },
  "tests/ui/structs-enums/tag-variant-disr-val.rs": {
@@ -1269,7 +1193,7 @@
  },
  "tests/ui/threads-sendsync/sync-send-iterators-in-libcore.rs": {
   "status": "compile",
-  "msg": "error: no rule of macro all_sync_send! matches this invocation at byte 1544 (line 73)",
+  "msg": "error: expected '|' at byte 1544 (found P(\")\")) (line 73)",
   "detail": ""
  },
  "tests/ui/threads-sendsync/thread-local-syntax.rs": {
@@ -1298,19 +1222,13 @@
   "detail": ""
  },
  "tests/ui/traits/inheritance/subst.rs": {
-  "status": "compile",
-  "msg": "error: expected '<' at byte 80 (found P(\";\")) (line 4)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/inheritance/subst2.rs": {
-  "status": "compile",
-  "msg": "error: expected '<' at byte 146 (found P(\";\")) (line 8)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/issue-22019.rs": {
-  "status": "compile",
-  "msg": "error: expected '>' at byte 481 (found P(\"<\")) (line 19)",
-  "detail": ""
+  "status": "pass"
  },
  "tests/ui/traits/issue-38033.rs": {
   "status": "compile",
@@ -1319,7 +1237,7 @@
  },
  "tests/ui/traits/issue-4107.rs": {
   "status": "compile",
-  "msg": "error: expected '<' at byte 170 (found P(\"{\")) (line 8)",
+  "msg": "error: in fn main: no method `identity` with 0 argument(s) on f64 (not supported yet)",
   "detail": ""
  },
  "tests/ui/traits/item-inside-macro.rs": {
@@ -1334,12 +1252,12 @@
  },
  "tests/ui/traits/typeclasses-eq-example-static.rs": {
   "status": "compile",
-  "msg": "error: in fn ColorTree::isEq: cannot dereference Color",
+  "msg": "error: in fn ColorTree::isEq: Color::isEq is an associated function, call it as Color::isEq(..)",
   "detail": ""
  },
  "tests/ui/traits/typeclasses-eq-example.rs": {
-  "status": "compile",
-  "msg": "error: in fn ColorTree::isEq: cannot dereference Color",
+  "status": "diff",
+  "msg": "exit 101 vs 0",
   "detail": ""
  },
  "tests/ui/try-trait/try-operator-various-contexts.rs": {
@@ -1354,7 +1272,7 @@
  },
  "tests/ui/type/type-name-basic.rs": {
   "status": "compile",
-  "msg": "error: no rule of macro t! matches this invocation at byte 1409 (line 72)",
+  "msg": "error: in fn Issue146249::bar: unknown function `any::type_name_of_val`",
   "detail": ""
  },
  "tests/ui/ufcs/ufcs-polymorphic-paths.rs": {
@@ -1365,12 +1283,12 @@
  "tests/ui/uniform-paths/basic.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/920bd2359a8a6e31.63917.c:4:20: error: initializing 'char' with an expression of incompatible type 'void'\n    4 |   ((S_Foo){ .m_0 = ({ }) });\n      |                    ^~~~~"
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/620c1f0b312b0f53.10215.c:4:20: error: initializing 'char' with an expression of incompatible type 'void'\n    4 |   ((S_Foo){ .m_0 = ({ }) });\n      |                    ^~~~~"
  },
  "tests/ui/uniform-paths/macros.rs": {
   "status": "cc",
   "msg": "flint: internal error, the C backend rejected generated code:",
-  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/a1628c2a6447d7af.63926.c:4:20: error: initializing 'char' with an expression of incompatible type 'void'\n    4 |   ((S_Foo){ .m_0 = ({ }) });\n      |                    ^~~~~"
+  "detail": "/Users/rohansharma/flint-parse/conformance/cache/obj/5e8410c9a80bbc08.10223.c:4:20: error: initializing 'char' with an expression of incompatible type 'void'\n    4 |   ((S_Foo){ .m_0 = ({ }) });\n      |                    ^~~~~"
  },
  "tests/ui/uniform-paths/same-crate.rs": {
   "status": "compile",
