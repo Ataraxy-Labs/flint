@@ -1179,6 +1179,16 @@ impl<'a> Parser<'a> {
                 }
             }
             if self.is("{") {
+                let at = self.i;
+                if let Ok(e) = self.expr() {
+                    if let (Some(n), true) = (self.const_eval(&e), self.is("]")) {
+                        if n >= 0 {
+                            self.i += 1;
+                            return Ok(Ty::Array(Box::new(t), n as usize));
+                        }
+                    }
+                }
+                self.i = at;
                 // [T; { N }] : a const expression we only handle as a single name or literal
                 self.i += 1;
                 let inner_t = self.ty()?;
@@ -3853,6 +3863,7 @@ impl<'a> Parser<'a> {
                     let v = self.const_eval_d(e, d + 1)?;
                     self.const_env.borrow_mut().last_mut()?.insert(n.clone(), v);
                 }
+                Stmt::Expr(Expr::Closure(..)) => {} // no effect
                 _ => return None,
             }
         }
