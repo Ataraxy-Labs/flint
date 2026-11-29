@@ -1250,8 +1250,13 @@ impl<'a> Fx<'a> {
                 let t = match &exp {
                     Some(t @ Ty::Ptr(..)) => t.clone(),
                     Some(Ty::Ref(i, m)) => Ty::Ptr(i.clone(), *m),
+                    _ if targs.len() == 1 => Ty::Ptr(Box::new(self.src_ty(&targs[0])), n.ends_with("mut")),
                     _ => Ty::Ptr(Box::new(self.new_var()), n.ends_with("mut")),
                 };
+                if let (Some(ta), Ty::Ptr(i, _)) = (targs.first(), &t) {
+                    let ta = self.src_ty(ta);
+                    self.unify(i, &ta, "ptr::null")?;
+                }
                 self.use_ty(&t);
                 (format!("(({})0)", cty(&self.deep(&t))), t)
             }
@@ -1619,6 +1624,15 @@ impl<'a> Fx<'a> {
                         // the vtable keeps the concrete size and alignment after its drop entry
                         let k = self.dyn_drop_index(&tr) + if n.ends_with("align_of_val") { 2 } else { 1 };
                         return Ok(Some((format!("((uint64_t)(uintptr_t)({}).vt[{}])", c, k), Ty::Int("usize"))));
+                    }
+                }
+                // an unsized struct: its sized prefix, then the tail the fat pointer describes
+                if let Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Ptr(i, _) = self.resolve(&t) {
+                    let it = self.deep(&i);
+                    if crate::emit::unsized_app(&it) {
+                        self.use_ty(&Ty::Ref(Box::new(it.clone()), false));
+                        let (sz, al) = self.unsized_size_align(&c, &it)?;
+                        return Ok(Some((if n.ends_with("align_of_val") { al } else { sz }, Ty::Int("usize"))));
                     }
                 }
                 let t = match self.resolve(&t) {
@@ -2323,6 +2337,46 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // size and alignment (as C expressions) of the unsized struct value behind the fat pointer `c`
+    pub fn unsized_size_align(&mut self, c: &str, t: &Ty) -> R<(String, String)> {
+        // the chain of structs down to the unsized tail, and the field path to it
+        let mut stores = Vec::new();
+        let mut path = Vec::new();
+        let mut cur = t.clone();
+        let leaf = loop {
+            let fs = struct_fields(self.g, &cur).map(|f| f.0).unwrap_or_default();
+            let Some((f, ft)) = fs.last().cloned() else { return Err(format!("{} has no unsized tail", show(&cur))) };
+            stores.push(crate::emit::unsized_store(&cur));
+            path.push(format!("m_{}", f));
+            match ft {
+                Ty::App(..) => cur = ft,
+                other => break other,
+            }
+        };
+        match leaf {
+            Ty::Slice(e) => {
+                let al = format!("((uint64_t)_Alignof(struct {}))", stores[0]);
+                let sz = format!("({{ uint64_t __a = _Alignof(struct {0}); uint64_t __s = __builtin_offsetof(struct {0}, {1}) + ({2}).len * sizeof({3}); (__s + __a - 1) / __a * __a; }})", stores[0], path.join("."), c, fty(&self.deep(&e)));
+                Ok((sz, al))
+            }
+            Ty::Dyn(tr) => {
+                let k = self.dyn_drop_index(&tr);
+                // alignment: the largest of every prefix's and the concrete tail's
+                let mut al = "__sv.al".to_string();
+                let mut offs = Vec::new();
+                for st in stores.iter().rev() {
+                    // this level's tail starts after its prefix, rounded up to everything below it
+                    offs.push(format!("((__builtin_offsetof(struct {0}, _end) + {1} - 1) / {1} * {1})", st, al));
+                    al = format!("FL_MAXU({}, (uint64_t)_Alignof(struct {}))", al, st);
+                }
+                let pre = format!("__auto_type __sv = {}; uint64_t __a = {};", c, al);
+                let sz = format!("({{ {} uint64_t __s = {} + (uint64_t)(uintptr_t)__sv.vt[{}]; (__s + __a - 1) / __a * __a; }})", pre, offs.join(" + "), k + 1);
+                Ok((sz, format!("({{ {} __a; }})", pre)))
+            }
+            other => Err(format!("size of unsized {} is not supported", show(&other))),
+        }
+    }
+
     // methods of raw pointers: arithmetic, null checks, reads and writes, casts
     fn raw_ptr_method(&mut self, rc: &str, inner: &Ty, pm: bool, m: &str, targs: &[Ty], args: &[Expr]) -> R<Option<(String, Ty)>> {
         let pt = Ty::Ptr(Box::new(inner.clone()), pm);
@@ -2360,17 +2414,32 @@ impl<'a> Fx<'a> {
             }
             ("as_ptr", 0) => (rc.to_string(), Ty::Ptr(Box::new(inner.clone()), true)),
             ("is_aligned", 0) => (format!("(((uintptr_t)({}) % _Alignof({})) == 0)", rc, cty(&self.deep(inner))), Ty::Bool),
-            ("offset_from", 1) => {
+            ("offset_from" | "offset_from_unsigned" | "sub_ptr" | "byte_offset_from" | "byte_offset_from_unsigned", 1) => {
                 let (o, _) = self.expr(&args[0], None)?;
-                (format!("((int64_t)(({}) - ({})))", rc, o), Ty::Int("isize"))
+                if m.starts_with("byte_") {
+                    return Ok(Some((format!("((int64_t)((uintptr_t)({}) - (uintptr_t)({})))", rc, o), Ty::Int(if m.ends_with("unsigned") { "usize" } else { "isize" }))));
+                }
+                if m != "offset_from" && !rust_zst(self, inner) {
+                    return Ok(Some((format!("({{ __auto_type __pa = {}; ((uint64_t)((uintptr_t)__pa - (uintptr_t)({})) / sizeof(*__pa)); }})", rc, o), Ty::Int("usize"))));
+                }
+                // the distance in elements, from the two addresses (no C pointer arithmetic: the pointers may be anywhere)
+                if rust_zst(self, inner) {
+                    (format!("((void)({}), (void)({}), (int64_t)0)", rc, o), Ty::Int("isize"))
+                } else {
+                    (format!("({{ __auto_type __pa = {}; ((int64_t)((uintptr_t)__pa - (uintptr_t)({})) / (int64_t)sizeof(*__pa)); }})", rc, o), Ty::Int("isize"))
+                }
             }
             (_, 1) if matches!(base, "add" | "offset" | "sub") => {
                 let (k, _) = self.expr(&args[0], Some(&Ty::Int(if base == "offset" { "isize" } else { "usize" })))?;
                 let op = if base == "sub" { "-" } else { "+" };
                 if byte {
-                    (format!("(({})((char*)({}) {} ({})))", cty(&self.deep(&pt)), rc, op, k), pt)
+                    (format!("(({})((uintptr_t)({}) {} (uintptr_t)({})))", cty(&self.deep(&pt)), rc, op, k), pt)
+                } else if rust_zst(self, inner) {
+                    // a pointer to a zero-sized type does not move
+                    (format!("({{ __auto_type __pa = {}; (void)({}); __pa; }})", rc, k), pt)
                 } else {
-                    (format!("(({}) {} ({}))", rc, op, k), pt)
+                    // on the address, so wrapping_* and out-of-bounds offsets are defined
+                    (format!("({{ __auto_type __pa = {}; (__typeof__(__pa))((uintptr_t)__pa {} (uintptr_t)({}) * sizeof(*__pa)); }})", rc, op, k), pt)
                 }
             }
             _ => return Ok(None),
@@ -5721,4 +5790,13 @@ pub fn match_ty(pat: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
         }
         _ => {}
     }
+}
+
+// whether a raw pointer's pointee is known to be zero-sized (so pointer arithmetic leaves the address alone)
+fn rust_zst(fx: &Fx, t: &Ty) -> bool {
+    let t = fx.deep(t);
+    if has_var(&t) {
+        return false;
+    }
+    matches!(t, Ty::Unit) || matches!(rust_layout(&t, fx.g), Some((0, _, _)))
 }
