@@ -133,7 +133,8 @@ pub fn globals(p: &Program) -> R<Globals> {
     structs.entry("Reverse".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec!["T".into()], fields: vec![("0".into(), Ty::Param("T".into()))], tuple: true });
     structs.entry("BoxError".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec![], fields: vec![("msg".into(), Ty::String), ("dbg".into(), Ty::String)], tuple: false });
     // an iterator object (stored / returned / dyn Iterator): the remaining items, materialised, with a cursor
-    structs.entry("FlIter".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Vec(Box::new(Ty::Param("T".into())))), ("lo".into(), Ty::Int("u64")), ("hi".into(), Ty::Int("u64"))], tuple: false });
+    structs.entry("FlIter".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Vec(Box::new(Ty::Param("T".into())))), ("lo".into(), Ty::Int("u64")), ("hi".into(), Ty::Int("u64")), ("st".into(), Ty::Int("u64")), ("nx".into(), Ty::Int("u64"))], tuple: false });
+    // (lazy mode: `nx` is a `T_o_T (*)(void*)` producing the next item from the heap state `st`; the buffer is unused)
     // std's hashers (DefaultHasher / SipHasher): a running 64-bit state
     structs.entry("FlHasher".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec![], fields: vec![("state".into(), Ty::Int("u64"))], tuple: false });
     structs.entry("BinaryHeap".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Vec(Box::new(Ty::Param("T".into()))))], tuple: false });
@@ -976,6 +977,7 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
     let mut out = String::new();
     fn named_in(t: &Ty, v: &mut Vec<String>) {
         match t {
+            Ty::Named(n) if n.starts_with('#') => {} // a const generic argument, not a type
             Ty::Named(n) => v.push(n.clone()),
             Ty::Tuple(ts) => ts.iter().for_each(|x| named_in(x, v)),
             Ty::Array(i, _) | Ty::Opt(i) => named_in(i, v),
@@ -2374,13 +2376,13 @@ impl<'a> Fx<'a> {
                     let drops = self.drop_calls(&[("_".to_string(), ty.clone(), tmp.clone())])?;
                     return Ok(format!("{{ {} {} = {}; {} }}", cty(&ty), tmp, c, drops));
                 }
-                let tmp = self.fresh("let");
-                let (mut line, tmp) = if pat_has_ref(p) && is_addressable(e) {
-                    (format!("{}* {} = &({});", cty(&ty), tmp, c), format!("(*{})", tmp))
-                } else {
-                    (format!("{} {} = {};", cty(&ty), tmp, c), tmp)
-                };
+                let tmp0 = self.fresh("let");
+                let addr = pat_has_ref(p) && is_addressable(e);
+                let tmp = if addr { format!("(*{})", tmp0) } else { tmp0.clone() };
                 let (_, binds) = self.pat_test(p, &tmp, &ty, false, true)?;
+                // the pattern may have settled the type (`let [a, b] = arr` fixes an inferred length)
+                let ct = cty(&self.norm_ty(&ty));
+                let mut line = if addr { format!("{}* {} = &({});", ct, tmp0, c) } else { format!("{} {} = {};", ct, tmp0, c) };
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
                     line.push_str(&format!(" {};", vdecl(&self.resolve(&bt), &cn, &code)));
@@ -3225,6 +3227,8 @@ impl<'a> Fx<'a> {
             Expr::Deref(x) => {
                 let (c, t) = self.expr(x, None)?;
                 match self.resolve(&t) {
+                    // `[T]` shares the fat representation of `&[T]`
+                    Ty::Ref(i, _) if matches!(self.resolve(&i), Ty::Slice(_)) => (c, *i),
                     Ty::Ref(i, _) | Ty::Boxed(i) => (format!("(*{})", c), *i),
                     Ty::String => (format!("({}).p", c), Ty::Str), // *String: str
                     t @ (Ty::FnBox(..) | Ty::FnPtr(..)) => (c, t), // (*boxed_fn)(x): the same callable
@@ -3253,6 +3257,10 @@ impl<'a> Fx<'a> {
                     Ty::Named(_) | Ty::App(..) | Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::String => true,
                     _ => false,
                 };
+                // a slice pointer cast to another slice pointer type reinterprets it (handled below), it is not a coercion
+                let slice_to_slice = matches!(self.resolve(&t), Ty::Ref(ref i, _) if matches!(self.resolve(i), Ty::Slice(_)))
+                    && matches!(self.peek_ty(x).map(|f| self.resolve(&f)), Some(Ty::Ref(ref i, _)) if matches!(self.resolve(i), Ty::Slice(_)));
+                let unsize = unsize && !slice_to_slice;
                 if unsize {
                     // `x as Box<dyn Tr>` / `&x as &dyn Tr` / `f as fn(A) -> R`: the same coercion a typed binding does
                     return self.expr_coerce(x, &t);
@@ -3269,6 +3277,13 @@ impl<'a> Fx<'a> {
                 };
                 // `as *const _`: the inferred parts come from the operand
                 if has_var(&self.deep(&t)) {
+                    if let Some(e) = expect {
+                        if self.fits(&t, e) {
+                            let _ = self.unify(&t, e, "cast");
+                        }
+                    }
+                }
+                if has_var(&self.deep(&t)) {
                     if self.fits(&t, &from) {
                         self.unify(&t, &from, "cast")?;
                     } else if from == Ty::Str {
@@ -3276,6 +3291,10 @@ impl<'a> Fx<'a> {
                     }
                 }
                 let t = self.deep(&t);
+                // a cast to the type the value already has
+                if !has_var(&self.deep(&from)) && self.deep(&from) == self.deep(&t) && !matches!(self.resolve(&from), Ty::Int(_) | Ty::Float(_)) {
+                    return Ok((c, t.clone()));
+                }
                 // `as` also performs the implicit coercions (&T as &dyn Trait, &Vec<T> as &[T], ...)
                 if matches!((&from, &t), (Ty::Ref(..), Ty::Ref(..)) | (Ty::Boxed(_), Ty::Boxed(_))) && !self.fits(&t, &from) {
                     if let Some(cc) = self.coerce(&c, &from, &t) {
@@ -3318,6 +3337,12 @@ impl<'a> Fx<'a> {
                     }
                     (Ty::Str, Ty::Str) => (c, t.clone()),
                     (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) && self.deep(fi) == self.deep(ti) => (c, t.clone()),
+                    // a slice pointer to another element type keeps the address and the length
+                    (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!((self.resolve(fi), self.resolve(ti)), (Ty::Slice(_), Ty::Slice(_))) => {
+                        let Ty::Slice(te) = self.resolve(ti) else { unreachable!() };
+                        self.use_ty(&t);
+                        (format!("({{ __typeof__({0}) __sc = {0}; ({1}){{ ({2}*)__sc.p, __sc.len }}; }})", c, cty(&t), cty(&te)), t.clone())
+                    }
                     // fat pointers: a slice or trait object cast to a thin pointer keeps the data pointer
                     (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(fi), Ty::Slice(_) | Ty::Dyn(_)) && !matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) => {
                         let fld = if matches!(self.resolve(fi), Ty::Slice(_)) { "p" } else { "d" };
@@ -3560,6 +3585,28 @@ impl<'a> Fx<'a> {
                 return Ok((format!("(({}){{ ._unit = 0 }})", cty(&t)), t));
             }
         }
+        // `Some` / `Ok` / `Err` used as a function value
+        if matches!(n, "Some" | "Option::Some" | "Ok" | "Result::Ok" | "Err" | "Result::Err") {
+            let (pt, rt, init) = match n.rsplit("::").next().unwrap() {
+                "Some" => {
+                    let a = match expect.map(|e| self.resolve(e)) { Some(Ty::FnPtr(ps, _)) if ps.len() == 1 => ps[0].clone(), _ => self.new_var() };
+                    (a.clone(), Ty::Opt(Box::new(a)), ".tag = 1, .val = a0".to_string())
+                }
+                k => {
+                    let (o, e) = match expect.map(|e| self.resolve(e)) { Some(Ty::FnPtr(_, r)) => match self.resolve(&r) { Ty::Res(o, e) => (*o, *e), _ => (self.new_var(), self.new_var()) }, _ => (self.new_var(), self.new_var()) };
+                    let ok = k == "Ok";
+                    (if ok { o.clone() } else { e.clone() }, Ty::Res(Box::new(o), Box::new(e)), if ok { ".tag = 0, .u.ok = a0".into() } else { ".tag = 1, .u.err = a0".into() })
+                }
+            };
+            let t = Ty::FnPtr(vec![pt.clone()], Box::new(rt.clone()));
+            self.use_ty(&t);
+            self.use_ty(&rt);
+            let name = format!("fl_ctor_{}_{}", n.rsplit("::").next().unwrap(), mangle(&t));
+            if self.helper_done.insert(name.clone()) {
+                self.helper_bodies.push(format!("#ifndef HC_{0}\n#define HC_{0}\nstatic {1} {0}({2} a0) {{ return ({1}){{ {3} }}; }}\n#endif\n", name, cty(&rt), fty(&pt), init));
+            }
+            return Ok((name, t));
+        }
         // a tuple struct or tuple variant constructor used as a function value
         let ctor: Option<(Ty, Vec<Ty>, String)> = if let Some(d) = self.g.structs.get(n).filter(|d| d.tuple && !d.fields.is_empty() && d.generics.is_empty()) {
             Some((Ty::Named(n.to_string()), d.fields.iter().map(|f| f.1.clone()).collect(), String::new()))
@@ -3603,8 +3650,9 @@ impl<'a> Fx<'a> {
             ps.extend(f.params.iter().map(|p| self.norm_ty(&subst(&p.1, &map))));
             let t = Ty::FnPtr(ps, Box::new(self.norm_ty(&subst(&f.ret, &map))));
             if let Some(e) = expect {
-                if matches!(self.resolve(e), Ty::FnPtr(..)) {
-                    let _ = self.unify(e, &t, "function value");
+                if let Ty::FnPtr(..) | Ty::FnBox(..) = self.resolve(e) {
+                    let w = match self.resolve(e) { Ty::FnBox(a, r) => Ty::FnPtr(a, r), w => w };
+                    let _ = self.unify(&w, &t, "function value");
                 }
             }
             self.use_ty(&t);
@@ -4292,6 +4340,7 @@ impl<'a> Fx<'a> {
                     return Ok((conds, binds));
                 }
                 Pat::Wild => return Ok((conds, binds)),
+                Pat::Ref(q) if !boxed && slice => return self.pat_test(q, code, inner, false, irrefutable),
                 Pat::Ref(q) if !boxed => return self.pat_test(q, &format!("(*{})", code), inner, false, irrefutable),
                 _ if !slice => return self.pat_test(p, &format!("(*{})", code), inner, !boxed || by_ref, irrefutable),
                 _ => {}
@@ -4390,8 +4439,17 @@ impl<'a> Fx<'a> {
             Pat::RefBind(..) => unreachable!(),
             Pat::Slice(ps) => {
                 // over arrays, slices and Vecs (through a reference)
-                let (el, len, ptr, slice_mut) = match &ty {
+                if let Ty::ArrayN(e, _) = self.resolve(&ty) {
+                    if !ps.iter().any(|q| matches!(q, Pat::Rest(_))) {
+                        // `let [a, b] = arr` with an inferred length: the pattern fixes it
+                        self.unify(&ty, &Ty::Array(e.clone(), ps.len()), "slice pattern")?;
+                    }
+                }
+                let ty = match self.resolve(&ty) { t @ Ty::Array(..) => t, _ => ty.clone() };
+                let (el, len, ptr, slice_mut) = match &self.resolve(&ty) {
                     Ty::Array(e, n) => ((**e).clone(), n.to_string(), format!("{}.a", code), true),
+                    // a `[T]` place (behind a matched reference) is represented like `&[T]`
+                    Ty::Slice(e) => ((**e).clone(), format!("{}.len", code), format!("{}.p", code), true),
                     Ty::Ref(s, m) if matches!(**s, Ty::Slice(_)) => {
                         let Ty::Slice(e) = &**s else { unreachable!() };
                         ((**e).clone(), format!("{}.len", code), format!("{}.p", code), *m)
@@ -4406,8 +4464,8 @@ impl<'a> Fx<'a> {
                 };
                 let rest = ps.iter().position(|q| matches!(q, Pat::Rest(_)));
                 let fixed = ps.len() - rest.is_some() as usize;
-                let known = if let Ty::Array(_, n) = &ty { rest.map_or(*n == fixed, |_| *n >= fixed) } else { false };
-                if !known && !(rest.is_some() && fixed == 0) {
+                let known = if let Ty::Array(_, n) = &self.resolve(&ty) { rest.map_or(*n == fixed, |_| *n >= fixed) } else { rest.is_some() && fixed == 0 };
+                if !known {
                     conds.push(match rest {
                         None => format!("({} == {})", len, fixed),
                         Some(_) => format!("({} >= {})", len, fixed),
@@ -4417,7 +4475,8 @@ impl<'a> Fx<'a> {
                 for (k, q) in ps.iter().enumerate() {
                     if let Pat::Rest(name) = q {
                         if let Some(n) = name {
-                            let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), slice_mut && !by_ref);
+                            let (n, shared) = match n.strip_prefix('&') { Some(m) => (&m.to_string(), true), None => (n, false) };
+                            let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), slice_mut && !by_ref && !shared);
                             self.use_ty(&st);
                             binds.push((n.clone(), st.clone(), format!("(({}){{ {} + {}, {} - {} }})", cty(&st), ptr, k, len, fixed)));
                         }
