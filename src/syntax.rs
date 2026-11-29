@@ -3281,6 +3281,27 @@ impl<'a> Parser<'a> {
                 self.alias_params.insert(n, vec![]);
                 continue;
             }
+            // a statement-position macro whose expansion declares items or `let` bindings: its statements belong to this block
+            if matches!(self.peek(), Tok::Ident(n) if self.macros.contains_key(n)) && self.peek_at(1) == &Tok::P("!") && matches!(self.peek_at(2), Tok::P("(") | Tok::P("[") | Tok::P("{")) {
+                let start = self.i;
+                let inv = 2 + tree_len(&self.t, start + 2);
+                let saved_t: Vec<Tok> = self.t[start..start + inv].to_vec();
+                let saved_p: Vec<usize> = self.pos[start..start + inv].to_vec();
+                let saved_exp = self.expansions;
+                let before = self.t.len();
+                if self.expand_at(false).is_ok() {
+                    let n_out = self.t.len() + inv - before;
+                    let first = self.t.get(start).cloned();
+                    let declares = n_out > 0 && matches!(&first, Some(Tok::Ident(k)) if matches!(k.as_str(), "let" | "fn" | "struct" | "enum" | "impl" | "trait" | "static" | "const" | "use" | "macro_rules"));
+                    if declares {
+                        continue;
+                    }
+                    self.t.splice(start..start + n_out, saved_t);
+                    self.pos.splice(start..start + n_out, saved_p);
+                    self.expansions = saved_exp;
+                }
+                self.i = start;
+            }
             if self.item_starts_here() {
                 self.hoist_item();
                 continue;
