@@ -2825,6 +2825,15 @@ impl<'a> Parser<'a> {
             }
             name = format!("{}::{}", name, self.ident()?);
         }
+        // `Alias::Variant` through a type alias
+        if let Some((head, rest)) = name.split_once("::") {
+            if let Some(at) = self.aliases.get(head) {
+                let k = type_key(at);
+                if !k.starts_with("__") && k != head {
+                    name = format!("{}::{}", k.rsplit("::").next().unwrap(), rest);
+                }
+            }
+        }
         if self.is("..=") || self.is("...") || (self.is("..") && !matches!(self.peek_at(1), Tok::P(")") | Tok::P(",") | Tok::P("]"))) {
             // CONST..=hi / i32::MIN..=-1
             let incl = !self.is("..");
@@ -4614,6 +4623,16 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
                         }
                         _ => {
                             // expr / ty / pat / path / stmt / item: token trees up to a separator
+                            let starts_ok = match (frag.as_str(), t.get(j)) {
+                                ("ty", Some(Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Char(_) | Tok::ByteStr(_))) => false,
+                                ("path", Some(Tok::Ident(_) | Tok::P("::") | Tok::P("<"))) => true,
+                                ("path", _) => false,
+                                (_, None) => false,
+                                _ => true,
+                            };
+                            if !starts_ok {
+                                return None;
+                            }
                             let mut k = j;
                             let mut angle = 0i32; // inside `<..>` of a type or path
                             let typeish = frag == "ty" || frag == "path";
