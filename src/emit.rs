@@ -1250,6 +1250,10 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
         if ret != Ty::Unit && ret != Ty::Never {
             let (c, ty) = x.expr_coerce(t, &ret)?;
             x.consume(t, &ty);
+            let cl: Vec<String> = std::mem::take(&mut x.pending_clears);
+            if !cl.is_empty() {
+                body.push_str(&format!("  {}\n", cl.join(" ")));
+            }
             if x.resolve(&ty) == Ty::Never {
                 body.push_str(&format!("  {};\n", c));
             } else {
@@ -1263,7 +1267,8 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
             }
         } else {
             let (c, _) = x.expr(t, Some(&ret))?;
-            body.push_str(&format!("  {};\n", c));
+            let cl: Vec<String> = std::mem::take(&mut x.pending_clears);
+            body.push_str(&format!("  {} {};\n", cl.join(" "), c));
             let scope = x.scopes[0].clone();
             body.push_str(&format!("  {}\n", x.drop_calls(&scope)?));
         }
@@ -1521,6 +1526,9 @@ pub struct Fx<'a> {
     pub ret_label: Option<String>, // `return` inside an inlined closure body breaks out of this labeled block
     pub move_caps: HashMap<usize, Vec<(String, Ty, String)>>, // per `move` closure: (name, type, its own copy)
     pub ret_base: usize,           // scopes below this belong to an enclosing function (closure bodies)
+    pub moved_fields: HashMap<String, Vec<Vec<String>>>, // per local: field paths moved out of it
+    pub flags: HashSet<String>,        // locals with a runtime drop flag `df_<cname>` (dropped only while it is 1)
+    pub pending_clears: Vec<String>,   // flag clears for moves in the expression being emitted
     pub promote: bool, // const/static initializer: borrowed temporaries live forever (rvalue static promotion)
 }
 
@@ -1556,6 +1564,9 @@ impl<'a> Fx<'a> {
             scope_unlocks: HashMap::new(),
             freeable: HashSet::new(),
             promote: false,
+            flags: HashSet::new(),
+            moved_fields: HashMap::new(),
+            pending_clears: vec![],
             pending_free: None,
             ret_label: None,
             ret_base: 0,
@@ -1649,10 +1660,35 @@ impl<'a> Fx<'a> {
 
     // `e` was used by value: if it names a non-Copy variable, that variable is now moved out
     pub fn consume(&mut self, e: &Expr, t: &Ty) {
+        // moving a field out of a local (`let a = s.0;`): the rest of the local still drops, that field does not
+        if let Expr::Field(..) = e {
+            let mut path = Vec::new();
+            let mut cur = e;
+            while let Expr::Field(b, f) = cur {
+                path.push(f.clone());
+                cur = b;
+            }
+            if let Expr::Var(n) = cur {
+                if let Some((vt, c)) = self.lookup(n) {
+                    if !self.is_copy(t) && !matches!(self.resolve(&vt), Ty::Ref(..) | Ty::Boxed(_)) {
+                        path.reverse();
+                        let v = self.moved_fields.entry(c).or_default();
+                        if !v.contains(&path) {
+                            v.push(path);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if let Expr::Var(n) = e {
             if let Some((vt, c)) = self.lookup(n) {
                 if self.is_copy(&vt) || self.is_copy(t) {
                     return;
+                }
+                if self.flags.contains(&c) {
+                    // the drop flag records the move at run time (also inside loops and branches)
+                    self.pending_clears.push(format!("df_{} = 0;", c));
                 }
                 // a move inside a loop of a variable from outside it is not tracked (it may be the last iteration)
                 if self.decl_depth.get(&c).copied().unwrap_or(0) < self.loop_depth {
@@ -2192,7 +2228,14 @@ impl<'a> Fx<'a> {
 
     pub fn stmt(&mut self, s: &Stmt) -> R<String> {
         let before = self.pending_unlocks.len();
+        let clears_before = self.pending_clears.len();
         let code = self.stmt_inner(s)?;
+        let code = if self.pending_clears.len() > clears_before {
+            let cl: Vec<String> = self.pending_clears.drain(clears_before..).collect();
+            format!("{} {}", cl.join(" "), code)
+        } else {
+            code
+        };
         if self.pending_unlocks.len() == before {
             return Ok(code);
         }
@@ -2273,7 +2316,9 @@ impl<'a> Fx<'a> {
                     self.use_ty(&t);
                     let cn = self.fresh(n);
                     self.scopes.last_mut().unwrap().push((n.clone(), t.clone(), cn.clone()));
-                    return Ok(format!("{} {};", cty(&t), cn));
+                    // not yet initialised: its drop flag starts clear, assignment sets it
+                    self.flags.insert(cn.clone());
+                    return Ok(format!("{} {}; uint8_t df_{} = 0;", cty(&t), cn, cn));
                 };
                 // cloning a `move` closure copies the state it owns
                 if let (Expr::MCall(r, m, _, a), Pat::Bind(n)) = (e, p) {
@@ -2355,6 +2400,10 @@ impl<'a> Fx<'a> {
                 }
                 self.use_ty(&ty);
                 if let Pat::Wild = p {
+                    // `let _ = place;` neither moves nor drops the place
+                    if matches!(e, Expr::Var(n) if self.lookup(n).is_some()) {
+                        return Ok(format!("(void)({});", c));
+                    }
                     return self.drop_temp(e, c, &ty);
                 }
                 if let Pat::Bind(_) = p {
@@ -2362,7 +2411,13 @@ impl<'a> Fx<'a> {
                 }
                 if let Pat::Bind(n) = p {
                     let cn = self.fresh(n);
-                    let line = format!("{} {} = {};", cty(&ty), cn, c);
+                    let mut line = format!("{} {} = {};", cty(&ty), cn, c);
+                    let dt = self.deep(&ty);
+                    if !has_var(&dt) && needs_drop_glue(self.g, &dt, 0) {
+                        // a drop flag: the value is dropped at scope end only if no path moved it
+                        line.push_str(&format!(" uint8_t df_{} = 1;", cn));
+                        self.flags.insert(cn.clone());
+                    }
                     if self.pending_free.take().as_deref() == Some(n.as_str()) {
                         self.freeable.insert(cn.clone());
                     }
@@ -2423,6 +2478,20 @@ impl<'a> Fx<'a> {
     pub fn drop_calls(&mut self, scope: &[(String, Ty, String)]) -> R<String> {
         let mut s = String::new();
         for (_, t, c) in scope.iter().rev() {
+            if let Some(paths) = self.moved_fields.get(c).cloned() {
+                if !self.moved.contains_key(c) {
+                    let glue = self.drop_glue_except(c, t, &paths)?;
+                    s.push_str(&if self.flags.contains(c) && !glue.is_empty() { format!("if (df_{}) {{ {}}} ", c, glue) } else { glue });
+                }
+                continue;
+            }
+            if self.flags.contains(c) {
+                let glue = self.drop_glue(c, t)?;
+                if !glue.is_empty() {
+                    s.push_str(&format!("if (df_{}) {{ {}}} ", c, glue));
+                }
+                continue;
+            }
             if self.moved.contains_key(c) {
                 continue;
             }
@@ -2439,7 +2508,16 @@ impl<'a> Fx<'a> {
         for d in (depth..self.scopes.len()).rev() {
             let scope = self.scopes[d].clone();
             for (_, t, c) in scope.iter().rev() {
-                if !self.moved.contains_key(c) && c != "0" {
+                if let Some(paths) = self.moved_fields.get(c).cloned() {
+                    if !self.moved.contains_key(c) {
+                        s.push_str(&self.drop_glue_except(c, t, &paths)?);
+                    }
+                } else if self.flags.contains(c) {
+                    let glue = self.drop_glue(c, t)?;
+                    if !glue.is_empty() {
+                        s.push_str(&format!("if (df_{}) {{ {}}} ", c, glue));
+                    }
+                } else if !self.moved.contains_key(c) && c != "0" {
                     s.push_str(&self.drop_glue(c, t)?);
                 }
             }
@@ -2531,6 +2609,32 @@ impl<'a> Fx<'a> {
             return Ok(format!("{{ {} {} = {}; {}}}", cty(&rt), v, c, glue));
         }
         Ok(format!("{};", c))
+    }
+
+    // drop glue for a value some of whose fields were moved out: the remaining fields drop, in order
+    pub fn drop_glue_except(&mut self, c: &str, t: &Ty, moved: &[Vec<String>]) -> R<String> {
+        if moved.iter().any(|p| p.is_empty()) {
+            return Ok(String::new());
+        }
+        let t = self.deep(t);
+        let fields: Vec<(String, Ty)> = match &t {
+            Ty::Tuple(ts) => ts.iter().enumerate().map(|(k, x)| (k.to_string(), x.clone())).collect(),
+            _ => match struct_fields(self.g, &t) {
+                Some((fs, _)) => fs,
+                None => return self.drop_glue(c, &t),
+            },
+        };
+        let mut s = String::new();
+        for (f, ft) in fields {
+            let sub: Vec<Vec<String>> = moved.iter().filter(|p| p[0] == f).map(|p| p[1..].to_vec()).collect();
+            let fc = format!("({}).m_{}", c, f);
+            if sub.is_empty() {
+                s.push_str(&self.drop_glue(&fc, &ft)?);
+            } else {
+                s.push_str(&self.drop_glue_except(&fc, &ft, &sub)?);
+            }
+        }
+        Ok(s)
     }
 
     // run the destructors a value owns (its own Drop impl, then its fields', elements', payloads'); `c` is an lvalue
@@ -2710,8 +2814,14 @@ impl<'a> Fx<'a> {
         let ty = match &b.tail {
             Some(t) => {
                 let before = self.pending_unlocks.len();
+                let clears_before = self.pending_clears.len();
                 let (c, ty) = self.expr(t, expect)?;
                 self.consume(t, &ty);
+                if self.pending_clears.len() > clears_before {
+                    let cl: Vec<String> = self.pending_clears.drain(clears_before..).collect();
+                    s.push_str(&cl.join(" "));
+                    s.push(' ');
+                }
                 let scope = self.scopes.last().cloned().unwrap_or_default();
                 let mut drops = self.drop_calls(&scope)?;
                 let temps: Vec<String> = self.pending_unlocks.drain(before..).collect();
@@ -2973,6 +3083,24 @@ impl<'a> Fx<'a> {
                 if let (Expr::Var(n), "=") = (&**l, *op) {
                     if let Some((_, c)) = self.lookup(n) {
                         self.moved.remove(&c);
+                        self.moved_fields.remove(&c);
+                    }
+                }
+                if let (Expr::Field(..), "=") = (&**l, *op) {
+                    // assigning a moved-out field makes it live again
+                    let mut path = Vec::new();
+                    let mut cur = &**l;
+                    while let Expr::Field(b, f) = cur {
+                        path.push(f.clone());
+                        cur = b;
+                    }
+                    if let Expr::Var(n) = cur {
+                        if let Some((_, c)) = self.lookup(n) {
+                            path.reverse();
+                            if let Some(v) = self.moved_fields.get_mut(&c) {
+                                v.retain(|p| *p != path);
+                            }
+                        }
                     }
                 }
                 let (lc, lt) = self.expr(l, None)?;
@@ -2985,8 +3113,15 @@ impl<'a> Fx<'a> {
                     }
                     if let Expr::Var(n) = &**l {
                         // `x = x`: the place holds a value again
-                        if let Some((_, c)) = self.lookup(n) {
+                        if let Some((vt, c)) = self.lookup(n) {
                             self.moved.remove(&c);
+                            if self.flags.contains(&c) {
+                                // the old value (if any) drops, the new one is live
+                                let glue = self.drop_glue(&c, &vt)?;
+                                let cl: Vec<String> = std::mem::take(&mut self.pending_clears);
+                                let tmp = self.fresh("asg");
+                                return Ok((format!("({{ __auto_type {} = {}; {} if (df_{c}) {{ {}}} {c} = {}; df_{c} = 1; }})", tmp, rc, cl.join(" "), glue, tmp, c = c), Ty::Unit));
+                            }
                         }
                     }
                     (format!("({} = {})", lc, rc), Ty::Unit)
@@ -4801,9 +4936,17 @@ impl<'a> Fx<'a> {
                 }
                 None => "1".into(),
             };
+            let clears_before = self.pending_clears.len();
             let (bc, bt) = match &hint {
                 Some(h) if !matches!(self.resolve(h), Ty::Unit | Ty::Never | Ty::Var(_)) => self.expr_coerce(body, &h.clone())?,
                 _ => self.expr(body, hint.as_ref())?,
+            };
+            // moves in this arm clear their drop flags only when the arm runs
+            let bc = if self.pending_clears.len() > clears_before {
+                let cl: Vec<String> = self.pending_clears.drain(clears_before..).collect();
+                format!("({{ {} {}; }})", cl.join(" "), bc)
+            } else {
+                bc
             };
             self.scopes.pop();
             ty = self.join(&ty, &bt, "match arms")?;
