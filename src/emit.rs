@@ -2967,6 +2967,38 @@ impl<'a> Fx<'a> {
                 let addr = pat_has_ref(p) && is_addressable(e);
                 let tmp = if addr { format!("(*{})", tmp0) } else { tmp0.clone() };
                 let (_, binds) = self.pat_test(p, &tmp, &ty, false, true)?;
+                // a destructuring `let` moves what it binds by value out of a local: those parts no longer drop there
+                if matches!(e, Expr::Var(_)) && !pat_has_ref(p) {
+                    let binds_any = |q: &Pat| !matches!(q, Pat::Wild | Pat::Rest(None));
+                    match (p, self.resolve(&ty)) {
+                        (Pat::Tuple(ps), Ty::Tuple(ts)) if ps.len() == ts.len() => {
+                            for (k, (q, qt)) in ps.iter().zip(ts.iter()).enumerate() {
+                                if binds_any(q) {
+                                    self.consume(&Expr::Field(Box::new(e.clone()), k.to_string()), qt);
+                                }
+                            }
+                        }
+                        (Pat::Struct(_, fs, _), _) => {
+                            let ftys = struct_fields(self.g, &self.resolve(&ty)).map(|x| x.0).unwrap_or_default();
+                            for (f, q) in fs {
+                                if let (true, Some((_, ft))) = (binds_any(q), ftys.iter().find(|x| &x.0 == f)) {
+                                    self.consume(&Expr::Field(Box::new(e.clone()), f.clone()), &ft.clone());
+                                }
+                            }
+                        }
+                        (Pat::Variant(_, ps), rt) if struct_fields(self.g, &rt).map_or(false, |x| x.1 && x.0.len() == ps.len()) => {
+                            // a tuple struct: each part bound by value moves (Copy parts are copied)
+                            let ftys = struct_fields(self.g, &rt).unwrap().0;
+                            for (q, (f, ft)) in ps.iter().zip(ftys) {
+                                if binds_any(q) {
+                                    self.consume(&Expr::Field(Box::new(e.clone()), f), &ft);
+                                }
+                            }
+                        }
+                        (Pat::Slice(ps), Ty::Array(el, _)) if ps.iter().all(|q| binds_any(q)) && !self.is_copy(&el) => self.consume(e, &ty),
+                        _ => {}
+                    }
+                }
                 // the pattern may have settled the type (`let [a, b] = arr` fixes an inferred length)
                 let ct = cty(&self.norm_ty(&ty));
                 let mut line = if addr { format!("{}* {} = &({});", ct, tmp0, c) } else { format!("{} {} = {};", ct, tmp0, c) };
@@ -3648,6 +3680,7 @@ impl<'a> Fx<'a> {
                         Some(h) => self.expr_coerce(x, h)?,
                         None => self.expr(x, None)?,
                     };
+                    self.consume(x, &t); // a tuple literal owns its parts
                     let c = self.slot(c, &t);
                     parts.push(format!(".m_{} = {}", k, c));
                     tys.push(t);
@@ -3675,9 +3708,12 @@ impl<'a> Fx<'a> {
                     }
                     _ => self.expr(&xs[0], hint.as_ref())?,
                 };
+                // an array literal owns its elements
+                self.consume(&xs[0], &t0);
                 let mut parts = vec![self.slot(c0, &t0)];
                 for x in &xs[1..] {
                     let (c, _) = self.expr_coerce(x, &t0)?;
+                    self.consume(x, &t0);
                     parts.push(self.slot(c, &t0));
                 }
                 let t = Ty::Array(Box::new(t0), xs.len());
