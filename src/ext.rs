@@ -4872,6 +4872,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             ("len" | "count_bytes", 0) => (if is_string { format!("({}).len", c) } else { format!("((uint64_t)strlen({}))", s) }, Ty::Int("usize")),
             ("is_empty", 0) => (format!("({}[0] == 0)", s), Ty::Bool),
             ("as_str" | "as_ref" | "trim_matches_none" | "to_string_lossy" | "deref" | "borrow", 0) => (s, Ty::Str),
+            // `&str: Clone` copies the reference
+            ("clone", 0) if !is_string => (s, Ty::Str),
             ("as_ptr", 0) => (format!("((uint8_t*)({}))", s), Ty::Ptr(Box::new(Ty::Int("u8")), false)),
             ("to_str", 0) => {
                 let rt = Ty::Res(Box::new(Ty::Str), Box::new(Ty::Unit));
@@ -5277,6 +5279,14 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice" || m == "deref_mut");
                 self.use_ty(&st);
                 (wrap(format!("({}){{ {}, {} }};", cty(&st), p, len)), st)
+            }
+            ("copy_from_slice" | "clone_from_slice", 1) => {
+                // element-wise copy from a slice of the same length
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), false);
+                self.use_ty(&st);
+                let (o, _) = self.expr_coerce(&args[0], &st)?;
+                let cl = self.clone_code("__o.p[__k]", &el)?;
+                (wrap(format!("{} __o = {}; if (__o.len != {}) fl_panic(\"source slice length does not match destination slice length\"); for (uint64_t __k = 0; __k < __o.len; __k++) {}[__k] = {};", cty(&st), o, len, p, cl)), Ty::Unit)
             }
             ("starts_with" | "ends_with", 1) => {
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), false);
