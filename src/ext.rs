@@ -2423,7 +2423,11 @@ impl<'a> Fx<'a> {
                     let (vc, vt) = self.deref_code(&vc, &vt);
                     let tmp = self.fresh("dv");
                     let d = self.debug_code(&tmp, &vt, "__df")?;
-                    parts.push(format!("{{ {} {} = {}; {} }}", cty(&self.deep(&vt)), tmp, vc, d));
+                    if matches!(self.deep(&vt), Ty::Unit) {
+                        parts.push(format!("{{ (void)({}); {} }}", vc, d));
+                    } else {
+                        parts.push(format!("{{ {} {} = {}; {} }}", cty(&self.deep(&vt)), tmp, vc, d));
+                    }
                     n += 1;
                 }
                 ("entries", 1) => {

@@ -3529,6 +3529,39 @@ impl<'a> Fx<'a> {
             let cname = self.request(n, &gargs);
             return Ok((cname, t));
         }
+        // a constructor or trait method used as a function value: a closure that calls it
+        let arity = match n {
+            "Some" | "Ok" | "Err" | "Option::Some" | "Result::Ok" | "Result::Err" => Some(1),
+            _ => n.rsplit_once("::").and_then(|(tr, m)| {
+                let tr = tr.rsplit("::").next().unwrap_or(tr);
+                if let Some(sigs) = self.g.trait_sigs.get(tr) {
+                    sigs.iter().find(|f| f.name.rsplit("::").next() == Some(m)).map(|f| f.params.len() + f.self_kind.is_some() as usize)
+                } else if matches!(tr, "ToString" | "Clone" | "Debug" | "Display" | "Into" | "From" | "AsRef" | "Deref" | "Iterator" | "IntoIterator" | "Hash" | "Neg" | "Not") {
+                    Some(if m == "default" { 0 } else { 1 })
+                } else if matches!(tr, "Add" | "Sub" | "Mul" | "Div" | "Rem" | "PartialEq" | "PartialOrd" | "Ord" | "BitAnd" | "BitOr" | "BitXor") {
+                    Some(2)
+                } else if tr == "Default" {
+                    Some(0)
+                } else {
+                    None
+                }
+            }),
+        };
+        if let Some(k) = arity {
+            let ps: Vec<(Pat, Option<Ty>)> = (0..k).map(|i| (Pat::Bind(format!("__fa{}", i)), None)).collect();
+            let call = Expr::Call(n.to_string(), vec![], (0..k).map(|i| Expr::Var(format!("__fa{}", i))).collect());
+            return self.expr(&Expr::Closure(ps, Box::new(call)), expect);
+        }
+        if n.contains("::") {
+            let nn = self.norm(n);
+            if nn != n && !nn.contains("::") || (nn != n && self.g.consts.contains_key(&nn)) {
+                return self.var(&nn, expect);
+            }
+            let last = n.rsplit("::").next().unwrap_or(n);
+            if self.g.structs.contains_key(last) || self.g.funcs.contains_key(last) || self.g.statics.contains_key(last) || self.g.consts.contains_key(last) {
+                return self.var(last, expect);
+            }
+        }
         Err(format!("unknown variable `{}`", n))
     }
 
