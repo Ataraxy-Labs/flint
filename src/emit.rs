@@ -4162,6 +4162,19 @@ impl<'a> Fx<'a> {
         let ty = self.resolve(ty);
         let mut conds = Vec::new();
         let mut binds = Vec::new();
+        // a lowercase name that a `use` brings in as a unit variant of the matched enum is a path pattern
+        if let Pat::Bind(n) = p {
+            if !n.contains("::") && self.lookup(n).is_none() {
+                let normed = self.norm(n);
+                if normed != *n {
+                    if let Some((vt, _, fs)) = self.variant(n, Some(&ty)) {
+                        if fs.is_empty() && crate::syntax::type_key(&vt) == crate::syntax::type_key(ty.deref_all()) {
+                            return self.pat_test(&Pat::Variant(normed, vec![]), code, &ty, by_ref, irrefutable);
+                        }
+                    }
+                }
+            }
+        }
         if let Pat::RefBind(n, m) = p {
             // `ref x` / `ref mut x`: a reference to the matched place (in by-reference mode the same as a plain binding)
             if ty == Ty::Str {
