@@ -2519,6 +2519,17 @@ impl<'a> Parser<'a> {
                 Tok::P("{") | Tok::P("(") | Tok::P("[") => depth += 1,
                 Tok::P("}") | Tok::P(")") | Tok::P("]") => depth -= 1,
                 Tok::Ident(kw) if depth == 1 && matches!(kw.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "static" | "const" | "type") => {
+                    let after = self.t.get(k + 2).cloned().unwrap_or(Tok::Eof);
+                    let is_item = match kw.as_str() {
+                        "union" => matches!(after, Tok::P("{") | Tok::P("<")),
+                        "type" => matches!(after, Tok::P("=") | Tok::P("<")),
+                        "static" | "const" => after == Tok::P(":"),
+                        _ => true,
+                    };
+                    if !is_item {
+                        k += 1;
+                        continue;
+                    }
                     if let Some(Tok::Ident(n)) = self.t.get(k + 1) {
                         if (all || self.dup_items.contains(n)) && !names.contains(n) && self.t[k - 1] != Tok::P("$") && !(kw == "const" && n == "fn") {
                             names.push(n.clone());
@@ -3045,8 +3056,9 @@ impl<'a> Parser<'a> {
                 Ok(Expr::Str(s))
             }
             Tok::ByteStr(s) => {
+                // b"..." is a &[u8; N]
                 self.i += 1;
-                Ok(Expr::MCall(Box::new(Expr::Str(s)), "as_bytes".into(), vec![], vec![]))
+                Ok(Expr::Ref(false, Box::new(Expr::Array(s.bytes().map(|b| Expr::Int(format!("{}u8", b))).collect()))))
             }
             Tok::P("(") => {
                 self.i += 1;
@@ -3645,7 +3657,14 @@ fn scan_dup_items(t: &[Tok]) -> std::collections::HashSet<String> {
             _ => {}
         }
         if let (Tok::Ident(k), Some(Tok::Ident(n))) = (&t[i], t.get(i + 1)) {
-            let item = matches!(k.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "type" | "static" | "const");
+            let after = t.get(i + 2).cloned().unwrap_or(Tok::Eof);
+            let item = match k.as_str() {
+                "fn" | "struct" | "enum" | "trait" => true,
+                "union" => matches!(after, Tok::P("{") | Tok::P("<")),
+                "type" => matches!(after, Tok::P("=") | Tok::P("<")),
+                "static" | "const" => after == Tok::P(":"),
+                _ => false,
+            };
             if item && !stack.last().copied().unwrap_or(false) && n != "fn" && n != "mut" && n != "_" && !(i > 0 && t[i - 1] == Tok::P("$")) {
                 if !seen.insert(n.clone()) {
                     dup.insert(n.clone());

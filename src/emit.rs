@@ -2635,7 +2635,15 @@ impl<'a> Fx<'a> {
                             (format!("(({})((int64_t[]){{ {} }})[({}).tag])", cty(&t), tbl.join(", "), c), t.clone())
                         }
                     }
-                    _ => return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t))),
+                    (Ty::FnPtr(..), Ty::FnPtr(..)) if self.fits(&t, &from) => {
+                        self.unify(&t, &from, "cast")?;
+                        (c, t.clone())
+                    }
+                    (Ty::FnPtr(..), Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
+                    _ => match self.coerce(&c, &from, &t) {
+                        Some(cc) => (cc, t.clone()),
+                        None => return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t))),
+                    },
                 }
             }
             Expr::Print(kind, fmt, args) => self.print(*kind, fmt, args)?,
@@ -3075,6 +3083,7 @@ impl<'a> Fx<'a> {
         let t = self.deep(t);
         Ok(match &t {
             Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool => format!("({} == {})", a, b),
+            Ty::FnPtr(..) => format!("((void*)({}) == (void*)({}))", a, b),
             Ty::Str => format!("(strcmp({}, {}) == 0)", a, b),
             Ty::String => format!("({0}.len == {1}.len && memcmp({0}.p, {1}.p, {0}.len) == 0)", a, b),
             Ty::Unit => "1".into(),
@@ -3502,11 +3511,15 @@ impl<'a> Fx<'a> {
                     conds.push(format!("(strcmp({}.p, {}) == 0)", code, c));
                 } else {
                     let rt = self.resolve(&ty);
-                    if let (Ty::Ref(..), Ty::Ref(..)) = (&rt, self.resolve(&t)) {
-                        // b"abc" against a byte slice / array reference: compare contents as &[u8]
+                    let lt = self.resolve(&t);
+                    let byte_lit = matches!(&lt, Ty::Ref(i, _) if matches!(&**i, Ty::Array(e, _) | Ty::Slice(e) if **e == Ty::Int("u8")));
+                    if matches!((&rt, &lt), (Ty::Ref(..), Ty::Ref(..))) || (byte_lit && matches!(rt, Ty::Array(..))) {
+                        // b"abc" against a byte slice / array (reference): compare contents as &[u8]
                         let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
                         self.use_ty(&st);
-                        let sc = if self.fits(&st, &rt) { code.to_string() } else { self.coerce(code, &rt, &st).ok_or("byte-string pattern against a non-byte value")? };
+                        let (code_s, rt_s) = if matches!(rt, Ty::Array(..)) { (format!("(&{})", code), Ty::Ref(Box::new(rt.clone()), false)) } else { (code.to_string(), rt.clone()) };
+                        let sc = if self.fits(&st, &rt_s) { code_s } else { self.coerce(&code_s, &rt_s, &st).ok_or("byte-string pattern against a non-byte value")? };
+                        let c = if self.fits(&st, &lt) { c } else { self.coerce(&c, &lt, &st).ok_or("byte-string pattern against a non-byte value")? };
                         let (a, b) = (self.fresh("pa"), self.fresh("pb"));
                         let eq = self.eq_code(&a, &b, &st)?;
                         conds.push(format!("({{ {0} {1} = {2}; {0} {3} = {4}; {5}; }})", cty(&st), a, sc, b, c, eq));
@@ -3688,7 +3701,12 @@ impl<'a> Fx<'a> {
                         return Err("type annotations needed before matching on this value".into());
                     }
                     _ if ps.is_empty() && self.g.consts.contains_key(name.as_str()) => {
-                        let (c, t) = self.var(name, Some(&ty))?;
+                        let (c, t) = self.var(name, None)?;
+                        // a reference constant against the (auto-dereferenced) value: compare the referents
+                        let (c, t) = match (self.resolve(&t), self.resolve(&ty)) {
+                            (Ty::Ref(i, _), r) if !matches!(r, Ty::Ref(..)) && !matches!(*i, Ty::Slice(_) | Ty::Str | Ty::Dyn(_)) => (format!("(*{})", c), *i),
+                            _ => (c, t),
+                        };
                         self.unify(&ty, &t, "pattern")?;
                         let rt = self.resolve(&ty);
                         conds.push(if rt == Ty::Str { format!("(strcmp({}, {}) == 0)", code, c) } else if matches!(rt, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool) { format!("({} == {})", code, c) } else {
