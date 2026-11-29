@@ -4320,6 +4320,21 @@ impl<'a> Fx<'a> {
                     return Ok((conds, binds));
                 }
                 Pat::Wild => return Ok((conds, binds)),
+                Pat::Variant(name, qs) if qs.is_empty() && !slice && matches!(self.g.consts.get(self.norm(name).as_str()), Some(Ty::Ref(..))) => {
+                    // a reference-typed constant as a pattern: compare what both point at
+                    let (cc, ct) = self.var(name, Some(&ty))?;
+                    if let Ty::Ref(ci, _) = self.resolve(&ct) {
+                        self.unify(inner, &ci, "pattern")?;
+                        let it = self.resolve(inner);
+                        if matches!(it, Ty::Unit) {
+                            return Ok((conds, binds));
+                        }
+                        let (a, b) = (self.fresh("ca"), self.fresh("cb"));
+                        let eq = self.eq_code(&a, &b, &it)?;
+                        conds.push(format!("({{ {0} {1} = *({2}); {0} {3} = *({4}); {5}; }})", cty(&it), a, code, b, cc, eq));
+                        return Ok((conds, binds));
+                    }
+                }
                 Pat::Ref(q) if !boxed => return self.pat_test(q, &format!("(*{})", code), inner, false, irrefutable),
                 _ if !slice => return self.pat_test(p, &format!("(*{})", code), inner, !boxed || by_ref, irrefutable),
                 _ => {}
