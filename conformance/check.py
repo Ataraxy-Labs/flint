@@ -20,7 +20,7 @@ def check(path):
     src = open(path, encoding="utf8", errors="replace").read()
     ref = CACHE.get(hashlib.sha1(src.encode()).hexdigest())
     if ref is None or "skip" in ref:
-        return "no rustc reference recorded"
+        return "SKIP"  # an auxiliary file another test includes (a module, an include! target), not a test itself
     with tempfile.TemporaryDirectory() as d:
         rc, _, err = run([FLINT, "build", os.path.abspath(path), "-o", "f", "--cache", os.path.join(d, "c")], d, 120)
         if rc != 0:
@@ -36,7 +36,9 @@ def check(path):
 bad = 0
 for f in sys.argv[1:]:
     why = check(f)
-    if why:
+    if why == "SKIP":
+        print(f"SKIP {f}: auxiliary file, not a test")
+    elif why:
         bad += 1
         print(f"FAIL {f}: {why}")
     else:
