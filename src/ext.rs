@@ -224,7 +224,14 @@ impl<'a> Fx<'a> {
         if args.len() != params.len() {
             return Err(format!("{} takes {} arguments, given {}", name, params.len(), args.len()));
         }
-        for (a, p) in args.iter().zip(&params) {
+        for (k, (a, p)) in args.iter().zip(&params).enumerate() {
+            // a closure for a parameter bounded by `F: Fn(A) -> R`: type its body against the bound first
+            let bound = match &f.params[k].1 {
+                Ty::Param(pn) => f.fn_bounds.iter().find(|b| &b.0 == pn).map(|b| self.norm_ty(&subst(&b.1, &map))),
+                _ => None,
+            };
+            let typed = bound.and_then(|bt| self.closure_against_bound(a, &bt));
+            let a = typed.as_ref().unwrap_or(a);
             let (c, ct) = self.expr_coerce(a, p)?;
             self.consume(a, &ct);
             cs.push(self.slot(c, p));
@@ -235,6 +242,44 @@ impl<'a> Fx<'a> {
 
     fn adapt_receiver(&mut self, mut c: String, t: Ty, lv: bool, sk: SelfKind, owner: &Ty) -> R<String> {
         let mut t = self.resolve(&t);
+        if sk == SelfKind::Value {
+            // impls for reference types (`impl Tr for &[T]` / `for &S`) take the reference itself as self
+            if let Ty::Ref(oi, _) = self.resolve(owner) {
+                let mut c2 = c.clone();
+                let mut t2 = t.clone();
+                loop {
+                    if let Ty::Ref(..) = t2 {
+                        if self.fits(owner, &t2) {
+                            self.unify(owner, &t2, "method receiver")?;
+                            return Ok(c2);
+                        }
+                    }
+                    if self.fits(&oi, &t2) && !matches!(self.resolve(&oi), Ty::Ref(..)) {
+                        self.unify(&oi, &t2, "method receiver")?;
+                        return Ok(if lv && c2 == c { format!("(&{})", c2) } else if c2 != c { c2.strip_prefix("(*").and_then(|x| x.strip_suffix(')')).map(|x| x.to_string()).unwrap_or_else(|| format!("(&{})", c2)) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t2), c2) });
+                    }
+                    match t2.clone() {
+                        Ty::Ref(i, _) if !matches!(self.resolve(&i), Ty::Slice(_)) => {
+                            c2 = format!("(*{})", c2);
+                            t2 = self.resolve(&i);
+                        }
+                        Ty::Vec(e) => {
+                            // Vec<T> auto-refs to &[T]
+                            let st = Ty::Ref(Box::new(Ty::Slice(e.clone())), false);
+                            if self.fits(owner, &st) {
+                                self.unify(owner, &st, "method receiver")?;
+                                let vt = Ty::Vec(e);
+                                self.use_ty(&st);
+                                self.use_ty(&vt);
+                                return Ok(format!("({{ {}* __v = &{}; ({}){{ __v->p, __v->len }}; }})", cty(&vt), c2, cty(&st)));
+                            }
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+        }
         loop {
             match t.clone() {
                 Ty::Ref(i, _) | Ty::Boxed(i) if matches!(self.resolve(&i), Ty::Ref(..) | Ty::Boxed(_)) || sk == SelfKind::Value => {
@@ -262,6 +307,14 @@ impl<'a> Fx<'a> {
     }
 
     pub fn call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        if !targs.is_empty() && self.lookup(name).is_none() {
+            // Some::<T>(x) / E::V::<T>(x): the type arguments fix the enum type
+            if let Some(h) = self.turbofish_hint(name, targs) {
+                let (c, t) = self.call(name, &[], args, Some(&h))?;
+                self.unify(&h, &t, "value")?;
+                return Ok((c, t));
+            }
+        }
         let targs: Vec<Ty> = targs.iter().map(|t| self.src_ty(t)).collect();
         let normed = if self.lookup(name).is_some() { name.to_string() } else { self.norm(name) };
         let name = normed.as_str();
@@ -654,6 +707,16 @@ impl<'a> Fx<'a> {
             ("Box::new", 1) if matches!(&exp, Some(Ty::FnBox(..))) => {
                 let w = exp.clone().unwrap();
                 return Ok(Some(self.expr_coerce(&args[0], &w)?));
+            }
+            ("Box::new", 1) if matches!(&exp, Some(Ty::Vec(_))) => {
+                // Box<[T]> (represented as Vec<T>) from an array
+                let w = exp.clone().unwrap();
+                let (c, t) = self.expr(&args[0], None)?;
+                if let Some(c2) = self.array_to_vec(&c, &t, &w)? {
+                    return Ok(Some((c2, w)));
+                }
+                self.unify(&w, &t, "value")?;
+                (c, t)
             }
             ("Box::new", 1) => {
                 let hint = match &exp {
@@ -1181,6 +1244,54 @@ impl<'a> Fx<'a> {
         Ok((format!("({{ {blk}* __b = calloc(1, sizeof *__b); __b->env = ({env_t}){{ {} }}; pthread_t __th; __atomic_fetch_add(&fl_threads_running, 1, __ATOMIC_SEQ_CST); pthread_create(&__th, 0, fl_thread_{k}, __b); __b->h.m_th = (uint64_t)__th; &__b->h; }})", inits.join(", ")), rt))
     }
 
+    // type a closure's body with the parameter types of a `Fn(A..) -> R` bound (a dry run: the code is dropped),
+    // unify its result with R and write the now-known parameter types into the closure as annotations
+    pub fn closure_against_bound(&mut self, a: &Expr, bt: &Ty) -> Option<Expr> {
+        let Ty::FnBox(pts, rt) = self.resolve(bt) else { return None };
+        let (ps, body, var_id) = match a {
+            Expr::Closure(ps, b) => (ps.clone(), (**b).clone(), None),
+            Expr::Var(n) => match self.lookup(n) {
+                Some((Ty::Closure(id), _)) if id < GLOBAL_CLOSURE => {
+                    let (ps, b) = self.closures[id].clone();
+                    (ps, b, Some(id))
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if ps.len() != pts.len() {
+            return None;
+        }
+        self.closures.push((ps.clone(), body.clone()));
+        let id = self.closures.len() - 1;
+        let saved_moved = self.moved.clone();
+        let saved_unlocks = self.pending_unlocks.len();
+        let args: Vec<(String, Ty)> = pts.iter().map(|t| ("0".to_string(), t.clone())).collect();
+        let r = self.apply_closure(id, args);
+        self.moved = saved_moved;
+        self.pending_unlocks.truncate(saved_unlocks);
+        if let Ok((_, t)) = r {
+            if self.resolve(&t) != Ty::Never {
+                let _ = self.unify(&rt, &t, "closure result");
+            }
+        }
+        let ps2: Vec<(Pat, Option<Ty>)> = ps
+            .iter()
+            .zip(&pts)
+            .map(|((p, ann), pt)| {
+                let d = self.deep(pt);
+                (p.clone(), if ann.as_ref().map_or(true, has_var) && !has_var(&d) && !is_flex(&d) { Some(d) } else { ann.clone() })
+            })
+            .collect();
+        match var_id {
+            Some(id) => {
+                self.closures[id].0 = ps2;
+                None
+            }
+            None => Some(Expr::Closure(ps2, Box::new(body))),
+        }
+    }
+
     pub fn apply_closure(&mut self, id: usize, args: Vec<(String, Ty)>) -> R<(String, Ty)> {
         let (ps, body) = self.closures[id].clone();
         if ps.len() != args.len() {
@@ -1415,6 +1526,22 @@ impl<'a> Fx<'a> {
         if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
             return Ok((rc, rt));
         }
+        if m == "clone" && args.is_empty() {
+            // Box<T>::clone: a fresh box holding a clone of the contents
+            let (mut c0, mut t0) = (rc.clone(), self.resolve(&rt));
+            while let Ty::Ref(i, _) = t0.clone() {
+                c0 = format!("(*{})", c0);
+                t0 = self.resolve(&i);
+            }
+            if let Ty::Boxed(i) = &t0 {
+                if !matches!(self.resolve(i), Ty::Dyn(_)) {
+                    let inner = self.resolve(i);
+                    let cl = self.clone_code("(*__bs)", &inner)?;
+                    self.use_ty(&inner);
+                    return Ok((format!("({{ {0}* __bs = {1}; {0}* __b = malloc(sizeof({0}) ? sizeof({0}) : 1); *__b = {2}; __b; }})", fty(&inner), c0, cl), t0));
+                }
+            }
+        }
         let lv = is_lvalue(recv);
         let (bc, bt) = self.deref_code(&rc, &rt);
         let bt = self.resolve(&bt);
@@ -1515,6 +1642,15 @@ impl<'a> Fx<'a> {
         if !matches!(bt, Ty::Named(_) | Ty::App(..)) {
             if let Some((name, gargs)) = self.resolve_method(&bt, m)? {
                 return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
+            }
+        }
+        if let Ty::Vec(e) | Ty::Array(e, _) = &bt {
+            // a user trait implemented for slices (`impl Tr for &[T]` / `for [T]`), reached through Vec / array auto-ref
+            let st = Ty::Slice(e.clone());
+            if self.g.funcs.contains_key(&format!("slice::{}", m)) {
+                if let Some((name, gargs)) = self.resolve_method(&st, m)? {
+                    return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
+                }
             }
         }
         let blv = lv || bc.starts_with("(*");
@@ -2099,6 +2235,9 @@ impl<'a> Fx<'a> {
         };
         let el = self.resolve(&el);
         let nargs = args.len();
+        if is_vec && args.is_empty() && matches!(m, "into_boxed_slice" | "into_vec") {
+            return Ok((c.to_string(), t)); // Box<[T]> is represented as Vec<T>
+        }
         // pointer and length expressions over a stable base
         let base = self.fresh("sq");
         let (bind, p, len) = match &t {
@@ -3110,8 +3249,9 @@ pub fn free_vars(e: &Expr, out: &mut Vec<String>) {
 
 pub fn pat_names(p: &Pat) -> Vec<String> {
     match p {
-        Pat::Bind(n) => vec![n.clone()],
-        Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) => ps.iter().flat_map(pat_names).collect(),
+        Pat::Bind(n) | Pat::RefBind(n, _) | Pat::Rest(Some(n)) => vec![n.clone()],
+        Pat::At(n, q) => std::iter::once(n.clone()).chain(pat_names(q)).collect(),
+        Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().flat_map(pat_names).collect(),
         Pat::Struct(_, fs, _) => fs.iter().flat_map(|(_, p)| pat_names(p)).collect(),
         Pat::Ref(p) => pat_names(p),
         _ => vec![],
