@@ -1487,6 +1487,8 @@ impl<'a> Parser<'a> {
             "u64" => Ty::Int("u64"),
             "isize" => Ty::Int("isize"),
             "usize" => Ty::Int("usize"),
+            "i128" => Ty::Int("i128"),
+            "u128" => Ty::Int("u128"),
             "f32" => Ty::Float("f32"),
             "f64" => Ty::Float("f64"),
             "bool" => Ty::Bool,

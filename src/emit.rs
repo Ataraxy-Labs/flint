@@ -333,6 +333,8 @@ pub fn ity(n: &str) -> &'static str {
         "u8" => "uint8_t",
         "u16" => "uint16_t",
         "u32" => "uint32_t",
+        "i128" => "fl_i128",
+        "u128" => "fl_u128",
         _ => "uint64_t",
     }
 }
@@ -460,6 +462,7 @@ pub fn int_bits(t: &Ty) -> u32 {
             "i16" | "u16" => 16,
             "i32" | "u32" => 32,
             "i64" | "u64" | "isize" | "usize" => 64,
+            "i128" | "u128" => 128,
             _ => 32,
         },
         _ => 64,
@@ -2670,9 +2673,9 @@ impl<'a> Fx<'a> {
     }
 
     pub fn int_lit(&self, s: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
-        const SUF: &[&str] = &["usize", "isize", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
+        const SUF: &[&str] = &["usize", "isize", "i128", "u128", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
         let hex = s.starts_with("0x");
-        let suf = SUF.iter().find(|x| s.ends_with(**x) && (!hex || x.len() >= 3) && s.len() > x.len());
+        let suf = SUF.iter().find(|x| s.ends_with(**x) && s.len() > x.len()); let _ = hex;
         let (digits, ty) = match suf {
             Some(x) => (&s[..s.len() - x.len()], Ty::Int(x)),
             None => (
@@ -2694,6 +2697,9 @@ impl<'a> Fx<'a> {
             digits.parse()
         }
         .map_err(|_| format!("bad integer literal {}", s))?;
+        if v > u64::MAX as u128 {
+            return Ok((format!("(({0})(((fl_u128){1}ULL << 64) | (fl_u128){2}ULL))", cty(&ty), (v >> 64) as u64, v as u64), ty));
+        }
         Ok((format!("(({}){}ULL)", cty(&ty), v), ty))
     }
 
@@ -3601,7 +3607,10 @@ impl<'a> Fx<'a> {
                 let bits = if is_flex(&lt) { 32 } else { int_bits(&lt) };
                 format!("(({})({} {} (({}) & {})))", c, lc, op, rc, bits - 1)
             }
-            "+" | "-" | "*" if signed(&lt) => format!("(({0})((uint64_t)({1}) {2} (uint64_t)({3})))", c, lc, op, rc),
+            "+" | "-" | "*" if signed(&lt) => {
+                let u = if int_bits(&lt) == 128 { "fl_u128" } else { "uint64_t" };
+                format!("(({0})(({4})({1}) {2} ({4})({3})))", c, lc, op, rc, u)
+            }
             _ => format!("(({})({} {} {}))", c, lc, op, rc),
         })
     }
@@ -4666,6 +4675,9 @@ impl<'a> Fx<'a> {
             return Ok(format!("{{ char __b[80]; fl_exp(__b, (double)({}), {}, {}); fl_out({}, __b, {}, {}, {}, 1); }}", c, prec, (sp.kind == 'E') as u8, stream, w, al, fill));
         }
         Ok(match &t {
+            Ty::Int(n) if *n == "i128" || *n == "u128" => {
+                format!("{{ char __b[48]; fl_fmt128(__b, (fl_u128)({}), {}, {}); fl_out({}, __b, {}, {}, {}, 1); }}", c, signed(&t) as u8, sp.plus as u8, stream, w, al, fill)
+            }
             Ty::Int(_) => {
                 let (f, cast) = if signed(&t) { (if sp.plus { "%+lld" } else { "%lld" }, "(long long)") } else { ("%llu", "(unsigned long long)") };
                 format!("{{ char __b[48]; snprintf(__b, sizeof __b, \"{}\", {}({})); fl_out({}, __b, {}, {}, {}, 1); }}", f, cast, c, stream, w, al, fill)
