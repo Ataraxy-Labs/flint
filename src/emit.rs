@@ -1499,6 +1499,7 @@ pub struct LoopCtx {
 
 pub struct Fx<'a> {
     pub g: &'a Globals,
+    pub want_mut: bool, // evaluating a place that will be written or mutably borrowed (picks DerefMut / IndexMut)
     pub scopes: Vec<Vec<(String, Ty, String)>>,
     pub n: usize,
     pub ret: Ty,
@@ -1540,6 +1541,7 @@ impl<'a> Fx<'a> {
     pub fn new(g: &'a Globals, ret: Ty, sub: HashMap<String, Ty>) -> Self {
         Fx {
             g,
+            want_mut: false,
             scopes: vec![vec![]],
             n: 0,
             ret,
@@ -2032,6 +2034,16 @@ impl<'a> Fx<'a> {
     // implicit conversions at coercion sites: &String -> &str, &Vec<T> / &[T; N] -> &[T], &Box<T> -> &T, &&T -> &T
     pub fn coerce(&mut self, code: &str, from: &Ty, to: &Ty) -> Option<String> {
         let (from, to) = (self.resolve(from), self.resolve(to));
+        // &Box<dyn Tr> -> &dyn Tr: the box already is the object
+        if let (Ty::Ref(a, _), Ty::Ref(b, _)) = (&from, &to) {
+            if let (Ty::Boxed(ai), Ty::Dyn(tb)) = (self.resolve(a), self.resolve(b)) {
+                if let Ty::Dyn(ta) = self.resolve(&ai) {
+                    if ta == tb {
+                        return Some(format!("(*{})", code));
+                    }
+                }
+            }
+        }
         // &dyn Sub -> &dyn Super (Box too): the sub-trait's vtable holds its supertraits' vtables after its methods
         if let (Ty::Boxed(a) | Ty::Ref(a, _), Ty::Boxed(b) | Ty::Ref(b, _)) = (&from, &to) {
             if let (Ty::Dyn(ta), Ty::Dyn(tb)) = (self.resolve(a), self.resolve(b)) {
@@ -2103,6 +2115,21 @@ impl<'a> Fx<'a> {
                 if self.fits(s, &inner) && !matches!(self.resolve(s), Ty::Slice(_)) {
                     self.unify(s, &inner, "deref").ok()?;
                     return Some(format!("(&{})", c));
+                }
+                // deref coercion through a user Deref impl: &W -> &W::Target (DerefMut for &mut)
+                if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&inner) {
+                    if self.g.impls.contains(&(n.clone(), "Deref".into())) {
+                        let meth = if *m2 && self.resolve_method(&self.resolve(&inner), "deref_mut").ok()?.is_some() { "deref_mut" } else { "deref" };
+                        let (name, gargs) = self.resolve_method(&self.resolve(&inner), meth).ok()??;
+                        let (dc, dt) = self.call_with_codes(&name, gargs, (format!("(&{})", c), Ty::Ref(Box::new(self.resolve(&inner)), *m2), false), vec![]).ok()?;
+                        if let Ty::Ref(di, _) = self.resolve(&dt) {
+                            if self.fits(s, &di) {
+                                self.unify(s, &di, "deref").ok()?;
+                                return Some(dc);
+                            }
+                            return self.coerce(&dc, &Ty::Ref(di, *m2), &to);
+                        }
+                    }
                 }
                 let _ = i;
                 None
@@ -2611,6 +2638,14 @@ impl<'a> Fx<'a> {
         Ok(format!("{};", c))
     }
 
+    // where a trait object's vtable keeps the concrete type's drop glue: after the methods and supertrait vtables
+    pub fn dyn_drop_index(&self, tr: &str) -> usize {
+        match self.g.trait_sigs.get(tr) {
+            Some(sigs) => sigs.len() + self.g.trait_supers.get(tr).map_or(0, |v| v.len()),
+            None => 1, // Debug / Display / Any / Send / Sync: one entry before it
+        }
+    }
+
     // drop glue for a value some of whose fields were moved out: the remaining fields drop, in order
     pub fn drop_glue_except(&mut self, c: &str, t: &Ty, moved: &[Vec<String>]) -> R<String> {
         if moved.iter().any(|p| p.is_empty()) {
@@ -2657,6 +2692,11 @@ impl<'a> Fx<'a> {
                 let k = self.fresh("dk");
                 let inner = self.drop_glue(&format!("({}).a[{}]", c, k), e)?;
                 format!("for (uint64_t {k} = 0; {k} < {n}; {k}++) {{ {inner}}} ")
+            }
+            Ty::Boxed(i) if matches!(**i, Ty::Dyn(_)) => {
+                let Ty::Dyn(tr) = &**i else { unreachable!() };
+                let k = self.dyn_drop_index(tr);
+                format!("{{ fl_dyn __dg = {}; void (*__df)(void*) = (void (*)(void*))__dg.vt[{}]; if (__df) __df(__dg.d); }} ", c, k)
             }
             Ty::Boxed(i) => self.drop_glue(&format!("(*{})", c), i)?,
             Ty::Opt(i) => format!("if (({}).tag) {{ {}}} ", c, self.drop_glue(&format!("({}).val", c), i)?),
@@ -2951,8 +2991,20 @@ impl<'a> Fx<'a> {
                 ("0".into(), Ty::Closure(self.closures.len() - 1))
             }
             Expr::Field(x, f) => {
+                let wm = self.want_mut;
                 let (c, t) = self.expr(x, None)?;
                 let (c, t) = self.deref_code(&c, &t);
+                if let Ty::Named(n) | Ty::App(n, _) = &t {
+                    // a field the type does not have, through its Deref target (x.f is (*x).f)
+                    let has = struct_fields(self.g, &t).map_or(false, |(fs, _)| fs.iter().any(|(k, _)| k == f));
+                    if !has && self.g.impls.contains(&(n.clone(), "Deref".into())) {
+                        self.want_mut = wm;
+                        let e = Expr::Field(Box::new(Expr::Deref(x.clone())), f.clone());
+                        let r = self.expr(&e, expect);
+                        self.want_mut = false;
+                        return r;
+                    }
+                }
                 let ft = match &t {
                     Ty::Named(_) | Ty::App(..) => {
                         let (fs, _) = struct_fields(self.g, &t).ok_or_else(|| format!("no field {} on {}", f, show(&t)))?;
@@ -3103,7 +3155,10 @@ impl<'a> Fx<'a> {
                         }
                     }
                 }
-                let (lc, lt) = self.expr(l, None)?;
+                self.want_mut = true;
+                let lr = self.expr(l, None);
+                self.want_mut = false;
+                let (lc, lt) = lr?;
                 if *op == "=" {
                     let (rc, rt) = self.expr_coerce(r, &lt)?;
                     self.consume(r, &rt);
@@ -3301,6 +3356,17 @@ impl<'a> Fx<'a> {
                 if let Expr::Deref(y) = &**x {
                     // &*p reborrows; &*string / &*vec / &**ref_string reach the unsized str / [T]
                     let (c, t) = self.expr(y, None)?;
+                    if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
+                        if self.g.impls.contains(&(n.clone(), "Deref".into())) {
+                            // &*x / &mut *x through a user Deref / DerefMut
+                            let meth = if *m && self.resolve_method(&self.resolve(&t), "deref_mut")?.is_some() { "deref_mut" } else { "deref" };
+                            let call = Expr::MCall(y.clone(), meth.into(), vec![], vec![]);
+                            let (dc, dt) = self.expr(&call, None)?;
+                            if let Ty::Ref(i, _) = self.resolve(&dt) {
+                                return Ok((dc, Ty::Ref(i, *m)));
+                            }
+                        }
+                    }
                     return Ok(match self.resolve(&t) {
                         Ty::String => (format!("({}).p", c), Ty::Str),
                         Ty::Str => (c, Ty::Str),
@@ -3326,7 +3392,10 @@ impl<'a> Fx<'a> {
                     },
                     _ => None,
                 };
-                let (c, t) = self.expr(x, inner.as_ref())?;
+                self.want_mut = *m;
+                let r = self.expr(x, inner.as_ref());
+                self.want_mut = false;
+                let (c, t) = r?;
                 if self.resolve(&t) == Ty::Str && !m {
                     // &"lit" and &&str: keep a &&str
                     let code = if is_lvalue(x) { format!("(&{})", c) } else { format!("(&((const char*[1]){{ {} }})[0])", c) };
@@ -3360,7 +3429,22 @@ impl<'a> Fx<'a> {
                 (code, Ty::Ref(Box::new(t), *m))
             }
             Expr::Deref(x) => {
+                let wm = std::mem::replace(&mut self.want_mut, false);
                 let (c, t) = self.expr(x, None)?;
+                if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
+                    // a user Deref / DerefMut impl: *x is *x.deref() (or *x.deref_mut() where the place is written)
+                    if self.g.impls.contains(&(n.clone(), "Deref".into())) {
+                        let m = if wm && self.resolve_method(&self.resolve(&t), "deref_mut")?.is_some() { "deref_mut" } else { "deref" };
+                        let call = Expr::MCall(x.clone(), m.into(), vec![], vec![]);
+                        let (dc, dt) = self.expr(&call, None)?;
+                        if let Ty::Ref(i, _) = self.resolve(&dt) {
+                            if matches!(self.resolve(&i), Ty::Slice(_)) {
+                                return Ok((dc, *i)); // [T] shares the representation of &[T]
+                            }
+                            return Ok((format!("(*{})", dc), *i));
+                        }
+                    }
+                }
                 match self.resolve(&t) {
                     // `[T]` shares the fat representation of `&[T]`
                     Ty::Ref(i, _) if matches!(self.resolve(&i), Ty::Slice(_)) => (c, *i),
@@ -3552,6 +3636,11 @@ impl<'a> Fx<'a> {
                     Ty::Ref(i, true) if matches!(self.resolve(&i), Ty::String) => {
                         let parts = self.format(&f, args, "__ms")?;
                         (format!("({{ fl_string* __ws = {}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {} fclose(__ms); fl_str_push_str(__ws, __mb, __ml); free(__mb); ({}){{ .tag = 0 }}; }})", tc, parts.join(" "), cty(&rt)), rt)
+                    }
+                    Ty::Ref(i, _) | Ty::Boxed(i) if matches!(self.resolve(&i), Ty::Dyn(ref d) if d == "Write") => {
+                        // a dyn io::Write: format, then hand the bytes to the object's write entry
+                        let parts = self.format(&f, args, "__ms")?;
+                        (format!("({{ fl_dyn __dw = {}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {} fclose(__ms); ((size_t (*)(void*, const uint8_t*, size_t))__dw.vt[0])(__dw.d, (const uint8_t*)__mb, __ml); free(__mb); ({}){{ .tag = 0 }}; }})", tc, parts.join(" "), cty(&rt)), rt)
                     }
                     t => return Err(format!("write! needs a Formatter or &mut String, found {}", show(&self.deep(&t)))),
                 }
@@ -4475,6 +4564,21 @@ impl<'a> Fx<'a> {
                     return Ok((conds, binds));
                 }
                 Pat::Wild => return Ok((conds, binds)),
+                Pat::Variant(name, qs) if qs.is_empty() && !slice && matches!(self.g.consts.get(self.norm(name).as_str()), Some(Ty::Ref(..))) => {
+                    // a reference-typed constant as a pattern: compare what both point at
+                    let (cc, ct) = self.var(name, Some(&ty))?;
+                    if let Ty::Ref(ci, _) = self.resolve(&ct) {
+                        self.unify(inner, &ci, "pattern")?;
+                        let it = self.resolve(inner);
+                        if matches!(it, Ty::Unit) {
+                            return Ok((conds, binds));
+                        }
+                        let (a, b) = (self.fresh("ca"), self.fresh("cb"));
+                        let eq = self.eq_code(&a, &b, &it)?;
+                        conds.push(format!("({{ {0} {1} = *({2}); {0} {3} = *({4}); {5}; }})", cty(&it), a, code, b, cc, eq));
+                        return Ok((conds, binds));
+                    }
+                }
                 Pat::Ref(q) if !boxed && slice => return self.pat_test(q, code, inner, false, irrefutable),
                 Pat::Ref(q) if !boxed => return self.pat_test(q, &format!("(*{})", code), inner, false, irrefutable),
                 _ if !slice => return self.pat_test(p, &format!("(*{})", code), inner, !boxed || by_ref, irrefutable),
@@ -5335,7 +5439,8 @@ pub fn needs_drop_glue(g: &Globals, t: &Ty, depth: usize) -> bool {
     }
     match t {
         Ty::Vec(i) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Map(_, i, _) => needs_drop_glue(g, i, depth + 1),
-        Ty::Boxed(i) => !matches!(**i, Ty::Dyn(_)) && needs_drop_glue(g, i, depth + 1),
+        Ty::Boxed(i) if matches!(**i, Ty::Dyn(_)) => true, // the vtable's drop entry decides
+        Ty::Boxed(i) => needs_drop_glue(g, i, depth + 1),
         Ty::Tuple(ts) => ts.iter().any(|x| needs_drop_glue(g, x, depth + 1)),
         Ty::Res(a, b) => needs_drop_glue(g, a, depth + 1) || needs_drop_glue(g, b, depth + 1),
         Ty::Named(n) | Ty::App(n, _) => {

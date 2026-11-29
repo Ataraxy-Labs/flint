@@ -229,6 +229,33 @@ impl<'a> Fx<'a> {
 
     // the function implementing method `m` for type `t`, with its type arguments (impl generics bound from `t`,
     // the method's own generics as fresh variables)
+    // several impls define this method for the same type name (impl Foo for Option<i32> / Option<u32>):
+    // keep the one whose impl target fits the receiver
+    pub fn overload_by_self(&mut self, name: &str, gargs: Vec<Ty>, recv: &Ty) -> (String, Vec<Ty>) {
+        let Some(list) = self.g.overloads.get(name).cloned() else { return (name.to_string(), gargs) };
+        let fit: Vec<String> = list
+            .iter()
+            .filter(|c| {
+                let Some(st) = self.g.funcs[*c].self_ty.clone() else { return false };
+                let mut map = HashMap::new();
+                match_ty(&st, recv, &mut map);
+                let st = subst(&st, &map);
+                !has_var(&st) && self.fits(&st, recv)
+            })
+            .cloned()
+            .collect();
+        if fit.len() != 1 || fit[0] == name {
+            return (name.to_string(), gargs);
+        }
+        let f = &self.g.funcs[&fit[0]];
+        let mut map = HashMap::new();
+        if let Some(st) = &f.self_ty {
+            match_ty(st, recv, &mut map);
+        }
+        let g2: Vec<Ty> = f.generics.clone().iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
+        (fit[0].clone(), g2)
+    }
+
     pub fn resolve_method(&mut self, t: &Ty, m: &str) -> R<Option<(String, Vec<Ty>)>> {
         // an integer literal of undecided type: pick the integer type that has this method (i32 when several do)
         let mut inner = self.resolve(t);
@@ -1340,7 +1367,14 @@ impl<'a> Fx<'a> {
                 (if matches!(t, Ty::Unit | Ty::Never) { "((uint64_t)0)".to_string() } else { format!("((uint64_t){}({}))", k, cty(&t)) }, Ty::Int("usize"))
             }
             ("mem::size_of_val" | "size_of_val" | "mem::align_of_val", 1) if !self.g.funcs.contains_key(name) => {
-                let (_, t) = self.expr(&args[0], None)?;
+                let (c, t) = self.expr(&args[0], None)?;
+                if let Ty::Ref(i, _) | Ty::Boxed(i) = self.resolve(&t) {
+                    if let Ty::Dyn(tr) = self.resolve(&i) {
+                        // the vtable keeps the concrete size and alignment after its drop entry
+                        let k = self.dyn_drop_index(&tr) + if n.ends_with("align_of_val") { 2 } else { 1 };
+                        return Ok(Some((format!("((uint64_t)(uintptr_t)({}).vt[{}])", c, k), Ty::Int("usize"))));
+                    }
+                }
                 let t = match self.resolve(&t) {
                     Ty::Ref(i, _) => *i,
                     t => t,
@@ -2068,8 +2102,18 @@ impl<'a> Fx<'a> {
             // `v[a..b].method()`: Rust auto-references the unsized slice; model it as &[T]
             return self.slice(a, i, false);
         }
+        let wm = self.want_mut;
         let (c, t) = self.expr(a, None)?;
         let (c, t) = self.deref_code(&c, &t);
+        if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&t) {
+            // no Index impl but a Deref one: index the target (v[i] is (*v)[i])
+            if self.g.impls.contains(&(n.clone(), "Deref".into())) && !self.g.impls.contains(&(n.clone(), "Index".into())) {
+                self.want_mut = wm;
+                let r = self.index(&Expr::Deref(Box::new(a.clone())), i);
+                self.want_mut = false;
+                return r;
+            }
+        }
         let lv = is_lvalue(a) || c.starts_with("(*");
         if let Ty::Map(..) = self.resolve(&t) {
             if !lv {
@@ -2270,7 +2314,9 @@ impl<'a> Fx<'a> {
         }
         if matches!(m, "add" | "offset" | "sub" | "wrapping_add" | "wrapping_sub" | "wrapping_offset" | "is_null" | "read" | "write" | "cast" | "offset_from") && !matches!(recv, Expr::Ref(..)) {
             if let Ty::Ref(inner, _) = self.resolve(&rt) {
-                if self.resolve_method(&self.resolve(&inner), m)?.is_none() || m == "is_null" || m == "read" {
+                let inner_r = self.resolve(&inner);
+                let real_writer = matches!(&inner_r, Ty::Dyn(_) | Ty::Vec(_)) || matches!(&inner_r, Ty::Named(n) if n == "Stdout");
+                if !real_writer && (self.resolve_method(&inner_r, m)?.is_none() || m == "is_null" || m == "read") {
                     return Ok(match (m, args.len()) {
                         ("is_null", 0) => (format!("((void*)({}) == 0)", rc), Ty::Bool),
                         ("read", 0) => (format!("(*({}))", rc), (*inner).clone()),
@@ -2369,6 +2415,20 @@ impl<'a> Fx<'a> {
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) = &bt {
             if let Ty::Dyn(tr) = &**d {
+                if tr == "Write" && !self.g.trait_sigs.contains_key("Write") && matches!(m, "write" | "write_all" | "flush") {
+                    let w = format!("((size_t (*)(void*, const uint8_t*, size_t))__dw.vt[0])");
+                    let ok = if m == "write" { Ty::Int("usize") } else { Ty::Unit };
+                    let rt = Ty::Res(Box::new(ok), Box::new(Ty::Named("IoError".into())));
+                    self.use_ty(&rt);
+                    if m == "flush" {
+                        return Ok((format!("({{ fflush(stdout); ({}){{ .tag = 0 }}; }})", cty(&rt)), rt));
+                    }
+                    let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
+                    self.use_ty(&st);
+                    let (b, _) = self.expr_coerce(args.first().ok_or("write needs a buffer")?, &st)?;
+                    let val = if m == "write" { ".u.ok = __wn" } else { ".tag = 0" };
+                    return Ok((format!("({{ fl_dyn __dw = {}; {} __wb = {}; size_t __wn = {}(__dw.d, __wb.p, __wb.len); (void)__wn; ({}){{ {} }}; }})", bc, cty(&st), b, w, cty(&rt), val), rt));
+                }
                 if tr == "Any" && !self.g.trait_sigs.contains_key("Any") && matches!(m, "is" | "downcast_ref" | "downcast_mut" | "downcast") && targs.len() == 1 {
                     // the vtable's one entry tags the concrete type
                     let want = self.src_ty(&targs[0]);
@@ -2495,6 +2555,7 @@ impl<'a> Fx<'a> {
                 let inherent = matches!(bt, Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) | Ty::Str | Ty::String | Ty::Opt(_)) || matches!(&bt, Ty::Ref(i, _) if matches!(**i, Ty::Slice(_)));
                 let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next") || matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains"));
                 if !shadowed {
+                    let (name, gargs) = self.overload_by_self(&name, gargs, &bt);
                     return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
                 }
             }
@@ -3676,6 +3737,14 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                         let rt = rt_io(self, Ty::Unit);
                         (format!("({{ fflush(stdout); ({}){{ .tag = 0 }}; }})", cty(&rt)), rt)
                     }
+                    ("write" | "write_all", 1) => {
+                        let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
+                        self.use_ty(&st);
+                        let (b, _) = self.expr_coerce(&args[0], &st)?;
+                        let rt = rt_io(self, if m == "write" { Ty::Int("usize") } else { Ty::Unit });
+                        let val = if m == "write" { ".u.ok = __b.len" } else { ".tag = 0" };
+                        (format!("({{ {} __b = {}; fwrite(__b.p, 1, __b.len, stdout); ({}){{ {} }}; }})", cty(&st), b, cty(&rt), val), rt)
+                    }
                     _ => return Err(format!("no method `{}` on {}", m, n)),
                 }
             }
@@ -3855,6 +3924,20 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 }
                 return self.seq_method(c, &t, lv, m2, &a2, expect);
             }
+        }
+        if is_vec && lv && matches!(el, Ty::Int("u8")) && matches!((m, args.len()), ("write" | "write_all", 1) | ("flush", 0)) {
+            // io::Write for Vec<u8>: append the bytes
+            let ok = if m == "write" { Ty::Int("usize") } else { Ty::Unit };
+            let rt = Ty::Res(Box::new(ok), Box::new(Ty::Named("IoError".into())));
+            self.use_ty(&rt);
+            if m == "flush" {
+                return Ok((format!("(({}){{ .tag = 0 }})", cty(&rt)), rt));
+            }
+            let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
+            self.use_ty(&st);
+            let (b, _) = self.expr_coerce(&args[0], &st)?;
+            let val = if m == "write" { ".u.ok = __b.len" } else { ".tag = 0" };
+            return Ok((format!("({{ {0}* __v = &{1}; {2} __b = {3}; __v->p = fl_grow(__v->p, &__v->cap, __v->len + __b.len, 1); memcpy(__v->p + __v->len, __b.p, __b.len); __v->len += __b.len; ({4}){{ {5} }}; }})", cty(&t), c, cty(&st), b, cty(&rt), val), rt));
         }
         if is_vec && args.is_empty() && matches!(m, "into_boxed_slice" | "into_vec") {
             return Ok((c.to_string(), t)); // Box<[T]> is represented as Vec<T>
