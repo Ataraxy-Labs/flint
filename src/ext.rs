@@ -1603,6 +1603,17 @@ impl<'a> Fx<'a> {
             return Ok((rc, rt));
         }
         if m == "clone" && args.is_empty() {
+            // (&Rc<T>).clone() / (&&Rc<T>).clone(): copy the pointer behind the references
+            let (mut c0, mut t0) = (rc.clone(), self.raw(&rt));
+            while let Ty::Ref(i, _) = t0.clone() {
+                c0 = format!("(*{})", c0);
+                t0 = self.raw(&i);
+            }
+            if let Ty::Rc(_) = t0 {
+                return Ok((c0, t0));
+            }
+        }
+        if m == "clone" && args.is_empty() {
             // Box<T>::clone: a fresh box holding a clone of the contents
             let (mut c0, mut t0) = (rc.clone(), self.resolve(&rt));
             while let Ty::Ref(i, _) = t0.clone() {

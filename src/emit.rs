@@ -3972,6 +3972,10 @@ impl<'a> Fx<'a> {
         if let (Pat::Bind(n), Ty::Rc(_), false) = (p, self.raw(ty), by_ref) {
             return Ok((vec![], vec![(n.clone(), self.raw(ty), code.to_string())]));
         }
+        if let (Pat::Bind(n) | Pat::RefBind(n, false), Ty::Rc(_), true) = (p, self.raw(ty), by_ref || matches!(p, Pat::RefBind(..))) {
+            // a reference to an Rc stays a reference to an Rc (so .clone() copies the pointer)
+            return Ok((vec![], vec![(n.clone(), Ty::Ref(Box::new(self.raw(ty)), false), format!("(&{})", code))]));
+        }
         let ty = self.resolve(ty);
         let mut conds = Vec::new();
         let mut binds = Vec::new();
