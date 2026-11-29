@@ -4108,7 +4108,7 @@ impl<'a> Fx<'a> {
                         if let Some((name, gargs)) = self.resolve_method(&rl, am)? {
                             // several impls (`ShlAssign<u8>` and `ShlAssign<u16>`): a method call picks the one the argument fits
                             let name = if self.g.overloads.contains_key(&name) { self.pick_overload(&name, Some(&rt)) } else { name };
-                            let (c, _) = self.call_with_codes(&name, gargs, (format!("(&{})", lc2), Ty::Ref(Box::new(rl.clone()), true), false), vec![(rc, rt)])?;
+                            let (c, _) = self.call_with_codes(&name, gargs, (if unsized_app(&self.deep(&rl)) { lc2.clone() } else { format!("(&{})", lc2) }, Ty::Ref(Box::new(rl.clone()), true), false), vec![(rc, rt)])?;
                             return Ok((c, Ty::Unit));
                         }
                         if let Some((c, _)) = self.user_op(bop, &lc2, &rl, &rc, &rt)? {
@@ -6197,8 +6197,14 @@ impl<'a> Fx<'a> {
                     }
                     Ty::Named(_) | Ty::App(..) if struct_fields(self.g, &ty).map_or(false, |s| s.1) => {
                         let fs = struct_fields(self.g, &ty).unwrap().0;
+                        let unsized_v = unsized_app(&self.deep(&ty));
                         for (q, (f, ft)) in ps.iter().zip(&fs) {
-                            let (c, b) = self.pat_test(q, &format!("{}.m_{}", code, f), ft, by_ref, irrefutable)?;
+                            // an unsized struct's fields are reached through its fat pointer
+                            let fc = match unsized_v {
+                                true => self.unsized_field(code, &ty, f)?.map(|x| x.0).unwrap_or_default(),
+                                false => format!("{}.m_{}", code, f),
+                            };
+                            let (c, b) = self.pat_test(q, &fc, ft, by_ref, irrefutable)?;
                             conds.extend(c);
                             binds.extend(b);
                         }
