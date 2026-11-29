@@ -32,6 +32,12 @@ thread_local! {
     static PAT_TARGS: std::cell::RefCell<Option<(String, Vec<Ty>)>> = const { std::cell::RefCell::new(None) };
 }
 
+// types with #[derive(Clone)] or #[derive(Copy)]
+pub static CLONE_DERIVES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+// methods with `where Self: Sized` (never called through a trait object, so not in its vtable)
+pub static SIZED_SELF: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
 // bounds with trait arguments (`V: A<T>`, `G: GetRef<'a, isize>`), by function: (parameter, trait, arguments)
 pub static BOUND_ARGS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<(String, String, Vec<Ty>)>>>> = std::sync::LazyLock::new(Default::default);
 thread_local! {
@@ -1647,7 +1653,7 @@ impl<'a> Parser<'a> {
         if self.gparams.iter().any(|g| *g == short) && !n.contains("::") {
             return Ok(Ty::Param(short)); // a generic parameter shadows std names (`trait Index<Result>`)
         }
-        if self.struct_names.contains(&short) && !n.contains("::") && matches!(short.as_str(), "Box" | "Vec" | "Option" | "Result" | "String" | "Rc" | "Arc" | "Cell" | "RefCell" | "HashMap" | "HashSet" | "Mutex" | "Duration" | "Formatter") {
+        if !n.contains("::") && matches!(short.as_str(), "Box" | "Vec" | "Option" | "Result" | "String" | "Rc" | "Arc" | "Cell" | "RefCell" | "HashMap" | "HashSet" | "Mutex" | "Duration" | "Formatter") && (self.struct_names.contains(&short) || self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if k == "enum" && *x == short))) {
             // a user type that shadows a std name
             if self.is("<") {
                 let a = self.type_args()?;
@@ -2494,6 +2500,9 @@ impl<'a> Parser<'a> {
     }
 
     fn note_reprs(&mut self, name: &str) {
+        if self.derives.iter().any(|d| d == "Clone" || d == "Copy") {
+            CLONE_DERIVES.lock().unwrap().insert(name.to_string());
+        }
         let r: Vec<String> = self.derives.iter().filter_map(|d| d.strip_prefix("repr:")).map(String::from).collect();
         if !r.is_empty() {
             REPRS.lock().unwrap().insert(name.to_string(), r);
@@ -3041,6 +3050,9 @@ impl<'a> Parser<'a> {
             BOUND_ARGS.lock().unwrap().insert(name.clone(), bound_args);
         }
         let own_bounds = self.bounds.split_off(bounds_mark);
+        if own_bounds.iter().any(|(p, t)| p == "Self" && t == "Sized") {
+            SIZED_SELF.lock().unwrap().insert(name.clone());
+        }
         let all_bounds: Vec<(String, String)> = self.bounds.iter().chain(own_bounds.iter()).filter(|(p, _)| generics.contains(p)).cloned().collect();
         if !all_bounds.is_empty() {
             self.fn_bounds.insert(name.clone(), all_bounds);
@@ -4166,7 +4178,7 @@ impl<'a> Parser<'a> {
                 // b"..." is a &[u8; N]
                 self.i += 1;
                 if s.is_empty() {
-                    // no element says the type: b"" is a &[u8; 0]
+                    // b"": no element says u8
                     return Ok(Expr::Ref(false, Box::new(Expr::Cast(Box::new(Expr::Array(vec![])), Ty::Array(Box::new(Ty::Int("u8")), 0)))));
                 }
                 Ok(Expr::Ref(false, Box::new(Expr::Array(s.chars().map(|b| Expr::Int(format!("{}u8", b as u32))).collect()))))

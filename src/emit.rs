@@ -1406,6 +1406,7 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         x.n = 900_000 + ci * 10_000;
         let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in const {}: {}", n, m))?;
         x.apply_cast_defaults();
+        x.settle_open_types();
         let c = x.settle(c)?;
         init_support(&mut x, &mut h)?;
         let cn = n.replace("::", "__");
@@ -4662,6 +4663,30 @@ impl<'a> Fx<'a> {
                         let parts = self.format(&f, args, "__ms")?;
                         (format!("({{ fl_dyn __dw = {}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {} fclose(__ms); ((size_t (*)(void*, const uint8_t*, size_t))__dw.vt[0])(__dw.d, (const uint8_t*)__mb, __ml); free(__mb); ({}){{ .tag = 0 }}; }})", tc, parts.join(" "), cty(&rt)), rt)
                     }
+                    // a user fmt::Write (`impl fmt::Write for Bar { fn write_str }`): the formatted text goes to write_str
+                    t0 @ (Ty::Ref(_, true) | Ty::Named(_) | Ty::App(..)) if {
+                        let it = match &t0 { Ty::Ref(i, _) => self.resolve(i), t => t.clone() };
+                        matches!(it, Ty::Named(_) | Ty::App(..)) && (matches!(t0, Ty::Ref(..)) || is_lvalue(target)) && self.resolve_method(&it, "write_str").ok().flatten().is_some()
+                    } => {
+                        let (it, tc) = match &t0 { Ty::Ref(i, _) => (self.resolve(i), tc), t => (t.clone(), format!("(&{})", tc)) };
+                        let (fname_, gargs) = self.resolve_method(&it, "write_str")?.unwrap();
+                        let cname = self.request(&fname_, &gargs);
+                        let ret = self.g.funcs.get(&fname_).map(|f| f.ret.clone()).unwrap_or(rt.clone());
+                        let ret = self.src_ty(&ret);
+                        self.use_ty(&ret);
+                        let parts = self.format(&f, args, "__ms")?;
+                        (format!("({{ __auto_type __wt = {0}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {1} fclose(__ms); {3} __wr = {2}(__wt, __mb); __wr; }})", tc, parts.join(" "), cname, cty(&ret)), ret)
+                    }
+                    // io::Write for Vec<u8>: the formatted bytes are appended
+                    Ty::Ref(i, true) if matches!(self.resolve(&i), Ty::Vec(ref e) if matches!(self.resolve(e), Ty::Int("u8") | Ty::Var(_))) => {
+                        if let Ty::Vec(e) = self.resolve(&i) {
+                            self.unify(&Ty::Int("u8"), &e, "write!")?;
+                        }
+                        let vt = Ty::Vec(Box::new(Ty::Int("u8")));
+                        self.use_ty(&vt);
+                        let parts = self.format(&f, args, "__ms")?;
+                        (format!("({{ {3}* __wv = {0}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {1} fclose(__ms); __wv->p = fl_grow(__wv->p, &__wv->cap, __wv->len + __ml, 1); memcpy(__wv->p + __wv->len, __mb, __ml); __wv->len += __ml; free(__mb); ({2}){{ .tag = 0 }}; }})", tc, parts.join(" "), cty(&rt), cty(&vt)), rt)
+                    }
                     t => return Err(format!("write! needs a Formatter or &mut String, found {}", show(&self.deep(&t)))),
                 }
             }
@@ -4872,6 +4897,23 @@ impl<'a> Fx<'a> {
         }
         let e = self.g.const_exprs.get(&full)?;
         self.const_int_env(e, &HashMap::new(), d + 1)
+    }
+
+    // what a function body's end decides for types nothing else did: `as *const _` takes the operand's pointee,
+    // anything still open is () (used for const initializers, which are lowered outside a function)
+    pub fn settle_open_types(&mut self) {
+        for (t, f) in std::mem::take(&mut self.cast_defaults) {
+            if let Ty::Ref(ti, _) = self.resolve(&t) {
+                if matches!(self.resolve(&ti), Ty::Var(_)) {
+                    let _ = self.unify(&t, &f, "cast");
+                }
+            }
+        }
+        let n = *self.tv_n.borrow();
+        let mut tv = self.tvars.borrow_mut();
+        for id in 1..=n {
+            tv.entry(id).or_insert(Ty::Unit);
+        }
     }
 
     pub fn var(&mut self, n: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
@@ -6322,8 +6364,9 @@ impl<'a> Fx<'a> {
         let end = self.fresh("mend");
         let r = self.fresh("mr");
         let mut ty = Ty::Never;
-        let mut parts = Vec::new();
+        let mut parts: Vec<(String, String, String, String, Ty, String)> = Vec::new();
         let mut hint = expect.cloned();
+        let mut hint_from_arm = false;
         let closure_arity = |x: &Self, e: &Expr| -> Option<usize> {
             match e {
                 Expr::Closure(ps, _) => Some(ps.len()),
@@ -6416,7 +6459,12 @@ impl<'a> Fx<'a> {
                 self.consume(scrut, &st);
             }
             let (bc, bt) = match &hint {
-                Some(h) if !matches!(self.resolve(h), Ty::Unit | Ty::Never | Ty::Var(_)) => self.expr_coerce(body, &h.clone())?,
+                Some(h) if !matches!(self.resolve(h), Ty::Unit | Ty::Never | Ty::Var(_)) => match self.expr_coerce(body, &h.clone()) {
+                    Ok(r) => r,
+                    // the hint only came from an earlier arm: this arm may be the more general type
+                    Err(_) if hint_from_arm && matches!(self.resolve(h), Ty::Ref(..)) => self.expr(body, None)?,
+                    Err(e) => return Err(e),
+                },
                 _ => self.expr(body, hint.as_ref())?,
             };
             let bc = if whole_move {
@@ -6440,9 +6488,30 @@ impl<'a> Fx<'a> {
                 bc
             };
             self.scopes.pop();
-            ty = self.join(&ty, &bt, "match arms")?;
+            ty = match self.join(&ty, &bt, "match arms") {
+                Ok(t) => t,
+                Err(e) => {
+                    // a later arm of a more general type (`&v` then `&v[..]`): the earlier arms coerce to it
+                    let mut recoded = Vec::new();
+                    for (k, part) in parts.iter().enumerate() {
+                        if self.resolve(&part.4) == Ty::Never {
+                            continue;
+                        }
+                        match self.coerce(&part.3, &part.4, &bt) {
+                            Some(c) => recoded.push((k, c)),
+                            None => return Err(e),
+                        }
+                    }
+                    for (k, c) in recoded {
+                        parts[k].3 = c;
+                        parts[k].4 = bt.clone();
+                    }
+                    bt.clone()
+                }
+            };
             if self.resolve(&bt) != Ty::Never && hint.is_none() {
                 hint = Some(bt.clone());
+                hint_from_arm = true;
             }
             let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
             parts.push((cond, pre, g, bc, bt, close));
