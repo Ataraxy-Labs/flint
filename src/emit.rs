@@ -82,7 +82,8 @@ pub struct Globals {
     pub assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)>,
     pub uses: Vec<(String, String)>,
     pub bounds: HashMap<String, Vec<(String, String)>>, // function -> (generic parameter, trait)
-    pub inline_consts: HashMap<String, (Ty, Expr, Vec<String>, Ty)>, // assoc consts evaluated at each use: (type, value, impl generics, impl target)
+    pub inline_consts: HashMap<String, (Ty, Expr, Vec<String>, Ty)>,
+    pub const_args: HashMap<String, Vec<(String, Ty)>>, // trait generics bound in a copied default method (const generics read as values) // assoc consts evaluated at each use: (type, value, impl generics, impl target)
     // functions that const and static initializers call (lowered like any other request)
     pub init_reqs: RefCell<Vec<(String, Vec<Ty>)>>,
 }
@@ -191,6 +192,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     // trait default methods, copied into each impl that does not override them
     let mut impls = HashSet::new();
     let mut bounds = p.bounds.clone();
+    let mut const_args: HashMap<String, Vec<(String, Ty)>> = HashMap::new();
     for (ii, (tr, target, ig)) in p.impls.iter().enumerate() {
         let Some(tr) = tr else { continue };
         let targs = p.impl_targs.get(ii).cloned().unwrap_or_default();
@@ -220,6 +222,10 @@ pub fn globals(p: &Program) -> R<Globals> {
                 f.generics = gen;
                 f.trait_name = Some(tr.clone());
                 f.body = subst_block(&f.body, &sub);
+                let binds: Vec<(String, Ty)> = t.generics.iter().cloned().zip(targs.iter().cloned()).collect();
+                if !binds.is_empty() {
+                    const_args.insert(name.clone(), binds);
+                }
                 if let Some(b) = bounds.get(&d.name).cloned() {
                     bounds.insert(name.clone(), b);
                 }
@@ -294,7 +300,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     let externs = p.externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
     let mut assoc: HashMap<(String, String), (Ty, Vec<String>, Ty)> = p.assoc.iter().map(|(k, n, t, ig, tg)| ((k.clone(), n.clone()), (t.clone(), ig.clone(), tg.clone()))).collect();
     assoc.entry(("FlIter".into(), "Item".into())).or_insert((Ty::Param("T".into()), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
-    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), init_reqs: RefCell::new(vec![]) })
+    Ok(Globals { structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), const_args, init_reqs: RefCell::new(vec![]) })
 }
 
 // substitute types written inside a body (let annotations, casts, closure params, turbofish)
@@ -1229,7 +1235,12 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     if args.len() != f.generics.len() {
         return Err(format!("{} needs {} type arguments", f.name, f.generics.len()));
     }
-    let m: HashMap<String, Ty> = f.generics.iter().cloned().zip(args.iter().cloned()).collect();
+    let mut m: HashMap<String, Ty> = f.generics.iter().cloned().zip(args.iter().cloned()).collect();
+    if let Some(cs) = g.const_args.get(&f.name) {
+        for (n, t) in cs {
+            m.entry(n.clone()).or_insert_with(|| t.clone());
+        }
+    }
     let cname = inst_name(&f.name, args);
     // associated types in the signature (Self::Item, T::Output): resolve them now that the generics are known
     let probe = Fx::new(g, Ty::Unit, m.clone());
@@ -1247,6 +1258,11 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     let mut x = Fx::new(g, ret.clone(), f.generics.iter().cloned().zip(args.iter().cloned()).collect());
     for (k, v) in fgen_map(&f.name, g, args) {
         x.sub.insert(k, v);
+    }
+    if let Some(cs) = g.const_args.get(&f.name) {
+        for (n, t) in cs {
+            x.sub.entry(n.clone()).or_insert_with(|| t.clone());
+        }
     }
     let mut body = String::new();
     if let Some(t) = self_param_ty(f, &m) {
@@ -3902,6 +3918,10 @@ impl<'a> Fx<'a> {
             return Ok((format!("c_{}", n.replace("::", "__")), t.clone()));
         }
         if let Some(Ty::Named(k)) = self.sub.get(n).map(|t| self.resolve(t)) {
+            if !k.starts_with('#') && (self.g.consts.contains_key(&k) || self.g.statics.contains_key(&k)) {
+                // a const generic bound to a named constant
+                return self.var(&k, expect);
+            }
             if let Some(v) = k.strip_prefix('#') {
                 // the parameter's declared type is not tracked: the value behaves like an integer literal
                 let v = v.to_string();

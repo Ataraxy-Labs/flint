@@ -722,7 +722,11 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             let owner = type_key(&target);
             p.expect("{")?;
             prog.impls.push((trait_name.clone(), target.clone(), ig.clone()));
-            prog.impl_targs.push(match &first_trait { Some(Ty::App(_, a)) => a.clone(), _ => vec![] });
+            prog.impl_targs.push(match (&first_trait, &trait_name) {
+                (Some(Ty::App(_, a)), Some(tn)) => p.fill_defaults(tn, a.clone()),
+                (Some(_), Some(tn)) => p.fill_defaults(tn, vec![]),
+                _ => vec![],
+            });
             p.self_ty = Some(target.clone());
             p.self_name = Some(owner.clone());
             while !p.eat("}") {
@@ -818,6 +822,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.i += 1;
             let name = p.ident()?;
             let tgen = p.generics()?;
+            if p.last_gen.iter().any(|g| g.1.is_some()) {
+                p.gen_defaults.insert(name.clone(), p.last_gen.clone());
+            }
             let mut supers = Vec::new();
             if p.eat(":") {
                 let mut depth = 0i32;
