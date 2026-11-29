@@ -511,6 +511,7 @@ pub struct Program {
     pub statics: Vec<(String, Ty, Expr)>,              // `static` items: real global variables
     pub assoc: Vec<(String, String, Ty, Vec<String>, Ty)>, // (type key, name, type, impl generics, impl target)
     pub uses: Vec<(String, String)>, // (local name, full path); local name "*" is a glob of the path
+    pub generic_consts: Vec<(String, Vec<String>, Ty)>, // impl consts evaluated per use: (name, impl generics, impl target)
     pub bounds: HashMap<String, Vec<(String, String)>>, // function name -> (generic parameter, trait) bounds
 }
 
@@ -659,7 +660,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
     }
     let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, self_box: false };
     let mut deferred_consts: Vec<(String, Ty, Expr)> = Vec::new();
-    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![], bounds: HashMap::new() };
+    let mut prog = Program { funcs: vec![], structs: vec![], enums: vec![], consts: vec![], traits: vec![], impls: vec![], externs: vec![], impl_targs: vec![], statics: vec![], assoc: vec![], uses: vec![], bounds: HashMap::new(), generic_consts: vec![] };
     while p.peek() != &Tok::Eof {
         p.bounds.clear();
         p.skip_attrs()?;
@@ -734,10 +735,19 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             };
             p.where_clause()?;
             p.impl_assoc_bounds = std::mem::take(&mut p.assoc_bound_pos);
+            // `impl Tr for <i32 as Int>::T`: the projection of an impl seen earlier
+            let target = match &target {
+                Ty::Assoc(b, an) => prog.assoc.iter().find(|a| a.0 == type_key(b) && &a.1 == an).map(|a| a.2.clone()).unwrap_or(target.clone()),
+                _ => target,
+            };
             let owner = type_key(&target);
             p.expect("{")?;
             prog.impls.push((trait_name.clone(), target.clone(), ig.clone()));
-            prog.impl_targs.push(match &first_trait { Some(Ty::App(_, a)) => a.clone(), _ => vec![] });
+            prog.impl_targs.push(match (&first_trait, &trait_name) {
+                (Some(Ty::App(_, a)), Some(tn)) => p.fill_defaults(tn, a.clone()),
+                (Some(_), Some(tn)) => p.fill_defaults(tn, vec![]),
+                _ => vec![],
+            });
             p.self_ty = Some(target.clone());
             p.self_name = Some(owner.clone());
             while !p.eat("}") {
@@ -766,7 +776,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                         // the GAT's own parameters ride along in the generics list, marked with '@'
                         let mut ig2 = ig.clone();
                         ig2.extend(own_g.iter().map(|g| format!("@{}", g)));
-                        prog.assoc.push((owner.clone(), an, at, ig2, target.clone()));
+                        // the impl's trait arguments ride along in the target (`__tr<target, trait args..>`)
+                        let ta = prog.impl_targs.last().cloned().unwrap_or_default();
+                        let tgt = if ta.is_empty() { target.clone() } else { Ty::App("__tr".into(), std::iter::once(target.clone()).chain(ta).collect()) };
+                        prog.assoc.push((owner.clone(), an, at, ig2, tgt));
                     }
                     p.gparams = saved_g;
                     while !p.eat(";") {
@@ -782,6 +795,13 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     p.expect("=")?;
                     let e = p.expr()?;
                     p.expect(";")?;
+                    if !ig.is_empty() {
+                        // depends on the impl's generics: evaluated where it is used
+                        prog.generic_consts.push((format!("{}::{}", owner, n), ig.clone(), target.clone()));
+                        if let Some(tn) = &trait_name {
+                            prog.generic_consts.push((format!("{}::{}::{}", owner, tn, n), ig.clone(), target.clone()));
+                        }
+                    }
                     if let Some(tn) = &trait_name {
                         // a trait impl's const: `<T as Tr>::N` names it; `T::N` only if no inherent const does
                         prog.consts.push((format!("{}::{}::{}", owner, tn, n), t.clone(), e.clone()));
@@ -831,6 +851,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.i += 1;
             let name = p.ident()?;
             let tgen = p.generics()?;
+            if p.last_gen.iter().any(|g| g.1.is_some()) {
+                p.gen_defaults.insert(name.clone(), p.last_gen.clone());
+            }
             let mut supers = Vec::new();
             if p.eat(":") {
                 let mut depth = 0i32;
@@ -1341,8 +1364,12 @@ impl<'a> Parser<'a> {
         }
         if self.eat("<") {
             let base = self.ty()?;
+            let mut tr_args: Vec<Ty> = vec![];
             if self.eat_kw("as") {
-                let _ = self.ty()?;
+                // `<B as Tr<A..>>::N`: the trait's arguments can decide N (`impl<X> Tr<X> for B { type N = X; }`)
+                if let Ok(Ty::App(_, a)) = self.ty() {
+                    tr_args = a;
+                }
             }
             if self.gt {
                 self.gt = false;
@@ -1352,6 +1379,9 @@ impl<'a> Parser<'a> {
             self.expect("::")?;
             let mut an = self.ident()?;
             let mut base = base;
+            if !tr_args.is_empty() {
+                base = Ty::App("__tr".into(), std::iter::once(base).chain(tr_args).collect());
+            }
             if self.is("<") {
                 let a = self.type_args()?;
                 if !a.is_empty() {
@@ -1663,6 +1693,12 @@ impl<'a> Parser<'a> {
             }
             "TypeId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
             "ExitCode" if !self.struct_names.contains(&short) => Ty::Int("u8"),
+            // NonZero integers are their integers
+            "NonZero" if self.is("<") && !self.struct_names.contains(&short) => self.type_args()?.remove(0),
+            "NonZeroU8" | "NonZeroU16" | "NonZeroU32" | "NonZeroU64" | "NonZeroUsize" | "NonZeroI8" | "NonZeroI16" | "NonZeroI32" | "NonZeroI64" | "NonZeroIsize" | "NonZeroU128" | "NonZeroI128" if !self.struct_names.contains(&short) => {
+                let t = short.trim_start_matches("NonZero").to_lowercase();
+                Ty::Int(Box::leak(t.into_boxed_str()))
+            }
             "str" => Ty::Str,
             // NonNull<T> is a raw pointer
             "NonNull" if self.is("<") && !self.struct_names.contains(&short) => {
@@ -1720,7 +1756,8 @@ impl<'a> Parser<'a> {
             "ExitCode" => Ty::Int("u8"),  // std::process::ExitCode: the exit status
             // VecDeque and LinkedList are Vecs (front operations shift)
             "VecDeque" | "LinkedList" if self.is("<") && !self.struct_names.contains(&short) => Ty::Vec(Box::new(self.type_args()?.remove(0))),
-            "Weak" => return Err(self.err(&format!("{} is not supported yet", short))),
+            // Weak<T>: the same pointer as Rc<T> (null when empty)
+            "Weak" if self.is("<") && !self.struct_names.contains(&short) => Ty::Rc(Box::new(self.type_args()?.remove(0))),
             _ if self.gparams.iter().any(|g| *g == short) => Ty::Param(short),
             _ => {
                 if self.is("<") {
@@ -2639,6 +2676,7 @@ impl<'a> Parser<'a> {
                             break;
                         }
                         Tok::P(">>") => depth -= 2,
+                        Tok::P(">=") if depth > 0 => depth -= 1, // `Item<'a>=&'a T`
                         Tok::P(",") if depth == 0 => break,
                         Tok::P("(") => depth += 1,
                         Tok::P(")") => depth -= 1,
@@ -3285,7 +3323,10 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     if let Some(Tok::Ident(n)) = self.t.get(k + 1) {
-                        if (all || self.dup_items.contains(n)) && !names.contains(n) && self.t[k - 1] != Tok::P("$") && !(kw == "const" && n == "fn") && !(matches!(kw.as_str(), "const" | "static") && matches!(self.t[k - 1], Tok::P("*") | Tok::P("&"))) {
+                        // a macro-expanded block's items stay visible to the enclosing scope (macros are not
+                        // hygienic for items), unless an earlier expansion already declared the name
+                        let again = all && !self.seen_types.insert(n.clone());
+                        if (again || self.dup_items.contains(n)) && !names.contains(n) && self.t[k - 1] != Tok::P("$") && !(kw == "const" && n == "fn") && !(matches!(kw.as_str(), "const" | "static") && matches!(self.t[k - 1], Tok::P("*") | Tok::P("&"))) {
                             names.push(n.clone());
                         }
                     }
@@ -4180,6 +4221,8 @@ impl<'a> Parser<'a> {
                     }
                     "loop" => return Ok(Expr::Loop(None, self.block()?)),
                     "move" if self.is("|") || self.is("||") => return self.closure(),
+                    // `async || ..` / `async move |x| ..`: async runs synchronously, so a plain closure
+                    "async" if self.is("|") || self.is("||") || (self.is_kw("move") && matches!(self.peek_at(1), Tok::P("|") | Tok::P("||"))) => return self.closure(),
                     "match" => {
                         let scrut = self.cond()?;
                         self.expect("{")?;
@@ -4446,7 +4489,8 @@ impl<'a> Parser<'a> {
                     let mut fs = Vec::new();
                     while !self.eat("}") {
                         if self.eat("..") {
-                            let base = self.expr()?;
+                            // `S { a, .. } = s` (destructuring assignment) has no base
+                            let base = if self.is("}") { Expr::Var("_".into()) } else { self.expr()? };
                             fs.push(("..".to_string(), base));
                             self.eat(",");
                             self.expect("}")?;

@@ -51,6 +51,11 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
         };
         return Some((v, t));
     }
+    if tn == "ErrorKind" || tn == "io::ErrorKind" {
+        // io::ErrorKind as a small integer
+        const KINDS: &[&str] = &["NotFound", "PermissionDenied", "ConnectionRefused", "ConnectionReset", "ConnectionAborted", "NotConnected", "AddrInUse", "AddrNotAvailable", "BrokenPipe", "AlreadyExists", "WouldBlock", "InvalidInput", "InvalidData", "TimedOut", "WriteZero", "Interrupted", "Unsupported", "UnexpectedEof", "OutOfMemory", "Other"];
+        return KINDS.iter().position(|x| *x == k).map(|i| (format!("((int32_t){})", i + 1), Ty::Int("i32")));
+    }
     if tn == "ExitCode" || tn == "process::ExitCode" {
         return match k {
             "SUCCESS" => Some(("((uint8_t)0)".into(), Ty::Int("u8"))),
@@ -517,7 +522,10 @@ impl<'a> Fx<'a> {
             }
             match t.clone() {
                 Ty::Ref(i, _) | Ty::Boxed(i) if matches!(self.resolve(&i), Ty::Ref(..) | Ty::Boxed(_)) || sk == SelfKind::Value => {
-                    c = format!("(*{})", c);
+                    // an unsized struct's pointer is its value representation
+                    if !crate::emit::unsized_app(&self.deep(&i)) {
+                        c = format!("(*{})", c);
+                    }
                     t = self.resolve(&i);
                 }
                 Ty::Boxed(i) => t = Ty::Ref(i, true),
@@ -585,6 +593,18 @@ impl<'a> Fx<'a> {
             }
             (t, c)
         });
+        // a function pointer in a const (`Self::ID(x)`)
+        if self.lookup(name).is_none() && !self.g.funcs.contains_key(name) {
+            let is_fn_const = self.g.inline_consts.get(name).map(|c| matches!(c.0, Ty::FnPtr(..) | Ty::FnBox(..))).unwrap_or(false) || matches!(self.g.consts.get(name), Some(Ty::FnPtr(..) | Ty::FnBox(..)));
+            if is_fn_const {
+                let (c, t) = self.var(name, None)?;
+                let t = self.resolve(&t);
+                self.use_ty(&t);
+                let tmp = self.fresh("cf");
+                let (r, rt) = self.call_value(&tmp, &t, args)?;
+                return Ok((format!("({{ {} {} = {}; {}; }})", cty(&self.resolve(&t)), tmp, c, r), rt));
+            }
+        }
         // a function pointer or boxed closure in a static
         if self.lookup(name).is_none() {
             if let Some(st) = self.g.statics.get(name).cloned() {
@@ -741,6 +761,11 @@ impl<'a> Fx<'a> {
         if !self.g.funcs.contains_key(&name) {
             if let Some(r) = self.call_fallback(&name, &targs, args, expect)? {
                 return Ok(r);
+            }
+            // a const or static holding a function value: `PLUS_ONE(2)`
+            let nn = self.norm(&name);
+            if self.g.consts.contains_key(&nn) || self.g.statics.contains_key(&nn) {
+                return self.expr(&Expr::CallE(Box::new(Expr::Var(nn)), args.to_vec()), expect);
             }
         }
         let g = self.g;
@@ -1227,7 +1252,10 @@ impl<'a> Fx<'a> {
                 }
             }
             ("NonNull::from" | "NonNull::new_unchecked" | "ptr::NonNull::from", 1) => {
-                let (c, t) = self.expr(&args[0], exp.as_ref())?;
+                let (c, t) = match &exp {
+                    Some(Ty::Ptr(i, _)) => self.expr_coerce(&args[0], &Ty::Ref(i.clone(), true))?,
+                    _ => self.expr(&args[0], exp.as_ref())?,
+                };
                 match self.resolve(&t) {
                     Ty::Ref(i, _) | Ty::Ptr(i, _) => (c, Ty::Ptr(i, true)),
                     other => return Err(format!("NonNull::from needs a reference, found {}", show(&other))),
@@ -1254,6 +1282,41 @@ impl<'a> Fx<'a> {
                     }
                 }
                 r
+            }
+            ("Error::new" | "io::Error::new", 2) if !self.g.funcs.contains_key(name) && !self.g.structs.contains_key("Error") => {
+                let (k, _) = self.expr_coerce(&args[0], &Ty::Int("i32"))?;
+                let (m, _) = self.expr(&args[1], None)?;
+                let t = Ty::Named("IoError".into());
+                (format!("({{ (void)({}); ((S_IoError){{ .m_code = {} }}); }})", m, k), t)
+            }
+            (_, 1) if n.starts_with("NonZero") && matches!(n.rsplit("::").next(), Some("new" | "new_unchecked")) && !self.g.funcs.contains_key(name) => {
+                let tn = n.split("::").next().unwrap().trim_start_matches("NonZero").to_lowercase();
+                let want = if tn.is_empty() { match &exp { Some(Ty::Opt(i)) => self.resolve(i), Some(t) => t.clone(), None => self.new_var() } } else { Ty::Int(Box::leak(tn.into_boxed_str())) };
+                let (c, t) = self.expr_coerce(&args[0], &want)?;
+                if n.ends_with("new_unchecked") {
+                    (c, t)
+                } else {
+                    let ot = Ty::Opt(Box::new(t.clone()));
+                    self.use_ty(&ot);
+                    (format!("({{ {0} __nz = {1}; ({2}){{ .tag = __nz != 0, .val = __nz }}; }})", cty(&self.resolve(&t)), c, cty(&ot)), ot)
+                }
+            }
+            ("Weak::new" | "rc::Weak::new" | "sync::Weak::new", 0) if !self.g.funcs.contains_key(name) => {
+                let el = match (targs.first(), self.raw(expect.unwrap_or(&Ty::Unit))) {
+                    (Some(t), _) => t.clone(),
+                    (None, Ty::Rc(i)) => *i,
+                    _ => self.new_var(),
+                };
+                let t = Ty::Rc(Box::new(el));
+                (format!("(({})0)", cty(&self.resolve(&t))), t)
+            }
+            ("Rc::downgrade" | "Arc::downgrade" | "rc::Rc::downgrade" | "sync::Arc::downgrade", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let (c, t) = match self.raw(&t) {
+                    Ty::Ref(i, _) => (format!("(*{})", c), self.raw(&i)),
+                    t => (c, t),
+                };
+                (c, t)
             }
             ("ExitCode::from" | "process::ExitCode::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
@@ -1325,7 +1388,7 @@ impl<'a> Fx<'a> {
             }
             ("Rc::new" | "Arc::new" | "sync::Arc::new" | "rc::Rc::new", 1) => {
                 let hint = match &exp {
-                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) => Some((**i).clone()),
+                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) && !crate::emit::unsized_app(&self.deep(i)) => Some((**i).clone()),
                     _ => None,
                 };
                 let (c, t) = match &hint {
@@ -1394,9 +1457,10 @@ impl<'a> Fx<'a> {
             }
             ("Box::new", 1) => {
                 let hint = match &exp {
-                    Some(Ty::Boxed(i)) if !matches!(**i, Ty::Dyn(_)) => Some((**i).clone()),
+                    Some(Ty::Boxed(i)) if !matches!(**i, Ty::Dyn(_)) && !crate::emit::unsized_app(&self.deep(i)) => Some((**i).clone()),
                     _ => None,
                 };
+                let hint = hint.or_else(|| targs.first().map(|t| self.src_ty(t)));
                 let (c, t) = match &hint {
                     Some(h) => self.expr_coerce(&args[0], h)?,
                     None => self.expr(&args[0], None)?,
@@ -2264,6 +2328,7 @@ impl<'a> Fx<'a> {
                 let Ty::Slice(el) = *s else { unreachable!() };
                 (format!("{0}.p[fl_idx({1}, {0}.len)]", c, ic), *el)
             }
+            Ty::Slice(el) => (format!("{0}.p[fl_idx({1}, {0}.len)]", c, ic), *el),
             Ty::Str | Ty::String => return Err("strings cannot be indexed by position (use .chars().nth(i) or .as_bytes()[i])".into()),
             Ty::Var(_) => return Err("type annotations needed before indexing".into()),
             t => return Err(format!("cannot index into {}", show(&self.deep(&t)))),
@@ -2416,6 +2481,12 @@ impl<'a> Fx<'a> {
             (Expr::MCall(r2, pm, pt, pa), Some(h)) if pm == "parse" && pt.is_empty() && pa.is_empty() => self.parse_call(r2, Some(h.clone()))?,
             _ => self.expr(recv, None)?,
         };
+        // an unsized [T] value (a slice tail of an unsized struct) is its fat pointer: methods see a &[T]
+        let rt = match self.resolve(&rt) {
+            Ty::Slice(e) => Ty::Ref(Box::new(Ty::Slice(e)), true),
+            Ty::Dyn(tr) => Ty::Ref(Box::new(Ty::Dyn(tr)), true), // a trait-object tail value: its fl_dyn
+            _ => rt,
+        };
         // raw-pointer arithmetic and access (references and raw pointers share a representation)
         // a raw pointer's as_ptr / as_mut_ptr (NonNull): the pointer itself
         if let Ty::Ptr(inner, pm) = self.resolve(&rt) {
@@ -2464,6 +2535,15 @@ impl<'a> Fx<'a> {
         // Rc::clone: copy the pointer
         if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
             return Ok((rc, rt));
+        }
+        // Weak::upgrade: the pointer if there is one
+        if m == "upgrade" && args.is_empty() {
+            if let Ty::Rc(i) = self.raw(&rt) {
+                let t = Ty::Rc(i);
+                let ot = Ty::Opt(Box::new(t.clone()));
+                self.use_ty(&ot);
+                return Ok((format!("({{ {0} __w = {1}; ({2}){{ .tag = __w != 0, .val = __w }}; }})", cty(&self.resolve(&t)), rc, cty(&ot)), ot));
+            }
         }
         // a method implemented on Box<T> itself (before auto-deref to T), at any depth of boxes
         {
@@ -4764,6 +4844,11 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                             Ty::Boxed(inner) => {
                                 c = format!("(*{})", c);
                                 t = self.resolve(&inner);
+                            }
+                            // an unsized [T] value (slice tail) iterates like &[T]
+                            Ty::Slice(e) => {
+                                t = Ty::Ref(Box::new(Ty::Slice(e)), true);
+                                break;
                             }
                             _ => break,
                         }

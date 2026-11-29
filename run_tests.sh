@@ -10,3 +10,4 @@ for f in "$@"; do
   if cmp -s $d/ro_$b.txt $d/fo_$b.txt && [ $rc1 = $rc2 ]; then echo "PASS $b (exit $rc1)"; pass=$((pass+1)); else echo "DIFF $b (exit $rc1 vs $rc2)"; diff $d/ro_$b.txt $d/fo_$b.txt | head -10; fail=$((fail+1)); fi
 done
 echo "== $pass passed, $fail failed"
+[ $fail = 0 ]
