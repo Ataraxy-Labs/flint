@@ -32,6 +32,9 @@ thread_local! {
     static PAT_TARGS: std::cell::RefCell<Option<(String, Vec<Ty>)>> = const { std::cell::RefCell::new(None) };
 }
 
+// methods with `where Self: Sized` (never called through a trait object, so not in its vtable)
+pub static SIZED_SELF: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
 // bounds with trait arguments (`V: A<T>`, `G: GetRef<'a, isize>`), by function: (parameter, trait, arguments)
 pub static BOUND_ARGS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<(String, String, Vec<Ty>)>>>> = std::sync::LazyLock::new(Default::default);
 thread_local! {
@@ -1647,7 +1650,7 @@ impl<'a> Parser<'a> {
         if self.gparams.iter().any(|g| *g == short) && !n.contains("::") {
             return Ok(Ty::Param(short)); // a generic parameter shadows std names (`trait Index<Result>`)
         }
-        if self.struct_names.contains(&short) && !n.contains("::") && matches!(short.as_str(), "Box" | "Vec" | "Option" | "Result" | "String" | "Rc" | "Arc" | "Cell" | "RefCell" | "HashMap" | "HashSet" | "Mutex" | "Duration" | "Formatter") {
+        if !n.contains("::") && matches!(short.as_str(), "Box" | "Vec" | "Option" | "Result" | "String" | "Rc" | "Arc" | "Cell" | "RefCell" | "HashMap" | "HashSet" | "Mutex" | "Duration" | "Formatter") && (self.struct_names.contains(&short) || self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if k == "enum" && *x == short))) {
             // a user type that shadows a std name
             if self.is("<") {
                 let a = self.type_args()?;
@@ -3041,6 +3044,9 @@ impl<'a> Parser<'a> {
             BOUND_ARGS.lock().unwrap().insert(name.clone(), bound_args);
         }
         let own_bounds = self.bounds.split_off(bounds_mark);
+        if own_bounds.iter().any(|(p, t)| p == "Self" && t == "Sized") {
+            SIZED_SELF.lock().unwrap().insert(name.clone());
+        }
         let all_bounds: Vec<(String, String)> = self.bounds.iter().chain(own_bounds.iter()).filter(|(p, _)| generics.contains(p)).cloned().collect();
         if !all_bounds.is_empty() {
             self.fn_bounds.insert(name.clone(), all_bounds);

@@ -2637,6 +2637,11 @@ impl<'a> Fx<'a> {
             _ => self.expr(recv, None)?,
         };
         // an unsized [T] value (a slice tail of an unsized struct) is its fat pointer: methods see a &[T]
+        // `(*boxed_dyn).m()`: the trait object is the fat pointer that was dereferenced
+        let rc = match (self.resolve(&rt), rc.strip_prefix("(*").and_then(|x| x.strip_suffix(')'))) {
+            (Ty::Dyn(_), Some(inner)) if inner.chars().try_fold(0i32, |d, c| match c { '(' => Some(d + 1), ')' if d == 0 => None, ')' => Some(d - 1), _ => Some(d) }) == Some(0) => inner.to_string(),
+            _ => rc,
+        };
         let rt = match self.resolve(&rt) {
             Ty::Slice(e) => Ty::Ref(Box::new(Ty::Slice(e)), true),
             Ty::Dyn(tr) => Ty::Ref(Box::new(Ty::Dyn(tr)), true), // a trait-object tail value: its fl_dyn
