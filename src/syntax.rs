@@ -566,7 +566,10 @@ fn tts_to_string(t: &[Tok], pos: &[usize]) -> String {
                 let tight_before = matches!(cur.as_str(), "," | ";" | "." | ")" | "]" | "?" | "::" | ":")
                     || (cur == "(" && matches!(t[k - 1], Tok::Ident(_)))
                     || (cur == "!" && matches!(t[k - 1], Tok::Ident(_)))
-                    || (cur == "[" && matches!(t[k - 1], Tok::Ident(_) | Tok::P(")") | Tok::P("]")));
+                    || (cur == "[" && matches!(t[k - 1], Tok::Ident(_) | Tok::P(")") | Tok::P("]")))
+                    || (cur == "<" && matches!(t[k - 1], Tok::Ident(_)))
+                    || (cur == ">" && !matches!(t[k - 1], Tok::P("-") | Tok::P("=")))
+                    || prev == "<" && k >= 2 && matches!(t[k - 2], Tok::Ident(_));
                 !(tight_after || tight_before)
             };
             if space {
@@ -1615,6 +1618,24 @@ impl<'a> Parser<'a> {
             let mut b = HashMap::new();
             if let Some(n) = mmatch(pat, &args, &mut b) {
                 if n == args.len() {
+                    out = Some(transcribe(body, &b)?);
+                    break;
+                }
+            }
+        }
+        if out.is_none() && args.iter().any(|t| matches!(t, Tok::P(">>") | Tok::P(">>=") | Tok::P(">="))) {
+            // a type argument list may close inside `>>`: retry with the closers split
+            let mut split = Vec::new();
+            for t in &args {
+                match t {
+                    Tok::P(">>") => split.extend([Tok::P(">"), Tok::P(">")]),
+                    Tok::P(">>=") => split.extend([Tok::P(">"), Tok::P(">=")]),
+                    t => split.push(t.clone()),
+                }
+            }
+            for (pat, body) in &arms {
+                let mut b = HashMap::new();
+                if mmatch(pat, &split, &mut b) == Some(split.len()) {
                     out = Some(transcribe(body, &b)?);
                     break;
                 }
@@ -2949,12 +2970,16 @@ impl<'a> Parser<'a> {
                         self.expect("{")?;
                         let mut arms = Vec::new();
                         while !self.eat("}") {
+                            self.skip_attrs()?;
+                            let arm_off = std::mem::take(&mut self.cfg_off);
                             let p = self.pat()?;
                             let guard = if self.eat_kw("if") { Some(self.guard()?) } else { None };
                             self.expect("=>")?;
                             let body = if self.block_like_start() { self.block_like_expr()? } else { self.expr()? };
                             let blocky = matches!(body, Expr::Block(_) | Expr::If(..) | Expr::Match(..) | Expr::Loop(..) | Expr::While(..) | Expr::For(..) | Expr::IfLet(..));
-                            arms.push((p, guard, body));
+                            if !arm_off {
+                                arms.push((p, guard, body));
+                            }
                             if !self.eat(",") && !blocky && !self.is("}") {
                                 return Err(self.err("expected ',' after match arm"));
                             }
@@ -3764,6 +3789,9 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
                                     if &t[k] == f {
                                         break;
                                     }
+                                }
+                                if matches!(t[k], Tok::P(")") | Tok::P("]") | Tok::P("}")) {
+                                    break; // an unbalanced closer ends the fragment
                                 }
                                 if frag == "expr" || frag == "stmt" {
                                     if matches!(t[k], Tok::P(",") | Tok::P(";") | Tok::P("=>")) {
