@@ -576,6 +576,22 @@ thread_local! {
     static SOURCE: std::cell::RefCell<(String, std::rc::Rc<String>)> = Default::default();
 }
 
+thread_local! {
+    // files spliced in by include!: their tokens' positions are (index + 1) << 40 plus the offset in the file
+    static INCLUDED: std::cell::RefCell<Vec<(String, std::rc::Rc<String>)>> = Default::default();
+}
+
+// the file (path, text) and offset a token position refers to
+fn source_at(pos: usize) -> (String, std::rc::Rc<String>, usize) {
+    if pos >= 1 << 40 {
+        if let Some((p, t)) = INCLUDED.with(|v| v.borrow().get((pos >> 40) - 1).cloned()) {
+            return (p, t, pos & ((1 << 40) - 1));
+        }
+    }
+    let (p, t) = SOURCE.with(|s| s.borrow().clone());
+    (p, t, pos)
+}
+
 pub fn set_source(path: &str, text: &str) {
     SOURCE.with(|s| *s.borrow_mut() = (path.to_string(), std::rc::Rc::new(text.to_string())));
 }
@@ -3529,16 +3545,27 @@ impl<'a> Parser<'a> {
         let end = self.i;
         let path = SOURCE.with(|s| s.borrow().0.clone());
         let dir = std::path::Path::new(&path).parent().map(|d| d.to_path_buf()).unwrap_or_default();
-        let text = std::fs::read_to_string(dir.join(&file)).map_err(|e| self.err(&format!("include!: cannot read {}: {}", file, e)))?;
-        let mut toks = lex(&text)?.toks;
+        let full = dir.join(&file);
+        let text = std::fs::read_to_string(&full).map_err(|e| self.err(&format!("include!: cannot read {}: {}", file, e)))?;
+        let lx = lex(&text)?;
+        let mut toks = lx.toks;
         toks.pop(); // Eof
+        let base = INCLUDED.with(|v| {
+            let mut v = v.borrow_mut();
+            v.push((full.to_string_lossy().to_string(), std::rc::Rc::new(text.clone())));
+            v.len() << 40
+        });
+        let mut poss: Vec<usize> = lx.pos[..toks.len()].iter().map(|p| base + p).collect();
+        if as_expr {
+            poss.insert(0, at);
+            poss.push(at);
+        }
         if as_expr {
             toks.insert(0, Tok::P("("));
             toks.push(Tok::P(")"));
         }
-        let n = toks.len();
         self.t.splice(start..end, toks);
-        self.pos.splice(start..end, std::iter::repeat(at).take(n));
+        self.pos.splice(start..end, poss);
         self.i = start;
         Ok(())
     }
@@ -3554,8 +3581,8 @@ impl<'a> Parser<'a> {
             return Ok(false);
         }
         let start = self.i;
-        let at = self.pos[start];
-        let (path, src) = SOURCE.with(|s| s.borrow().clone());
+        let (path, src, at) = source_at(self.pos[start]);
+        let at_raw = self.pos[start];
         self.i += 2;
         let lit = match name.as_str() {
             "stringify" => {
@@ -3616,7 +3643,7 @@ impl<'a> Parser<'a> {
         };
         let end = self.i;
         self.t.splice(start..end, [lit]);
-        self.pos.splice(start..end, [at]);
+        self.pos.splice(start..end, [at_raw]);
         self.i = start;
         Ok(true)
     }
