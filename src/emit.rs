@@ -622,7 +622,11 @@ pub fn mangle(t: &Ty) -> String {
         Ty::Ptr(t, _) => format!("r{}", mangle(t)), // same C type as a reference
         Ty::Tuple(ts) => format!("t{}_{}_e", ts.len(), ts.iter().map(mangle).collect::<Vec<_>>().join("_")),
         Ty::Array(t, n) => format!("a{}_{}", n, mangle(t)),
-        Ty::Opt(t) => format!("o_{}", mangle(t)),
+        Ty::Opt(t) => match &**t {
+            Ty::Var(id) => format!("__TVO{}__", id),
+            Ty::Ptr(i, _) => format!("o_p{}", mangle(i)),
+            _ => format!("o_{}", mangle(t)),
+        },
         Ty::Res(a, b) => format!("R_{}_{}_e", mangle(a), mangle(b)),
         Ty::Param(n) => format!("P{}", n),
         Ty::App(n, a) => format!("A{}_{}_e", n, a.iter().map(mangle).collect::<Vec<_>>().join("_")),
@@ -641,6 +645,24 @@ pub fn mangle(t: &Ty) -> String {
         Ty::ArrayN(t, n) => format!("aN{}_{}", mangle(n), mangle(t)),
         Ty::FnPtr(ps, r) => format!("fp{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle).collect::<Vec<_>>().join("_"), mangle(r)),
         Ty::FnBox(ps, r) => format!("fb{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle).collect::<Vec<_>>().join("_"), mangle(r)),
+    }
+}
+
+// Option<&T> / Option<Box<T>> / Option<fn> is the bare pointer, null for None (rustc's layout, so it crosses an FFI
+// boundary and transmutes as a pointer); a fat pointer or a raw pointer (which may be null in a Some) keeps the tag
+pub fn opt_ptr_form(p: &Ty) -> bool {
+    match p {
+        Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) => !matches!(**i, Ty::Slice(_) | Ty::Dyn(_) | Ty::Formatter | Ty::Var(_)) && !unsized_app(i),
+        Ty::FnPtr(..) => true,
+        _ => false,
+    }
+}
+// whether `t` is, or points at, an Option that is a bare pointer: such a type cannot be declared ahead as a struct
+fn has_ptr_opt(t: &Ty) -> bool {
+    match t {
+        Ty::Opt(p) => opt_ptr_form(p),
+        Ty::Ref(i, _) | Ty::Ptr(i, _) | Ty::Rc(i) | Ty::Boxed(i) | Ty::Slice(i) => has_ptr_opt(i),
+        _ => false,
     }
 }
 
@@ -1120,6 +1142,9 @@ fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
     if let Ty::Ref(i, _) | Ty::Rc(i) | Ty::Boxed(i) | Ty::Ptr(i, _) = t {
         return fwd_def(i, out, seen);
     }
+    if matches!(t, Ty::Opt(p) if opt_ptr_form(p)) {
+        return; // a pointer typedef, defined in full where it is needed
+    }
     if matches!(t, Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) | Ty::App(..) | Ty::Map(..) | Ty::Set(..)) {
         let n = cty(t);
         if seen.insert(format!("fwd {}", n)) {
@@ -1131,7 +1156,7 @@ fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
 // C definitions for composite types, dependencies first, guarded so a chunk can carry a definition several times
 // an element reached through a pointer: a forward declaration is enough, except for typedefs (fn pointers)
 fn elem_def(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut HashSet<String>) {
-    if let Ty::FnPtr(..) | Ty::FnBox(..) = t {
+    if matches!(t, Ty::FnPtr(..) | Ty::FnBox(..)) || has_ptr_opt(t) {
         composite_defs(t, g, out, seen);
     } else {
         fwd_def(t, out, seen);
@@ -1230,6 +1255,9 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
                 if *id >= GLOBAL_CLOSURE {
                     return composite_defs(i, g, out, seen);
                 }
+            }
+            if has_ptr_opt(i) {
+                return composite_defs(i, g, out, seen);
             }
             fwd_def(i, out, seen);
             return;
@@ -1364,6 +1392,12 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
     let name = cty(t);
     if !seen.insert(name.clone()) {
         return;
+    }
+    if let Ty::Opt(p) = t {
+        if opt_ptr_form(p) {
+            out.push(format!("#ifndef D_{0}\n#define D_{0}\ntypedef {1} {0};\n#define OS_{0}(c) ((c) != 0)\n#define OV_{0}(c) (c)\n#define OJ_{0}(v) (({0})v)\n#define ON_{0} (({0})0)\n#define OO_{0}(t, v) (t ? ({0})v : ({0})0)\n#endif\n", name, cty(p)));
+            return;
+        }
     }
     let body = match t {
         Ty::Tuple(ts) => ts.iter().enumerate().map(|(i, x)| format!("{} m_{};", fty(x), i)).collect::<Vec<_>>().join(" "),
@@ -2601,7 +2635,7 @@ impl<'a> Fx<'a> {
                     }
                     return Err("type annotations needed: a value's type could not be inferred".into());
                 }
-                out.push_str(&match kind { "C" => cty(&t), "F" => fty(&t), "W" => if matches!(t, Ty::Unit | Ty::Never) { "FL_UNITV".into() } else { String::new() }, _ => mangle(&t) });
+                out.push_str(&match kind { "C" => cty(&t), "F" => fty(&t), "W" => if matches!(t, Ty::Unit | Ty::Never) { "FL_UNITV".into() } else { String::new() }, "O" => mangle(&Ty::Opt(Box::new(t.clone()))), _ => mangle(&t) });
                 rest = &after[end + 2..];
             }
         }

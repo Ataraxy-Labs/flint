@@ -828,6 +828,11 @@ impl<'a> Fx<'a> {
                         Some(h) => self.expr_coerce(&args[0], h)?,
                         None => self.expr(&args[0], None)?,
                     };
+                    // `Some(&x)` where an Option<*const T> is wanted: the reference coerces to the raw pointer
+                    let t = match (&hint, self.resolve(&t)) {
+                        (Some(h), Ty::Ref(..)) if matches!(self.resolve(h), Ty::Ptr(..)) => h.clone(),
+                        _ => t,
+                    };
                     let ot = Ty::Opt(Box::new(t.clone()));
                     self.use_ty(&ot);
                     let v = self.slot(c, &t);
