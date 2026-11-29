@@ -2454,6 +2454,7 @@ impl<'a> Fx<'a> {
                 let inherent = matches!(bt, Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) | Ty::Str | Ty::String | Ty::Opt(_)) || matches!(&bt, Ty::Ref(i, _) if matches!(**i, Ty::Slice(_)));
                 let shadowed = inherent && self.g.funcs[&name].trait_name.is_some() && (SOURCES.contains(&m) || ADAPTERS.contains(&m) || (TERMINALS.contains(&m) && m != "next") || matches!(m, "len" | "is_empty" | "first" | "last" | "get" | "contains"));
                 if !shadowed {
+                    self.apply_targs(&name, &gargs, &targs)?;
                     return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
                 }
             }
@@ -2463,6 +2464,7 @@ impl<'a> Fx<'a> {
             let st = Ty::Slice(e.clone());
             if self.g.funcs.contains_key(&format!("slice::{}", m)) {
                 if let Some((name, gargs)) = self.resolve_method(&st, m)? {
+                    self.apply_targs(&name, &gargs, &targs)?;
                     return self.call_fn(&name, gargs, Some((rc, rt, lv)), args, expect);
                 }
             }
@@ -2488,6 +2490,20 @@ impl<'a> Fx<'a> {
             Err(e) if SOURCES.contains(&m) => self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec())).map_err(|_| e),
             r => r,
         }
+    }
+
+    // turbofish arguments on a method name its own generics (the last ones)
+    fn apply_targs(&mut self, name: &str, gargs: &[Ty], targs: &[Ty]) -> R<()> {
+        if targs.is_empty() {
+            return Ok(());
+        }
+        let own = self.g.funcs[name].generics.len().saturating_sub(targs.len());
+        for (k, t) in targs.iter().enumerate() {
+            if let Some(v) = gargs.get(own + k) {
+                self.unify(v, t, "type argument")?;
+            }
+        }
+        Ok(())
     }
 
     // is `e` an iterator object (a stored / passed iterator)?

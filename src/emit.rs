@@ -1295,6 +1295,14 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     } else if ret != Ty::Unit && ret != Ty::Never && !diverges_block(&f.body) {
         return Err(format!("missing return value of type {}", show(&ret)));
     }
+    // `as *const _` casts no later use decided: the operand's pointee
+    for (t, f) in std::mem::take(&mut x.cast_defaults) {
+        if let Ty::Ref(ti, _) = x.resolve(&t) {
+            if matches!(x.resolve(&ti), Ty::Var(_)) {
+                let _ = x.unify(&t, &f, "cast");
+            }
+        }
+    }
     // map helpers, now that every key type is known (generating one may ask for another)
     let mut done_maps = 0;
     while done_maps < x.pending_maps.len() {
@@ -1547,6 +1555,7 @@ pub struct Fx<'a> {
     pub flags: HashSet<String>,        // locals with a runtime drop flag `df_<cname>` (dropped only while it is 1)
     pub pending_clears: Vec<String>,   // flag clears for moves in the expression being emitted
     pub promote: bool, // const/static initializer: borrowed temporaries live forever (rvalue static promotion)
+    pub cast_defaults: Vec<(Ty, Ty)>, // `p as *const _` left open for later uses; the operand's type if none decides
 }
 
 pub fn is_flex(t: &Ty) -> bool {
@@ -1581,6 +1590,7 @@ impl<'a> Fx<'a> {
             scope_unlocks: HashMap::new(),
             freeable: HashSet::new(),
             promote: false,
+            cast_defaults: vec![],
             flags: HashSet::new(),
             moved_fields: HashMap::new(),
             pending_clears: vec![],
@@ -3058,7 +3068,7 @@ impl<'a> Fx<'a> {
                 let v = self.fresh("rep");
                 let k = self.fresh("k");
                 let cl = self.clone_code(&format!("{}__x", v), &t0)?;
-                (format!("({{ {0} {1}; {2} {1}__x = {3}; for (uint64_t {4} = 0; {4} < {5}; {4}++) {1}.a[{4}] = {6}; {1}; }})", cty(&t), v, fty(&t0), c, k, n, cl), t)
+                (format!("({{ {0} {1}; {2} {1}__x = {3}; for (uint64_t {4} = 0; {4} < {5}; {4}++) {1}.a[{4}] = {6}; {1}; }})", cty(&t), v, fty(&t0), self.slot(c.clone(), &t0), k, n, cl), t)
             }
             Expr::Range(lo, hi, incl) => {
                 // a range value: one of the std::ops range structs
@@ -3435,6 +3445,13 @@ impl<'a> Fx<'a> {
                         if self.fits(&t, e) {
                             let _ = self.unify(&t, e, "cast");
                         }
+                    }
+                }
+                // a raw pointer cast to `*const _` with nothing expected: later uses decide the pointee
+                if let (Ty::Ref(ti, _), Ty::Ref(..)) = (self.resolve(&t), self.resolve(&from)) {
+                    if matches!(self.resolve(&ti), Ty::Var(_)) && expect.is_none() {
+                        self.cast_defaults.push((t.clone(), from.clone()));
+                        return Ok((format!("(({})({}))", cty(&t), c), t.clone()));
                     }
                 }
                 if has_var(&self.deep(&t)) {

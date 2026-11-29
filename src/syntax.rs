@@ -1172,6 +1172,37 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 let d: String = k.chars().take_while(|c| c.is_ascii_digit()).collect();
                 v.push(Ty::Named(format!("#{}", d)));
+            } else if self.is("{") && matches!(self.peek_at(1), Tok::Ident(n) if self.gparams.contains(n)) && matches!(self.peek_at(2), Tok::P("}")) {
+                // `{N}`: a const generic parameter
+                if let Tok::Ident(n) = self.peek_at(1).clone() {
+                    v.push(Ty::Param(n));
+                }
+                self.i += 3;
+            } else if self.is("{") && {
+                // `{ const expr }`: evaluated now
+                let st = self.i;
+                let mut j = st + 1;
+                let mut depth = 1;
+                while j < self.t.len() && depth > 0 {
+                    match &self.t[j] {
+                        Tok::P("{") => depth += 1,
+                        Tok::P("}") => depth -= 1,
+                        Tok::Eof => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                let toks = self.t[st + 1..j.saturating_sub(1)].to_vec();
+                let mut sp = self.sub_parser(&toks);
+                match sp.expr().ok().and_then(|e| if sp.peek() == &Tok::Eof { self.const_eval(&e) } else { None }) {
+                    Some(k) if k >= 0 => {
+                        v.push(Ty::Named(format!("#{}", k)));
+                        self.i = j;
+                        true
+                    }
+                    _ => false,
+                }
+            } {
             } else if self.is("{") {
                 self.i += 1;
                 let mut depth = 1;
