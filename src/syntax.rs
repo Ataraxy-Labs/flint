@@ -134,7 +134,7 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
                 let close: String = std::iter::once('"').chain(std::iter::repeat('#').take(hashes)).collect();
                 let end = src[start..].find(&close).ok_or_else(|| format!("unterminated raw string at byte {}", i))? + start;
                 let text = src[start..end].to_string();
-                toks.push(if c == b'b' { Tok::ByteStr(text) } else { Tok::Str(text) });
+                toks.push(if c == b'b' { Tok::ByteStr(text.bytes().map(|b| b as char).collect()) } else { Tok::Str(text) });
                 i = end + close.len();
                 continue;
             }
@@ -174,7 +174,7 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
             }
             i += 1;
             s.push(0);
-            toks.push(Tok::ByteStr(String::from_utf8_lossy(&s).to_string()));
+            toks.push(Tok::ByteStr(s.iter().map(|&b| b as char).collect()));
             continue;
         }
         // b'x' and b"..."
@@ -211,7 +211,7 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
                 }
             }
             i += 1;
-            toks.push(Tok::ByteStr(String::from_utf8_lossy(&s).to_string()));
+            toks.push(Tok::ByteStr(s.iter().map(|&b| b as char).collect()));
             continue;
         }
         if c == b'r' && b.get(i + 1) == Some(&b'#') && b.get(i + 2).map_or(false, |x| x.is_ascii_alphabetic() || *x == b'_') {
@@ -2723,7 +2723,7 @@ impl<'a> Parser<'a> {
             Tok::Float(s) => Expr::Float(s),
             Tok::Char(c) => Expr::Char(c),
             Tok::Str(s) => Expr::Str(s),
-            Tok::ByteStr(s) => Expr::MCall(Box::new(Expr::Str(s)), "as_bytes".into(), vec![], vec![]),
+            Tok::ByteStr(s) => Expr::Ref(false, Box::new(Expr::Array(s.chars().map(|b| Expr::Int(format!("{}u8", b as u32))).collect()))),
             Tok::Ident(s) if s == "true" => Expr::Bool(true),
             Tok::Ident(s) if s == "false" => Expr::Bool(false),
             _ => return Ok(None),
@@ -3413,7 +3413,7 @@ impl<'a> Parser<'a> {
                         if name == "include_str" {
                             Tok::Str(String::from_utf8_lossy(&bytes).to_string())
                         } else {
-                            Tok::ByteStr(String::from_utf8_lossy(&bytes).to_string())
+                            Tok::ByteStr(bytes.iter().map(|&b| b as char).collect())
                         }
                     }
                 }
@@ -3696,7 +3696,7 @@ impl<'a> Parser<'a> {
             Tok::ByteStr(s) => {
                 // b"..." is a &[u8; N]
                 self.i += 1;
-                Ok(Expr::Ref(false, Box::new(Expr::Array(s.bytes().map(|b| Expr::Int(format!("{}u8", b))).collect()))))
+                Ok(Expr::Ref(false, Box::new(Expr::Array(s.chars().map(|b| Expr::Int(format!("{}u8", b as u32))).collect()))))
             }
             Tok::P("(") => {
                 self.i += 1;
@@ -4686,6 +4686,10 @@ impl<'a> Parser<'a> {
             }
             Expr::Bool(b) => *b as i128,
             Expr::Char(c) => *c as i128,
+            Expr::Deref(x) => match self.const_value(x, d + 1)? {
+                Expr::Ref(_, e) => ev(&e)?,
+                _ => return None,
+            },
             Expr::Un("-", x) => -ev(x)?,
             Expr::Un("!", x) => match self.const_value(x, d + 1)? {
                 Expr::Bool(b) => !b as i128,
