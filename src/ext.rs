@@ -179,7 +179,10 @@ impl<'a> Fx<'a> {
     // the type an expression would have, without keeping any code it generates
     pub fn peek_ty(&mut self, e: &Expr) -> Option<Ty> {
         let saved = (self.n, self.used.len(), self.reqs.len(), self.closures.len(), self.helper_protos.len(), self.helper_bodies.len(), self.pending_unlocks.len(), self.moved.clone(), self.pending_maps.len());
+        // helpers generated while peeking are dropped below, so they must not count as done
+        let done_before = self.helper_done.clone();
         let r = self.expr(e, None).ok().map(|(_, t)| self.resolve(&t));
+        self.helper_done = done_before;
         self.n = saved.0;
         self.used.truncate(saved.1);
         self.reqs.truncate(saved.2);
@@ -376,9 +379,23 @@ impl<'a> Fx<'a> {
                 Ty::Param(pn) => f.fn_bounds.iter().find(|b| &b.0 == pn).map(|b| self.norm_ty(&subst(&b.1, &map))),
                 _ => None,
             };
-            let typed = bound.and_then(|bt| self.closure_against_bound(a, &bt));
+            let typed = bound.clone().and_then(|bt| self.closure_against_bound(a, &bt));
             let a = typed.as_ref().unwrap_or(a);
             let (c, ct) = self.expr_coerce(a, p)?;
+            // an iterator for an `Iterator<Item = X>`-bounded parameter: the bound settles its item type
+            if let Some(Ty::App(bn, ba)) = bound.as_ref().map(|b| self.resolve(b)) {
+                if bn == "FlIter" {
+                    if let Ty::App(an, aa) = self.resolve(&ct) {
+                        if an == "FlIter" {
+                            let _ = self.unify(&ba[0], &aa[0], "iterator item");
+                        }
+                    }
+                }
+            }
+            // a function value for an Fn-bounded parameter: the bound settles its signature
+            if let (Some(Ty::FnPtr(bp, br) | Ty::FnBox(bp, br)), Ty::FnPtr(..)) = (bound.as_ref().map(|b| self.resolve(b)), self.resolve(&ct)) {
+                let _ = self.unify(&Ty::FnPtr(bp, br), &ct, "function argument");
+            }
             self.consume(a, &ct);
             cs.push(self.slot(c, p));
         }
@@ -512,6 +529,14 @@ impl<'a> Fx<'a> {
             let (code, vt) = self.deref_code(&code, &vt);
             if let Ty::FnPtr(..) | Ty::FnBox(..) = self.resolve(&vt) {
                 return self.call_value(&code, &vt, args);
+            }
+        }
+        // ... or in a static
+        if self.lookup(name).is_none() && !self.g.funcs.contains_key(name) {
+            if let Some(st) = self.g.statics.get(name).cloned() {
+                if let Ty::FnPtr(..) | Ty::FnBox(..) = st {
+                    return self.call_value(&format!("g_{}", name.replace("::", "__")), &st, args);
+                }
             }
         }
         // a closure behind references (&F, &mut F): call through them
@@ -864,6 +889,25 @@ impl<'a> Fx<'a> {
 
     fn std_call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
         let n = name.trim_start_matches("self::").trim_start_matches("crate::").trim_start_matches("::").trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("alloc::").trim_start_matches("collections::").trim_start_matches("rc::").trim_start_matches("cell::");
+        // <[T]>::into_vec(boxed array): the items in a Vec
+        if n == "slice::into_vec" && args.len() == 1 {
+            let (c, t) = self.expr(&args[0], None)?;
+            let want = Ty::Vec(Box::new(self.new_var()));
+            if let Some(code) = self.array_to_vec(&c, &t, &want)? {
+                let w = self.resolve(&want);
+                return Ok(Some((code, w)));
+            }
+            if let Ty::Vec(_) = self.resolve(&t) {
+                return Ok(Some((c, t)));
+            }
+        }
+        // iterator sources used as values (stored, passed, returned): lazy iterator objects
+        if matches!(n, "iter::from_fn" | "iter::repeat_with" | "iter::successors" | "iter::repeat" | "from_fn" | "repeat_with" | "successors") {
+            let e = Expr::Call(format!("iter::{}", n.trim_start_matches("iter::")), targs.to_vec(), args.to_vec());
+            if let Some(r) = self.lazy_iter(&e)? {
+                return Ok(Some(r));
+            }
+        }
         // module::Type::f -> Type::f (std::vec::Vec::new, std::panic::Location::caller)
         let n = match n.split_once("::") {
             Some((md, rest)) if md.chars().all(|c| c.is_ascii_lowercase() || c == '_') && rest.contains("::") && rest.chars().next().map_or(false, |c| c.is_ascii_uppercase()) => rest,
@@ -1340,7 +1384,7 @@ impl<'a> Fx<'a> {
                 let t = Ty::Array(Box::new(xt.clone()), n);
                 self.use_ty(&t);
                 let cl = self.clone_code("__x", &xt)?;
-                (format!("({{ {0} __r; {1} __x = {2}; (void)({3}); for (uint64_t __k = 0; __k < {4}; __k++) __r.a[__k] = {5}; __r; }})", cty(&t), fty(&xt), xc, nc, n, cl), t)
+                (format!("({{ {0} __r; {1} __x = {2}; (void)({3}); for (uint64_t __k = 0; __k < {4}; __k++) __r.a[__k] = {5}; __r; }})", cty(&t), fty(&xt), self.slot(xc.clone(), &xt), nc, n, cl), t)
             }
             ("swap", 2) if !self.g.funcs.contains_key(name) => return self.std_call("mem::swap", targs, args, expect),
             ("replace", 2) if !self.g.funcs.contains_key(name) => return self.std_call("mem::replace", targs, args, expect),
@@ -2178,7 +2222,7 @@ impl<'a> Fx<'a> {
             }
         }
         // an iterator chain used as a value (stored, passed, returned): materialise it
-        if ADAPTERS.contains(&m) && is_chain(recv) {
+        if (ADAPTERS.contains(&m) || matches!(m, "cycle" | "chain" | "map_while" | "fuse")) && (is_chain(recv) || self.needs_lazy(recv)) && !self.own_method(recv, m) {
             return self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec()));
         }
         // f.debug_struct("Name").field("a", &a).finish() and friends
@@ -2513,6 +2557,9 @@ impl<'a> Fx<'a> {
 
     // collect an iterator chain into an iterator object
     pub fn materialize(&mut self, e: &Expr) -> R<(String, Ty)> {
+        if let Some(r) = self.lazy_iter(e)? {
+            return Ok(r);
+        }
         let want = Ty::Vec(Box::new(self.new_var()));
         let (vc, vt) = self.pipeline(e, Terminal::Method("collect".into(), vec![], vec![want]), None)?;
         let el = match self.resolve(&vt) {
@@ -2525,10 +2572,275 @@ impl<'a> Fx<'a> {
         Ok((format!("({{ {0} __mv = {1}; ({2}){{ .m_v = __mv, .m_lo = 0, .m_hi = __mv.len }}; }})", cty(&vt), vc, cty(&it)), it))
     }
 
+    // per item type: `next` for an iterator object (lazy or buffered), and `fill` (drain a lazy one into its buffer)
+    pub fn iter_helpers(&mut self, el: &Ty) -> R<(String, String)> {
+        let it = Ty::App("FlIter".into(), vec![el.clone()]);
+        let ot = Ty::Opt(Box::new(el.clone()));
+        let vt = Ty::Vec(Box::new(el.clone()));
+        self.use_ty(&it);
+        self.use_ty(&ot);
+        self.use_ty(&vt);
+        let key = mangle(el);
+        let (nx, fill) = (format!("fl_itnext_{}", key), format!("fl_itfill_{}", key));
+        if self.helper_done.insert(nx.clone()) {
+            let (itc, otc, vtc) = (cty(&it), cty(&ot), cty(&vt));
+            self.helper_protos.push(format!("#ifndef HIP_{nx}\n#define HIP_{nx}\nstatic {otc} {nx}({itc}* it);\nstatic void {fill}({itc}* it);\n#endif\n"));
+            self.helper_bodies.push(format!(
+                "#ifndef HI_{nx}\n#define HI_{nx}\nstatic {otc} {nx}({itc}* it) {{ if (it->m_nx) return (({otc} (*)(void*))(uintptr_t)it->m_nx)((void*)(uintptr_t)it->m_st); if (it->m_lo < it->m_hi) return ({otc}){{ .tag = 1, .val = it->m_v.p[it->m_lo++] }}; return ({otc}){{ .tag = 0 }}; }}\n\
+static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (;;) {{ {otc} o = (({otc} (*)(void*))(uintptr_t)it->m_nx)((void*)(uintptr_t)it->m_st); if (!o.tag) break; v.p = fl_grow(v.p, &v.cap, v.len + 1, sizeof *v.p); v.p[v.len++] = o.val; }} it->m_v = v; it->m_lo = 0; it->m_hi = v.len; it->m_nx = 0; }}\n#endif\n"
+            ));
+        }
+        Ok((nx, fill))
+    }
+
+    // an iterator object over any iterable expression: lazy when possible, else its items buffered
+    fn iter_value(&mut self, e: &Expr) -> R<(String, Ty)> {
+        if let Some((c, t)) = self.lazy_iter(e)? {
+            if let Ty::App(_, a) = self.resolve(&t) {
+                return Ok((c, a[0].clone()));
+            }
+        }
+        if self.iter_obj(e) {
+            let (c, t) = self.expr(e, None)?;
+            let (c, t) = self.deref_code(&c, &t);
+            if let Ty::App(_, a) = self.resolve(&t) {
+                return Ok((c, a[0].clone()));
+            }
+        }
+        if self.user_iter(e) && !is_chain(e) {
+            // a user Iterator: a node that calls its next()
+            let (c, t) = self.expr(e, None)?;
+            let (c, t) = self.deref_code(&c, &t);
+            let t = self.resolve(&t);
+            let (name, gargs) = self.resolve_method(&t, "next")?.ok_or("iterator without next()")?;
+            self.scopes.push(vec![("__uiter".into(), t.clone(), "s->v".into())]);
+            let r = self.call_fn_pub(&name, gargs, Some(("s->v".into(), t.clone(), true)), &[]);
+            self.scopes.pop();
+            let (call, ot) = r?;
+            let el = match self.resolve(&ot) {
+                Ty::Opt(x) => (*x).clone(),
+                _ => return Err("next() must return an Option".into()),
+            };
+            self.use_ty(&t);
+            let (code, _) = self.lazy_node("user", &el, vec![(cty(&t), "v".into(), c)], format!("return {};", call));
+            return Ok((code, el));
+        }
+        let src = if is_chain(e) { e.clone() } else { Expr::MCall(Box::new(e.clone()), "into_iter".into(), vec![], vec![]) };
+        let (c, t) = self.materialize(&src)?;
+        match self.resolve(&t) {
+            Ty::App(_, a) => Ok((c, a[0].clone())),
+            _ => Err("internal: iterator object".into()),
+        }
+    }
+
+    // a closure argument of an adapter as a closure value of type fn(params) -> ret
+    fn adapter_fn(&mut self, f: &Expr, params: Vec<Ty>, ret: Ty) -> R<(String, Ty)> {
+        let ft = Ty::FnBox(params, Box::new(ret));
+        let (c, t) = self.expr_coerce(f, &ft)?;
+        self.unify(&ft, &t, "iterator adapter")?;
+        let ft = self.resolve(&ft);
+        self.use_ty(&ft);
+        Ok((c, ft))
+    }
+
+    // build one lazy node: a heap state struct (fields given as C declarations + initial values) and its next()
+    fn lazy_node(&mut self, kind: &str, el: &Ty, fields: Vec<(String, String, String)>, body: String) -> (String, Ty) {
+        let it = Ty::App("FlIter".into(), vec![el.clone()]);
+        let ot = Ty::Opt(Box::new(el.clone()));
+        self.use_ty(&it);
+        self.use_ty(&ot);
+        self.n += 1;
+        let id = format!("{}_{}", kind, self.n);
+        let st = format!("struct fl_lz_{}", id);
+        let decls: String = fields.iter().map(|(t, n, _)| format!(" {} {};", t, n)).collect();
+        let inits: Vec<String> = fields.iter().map(|(_, n, v)| format!(".{} = {}", n, v)).collect();
+        self.helper_protos.push(format!("{} {{{} char _u; }};\n", st, decls));
+        self.helper_bodies.push(format!("static {otc} fl_lzn_{id}(void* __p) {{ {st}* s = __p; {body} }}\n", otc = cty(&ot), id = id, st = st, body = body));
+        let code = format!("({{ {st}* __s = malloc(sizeof *__s); *__s = ({st}){{ {} }}; ({itc}){{ .m_st = (uint64_t)(uintptr_t)__s, .m_nx = (uint64_t)(uintptr_t)fl_lzn_{id} }}; }})", if inits.is_empty() { "._u = 0".to_string() } else { inits.join(", ") }, st = st, itc = cty(&it), id = id);
+        (code, it)
+    }
+
+    // a stored / returned iterator chain built from lazy nodes, so items are computed on demand (in order, and
+    // infinite sources work). None when the chain has nothing that needs laziness (it is buffered instead).
+    pub fn lazy_iter(&mut self, e: &Expr) -> R<Option<(String, Ty)>> {
+        let some = |e: &Ty| Ty::Opt(Box::new(e.clone()));
+        match e {
+            // an unbounded range `a..`
+            Expr::Range(lo, hi, _) if matches!(&**hi, Expr::Var(v) if v == "..") => {
+                let (c, t) = self.expr(lo, None)?;
+                let t = self.resolve(&t); // an integer literal's type stays open: later uses decide it
+                if !matches!(t, Ty::Int(_) | Ty::Char) {
+                    return Ok(None);
+                }
+                let otc = cty(&some(&t));
+                let (code, it) = self.lazy_node("from", &t, vec![(cty(&t), "cur".into(), c)], format!("return ({otc}){{ .tag = 1, .val = s->cur++ }};"));
+                Ok(Some((code, it)))
+            }
+            Expr::Call(n, _, a) => {
+                let n = n.trim_start_matches("std::").trim_start_matches("iter::");
+                match (n, a.len()) {
+                    ("repeat", 1) => {
+                        let (c, t) = self.expr(&a[0], None)?;
+                        let t = self.deep(&t);
+                        let otc = cty(&some(&t));
+                        let cl = self.clone_code("s->v", &t)?;
+                        let (code, it) = self.lazy_node("rep", &t, vec![(fty(&t), "v".into(), c)], format!("return ({otc}){{ .tag = 1, .val = {cl} }};"));
+                        Ok(Some((code, it)))
+                    }
+                    ("repeat_with", 1) => {
+                        let r = self.new_var();
+                        let (fc, ft) = self.adapter_fn(&a[0], vec![], r.clone())?;
+                        let t = self.deep(&r);
+                        let otc = cty(&some(&t));
+                        let (code, it) = self.lazy_node("repw", &t, vec![(cty(&ft), "f".into(), fc)], format!("return ({otc}){{ .tag = 1, .val = {} }};", sval(&self.resolve(&t), "s->f.f(s->f.env)")));
+                        Ok(Some((code, it)))
+                    }
+                    ("from_fn", 1) => {
+                        let el = self.new_var();
+                        let (fc, ft) = self.adapter_fn(&a[0], vec![], some(&el))?;
+                        let t = self.deep(&el);
+                        let (code, it) = self.lazy_node("ffn", &t, vec![(cty(&ft), "f".into(), fc)], "return s->f.f(s->f.env);".into());
+                        Ok(Some((code, it)))
+                    }
+                    ("successors", 2) => {
+                        let el = self.new_var();
+                        let (c0, _) = self.expr_coerce(&a[0], &some(&el))?;
+                        let (fc, ft) = self.adapter_fn(&a[1], vec![Ty::Ref(Box::new(el.clone()), false)], some(&el))?;
+                        let t = self.deep(&el);
+                        let otc = cty(&some(&t));
+                        let (code, it) = self.lazy_node("succ", &t, vec![(otc.clone(), "nx".into(), c0), (cty(&ft), "f".into(), fc)], format!("{otc} r = s->nx; if (r.tag) s->nx = s->f.f(s->f.env, &r.val); return r;"));
+                        Ok(Some((code, it)))
+                    }
+                    _ => Ok(None),
+                }
+            }
+            Expr::MCall(r, m, _, a) => {
+                let m = m.as_str();
+                let lazy_adapter = matches!((m, a.len()), ("map" | "filter" | "filter_map" | "inspect" | "take_while" | "skip_while" | "map_while", 1) | ("take" | "skip" | "step_by" | "chain" | "zip", 1) | ("enumerate" | "fuse" | "cycle", 0));
+                if !lazy_adapter {
+                    return Ok(None);
+                }
+                // only worth it when something below needs laziness: a closure, an infinite source, an iterator object
+                if !matches!(m, "map" | "filter" | "filter_map" | "inspect" | "take_while" | "skip_while" | "map_while" | "cycle") && !self.needs_lazy(r) {
+                    return Ok(None);
+                }
+                let (ic, el) = self.iter_value(r)?;
+                let (nx, fill) = self.iter_helpers(&el)?;
+                let itc = cty(&Ty::App("FlIter".into(), vec![el.clone()]));
+                let otc = cty(&some(&el));
+                let inner = (itc.clone(), "in".to_string(), ic);
+                let next = format!("{nx}(&s->in)");
+                let node = match (m, a.len()) {
+                    ("map", 1) => {
+                        let rv = self.new_var();
+                        let (fc, ft) = self.adapter_fn(&a[0], vec![el.clone()], rv.clone())?;
+                        let b = self.deep(&rv);
+                        let obc = cty(&some(&b));
+                        self.lazy_node("map", &b, vec![inner, (cty(&ft), "f".into(), fc)], format!("{otc} o = {next}; if (!o.tag) return ({obc}){{ .tag = 0 }}; return ({obc}){{ .tag = 1, .val = {} }};", sval(&self.resolve(&b), "s->f.f(s->f.env, o.val)")))
+                    }
+                    ("filter", 1) => {
+                        let (fc, ft) = self.adapter_fn(&a[0], vec![Ty::Ref(Box::new(el.clone()), false)], Ty::Bool)?;
+                        self.lazy_node("filter", &el, vec![inner, (cty(&ft), "f".into(), fc)], format!("for (;;) {{ {otc} o = {next}; if (!o.tag || s->f.f(s->f.env, &o.val)) return o; }}"))
+                    }
+                    ("inspect", 1) => {
+                        let (fc, ft) = self.adapter_fn(&a[0], vec![Ty::Ref(Box::new(el.clone()), false)], Ty::Unit)?;
+                        self.lazy_node("insp", &el, vec![inner, (cty(&ft), "f".into(), fc)], format!("{otc} o = {next}; if (o.tag) s->f.f(s->f.env, &o.val); return o;"))
+                    }
+                    ("filter_map" | "map_while", 1) => {
+                        let rv = self.new_var();
+                        let (fc, ft) = self.adapter_fn(&a[0], vec![el.clone()], some(&rv))?;
+                        let b = self.deep(&rv);
+                        let obc = cty(&some(&b));
+                        let body = if m == "filter_map" {
+                            format!("for (;;) {{ {otc} o = {next}; if (!o.tag) return ({obc}){{ .tag = 0 }}; {obc} r = s->f.f(s->f.env, o.val); if (r.tag) return r; }}")
+                        } else {
+                            format!("if (s->done) return ({obc}){{ .tag = 0 }}; {otc} o = {next}; if (!o.tag) return ({obc}){{ .tag = 0 }}; {obc} r = s->f.f(s->f.env, o.val); if (!r.tag) s->done = 1; return r;")
+                        };
+                        self.lazy_node(m, &b, vec![inner, (cty(&ft), "f".into(), fc), ("int".into(), "done".into(), "0".into())], body)
+                    }
+                    ("take_while" | "skip_while", 1) => {
+                        let (fc, ft) = self.adapter_fn(&a[0], vec![Ty::Ref(Box::new(el.clone()), false)], Ty::Bool)?;
+                        let body = if m == "take_while" {
+                            format!("if (s->done) return ({otc}){{ .tag = 0 }}; {otc} o = {next}; if (o.tag && !s->f.f(s->f.env, &o.val)) {{ s->done = 1; return ({otc}){{ .tag = 0 }}; }} return o;")
+                        } else {
+                            format!("if (!s->done) for (;;) {{ {otc} o = {next}; if (!o.tag) return o; if (!s->f.f(s->f.env, &o.val)) {{ s->done = 1; return o; }} }} return {next};")
+                        };
+                        self.lazy_node(m, &el, vec![inner, (cty(&ft), "f".into(), fc), ("int".into(), "done".into(), "0".into())], body)
+                    }
+                    ("take" | "skip" | "step_by", 1) => {
+                        let (nc, _) = self.expr_coerce(&a[0], &Ty::Int("usize"))?;
+                        let body = match m {
+                            "take" => format!("if (!s->n) return ({otc}){{ .tag = 0 }}; s->n--; return {next};"),
+                            "skip" => format!("while (s->n) {{ s->n--; {otc} o = {next}; if (!o.tag) return o; }} return {next};"),
+                            _ => format!("if (s->started) for (uint64_t k = 1; k < s->n; k++) {{ {otc} o = {next}; if (!o.tag) return o; }} s->started = 1; return {next};"),
+                        };
+                        self.lazy_node(m, &el, vec![inner, ("uint64_t".into(), "n".into(), nc), ("int".into(), "started".into(), "0".into())], body)
+                    }
+                    ("enumerate", 0) => {
+                        let tt = Ty::Tuple(vec![Ty::Int("usize"), el.clone()]);
+                        self.use_ty(&tt);
+                        let otc2 = cty(&some(&tt));
+                        let ttc = cty(&tt);
+                        self.lazy_node("enum", &tt, vec![inner, ("uint64_t".into(), "i".into(), "0".into())], format!("{otc} o = {next}; if (!o.tag) return ({otc2}){{ .tag = 0 }}; return ({otc2}){{ .tag = 1, .val = ({ttc}){{ .m_0 = s->i++, .m_1 = o.val }} }};"))
+                    }
+                    ("fuse", 0) => return Ok(Some((format!("({})", inner.2), Ty::App("FlIter".into(), vec![el.clone()])))),
+                    ("cycle", 0) => {
+                        // the items once, then replayed from the buffer
+                        self.lazy_node("cyc", &el, vec![inner], format!("{fill}(&s->in); if (!s->in.m_v.len) return ({otc}){{ .tag = 0 }}; if (s->in.m_lo >= s->in.m_hi) s->in.m_lo = 0; return {next};"))
+                    }
+                    ("chain", 1) => {
+                        let (bc, bel) = self.iter_value(&a[0])?;
+                        self.unify(&el, &bel, "chain")?;
+                        self.lazy_node("chain", &el, vec![inner, (itc.clone(), "b".into(), bc)], format!("{otc} o = {next}; if (o.tag) return o; return {nx}(&s->b);"))
+                    }
+                    ("zip", 1) => {
+                        let (bc, bel) = self.iter_value(&a[0])?;
+                        let (bnx, _) = self.iter_helpers(&bel)?;
+                        let bitc = cty(&Ty::App("FlIter".into(), vec![bel.clone()]));
+                        let tt = Ty::Tuple(vec![el.clone(), bel.clone()]);
+                        self.use_ty(&tt);
+                        let (otc2, ttc, obc) = (cty(&some(&tt)), cty(&tt), cty(&some(&bel)));
+                        self.lazy_node("zip", &tt, vec![inner, (bitc, "b".into(), bc)], format!("{otc} o = {next}; if (!o.tag) return ({otc2}){{ .tag = 0 }}; {obc} p = {bnx}(&s->b); if (!p.tag) return ({otc2}){{ .tag = 0 }}; return ({otc2}){{ .tag = 1, .val = ({ttc}){{ .m_0 = o.val, .m_1 = p.val }} }};"))
+                    }
+                    _ => return Ok(None),
+                };
+                Ok(Some(node))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    // does the receiver's type define a method of this name itself (user iterators keep their own `map`)?
+    fn own_method(&mut self, recv: &Expr, m: &str) -> bool {
+        let Some(t) = self.peek_ty(recv) else { return false };
+        let (_, t) = self.deref_code("", &t);
+        let t = self.resolve(&t);
+        matches!(t, Ty::Named(_) | Ty::App(..)) && self.g.funcs.contains_key(&format!("{}::{}", crate::syntax::type_key(&t), m))
+    }
+
+    // does this chain contain something only a lazy iterator handles (a closure adapter, an infinite source,
+    // an existing iterator object)?
+    fn needs_lazy(&mut self, e: &Expr) -> bool {
+        match e {
+            Expr::Range(_, hi, _) => matches!(&**hi, Expr::Var(v) if v == ".."),
+            Expr::Call(n, _, _) if matches!(n.trim_start_matches("std::").trim_start_matches("iter::"), "repeat" | "repeat_with" | "from_fn" | "successors") => true,
+            Expr::MCall(r, m, _, _) => matches!(m.as_str(), "map" | "filter" | "filter_map" | "inspect" | "take_while" | "skip_while" | "map_while" | "cycle") || self.needs_lazy(r) || (!is_chain(e) && self.iter_obj(e)),
+            _ => self.iter_obj(e) || self.user_iter(e),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn fliter_method(&mut self, recv: &Expr, bc: &str, bt: &Ty, el: Ty, place: bool, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<Option<(String, Ty)>> {
         let bind = if place { format!("{}* __it = &{};", cty(bt), bc) } else { format!("{0} __itv = {1}; {0}* __it = &__itv;", cty(bt), bc) };
+        let fill = if matches!(m, "next_back" | "len" | "size_hint") { format!("{}(__it); ", self.iter_helpers(&el)?.1) } else { String::new() };
+        let bind = format!("{} {}", bind, fill);
         Ok(Some(match (m, args.len()) {
+            ("next", 0) => {
+                let ot = Ty::Opt(Box::new(el.clone()));
+                self.use_ty(&ot);
+                let (nx, _) = self.iter_helpers(&el)?;
+                (format!("({{ {} {}(__it); }})", bind, nx), ot)
+            }
             ("next" | "next_back", 0) => {
                 let ot = Ty::Opt(Box::new(el.clone()));
                 self.use_ty(&ot);
@@ -2544,8 +2856,18 @@ impl<'a> Fx<'a> {
                 (format!("({{ {} uint64_t __n = __it->m_hi - __it->m_lo; ({}){{ .m_0 = __n, .m_1 = {{ .tag = 1, .val = __n }} }}; }})", bind, cty(&t)), t)
             }
             ("by_ref", 0) if place => (format!("(&{})", bc), Ty::Ref(Box::new(bt.clone()), true)),
+            _ if TERMINALS.contains(&m) && !matches!(recv, Expr::Var(_)) && !is_lvalue(recv) => {
+                // the receiver is already evaluated (bc): run the pipeline over that value, not the expression again
+                let tmp = self.fresh("fr");
+                let nm = format!("__fr{}", self.n);
+                self.scopes.push(vec![(nm.clone(), bt.clone(), tmp.clone())]);
+                let r = self.pipeline(&Expr::Var(nm), Terminal::Method(m.to_string(), args.to_vec(), targs.to_vec()), expect);
+                self.scopes.pop();
+                let (c, t) = r?;
+                (format!("({{ {} {} = {}; {}; }})", cty(bt), tmp, bc, c), t)
+            }
             _ if TERMINALS.contains(&m) => self.pipeline(recv, Terminal::Method(m.to_string(), args.to_vec(), targs.to_vec()), expect)?,
-            _ if ADAPTERS.contains(&m) || m == "into_iter" || m == "iter" => {
+            _ if ADAPTERS.contains(&m) || matches!(m, "cycle" | "chain" | "map_while" | "fuse") || m == "into_iter" || m == "iter" => {
                 if (m == "into_iter" || m == "iter") && args.is_empty() {
                     return Ok(Some((bc.to_string(), bt.clone())));
                 }
@@ -3963,7 +4285,10 @@ impl<'a> Fx<'a> {
                             let cmp = if n == "Range" { "<" } else { "<=" };
                             (format!("{} {} = {}; ", cty(&dt), holder, dc), format!("for ({0} {k2} = {holder}.m_start; {k2} {cmp} {holder}.m_end; {k2}++)", cty(&e[0])), (e[0].clone(), k2.clone()))
                         }
-                        Ty::App(n, e) if n == "FlIter" => (format!("{} {} = {}; ", cty(&dt), holder, dc), format!("for (; {holder}.m_lo < {holder}.m_hi; )"), (e[0].clone(), format!("{}.m_v.p[{}.m_lo++]", holder, holder))),
+                        Ty::App(n, e) if n == "FlIter" => {
+                            let (_, fill) = self.iter_helpers(&e[0])?;
+                            (format!("{} {} = {}; {}(&{}); ", cty(&dt), holder, dc, fill, holder), format!("for (; {holder}.m_lo < {holder}.m_hi; )"), (e[0].clone(), format!("{}.m_v.p[{}.m_lo++]", holder, holder)))
+                        }
                         other => return Err(format!(".{}() over {} is not supported yet", m, show(&self.deep(&other)))),
                     };
                     let outer = self.fresh("fo");
@@ -4127,8 +4452,16 @@ impl<'a> Fx<'a> {
                         let el = a[0].clone();
                         let it = self.fresh("fi");
                         let setup = if is_lvalue(e) || c.starts_with("(*") { format!("{}* {} = &{}; ", cty(&t), it, c) } else { format!("{0} {1}_v = {2}; {0}* {1} = &{1}_v; ", cty(&t), it, c) };
-                        let take = if rev { format!("{}->m_v.p[--{}->m_hi]", it, it) } else { format!("{}->m_v.p[{}->m_lo++]", it, it) };
-                        return Ok(Source { setup, head: format!("for (; {0}->m_lo < {0}->m_hi; )", it), init: format!("{} {} = {}; ", cty(&el), i, take), elem: i, elem_ty: el });
+                        let (nx, fill) = self.iter_helpers(&el)?;
+                        if rev {
+                            let take = format!("{}->m_v.p[--{}->m_hi]", it, it);
+                            return Ok(Source { setup: format!("{}{}({}); ", setup, fill, it), head: format!("for (; {0}->m_lo < {0}->m_hi; )", it), init: format!("{} {} = {}; ", cty(&el), i, take), elem: i, elem_ty: el });
+                        }
+                        // one item at a time (a lazy iterator object computes it on demand)
+                        let o = self.fresh("io");
+                        let ot = Ty::Opt(Box::new(el.clone()));
+                        self.use_ty(&ot);
+                        return Ok(Source { setup, head: "for (;;)".into(), init: format!("{} {} = {}({}); if (!{}.tag) break; {} {} = {}.val; ", cty(&ot), o, nx, it, o, cty(&el), i, o), elem: i, elem_ty: el });
                     }
                 }
             }
@@ -4448,6 +4781,21 @@ impl<'a> Fx<'a> {
 
     // a second cursor for zip: (setup, has-next condition, next element expr, element type)
     fn zip_source(&mut self, e: &Expr, rest: &mut Vec<(String, Vec<Expr>)>) -> R<(String, String, String, Ty)> {
+        // an iterator object (or a user / lazy iterator): step it with next()
+        let obj = match e {
+            Expr::MCall(r, m, _, a) if matches!(m.as_str(), "into_iter" | "iter") && a.is_empty() && (self.iter_obj(r) || self.user_iter(r)) => Some((**r).clone()),
+            _ if !is_chain(e) && (self.iter_obj(e) || self.user_iter(e)) => Some(e.clone()),
+            _ if self.needs_lazy(e) => Some(e.clone()),
+            _ => None,
+        };
+        if let Some(o) = obj {
+            let (c, el) = self.iter_value(&o)?;
+            let (nx, _) = self.iter_helpers(&el)?;
+            let it = Ty::App("FlIter".into(), vec![el.clone()]);
+            let ot = Ty::Opt(Box::new(el.clone()));
+            let z = self.fresh("zo");
+            return Ok((format!("{} {z} = {}; {} {z}_o; ", cty(&it), c, cty(&ot)), format!("({z}_o = {nx}(&{z})).tag"), format!("{z}_o.val"), el));
+        }
         let src = self.source(e, false, rest)?;
         // turn the source's for-head into a manual cursor
         let z = self.fresh("z");
@@ -4772,7 +5120,8 @@ pub fn free_vars(e: &Expr, out: &mut Vec<String>) {
 
 pub fn pat_names(p: &Pat) -> Vec<String> {
     match p {
-        Pat::Bind(n) | Pat::RefBind(n, _) | Pat::Rest(Some(n)) => vec![n.clone()],
+        Pat::Bind(n) | Pat::RefBind(n, _) => vec![n.clone()],
+        Pat::Rest(Some(n)) => vec![n.trim_start_matches('&').to_string()],
         Pat::At(n, q) => std::iter::once(n.clone()).chain(pat_names(q)).collect(),
         Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().flat_map(pat_names).collect(),
         Pat::Struct(_, fs, _) => fs.iter().flat_map(|(_, p)| pat_names(p)).collect(),
