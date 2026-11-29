@@ -1435,18 +1435,40 @@ impl<'a> Parser<'a> {
         }
         loop {
             let pushed = self.is("{") && !{
-                // a const argument block: evaluate it when it is a constant expression
+                // a const argument block: evaluate it when it is a constant expression (parsed from a copy of
+                // its tokens: parsing the stream itself could run past the `}` into an item body and move items)
                 let at = self.i;
-                let saved = self.no_struct;
-                self.no_struct = false;
-                let r = self.expr().ok().and_then(|e| self.const_eval(&e));
-                self.no_struct = saved;
+                let mut j = at + 1;
+                let mut depth = 1;
+                while j < self.t.len() && depth > 0 {
+                    match &self.t[j] {
+                        Tok::P("{") => depth += 1,
+                        Tok::P("}") => depth -= 1,
+                        Tok::Eof => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                let closes = matches!(self.t.get(j), Some(Tok::P(",") | Tok::P(">") | Tok::P(">>")));
+                let r = if closes && depth == 0 {
+                    let toks = self.t[at..j].to_vec();
+                    let mut sp = self.sub_parser(&toks);
+                    let e = sp.expr().ok().filter(|_| sp.peek() == &Tok::Eof);
+                    // macros the block defines stay defined
+                    for (k, v) in std::mem::take(&mut sp.macros) {
+                        self.macros.entry(k).or_insert(v);
+                    }
+                    e.and_then(|e| self.const_eval(&e))
+                } else {
+                    None
+                };
                 match r {
-                    Some(n) if self.is(",") || self.is(">") || self.is(">>") => {
+                    Some(n) => {
                         v.push(Ty::Named(format!("#{}", n)));
+                        self.i = j;
                         false
                     }
-                    _ => {
+                    None => {
                         self.i = at;
                         true
                     }

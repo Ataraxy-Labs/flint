@@ -526,7 +526,10 @@ impl<'a> Fx<'a> {
                     }
                     cs.push(self.adapt_receiver(tmp, rt, true, sk, &owner)?);
                 } else {
-                    cs.push(self.adapt_receiver(rc, rt, lv, sk, &owner)?);
+                    let rcode = self.adapt_receiver(rc, rt, lv, sk, &owner)?;
+                    // a unit `self` by value is a byte in C
+                    let rcode = if sk == SelfKind::Value { self.slot(rcode, &owner) } else { rcode };
+                    cs.push(rcode);
                 }
             }
             (Some(_), None) => return Err(format!("{} is an associated function, call it as {}(..)", name, name)),
@@ -3031,6 +3034,12 @@ impl<'a> Fx<'a> {
                 if !self.is_clone_ty(&self.deep(&inner)) {
                     return Ok((rc, self.resolve(&rt)));
                 }
+                // the context wants the reference itself (`T::clone` in generic code with T = &X): copy it
+                if let Some(Ty::Ref(w, false)) = expect.map(|e| self.resolve(e)) {
+                    if !matches!(self.resolve(&w), Ty::Var(_)) && self.deep(&w) == self.deep(&inner) {
+                        return Ok((rc, self.resolve(&rt)));
+                    }
+                }
             }
         }
         // `(*boxed_dyn).m()`: the trait object is the fat pointer that was dereferenced
@@ -3172,6 +3181,10 @@ impl<'a> Fx<'a> {
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) = &bt {
             if let Ty::Dyn(tr) = &**d {
+                if matches!(tr.as_str(), "ToString" | "Display") && m == "to_string" && args.is_empty() && !self.g.trait_sigs.contains_key(tr.as_str()) {
+                    // the object's printer, into a buffer
+                    return Ok((format!("({{ fl_dyn __d = {}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); ((void (*)(const void*, FILE*))__d.vt[0])(__d.d, __ms); fclose(__ms); (fl_string){{ __mb, __ml, __ml + 1 }}; }})", bc), Ty::String));
+                }
                 if tr == "Write" && !self.g.trait_sigs.contains_key("Write") && matches!(m, "write" | "write_all" | "flush") {
                     let w = format!("((size_t (*)(void*, const uint8_t*, size_t))__dw.vt[0])");
                     let ok = if m == "write" { Ty::Int("usize") } else { Ty::Unit };

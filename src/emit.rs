@@ -2763,7 +2763,13 @@ impl<'a> Fx<'a> {
 
     // implicit conversions at coercion sites: &String -> &str, &Vec<T> / &[T; N] -> &[T], &Box<T> -> &T, &&T -> &T
     pub fn coerce(&mut self, code: &str, from: &Ty, to: &Ty) -> Option<String> {
-        let (from, to) = (self.resolve(from), self.resolve(to));
+        // one level inside the pointer resolved too (`fn(&T)` with T = dyn Tr bound later)
+        let shallow = |x: &Self, t: &Ty| match x.resolve(t) {
+            Ty::Ref(i, m) => Ty::Ref(Box::new(x.resolve(&i)), m),
+            Ty::Boxed(i) => Ty::Boxed(Box::new(x.resolve(&i))),
+            t => t,
+        };
+        let (from, to) = (shallow(self, from), shallow(self, to));
         // raw pointers unsize like references (*const [T; N] -> *const [T], *mut T -> *mut dyn Tr)
         if let (Ty::Ptr(a, ma), Ty::Ptr(b, mb)) = (&from, &to) {
             let unsized_to = matches!(self.resolve(b), Ty::Slice(_) | Ty::Dyn(_)) || unsized_app(&self.deep(b));
