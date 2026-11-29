@@ -15,6 +15,7 @@ impl<'a> Fx<'a> {
                 || self.g.enums.contains_key(n)
                 || self.g.consts.contains_key(n)
                 || self.g.traits.contains(n)
+                || self.g.externs.contains_key(n)
                 || n.rsplit_once("::").map_or(false, |(e, v)| self.g.enums.get(e).map_or(false, |d| d.variants.iter().any(|x| x.0 == v)))
         };
         if exists(name) {
@@ -56,6 +57,34 @@ impl<'a> Fx<'a> {
                 }
             }
         }
+        if name.contains("::") && self.lookup(name.split("::").next().unwrap_or("")).is_none() {
+            let segs: Vec<&str> = name.split("::").collect();
+            let n = segs.len();
+            // a path through a re-export of std (`foo::my_std::io::stdout`, `self::std::mem::swap`)
+            for i in 0..n.saturating_sub(1) {
+                let via_use = self.g.uses.iter().rev().find(|(l, f)| l == segs[i] && ["std", "core", "alloc"].iter().any(|r| f == r || f.starts_with(&format!("{}::", r)))).map(|(_, f)| f.clone());
+                let full = if matches!(segs[i], "std" | "core" | "alloc") && i > 0 { Some(segs[i].to_string()) } else { via_use };
+                if let Some(f) = full {
+                    let cand: Vec<String> = f.split("::").map(|x| x.to_string()).chain(segs[i + 1..].iter().map(|x| x.to_string())).collect();
+                    let k = cand.len();
+                    if k >= 2 {
+                        return format!("{}::{}", cand[k - 2], cand[k - 1]);
+                    }
+                }
+            }
+            if !exists(&self.norm_plain(name)) {
+                // a re-export inside a module: `m::Alias` where `pub use path as Alias`
+                let last = segs[n - 1];
+                for (local, full) in self.g.uses.iter().rev() {
+                    if local == last && full != name {
+                        let c = self.norm_plain(full);
+                        if exists(&c) {
+                            return c;
+                        }
+                    }
+                }
+            }
+        }
         if !name.contains("::") {
             return name.to_string();
         }
@@ -69,6 +98,7 @@ impl<'a> Fx<'a> {
                 || self.g.enums.contains_key(n)
                 || self.g.consts.contains_key(n)
                 || self.g.traits.contains(n)
+                || self.g.externs.contains_key(n)
                 || n.rsplit_once("::").map_or(false, |(e, v)| self.g.enums.get(e).map_or(false, |d| d.variants.iter().any(|x| x.0 == v)))
         };
         if exists(name) || !name.contains("::") {
