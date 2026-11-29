@@ -3354,7 +3354,10 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             }
         }
         let mut t = t.clone();
-        if is_flex(&t) && t.is_int() {
+        // methods that hand back the same value (clone, Cell::get, into a Box / Option) keep a literal's type open
+        let keeps_literal = nargs == 0 && (matches!(m, "clone" | "to_owned" | "get")
+            || (m == "into" && matches!(expect.map(|e| self.resolve(e)), Some(Ty::Boxed(i) | Ty::Opt(i)) if matches!(self.resolve(&i), Ty::Var(_)) || is_flex(&self.resolve(&i)))));
+        if is_flex(&t) && t.is_int() && !keeps_literal {
             let want = match expect.map(|e| self.resolve(e)) {
                 Some(e @ Ty::Int(_)) if !is_flex(&e) => e,
                 Some(Ty::Boxed(i) | Ty::Opt(i)) if m == "into" && matches!(self.resolve(&i), Ty::Int(_)) && !is_flex(&self.resolve(&i)) => self.resolve(&i),
