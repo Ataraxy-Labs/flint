@@ -11,7 +11,6 @@ mod ext;
 mod maps;
 mod syntax;
 
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
@@ -19,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 fn h64<T: Hash + ?Sized>(x: &T) -> u64 {
-    let mut h = DefaultHasher::new();
+    let mut h = syntax::FastHasher::default();
     x.hash(&mut h);
     h.finish()
 }
