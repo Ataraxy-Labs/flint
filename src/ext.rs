@@ -584,6 +584,16 @@ impl<'a> Fx<'a> {
                 }
             }
             let (c, ct) = self.expr_coerce(a, p)?;
+            if let (Some(Ty::FnPtr(_, br, _) | Ty::FnBox(_, br, _)), Ty::Closure(id)) = (bound.as_ref().map(|b| self.resolve(b)), self.resolve(&ct)) {
+                if id >= GLOBAL_CLOSURE {
+                    let rt = self.deep(&br);
+                    if !has_var(&rt) {
+                        self.g.closure_defs.borrow_mut()[id - GLOBAL_CLOSURE].ret = Some(rt);
+                    } else {
+                        self.pending_clo_rets.push((id - GLOBAL_CLOSURE, *br));
+                    }
+                }
+            }
             // an iterator for an `Iterator<Item = X>`-bounded parameter: the bound settles its item type
             if let Some(Ty::App(bn, ba)) = bound.as_ref().map(|b| self.resolve(b)) {
                 if bn == "FlIter" {
@@ -595,8 +605,8 @@ impl<'a> Fx<'a> {
                 }
             }
             // a function value for an Fn-bounded parameter: the bound settles its signature
-            if let (Some(Ty::FnPtr(bp, br) | Ty::FnBox(bp, br)), Ty::FnPtr(..)) = (bound.as_ref().map(|b| self.resolve(b)), self.resolve(&ct)) {
-                let _ = self.unify(&Ty::FnPtr(bp, br), &ct, "function argument");
+            if let (Some(Ty::FnPtr(bp, br, _) | Ty::FnBox(bp, br, _)), Ty::FnPtr(..)) = (bound.as_ref().map(|b| self.resolve(b)), self.resolve(&ct)) {
+                let _ = self.unify(&Ty::FnPtr(bp, br, 0), &ct, "function argument");
             }
             self.consume(a, &ct);
             cs.push(self.slot(c, p));
@@ -1339,8 +1349,18 @@ impl<'a> Fx<'a> {
                 return Ok(Some((self.default_code(&rt)?, rt)));
             }
             if m == "default" && args.len() == 1 && !self.g.funcs.contains_key(&full) {
-                let code = self.default_code(&owner)?;
-                return Ok(Some((code, owner)));
+                let mut rt = self.src_ty(&targs[0]);
+                if let Some(e) = expect {
+                    match (self.resolve(&rt), self.resolve(e)) {
+                        (Ty::Array(a, _), Ty::Slice(b)) => { let _ = self.unify(&a, &b, "default"); }
+                        _ => { let _ = self.unify(&rt, e, "default"); }
+                    }
+                    rt = self.deep(&rt);
+                } else {
+                    rt = owner;
+                }
+                let code = self.default_code(&rt)?;
+                return Ok(Some((code, rt)));
             }
             return self.call(&full, &targs[1..], &args[1..], expect).map(Some);
         }
@@ -1604,7 +1624,14 @@ impl<'a> Fx<'a> {
                     Ty::Ref(i, _) => *i,
                     t => t,
                 };
-                (crate::emit::fl_str_lit(&crate::emit::rust_type_name(self.g, &t)), Ty::Str)
+                let tn = if matches!(t, Ty::Closure(_)) {
+                    let cr = crate::emit::CRATE_NAME.get().map(|s| s.as_str()).unwrap_or("main");
+                    let fn_path = crate::syntax::ITEM_TYPE_PATH.lock().unwrap().get(&self.cur_fn).cloned().unwrap_or_else(|| self.cur_fn.clone());
+                    format!("{}::{}::{{{{closure}}}}", cr, fn_path)
+                } else {
+                    crate::emit::rust_type_name(self.g, &t)
+                };
+                (crate::emit::fl_str_lit(&tn), Ty::Str)
             }
             ("TypeId::of" | "any::TypeId::of", 0) => {
                 let t = targs.first().cloned().ok_or("TypeId::of needs a type")?;
@@ -1617,11 +1644,15 @@ impl<'a> Fx<'a> {
             }
             ("panic::catch_unwind" | "catch_unwind", 1) if !self.g.funcs.contains_key(name) => {
                 // a landing pad: a panic inside the call longjmps back here and yields Err
-                let f = self.callable(&args[0])?;
+                let arg0 = match &args[0] {
+                    Expr::Call(cn, _, ca) if ca.len() == 1 && (cn == "AssertUnwindSafe" || cn.ends_with("::AssertUnwindSafe")) => &ca[0],
+                    e => e,
+                };
+                let f = self.callable(arg0)?;
                 let (c, t) = self.invoke(&f, vec![])?;
                 let rt = Ty::Res(Box::new(t.clone()), Box::new(Ty::Unit));
                 self.use_ty(&rt);
-                let v = if matches!(self.resolve(&t), Ty::Unit) { format!("({}, 0)", c) } else { c };
+                let v = if matches!(self.resolve(&t), Ty::Unit | Ty::Never) { format!("({}, 0)", c) } else { c };
                 (format!("({{ {0} __cu; int __cd = fl_catch_depth++; if (setjmp(fl_catch_bufs[__cd]) == 0) {{ __cu = ({0}){{ .tag = 0, .u.ok = {1} }}; fl_catch_depth = __cd; }} else {{ fl_catch_depth = __cd; __cu = ({0}){{ .tag = 1 }}; }} __cu; }})", cty(&rt), v), rt)
             }
             ("panic::AssertUnwindSafe" | "AssertUnwindSafe", 1) if !self.g.structs.contains_key("AssertUnwindSafe") => self.expr(&args[0], expect)?,
@@ -1897,6 +1928,12 @@ impl<'a> Fx<'a> {
                 let rt = Ty::Opt(Box::new(Ty::String));
                 self.use_ty(&rt);
                 (format!("({{ const char* __v = getenv({}); __v ? {} : {}; }})", k, opt_some(&cty(&rt), "fl_str_from(__v, strlen(__v))"), opt_none(&cty(&rt))), rt)
+            }
+            ("File::open" | "fs::File::open", 1) => {
+                let path = self.str_arg(Some(&args[0]))?;
+                let rt = Ty::Res(Box::new(Ty::Named("File".into())), Box::new(Ty::Named("IoError".into())));
+                self.use_ty(&rt);
+                (format!("({{ FILE* __fp = fopen({}, \"r\"); __fp ? ({1}){{ .tag = 0, .u.ok = {{ .m_f = (uint64_t)(uintptr_t)__fp }} }} : ({1}){{ .tag = 1, .u.err = {{ 1 }} }}; }})", path, cty(&rt)), rt)
             }
             ("fs::read_to_string", 1) => {
                 let path = self.str_arg(Some(&args[0]))?;
@@ -2545,8 +2582,8 @@ impl<'a> Fx<'a> {
     pub fn call_value(&mut self, code: &str, t: &Ty, args: &[Expr]) -> R<(String, Ty)> {
         let t = self.resolve(t);
         let (ps, r, boxed) = match &t {
-            Ty::FnPtr(ps, r) => (ps.clone(), (**r).clone(), false),
-            Ty::FnBox(ps, r) => (ps.clone(), (**r).clone(), true),
+            Ty::FnPtr(ps, r, _) => (ps.clone(), (**r).clone(), false),
+            Ty::FnBox(ps, r, _) => (ps.clone(), (**r).clone(), true),
             other => return Err(format!("cannot call a value of type {}", show(&self.deep(other)))),
         };
         if ps.len() != args.len() {
@@ -2575,8 +2612,8 @@ impl<'a> Fx<'a> {
     fn closure_value_in(&mut self, id: usize, want: &Ty) -> R<String> {
         let (ps, body) = self.closures[id].clone();
         let (pts, rt, boxed) = match want {
-            Ty::FnPtr(a, r) => (a.clone(), (**r).clone(), false),
-            Ty::FnBox(a, r) => (a.clone(), (**r).clone(), true),
+            Ty::FnPtr(a, r, _) => (a.clone(), (**r).clone(), false),
+            Ty::FnBox(a, r, _) => (a.clone(), (**r).clone(), true),
             _ => unreachable!(),
         };
         if ps.len() != pts.len() {
@@ -2613,7 +2650,7 @@ impl<'a> Fx<'a> {
         }
         let k = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![] });
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None });
             defs.len() - 1
         };
         let env_t = format!("struct fl_cenv_{}", k);
@@ -2674,11 +2711,11 @@ impl<'a> Fx<'a> {
     // a closure a generic function received (environment pointer `env`) used where a closure value is wanted:
     // a thunk expands its body; the environment (pointers to the captured variables) moves to the heap
     pub fn global_closure_box(&mut self, gid: usize, env: &str, want: &Ty) -> R<String> {
-        let Ty::FnBox(pts, rt) = want else { unreachable!() };
+        let Ty::FnBox(pts, rt, _) = want else { unreachable!() };
         let (pts, rt) = (pts.clone(), (**rt).clone());
         let k = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![] });
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None });
             defs.len() - 1
         };
         let env_t = format!("T_env_{}", gid);
@@ -2711,7 +2748,7 @@ impl<'a> Fx<'a> {
 
     // a fn pointer used where a closure value is wanted: wrap it with a thunk that ignores the environment
     pub fn fnptr_box(&mut self, code: &str, fp: &Ty, want: &Ty) -> R<String> {
-        let Ty::FnPtr(ps, r) = fp else { unreachable!() };
+        let Ty::FnPtr(ps, r, _) = fp else { unreachable!() };
         let name = format!("fl_fpt_{}", mangle(fp));
         if self.helper_done.insert(name.clone()) {
             let params: Vec<String> = ps.iter().enumerate().map(|(i, t)| format!("{} a{}", cty(t), i)).collect();
@@ -2776,7 +2813,7 @@ impl<'a> Fx<'a> {
         }
         let gid = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: ps, body, caps });
+            defs.push(ClosureDef { params: ps, body, caps, ret: None });
             defs.len() - 1
         };
         let t = Ty::Closure(GLOBAL_CLOSURE + gid);
@@ -2832,7 +2869,7 @@ impl<'a> Fx<'a> {
         // a dummy closure entry keeps units that spawn threads out of the lowering cache (names are per build)
         let k = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![] });
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None });
             defs.len() - 1
         };
         let env_t = format!("struct fl_tenv_{}", k);
@@ -2876,7 +2913,7 @@ impl<'a> Fx<'a> {
     // type a closure's body with the parameter types of a `Fn(A..) -> R` bound (a dry run: the code is dropped),
     // unify its result with R and write the now-known parameter types into the closure as annotations
     pub fn closure_against_bound(&mut self, a: &Expr, bt: &Ty) -> Option<Expr> {
-        let Ty::FnBox(pts, rt) = self.resolve(bt) else { return None };
+        let Ty::FnBox(pts, rt, _) = self.resolve(bt) else { return None };
         let (ps, body, var_id) = match a {
             Expr::Closure(ps, b) => (ps.clone(), (**b).clone(), None),
             Expr::Var(n) => match self.lookup(n) {
@@ -3751,7 +3788,7 @@ impl<'a> Fx<'a> {
                 if tr == "Any" && !self.g.trait_sigs.contains_key("Any") && matches!(m, "is" | "downcast_ref" | "downcast_mut" | "downcast") && targs.len() == 1 {
                     // the vtable's one entry tags the concrete type
                     let want = self.src_ty(&targs[0]);
-                    let tag = format!("fl_vt_Any_{}", mangle(&self.deep(&want)));
+                    let tag = format!("fl_vt_Any_{}", crate::emit::mangle_any(&self.deep(&want)));
                     self.vtable("Any", &want)?;
                     let test = format!("(__ad.vt == {})", tag);
                     self.use_ty(&want);
@@ -4162,6 +4199,7 @@ impl<'a> Fx<'a> {
             other => return Err(format!("cannot store an iterator of {}", show(&other))),
         };
         let it = Ty::App("FlIter".into(), vec![el.clone()]);
+        self.use_ty(&el);
         self.use_ty(&vt);
         self.use_ty(&it);
         Ok((format!("({{ {0} __mv = {1}; ({2}){{ .m_v = __mv, .m_lo = 0, .m_hi = __mv.len }}; }})", cty(&vt), vc, cty(&it)), it))
@@ -4230,7 +4268,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
 
     // a closure argument of an adapter as a closure value of type fn(params) -> ret
     fn adapter_fn(&mut self, f: &Expr, params: Vec<Ty>, ret: Ty) -> R<(String, Ty)> {
-        let ft = Ty::FnBox(params, Box::new(ret));
+        let ft = Ty::FnBox(params, Box::new(ret), 0);
         let (c, t) = self.expr_coerce(f, &ft)?;
         self.unify(&ft, &t, "iterator adapter")?;
         let ft = self.resolve(&ft);
@@ -5429,7 +5467,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     }
                 }
             }
-            (Ty::Named(n), _, _) if n == "Stdin" || n == "Stdout" => {
+            (Ty::Named(n), _, _) if n == "Stdin" || n == "Stdout" || n == "File" => {
                 let rt_io = |x: &mut Self, ok: Ty| -> Ty {
                     let rt = Ty::Res(Box::new(ok), Box::new(Ty::Named("IoError".into())));
                     x.use_ty(&rt);
@@ -5445,7 +5483,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     ("read_to_string", 1) => {
                         let (s, _) = self.expr_coerce(&args[0], &Ty::Ref(Box::new(Ty::String), true))?;
                         let rt = rt_io(self, Ty::Int("usize"));
-                        (format!("({{ fl_string* __s = {}; fl_string __a = fl_read_all(stdin); fl_str_push_str(__s, __a.p, __a.len); ({}){{ .tag = 0, .u.ok = __a.len }}; }})", s, cty(&rt)), rt)
+                        let fp = if n == "File" { format!("(FILE*)(uintptr_t)({}).m_f", c) } else { "stdin".into() };
+                        (format!("({{ fl_string* __s = {}; fl_string __a = fl_read_all({}); fl_str_push_str(__s, __a.p, __a.len); ({}){{ .tag = 0, .u.ok = __a.len }}; }})", s, fp, cty(&rt)), rt)
                     }
                     ("flush", 0) => {
                         let rt = rt_io(self, Ty::Unit);
