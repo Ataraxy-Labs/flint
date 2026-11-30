@@ -3453,10 +3453,20 @@ impl<'a> Fx<'a> {
         }
         let mut pre = String::new();
         for ((p, ann), (code, t)) in ps.iter().zip(args) {
-            if let Some(a) = ann {
-                let a = self.src_ty(a);
-                self.unify(&a, &t, "closure argument")?;
-            }
+            let (code, t) = match ann {
+                Some(a) => {
+                    let a = self.src_ty(a);
+                    // a call site coerces its arguments like a function call does (&String -> &str, &Box<T> -> &T)
+                    match (self.fits(&a, &t), self.coerce(&code, &t, &a)) {
+                        (false, Some(c2)) => (c2, a),
+                        _ => {
+                            self.unify(&a, &t, "closure argument")?;
+                            (code, t)
+                        }
+                    }
+                }
+                None => (code, t),
+            };
             let tmp = self.fresh("cp");
             pre.push_str(&format!("{} {} = {}; ", cty(&t), tmp, code));
             let (_, binds) = self.pat_test(p, &tmp, &t, false, true)?;
