@@ -691,14 +691,6 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
     pub fn call_with_codes(&mut self, name: &str, gargs: Vec<Ty>, recv: (String, Ty, bool), args: Vec<(String, Ty)>) -> R<(String, Ty)> {
         self.scopes.push(vec![]);
         let mut pre = String::new();
-        let mut names = Vec::new();
-        for (code, t) in args {
-            let cn = self.fresh("oa");
-            pre.push_str(&format!("{}; ", vdecl(&self.resolve(&t), &cn, &code)));
-            let nm = format!("__op{}", self.n);
-            self.scopes.last_mut().unwrap().push((nm.clone(), t, cn));
-            names.push(Expr::Var(nm));
-        }
         let mut rv = self.fresh("or");
         if recv.2 {
             // a place: the method works on it, not on a copy (index_mut, &mut self)
@@ -706,6 +698,14 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             rv = format!("(*{})", rv);
         } else {
             pre.push_str(&format!("{}; ", vdecl(&self.resolve(&recv.1), &rv, &recv.0)));
+        }
+        let mut names = Vec::new();
+        for (code, t) in args {
+            let cn = self.fresh("oa");
+            pre.push_str(&format!("{}; ", vdecl(&self.resolve(&t), &cn, &code)));
+            let nm = format!("__op{}", self.n);
+            self.scopes.last_mut().unwrap().push((nm.clone(), t, cn));
+            names.push(Expr::Var(nm));
         }
         let r = self.call_fn_pub(name, gargs, Some((rv, recv.1, true)), &names);
         self.scopes.pop();

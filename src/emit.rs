@@ -2064,6 +2064,7 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
     let m: HashMap<String, Ty> = HashMap::new();
     let ret = f.ret.clone();
     let mut x = Fx::new(g, ret.clone(), f.generics.iter().cloned().zip(args.iter().cloned()).collect());
+    x.cur_fn = f.name.clone();
     x.cur_mod = crate::syntax::FN_MODS.lock().unwrap().get(f.name.split("__ov").next().unwrap_or(&f.name).trim_end_matches("__trait")).cloned().unwrap_or_default();
     for (k, v) in fgen_map(&f.name, g, args) {
         x.sub.insert(k, v);
@@ -2634,6 +2635,7 @@ pub struct Fx<'a> {
     pub clo_expect: Option<Ty>,    // what the next inlined closure's body is expected to produce (a map feeding collect::<Vec<X>>())
     pub recv_exact: bool,          // the next method receiver is already the exact `self` argument (probing chose the impl and the adjustment)
     pub assoc_later: RefCell<Vec<(Ty, Ty)>>, // `<_ as Tr>::N` against a type before its base is known: checked again once the body is typed
+    pub cur_fn: String,            // the Rust name of the function currently being lowered
     pub cur_mod: String,           // the module the function being lowered was declared in ("" at the crate root)
     pub ret_label: Option<String>, // `return` inside an inlined closure body breaks out of this labeled block
     pub move_caps: HashMap<usize, Vec<(String, Ty, String)>>, // per `move` closure: (name, type, its own copy)
@@ -2700,7 +2702,7 @@ impl<'a> Fx<'a> {
             closure_args_owned: false,
             ext_temps: None,
             pending_free: None, rc_fresh: false, rc_owned: HashSet::new(), rc_made: HashSet::new(),
-            ret_label: None, cur_mod: String::new(), assoc_later: RefCell::new(vec![]), recv_exact: false, clo_expect: None,
+            ret_label: None, cur_fn: String::new(), cur_mod: String::new(), assoc_later: RefCell::new(vec![]), recv_exact: false, clo_expect: None,
             ret_base: 0,
             move_caps: HashMap::new(),
         }
@@ -5217,6 +5219,7 @@ impl<'a> Fx<'a> {
             Expr::Field(x, f) => {
                 let wm = self.want_mut;
                 let (c, t) = self.expr(x, None)?;
+                let raw_is_ptr = matches!(self.resolve(&t), Ty::Ref(..) | Ty::Boxed(..) | Ty::Rc(..) | Ty::Ptr(..));
                 let (c, t) = self.deref_code(&c, &t);
                 if let Some(r) = self.unsized_field(&c, &t, f)? {
                     return Ok(r);
@@ -5256,6 +5259,14 @@ impl<'a> Fx<'a> {
                         }
                     }
                 }
+                // a field of a non-place value (e.g. `{ ...; w }.0 += ...`) needs temporary storage so C can take its address
+                let c = if wm && !raw_is_ptr && !is_addressable(x) && !matches!(self.resolve(&t), Ty::Unit | Ty::Never) {
+                    let dt = self.deep(&t);
+                    self.use_ty(&dt);
+                    format!("(({}[1]){{ {} }})[0]", cty(&dt), c)
+                } else {
+                    c
+                };
                 (format!("{}.m_{}", c, f), ft)
             }
             Expr::Index(a, i) => self.index(a, i)?,
@@ -5586,15 +5597,20 @@ impl<'a> Fx<'a> {
                             return Ok((format!("({} = {})", lc2, c), Ty::Unit));
                         }
                     }
-                    // evaluate the place once (it may lock a mutex or index through a call)
-                    let simple = lc2.chars().all(|c| c.is_alphanumeric() || c == '_');
-                    if simple {
-                        let code = self.arith(bop, &lc2, &lt2, &rc, &rt)?;
-                        (format!("({} = {})", lc2, code), Ty::Unit)
+                    // compound assignment evaluation order: generic `T: *Assign` desugars to a method call (LHS then RHS);
+                    // concrete primitive compound assignment evaluates RHS then LHS
+                    let assign_trait = match bop { "+" => "AddAssign", "-" => "SubAssign", "*" => "MulAssign", "/" => "DivAssign", "%" => "RemAssign", "&" => "BitAndAssign", "|" => "BitOrAssign", "^" => "BitXorAssign", "<<" => "ShlAssign", ">>" => "ShrAssign", _ => "" };
+                    let lt_res = self.resolve(&lt2);
+                    let generic_assign = !assign_trait.is_empty() && self.g.bounds.get(&self.cur_fn).map_or(false, |bs| {
+                        bs.iter().any(|(pn, tr)| tr == assign_trait && self.sub.get(pn).map(|t| self.resolve(t)) == Some(lt_res.clone()))
+                    });
+                    let rv = self.fresh("rv");
+                    let p = self.fresh("pl");
+                    let code = self.arith(bop, &format!("(*{})", p), &lt2, &rv, &rt)?;
+                    if generic_assign {
+                        (format!("({{ __auto_type {} = &({}); __auto_type {} = {}; *{} = {}; }})", p, lc2, rv, rc, p, code), Ty::Unit)
                     } else {
-                        let p = self.fresh("pl");
-                        let code = self.arith(bop, &format!("(*{})", p), &lt2, &rc, &rt)?;
-                        (format!("({{ {}* {} = &{}; *{} = {}; }})", cty(&lt2), p, lc2, p, code), Ty::Unit)
+                        (format!("({{ __auto_type {} = {}; __auto_type {} = &({}); *{} = {}; }})", rv, rc, p, lc2, p, code), Ty::Unit)
                     }
                 }
             }
@@ -5839,6 +5855,14 @@ impl<'a> Fx<'a> {
                     // &{ [a, b] } / &if c { [..] } else { [..] } where &[E] is expected: the block's array has E elements
                     Some(Ty::Ref(i, _)) if matches!((self.resolve(&i), &**x), (Ty::Slice(_), Expr::Block(_) | Expr::If(..) | Expr::Match(..))) => match (self.resolve(&i), self.peek_ty(x)) {
                         (Ty::Slice(e), Some(Ty::Array(_, n))) => Some(Ty::Array(e, n)),
+                        _ => None,
+                    },
+                    // &<[_; N]>::default() where &[E] is expected: the array's elements are E
+                    Some(Ty::Ref(i, _)) if matches!((self.resolve(&i), &**x), (Ty::Slice(_), Expr::Call(cn, ts, _)) if cn == "__qpath" && matches!(ts.first(), Some(Ty::Array(..)))) => match (self.resolve(&i), &**x) {
+                        (Ty::Slice(e), Expr::Call(_, ts, _)) => match &ts[0] {
+                            Ty::Array(_, n) => Some(Ty::Array(e, *n)),
+                            _ => None,
+                        },
                         _ => None,
                     },
                     _ => None,
