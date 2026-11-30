@@ -1356,11 +1356,11 @@ pub struct Parser<'a> {
     self_name: Option<String>,
     gparams: Vec<String>,
     no_struct: bool,
-    consts: HashMap<String, usize>,
+    consts: std::rc::Rc<HashMap<String, usize>>,
     gt: bool, // a `>` left over from splitting `>>`
     mod_depth: usize,
-    aliases: HashMap<String, Ty>,
-    alias_params: HashMap<String, Vec<String>>,
+    aliases: std::rc::Rc<HashMap<String, Ty>>,
+    alias_params: std::rc::Rc<HashMap<String, Vec<String>>>,
     impl_n: usize,
     impl_params: Vec<String>,
     derives: Vec<String>,
@@ -1368,7 +1368,7 @@ pub struct Parser<'a> {
     cfg_off: bool, // the item after the last attribute is configured out
     pub local_uses: Vec<(String, String)>,
     const_generics: std::collections::HashSet<String>,
-    struct_names: std::collections::HashSet<String>,
+    struct_names: std::rc::Rc<std::collections::HashSet<String>>,
     bounds: Vec<(String, String)>, // (generic parameter, trait) bounds seen in the current item
     fn_bounds: HashMap<String, Vec<(String, String)>>,
     extra_funcs: Vec<Func>, // functions synthesised from derives (Default on an enum)
@@ -1384,7 +1384,7 @@ pub struct Parser<'a> {
     scope_path: Vec<String>,
     life_arity: std::rc::Rc<HashMap<String, usize>>,
     const_toks: std::rc::Rc<HashMap<String, Option<Vec<Tok>>>>, // `const NAME: T = <tokens>;` (None: the name is ambiguous)
-    enum_discr: HashMap<String, i64>,                           // "Enum::Variant" -> discriminant, for constant evaluation
+    enum_discr: std::rc::Rc<HashMap<String, i64>>,                           // "Enum::Variant" -> discriminant, for constant evaluation
     const_env: std::cell::RefCell<Vec<HashMap<String, Expr>>>,  // locals of the const fn being evaluated
     alias_src: std::rc::Rc<HashMap<String, Vec<Tok>>>,          // every item-level `type X = ..;`, for aliases used before their declaration
     mod_names: Vec<String>,                                     // the enclosing `mod` blocks, for module_path!
@@ -1686,7 +1686,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
     }
     let life_arity_map = scan_life_arity(&lx.toks);
     LIFE_ARITY.lock().unwrap().extend(life_arity_map.iter().map(|(k, v)| (k.clone(), *v)));
-    let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, var_scopes: vec![], var_seq: 0, fn_has_macro: false, in_hr: false, in_type_name: false, scope_path: vec![], life_arity: std::rc::Rc::new(life_arity_map) };
+    let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts: std::rc::Rc::new(consts), gt: false, mod_depth: 0, aliases: Default::default(), alias_params: Default::default(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: std::rc::Rc::new(lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect()), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: Default::default(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, var_scopes: vec![], var_seq: 0, fn_has_macro: false, in_hr: false, in_type_name: false, scope_path: vec![], life_arity: std::rc::Rc::new(life_arity_map) };
     if lx.toks.iter().any(|x| matches!(x, Tok::Ident(n) if n == "track_caller")) {
         TRACKED_NAMES.with(|t| *t.borrow_mut() = scan_tracked(&lx.toks));
     }
@@ -2136,8 +2136,8 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.eat(";");
             for (local, full) in &out {
                 if matches!(full.trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("alloc::"), "option::IntoIter" | "vec::IntoIter" | "array::IntoIter") {
-                    p.aliases.insert(local.clone(), Ty::App("FlIter".into(), vec![Ty::Param("__T".into())]));
-                    p.alias_params.insert(local.clone(), vec!["__T".into()]);
+                    std::rc::Rc::make_mut(&mut p.aliases).insert(local.clone(), Ty::App("FlIter".into(), vec![Ty::Param("__T".into())]));
+                    std::rc::Rc::make_mut(&mut p.alias_params).insert(local.clone(), vec!["__T".into()]);
                 }
             }
             prog.uses.extend(out);
@@ -2163,8 +2163,8 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             let t = p.ty()?;
             p.gparams.clear();
             p.expect(";")?;
-            p.aliases.insert(n.clone(), t);
-            p.alias_params.insert(n, ap);
+            std::rc::Rc::make_mut(&mut p.aliases).insert(n.clone(), t);
+            std::rc::Rc::make_mut(&mut p.alias_params).insert(n, ap);
         } else if p.eat(";") {
         } else if p.is_kw("extern") && matches!(p.peek_at(1), Tok::Str(_)) && matches!(p.peek_at(2), Tok::P("{")) {
             p.i += 3;
@@ -2943,8 +2943,8 @@ impl<'a> Parser<'a> {
                 sp.where_clause()?;
                 sp.expect("=")?;
                 if let Ok(t) = sp.ty() {
-                    self.aliases.insert(short.clone(), t);
-                    self.alias_params.insert(short.clone(), ap);
+                    std::rc::Rc::make_mut(&mut self.aliases).insert(short.clone(), t);
+                    std::rc::Rc::make_mut(&mut self.alias_params).insert(short.clone(), ap);
                 }
             }
         }
@@ -3196,7 +3196,7 @@ impl<'a> Parser<'a> {
                         // a renamed type (`use a::Foo as Bar`) is known to type parsing under its new name
                         let last = full.rsplit("::").next().unwrap_or("").to_string();
                         if local != last && local.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && last.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && !self.aliases.contains_key(&local) && !self.struct_names.contains(&local) && (self.struct_names.contains(&last) || self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if k == "enum" && *x == last))) {
-                            self.aliases.insert(local.clone(), Ty::Named(last));
+                            std::rc::Rc::make_mut(&mut self.aliases).insert(local.clone(), Ty::Named(last));
                         }
                         out.push((local, full));
                     } else if n == "self" && !path.is_empty() {
@@ -4083,8 +4083,8 @@ impl<'a> Parser<'a> {
             if let Some(at) = disc_at {
                 disc_exprs.push((variants.len(), self.t[at..self.i].to_vec()));
             }
-            self.enum_discr.insert(format!("{}::{}", name, v), next_discr);
-            self.enum_discr.insert(format!("Self::{}", v), next_discr);
+            std::rc::Rc::make_mut(&mut self.enum_discr).insert(format!("{}::{}", name, v), next_discr);
+            std::rc::Rc::make_mut(&mut self.enum_discr).insert(format!("Self::{}", v), next_discr);
             discrs.push(next_discr);
             next_discr += 1;
             variants.push((v, fields, is_struct));
@@ -5205,8 +5205,8 @@ impl<'a> Parser<'a> {
                 self.expect("=")?;
                 let t = self.ty()?;
                 self.expect(";")?;
-                self.aliases.insert(n.clone(), t);
-                self.alias_params.insert(n, vec![]);
+                std::rc::Rc::make_mut(&mut self.aliases).insert(n.clone(), t);
+                std::rc::Rc::make_mut(&mut self.alias_params).insert(n, vec![]);
                 continue;
             }
             // a statement-position macro whose expansion declares items or `let` bindings: its statements belong to this block
@@ -6806,6 +6806,9 @@ fn scan_dup_items(t: &[Tok]) -> std::collections::HashSet<String> {
 thread_local! {
     // the generic arguments of the const fns being evaluated (innermost last)
     static CONST_TYS: std::cell::RefCell<Vec<HashMap<String, Ty>>> = Default::default();
+    // const fn calls left for the current constant: a recursive const fn (`fib(n - 1) + fib(n - 2)`) can branch
+    // exponentially within the depth limit
+    static CONST_FUEL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn const_ty_subst(t: &Ty) -> Ty {
@@ -6907,8 +6910,8 @@ impl<'a> Parser<'a> {
             sp.where_clause().ok()?;
             sp.expect("=").ok()?;
             let t = sp.ty().ok()?;
-            self.aliases.insert(n.to_string(), t);
-            self.alias_params.insert(n.to_string(), ap);
+            std::rc::Rc::make_mut(&mut self.aliases).insert(n.to_string(), t);
+            std::rc::Rc::make_mut(&mut self.alias_params).insert(n.to_string(), ap);
         }
         match self.aliases.get(n)? {
             Ty::Named(m) | Ty::App(m, _) if m != n => Some(m.clone()),
@@ -7109,6 +7112,13 @@ impl<'a> Parser<'a> {
 
     // a call of a `const fn`: its body evaluated with the arguments bound
     fn const_call(&self, e: &Expr, d: usize) -> Option<Expr> {
+        if CONST_FUEL.with(|f| {
+            let n = f.get();
+            f.set(n.saturating_sub(1));
+            n == 0
+        }) {
+            return None;
+        }
         let f = self.const_fn_of(e)?;
         let Expr::Call(_, targs, args) = e else { return None };
         // generic arguments: the callee's type parameters, for size_of::<T>() in its body
@@ -7163,6 +7173,9 @@ impl<'a> Parser<'a> {
     fn const_eval_d(&self, e: &Expr, d: usize) -> Option<i128> {
         if d > 64 {
             return None;
+        }
+        if d == 0 {
+            CONST_FUEL.with(|f| f.set(100_000));
         }
         let ev = |x: &Expr| self.const_eval_d(x, d + 1);
         let e = self.const_value(e, d)?;

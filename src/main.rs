@@ -405,6 +405,29 @@ fn real_main() {
     let sdefs = emit::static_defs(&prog, &g).unwrap_or_else(|e| fail(e));
     let init_reqs: Vec<(String, Vec<syntax::Ty>)> = g.init_reqs.borrow().clone();
     work.extend(init_reqs.iter().cloned());
+    // reachable mode: the C names of concrete functions, to follow the calls a lowered unit makes
+    let cmap: std::collections::HashMap<String, String> = if reachable { g.funcs.iter().filter(|(_, f)| f.generics.is_empty()).map(|(n, _)| (emit::inst_name(n, &[]), n.clone())).collect() } else { Default::default() };
+    let refs = |c: &str, out: &mut Vec<(String, Vec<syntax::Ty>)>| {
+        let b = c.as_bytes();
+        let mut i = 0;
+        while let Some(p) = c[i..].find("f_") {
+            let st = i + p;
+            let mut e = st + 2;
+            while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_' || b[e] >= 0x80) {
+                e += 1;
+            }
+            if (st == 0 || !(b[st - 1].is_ascii_alphanumeric() || b[st - 1] == b'_')) && e <= c.len() {
+                if let Some(n) = c.get(st..e).and_then(|k| cmap.get(k)) {
+                    out.push((n.clone(), vec![]));
+                }
+            }
+            i = e;
+        }
+    };
+    if reachable {
+        refs(&header, &mut work);
+        refs(&sdefs, &mut work);
+    }
     while let Some((n, args)) = work.pop() {
         let key = emit::inst_name(&n, &args);
         if !seen.insert(key) {
@@ -416,6 +439,9 @@ fn real_main() {
             new_pack.push((ukey, pack[&ukey].clone()));
             for r in &u.reqs {
                 work.push(r.clone());
+            }
+            if reachable {
+                refs(&u.text, &mut work);
             }
             lowered_cached += 1;
             names.push(n.clone());
@@ -446,6 +472,9 @@ fn real_main() {
         });
         for r in &u.reqs {
             work.push(r.clone());
+        }
+        if reachable {
+            refs(&u.text, &mut work);
         }
         // units that hand closures to generic functions refer to this build's closure numbering: never cache them
         let uses_closures = g.closure_defs.borrow().len() != closures_before || u.reqs.iter().any(|(_, a)| a.iter().any(|t| format!("{:?}", t).contains("Closure"))) || format!("{:?}", args).contains("Closure") || u.text.contains("T_env_");
