@@ -2499,6 +2499,26 @@ impl<'a> Parser<'a> {
             }
         }
     }
+    // `Trait + 'a` / `Trait + Send` up to the argument's end: a `+` at depth 0 before `,` or `>`
+    fn bare_trait_sum_ahead(&self) -> bool {
+        let mut k = self.i;
+        let mut d = 0i32;
+        while k < self.t.len() {
+            match &self.t[k] {
+                Tok::P("<") | Tok::P("(") => d += 1,
+                Tok::P(")") => d -= 1,
+                Tok::P(">") | Tok::P(">>") if d == 0 => return false,
+                Tok::P(">") => d -= 1,
+                Tok::P(">>") => d -= 2,
+                Tok::P(",") if d == 0 => return false,
+                Tok::P("+") if d == 0 => return true,
+                Tok::P(";") | Tok::P("{") | Tok::Eof => return false,
+                _ => {}
+            }
+            k += 1;
+        }
+        false
+    }
     fn split_tok(&mut self, a: &'static str, b: &'static str) {
         self.t[self.i] = Tok::P(a);
         self.t.insert(self.i + 1, Tok::P(b));
@@ -2807,6 +2827,9 @@ impl<'a> Parser<'a> {
                 if is_item {
                     self.last_item = Some(t);
                 }
+            } else if matches!(self.peek(), Tok::Ident(k) if (self.trait_names.contains(k) || matches!(k.as_str(), "Any" | "Error" | "Debug" | "Display")) && !self.gparams.contains(k)) && self.bare_trait_sum_ahead() {
+                // 2015 edition: `Box<Any + 'static>`, a bare trait object as an argument
+                v.push(self.dyn_trait()?);
             } else {
                 v.push(self.ty()?);
             }
@@ -5737,7 +5760,26 @@ impl<'a> Parser<'a> {
                         return false;
                     }
                 }
-                Tok::P("{") | Tok::P("=>") | Tok::P(";") | Tok::P("}") if depth == 0 => return false,
+                Tok::P("{") if depth == 0 => {
+                    // `match x { .. } && let ..`: a brace group the condition continues after is part of it
+                    let mut m = k + 1;
+                    let mut d = 1i32;
+                    while m < self.t.len() && d > 0 {
+                        match &self.t[m] {
+                            Tok::P("{") => d += 1,
+                            Tok::P("}") => d -= 1,
+                            Tok::Eof => return false,
+                            _ => {}
+                        }
+                        m += 1;
+                    }
+                    if matches!(self.t.get(m), Some(Tok::P("&&") | Tok::P("||") | Tok::P(".") | Tok::P("?") | Tok::P("==") | Tok::P("!="))) {
+                        k = m;
+                        continue;
+                    }
+                    return false;
+                }
+                Tok::P("=>") | Tok::P(";") | Tok::P("}") if depth == 0 => return false,
                 Tok::Ident(w) if w == "let" && depth == 0 => {
                     // only `let` that starts the condition or follows `&&`
                     return k == self.i || matches!(self.t[k - 1], Tok::P("&&"));
@@ -6507,6 +6549,14 @@ impl<'a> Parser<'a> {
                 }
                 let owner = type_key(&t);
                 let name = format!("{}::{}", owner, m);
+                // `<usize as NumCast>::from(x)`: a primitive's method through a named trait keeps the trait, so it
+                // does not fall to std's `usize::from`
+                let prim_owner = matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char);
+                if trait_args.is_none() && prim_owner && self.is("(") {
+                    if let Some(tr) = via_trait.clone().filter(|tr| !matches!(tr.as_str(), "From" | "Into" | "TryFrom" | "TryInto" | "Default" | "Clone" | "PartialEq" | "PartialOrd" | "Ord" | "Hash" | "Debug" | "Display" | "FromStr" | "Add" | "Sub" | "Mul" | "Div" | "Rem" | "Neg" | "Not" | "BitAnd" | "BitOr" | "BitXor" | "Shl" | "Shr")) {
+                        trait_args = Some((tr, vec![]));
+                    }
+                }
                 if self.is("(") && trait_args.is_some() && !matches!(t, Ty::Assoc(..)) {
                     // <S as Tr<A>>::f(..): the trait's arguments pick the impl and bind its generics
                     let (tn, ta) = trait_args.clone().unwrap();
@@ -6573,6 +6623,16 @@ impl<'a> Parser<'a> {
                 match s.as_str() {
                     "true" => return Ok(Expr::Bool(true)),
                     "false" => return Ok(Expr::Bool(false)),
+                    // `builtin # offset_of(T, f)` is what `offset_of!(T, f)` expands to: read it as the macro
+                    "builtin" if self.is("#") && matches!(self.peek_at(1), Tok::Ident(k) if k == "offset_of") && !self.macros.contains_key("offset_of") => {
+                        let at = self.i - 1;
+                        self.t[at] = Tok::Ident("offset_of".into());
+                        self.t[at + 1] = Tok::P("!");
+                        self.t.remove(at + 2);
+                        self.pos.remove(at + 2);
+                        self.i = at;
+                        return self.primary();
+                    }
                     "if" if self.let_chain_ahead() => {
                         let items = self.let_chain()?;
                         let t = self.block()?;
