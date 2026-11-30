@@ -132,14 +132,15 @@ struct Toolchain {
     cc: String,
     args: Vec<String>,
     target: String,
+    clang: bool, // precompiled headers are clang's format
 }
 fn toolchain() -> Toolchain {
     let key = h64(&(std::env::var("PATH").ok(), std::env::var("DEVELOPER_DIR").ok(), std::env::var("SDKROOT").ok(), std::env::consts::ARCH, std::env::var("FLINT_CC").ok()));
     let file = dirs_cache().join(format!("toolchain-{:016x}", key));
     if let Ok(t) = std::fs::read_to_string(&file) {
         let l: Vec<&str> = t.lines().collect();
-        if l.len() == 3 && Path::new(l[0]).exists() {
-            return Toolchain { cc: l[0].into(), args: l[1].split('\t').filter(|a| !a.is_empty()).map(String::from).collect(), target: l[2].into() };
+        if l.len() == 4 && Path::new(l[0]).exists() {
+            return Toolchain { cc: l[0].into(), args: l[1].split('\t').filter(|a| !a.is_empty()).map(String::from).collect(), target: l[2].into(), clang: l[3] == "clang" };
         }
     }
     let run = |c: &str, a: &[&str]| Command::new(c).args(a).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
@@ -149,14 +150,22 @@ fn toolchain() -> Toolchain {
             (Some(c), Some(sdk)) if Path::new(&c).exists() => (c, vec!["-isysroot".to_string(), sdk]),
             _ => ("cc".to_string(), vec![]),
         },
-        Err(_) => ("cc".to_string(), vec![]),
+        // elsewhere: the real compiler behind `cc` (often clang under another name), found through PATH once
+        Err(_) => {
+            let found = std::env::var("PATH").unwrap_or_default().split(':').map(|d| Path::new(d).join("cc")).find(|p| p.exists());
+            match found.and_then(|p| std::fs::canonicalize(p).ok()) {
+                Some(p) => (p.display().to_string(), vec![]),
+                None => ("cc".to_string(), vec![]),
+            }
+        }
     };
     let target = run(&cc, &["-dumpmachine"]).unwrap_or_default();
+    let clang = run(&cc, &["--version"]).map_or(false, |v| v.contains("clang"));
     if cc != "cc" {
         std::fs::create_dir_all(dirs_cache()).ok();
-        let _ = std::fs::write(&file, format!("{}\n{}\n{}\n", cc, args.join("\t"), target));
+        let _ = std::fs::write(&file, format!("{}\n{}\n{}\n{}\n", cc, args.join("\t"), target, if clang { "clang" } else { "other" }));
     }
-    Toolchain { cc, args, target }
+    Toolchain { cc, args, target, clang }
 }
 
 fn dirs_cache() -> PathBuf {
@@ -609,7 +618,7 @@ fn main() {
     // builds), and have each chunk read the program's own part of the header after it
     let extra_flags: Vec<String> = std::env::var("FLINT_CFLAGS").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_default();
     let mut pchs: std::collections::HashMap<String, Option<PathBuf>> = std::collections::HashMap::new();
-    if !todo.is_empty() && header.starts_with(emit::RUNTIME) && std::env::var_os("FLINT_NO_PCH").is_none() && tc.cc.contains("clang") {
+    if !todo.is_empty() && header.starts_with(emit::RUNTIME) && std::env::var_os("FLINT_NO_PCH").is_none() && tc.clang {
         let rest_path = cache.join(format!("h-{:016x}-rest.h", hh));
         if !rest_path.exists() {
             std::fs::write(&rest_path, &header[emit::RUNTIME.len()..]).unwrap();
