@@ -816,7 +816,7 @@ pub fn mangle(t: &Ty) -> String {
         Ty::Char => "c".into(),
         Ty::Str => "s".into(),
         Ty::Unit | Ty::Never => "u".into(),
-        Ty::Named(n) if n.starts_with('#') => format!("K{}", &n[1..]), // a const-generic value
+        Ty::Named(n) if n.starts_with('#') => format!("K{}", n[1..].replace('-', "m")), // a const-generic value
         Ty::Named(n) => format!("N{}", n),
         Ty::Ref(t, _) | Ty::Ptr(t, _) if matches!(&**t, Ty::Named(n) if n == "str") => "s".into(),
         Ty::Ref(t, _) => format!("r{}", mangle(t)),
@@ -5541,6 +5541,11 @@ impl<'a> Fx<'a> {
     }
 
     pub fn int_lit(&self, s: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
+        // a negative const-generic value (`R<-23, 23>`) arrives as `-23`
+        if let Some(rest) = s.strip_prefix('-') {
+            let (c, t) = self.int_lit(rest, expect)?;
+            return Ok((format!("(-{})", c), t));
+        }
         const SUF: &[&str] = &["usize", "isize", "i128", "u128", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
         let hex = s.starts_with("0x");
         let suf = SUF.iter().find(|x| s.ends_with(**x) && s.len() > x.len()); let _ = hex;
@@ -7138,6 +7143,16 @@ impl<'a> Fx<'a> {
                     _ => return None,
                 })
             }
+            // `b"PaxHeaders/".len()` / `"abc".len()`
+            Expr::MCall(r, m, _, a) if m == "len" && a.is_empty() => match &**r {
+                Expr::Str(s) => Some(s.len() as i128),
+                Expr::Ref(_, x) => match &**x {
+                    Expr::Array(v) => Some(v.len() as i128),
+                    Expr::Cast(y, _) if matches!(&**y, Expr::Array(v) if v.is_empty()) => Some(0),
+                    _ => None,
+                },
+                _ => None,
+            },
             Expr::Un("!", x) => Some((ev(x)? == 0) as i128),
             Expr::Un("-", x) => ev(x)?.checked_neg(),
             // `if Self::COMPRESS { 0 } else { N * 2 }` in an array length
