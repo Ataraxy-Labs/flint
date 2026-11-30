@@ -27,44 +27,101 @@ pub static CRATE_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 // a type written the way std::any::type_name spells it
 pub fn rust_type_name(g: &Globals, t: &Ty) -> String {
-    let cr = CRATE_NAME.get().map(|s| s.as_str()).unwrap_or("main");
-    let list = |ts: &[Ty]| ts.iter().map(|x| rust_type_name(g, x)).collect::<Vec<_>>().join(", ");
-    match t {
-        Ty::Int(n) if n.starts_with('?') => "i32".into(),
-        Ty::Float(n) if n.starts_with('?') => "f64".into(),
-        Ty::Int(n) | Ty::Float(n) => n.to_string(),
-        Ty::Bool => "bool".into(),
-        Ty::Char => "char".into(),
-        Ty::Str => "&str".into(),
-        Ty::Unit => "()".into(),
-        Ty::Never => "!".into(),
-        Ty::String => "alloc::string::String".into(),
-        Ty::Vec(i) => format!("alloc::vec::Vec<{}>", rust_type_name(g, i)),
-        Ty::Opt(i) => format!("core::option::Option<{}>", rust_type_name(g, i)),
-        Ty::Res(a, b) => format!("core::result::Result<{}, {}>", rust_type_name(g, a), rust_type_name(g, b)),
-        Ty::Boxed(i) => format!("alloc::boxed::Box<{}>", rust_type_name(g, i)),
-        Ty::Rc(i) => format!("alloc::rc::Rc<{}>", rust_type_name(g, i)),
-        Ty::Ref(i, m) => match &**i {
-            Ty::Slice(e) => format!("&{}[{}]", if *m { "mut " } else { "" }, rust_type_name(g, e)),
-            Ty::Dyn(d) => format!("&{}dyn {}::{}", if *m { "mut " } else { "" }, cr, d),
-            _ => format!("&{}{}", if *m { "mut " } else { "" }, rust_type_name(g, i)),
-        },
-        Ty::Slice(e) => format!("[{}]", rust_type_name(g, e)),
-        Ty::Tuple(ts) if ts.len() == 1 => format!("({},)", rust_type_name(g, &ts[0])),
-        Ty::Tuple(ts) => format!("({})", list(ts)),
-        Ty::Array(e, n) => format!("[{}; {}]", rust_type_name(g, e), n),
-        Ty::Named(n) if n.starts_with('#') => n[1..].to_string(),
-        Ty::Named(n) if n == "Ordering" && !g.enums.get(n).map_or(false, |e| e.variants.len() != 3) => "core::cmp::Ordering".into(),
-        Ty::Named(n) => format!("{}::{}", cr, n),
-        Ty::App(n, a) => format!("{}::{}<{}>", cr, n, list(a)),
-        Ty::Map(k, v, so) => format!("{}<{}, {}>", if *so { "alloc::collections::btree::map::BTreeMap" } else { "std::collections::hash::map::HashMap" }, rust_type_name(g, k), rust_type_name(g, v)),
-        Ty::Set(k, so) => format!("{}<{}>", if *so { "alloc::collections::btree::set::BTreeSet" } else { "std::collections::hash::set::HashSet" }, rust_type_name(g, k)),
-        Ty::FnPtr(a, r) => {
-            let r = if **r == Ty::Unit { String::new() } else { format!(" -> {}", rust_type_name(g, r)) };
-            format!("fn({}){}", list(a), r)
+    fn go(g: &Globals, t: &Ty, rb: &mut std::vec::IntoIter<bool>) -> String {
+        let cr = CRATE_NAME.get().map(|s| s.as_str()).unwrap_or("main");
+        match t {
+            Ty::Int(n) if n.starts_with('?') => "i32".into(),
+            Ty::Float(n) if n.starts_with('?') => "f64".into(),
+            Ty::Int(n) | Ty::Float(n) => n.to_string(),
+            Ty::Bool => "bool".into(),
+            Ty::Char => "char".into(),
+            Ty::Str => if rb.next() == Some(true) { "&'_ str".into() } else { "&str".into() },
+            Ty::Unit => "()".into(),
+            Ty::Never => "!".into(),
+            Ty::String => "alloc::string::String".into(),
+            Ty::Vec(i) => format!("alloc::vec::Vec<{}>", go(g, i, rb)),
+            Ty::Opt(i) => format!("core::option::Option<{}>", go(g, i, rb)),
+            Ty::Res(a, b) => format!("core::result::Result<{}, {}>", go(g, a, rb), go(g, b, rb)),
+            Ty::Boxed(i) => format!("alloc::boxed::Box<{}>", go(g, i, rb)),
+            Ty::Rc(i) => format!("alloc::rc::Rc<{}>", go(g, i, rb)),
+            Ty::Ref(i, m) => {
+                let lb = if rb.next() == Some(true) { "'_ " } else { "" };
+                let mm = if *m { "mut " } else { "" };
+                match &**i {
+                    Ty::Slice(e) => format!("&{}{}[{}]", lb, mm, go(g, e, rb)),
+                    _ => format!("&{}{}{}", lb, mm, go(g, i, rb)),
+                }
+            }
+            Ty::Ptr(i, m) => format!("*{} {}", if *m { "mut" } else { "const" }, go(g, i, rb)),
+            Ty::Slice(e) => format!("[{}]", go(g, e, rb)),
+            Ty::Tuple(ts) if ts.len() == 1 => format!("({},)", go(g, &ts[0], rb)),
+            Ty::Tuple(ts) => format!("({})", ts.iter().map(|x| go(g, x, rb)).collect::<Vec<_>>().join(", ")),
+            Ty::Array(e, n) => format!("[{}; {}]", go(g, e, rb), n),
+            Ty::Dyn(d) => {
+                let (base, targs) = crate::syntax::DYN_SPECS.lock().unwrap().iter().find(|s| &s.0 == d).map(|s| (s.1.clone(), s.2.clone())).unwrap_or_else(|| (d.clone(), vec![]));
+                let binds = crate::syntax::DYN_BINDS.lock().unwrap().get(d).cloned().unwrap_or_default();
+                let n_life = crate::syntax::LIFE_ARITY.lock().unwrap().get(&base).copied().unwrap_or(0);
+                let path = crate::syntax::ITEM_TYPE_PATH.lock().unwrap().get(&base).cloned().unwrap_or_else(|| base.clone());
+                let mut parts: Vec<String> = vec!["'_".into(); n_life];
+                parts.extend(targs.iter().map(|x| go(g, x, rb)));
+                parts.extend(binds.iter().map(|(bn, bt)| format!("{} = {}", bn, go(g, bt, rb))));
+                if parts.is_empty() {
+                    format!("dyn {}::{}", cr, path)
+                } else {
+                    format!("dyn {}::{}<{}>", cr, path, parts.join(", "))
+                }
+            }
+            Ty::Named(n) if n == "__tn_str" => "str".into(),
+            Ty::Named(n) if n.starts_with('#') => n[1..].to_string(),
+            Ty::Named(n) if n == "Ordering" && !g.enums.get(n).map_or(false, |e| e.variants.len() != 3) => "core::cmp::Ordering".into(),
+            Ty::Named(n) => {
+                let path = crate::syntax::ITEM_TYPE_PATH.lock().unwrap().get(n).cloned().unwrap_or_else(|| n.clone());
+                let n_life = crate::syntax::LIFE_ARITY.lock().unwrap().get(n).copied().unwrap_or(0);
+                if n_life > 0 {
+                    format!("{}::{}<{}>", cr, path, vec!["'_"; n_life].join(", "))
+                } else {
+                    format!("{}::{}", cr, path)
+                }
+            }
+            Ty::App(n, a) if n == "__tn_Cow" && a.len() == 1 => format!("alloc::borrow::Cow<'_, {}>", go(g, &a[0], rb)),
+            Ty::App(n, a) => {
+                let path = crate::syntax::ITEM_TYPE_PATH.lock().unwrap().get(n).cloned().unwrap_or_else(|| n.clone());
+                let n_life = crate::syntax::LIFE_ARITY.lock().unwrap().get(n).copied().unwrap_or(0);
+                let mut parts: Vec<String> = vec!["'_".into(); n_life];
+                parts.extend(a.iter().map(|x| go(g, x, rb)));
+                format!("{}::{}<{}>", cr, path, parts.join(", "))
+            }
+            Ty::Map(k, v, so) => format!("{}<{}, {}>", if *so { "alloc::collections::btree::map::BTreeMap" } else { "std::collections::hash::map::HashMap" }, go(g, k, rb), go(g, v, rb)),
+            Ty::Set(k, so) => format!("{}<{}>", if *so { "alloc::collections::btree::set::BTreeSet" } else { "std::collections::hash::set::HashSet" }, go(g, k, rb)),
+            Ty::FnPtr(a, r, hr) => {
+                if let Some(nm) = crate::syntax::fn_item_name(*hr) {
+                    return if nm.starts_with("core::") || nm.starts_with("alloc::") || nm.starts_with("std::") { nm } else { format!("{}::{}", cr, nm) };
+                }
+                if *hr != 0 {
+                    let flags: Vec<bool> = crate::syntax::HR_TAGS.lock().unwrap().get((*hr - 1) as usize).map(|sig| {
+                        let bs = sig.as_bytes();
+                        let mut out = Vec::new();
+                        for (i, &b) in bs.iter().enumerate() {
+                            if b == b'&' {
+                                out.push(bs.get(i + 1) == Some(&b'^'));
+                            }
+                        }
+                        out
+                    }).unwrap_or_default();
+                    let mut it = flags.into_iter();
+                    let ps = a.iter().map(|x| go(g, x, &mut it)).collect::<Vec<_>>().join(", ");
+                    let rs = if **r == Ty::Unit { String::new() } else { format!(" -> {}", go(g, r, &mut it)) };
+                    return format!("fn({}){}", ps, rs);
+                }
+                let ps = a.iter().map(|x| go(g, x, rb)).collect::<Vec<_>>().join(", ");
+                let rs = if **r == Ty::Unit { String::new() } else { format!(" -> {}", go(g, r, rb)) };
+                format!("fn({}){}", ps, rs)
+            }
+            other => show(other),
         }
-        other => show(other),
     }
+    let mut empty = Vec::new().into_iter();
+    go(g, t, &mut empty)
 }
 
 pub struct Globals {
@@ -540,7 +597,8 @@ fn dyn_spec_for(base: &str, args: &[Ty]) -> String {
     let key = format!("{:?}{:?}", args, Vec::<(String, Ty)>::new());
     let mut specs = crate::syntax::DYN_SPECS.lock().unwrap();
     let all_binds = crate::syntax::DYN_BINDS.lock().unwrap();
-    if let Some(s) = specs.iter().find(|s| s.1 == base && format!("{:?}{:?}", s.2, all_binds.get(&s.0).cloned().unwrap_or_default()) == key) {
+    let all_life = crate::syntax::DYN_LIFE.lock().unwrap();
+    if let Some(s) = specs.iter().find(|s| s.1 == base && !all_life.contains_key(&s.0) && format!("{:?}{:?}", s.2, all_binds.get(&s.0).cloned().unwrap_or_default()) == key) {
         return s.0.clone();
     }
     let name = format!("{}__dyn{}", base, specs.len());
@@ -751,8 +809,38 @@ pub fn mangle(t: &Ty) -> String {
         Ty::Rc(t) => format!("r{}", mangle(t)),
         Ty::Assoc(b, n) => format!("AS{}_{}", mangle(b), n),
         Ty::ArrayN(t, n) => format!("aN{}_{}", mangle(n), mangle(t)),
-        Ty::FnPtr(ps, r) => format!("fp{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle).collect::<Vec<_>>().join("_"), mangle(r)),
-        Ty::FnBox(ps, r) => format!("fb{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle).collect::<Vec<_>>().join("_"), mangle(r)),
+        Ty::FnPtr(ps, r, _) => format!("fp{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle).collect::<Vec<_>>().join("_"), mangle(r)),
+        Ty::FnBox(ps, r, _) => format!("fb{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle).collect::<Vec<_>>().join("_"), mangle(r)),
+    }
+}
+
+// like mangle, but preserves higher-rank lifetime / fn-item tags on fn / dyn Fn types (for Any vtable tags)
+pub fn mangle_any(t: &Ty) -> String {
+    match t {
+        Ty::Ref(t, m) => format!("{}_{}", if *m { "rm" } else { "r" }, mangle_any(t)),
+        Ty::Ptr(t, m) => format!("{}_{}", if *m { "pm" } else { "pc" }, mangle_any(t)),
+        Ty::Tuple(ts) => format!("t{}_{}_e", ts.len(), ts.iter().map(mangle_any).collect::<Vec<_>>().join("_")),
+        Ty::Array(t, n) => format!("a{}_{}", n, mangle_any(t)),
+        Ty::Opt(t) => format!("o_{}", mangle_any(t)),
+        Ty::Res(a, b) => format!("R_{}_{}_e", mangle_any(a), mangle_any(b)),
+        Ty::App(n, a) => format!("A{}_{}_e", n, a.iter().map(mangle_any).collect::<Vec<_>>().join("_")),
+        Ty::Vec(t) => format!("v_{}", mangle_any(t)),
+        Ty::Boxed(t) => format!("B_{}", mangle_any(t)),
+        Ty::Slice(t) => format!("sl_{}", mangle_any(t)),
+        Ty::Map(k, v, so) => format!("{}_{}_{}_e", if *so { "bm" } else { "hm" }, mangle_any(k), mangle_any(v)),
+        Ty::Set(k, so) => format!("{}_{}_e", if *so { "bs" } else { "hs" }, mangle_any(k)),
+        Ty::Rc(t) => format!("r{}", mangle_any(t)),
+        Ty::Assoc(b, n) => format!("AS{}_{}", mangle_any(b), n),
+        Ty::ArrayN(t, n) => format!("aN{}_{}", mangle_any(n), mangle_any(t)),
+        Ty::FnPtr(ps, r, hr) => {
+            let base = format!("fp{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle_any).collect::<Vec<_>>().join("_"), mangle_any(r));
+            if *hr == 0 { base } else { format!("{}_h{}", base, hr) }
+        }
+        Ty::FnBox(ps, r, hr) => {
+            let base = format!("fb{}_{}_r_{}_e", ps.len(), ps.iter().map(mangle_any).collect::<Vec<_>>().join("_"), mangle_any(r));
+            if *hr == 0 { base } else { format!("{}_h{}", base, hr) }
+        }
+        _ => mangle(t),
     }
 }
 
@@ -955,8 +1043,8 @@ pub fn subst(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
             Ty::Named(k) if k.starts_with('#') => Ty::Array(Box::new(subst(t, m)), k[1..].parse().unwrap_or(0)),
             n2 => Ty::ArrayN(Box::new(subst(t, m)), Box::new(n2)),
         },
-        Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| subst(x, m)).collect(), Box::new(subst(r, m))),
-        Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| subst(x, m)).collect(), Box::new(subst(r, m))),
+        Ty::FnPtr(ps, r, hr) => Ty::FnPtr(ps.iter().map(|x| subst(x, m)).collect(), Box::new(subst(r, m)), *hr),
+        Ty::FnBox(ps, r, hr) => Ty::FnBox(ps.iter().map(|x| subst(x, m)).collect(), Box::new(subst(r, m)), *hr),
         t => t.clone(),
     }
 }
@@ -1051,8 +1139,8 @@ pub fn norm_assoc(g: &Globals, t: &Ty) -> Ty {
         Ty::Res(a, b) => Ty::Res(Box::new(r(a)), Box::new(r(b))),
         Ty::Map(a, b, so) => Ty::Map(Box::new(r(a)), Box::new(r(b)), *so),
         Ty::Set(a, so) => Ty::Set(Box::new(r(a)), *so),
-        Ty::FnPtr(ps, q) => Ty::FnPtr(ps.iter().map(r).collect(), Box::new(r(q))),
-        Ty::FnBox(ps, q) => Ty::FnBox(ps.iter().map(r).collect(), Box::new(r(q))),
+        Ty::FnPtr(ps, q, hr) => Ty::FnPtr(ps.iter().map(r).collect(), Box::new(r(q)), *hr),
+        Ty::FnBox(ps, q, hr) => Ty::FnBox(ps.iter().map(r).collect(), Box::new(r(q)), *hr),
         _ => t.clone(),
     }
 }
@@ -1229,6 +1317,7 @@ pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
         Ty::Str => (16, 8, 1),
         Ty::Ref(i, _) | Ty::Boxed(i) => ptr(i),
         Ty::Ptr(i, _) => { let (a, b, _) = ptr(i); (a, b, 0) }
+        Ty::FnPtr(_, _, tag) if *tag >= crate::syntax::FN_ITEM_BIT => (0, 1, 0),
         Ty::Rc(_) | Ty::FnPtr(..) => (8, 8, 1),
         Ty::FnBox(..) => (16, 8, 1),
         Ty::Vec(_) | Ty::String => (24, 8, 1u128 << 63),
@@ -1532,7 +1621,7 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
             return;
         }
         Ty::Slice(e) => return composite_defs(&Ty::Ref(Box::new(Ty::Slice(e.clone())), false), g, out, seen),
-        Ty::FnPtr(ps, r) | Ty::FnBox(ps, r) => {
+        Ty::FnPtr(ps, r, _) | Ty::FnBox(ps, r, _) => {
             for x in ps.iter().chain(std::iter::once(&**r)) {
                 composite_defs(x, g, out, seen);
             }
@@ -2319,7 +2408,7 @@ pub fn has_var(t: &Ty) -> bool {
     match t {
         Ty::Var(_) | Ty::Param(_) => true,
         Ty::Ref(i, _) | Ty::Ptr(i, _) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Vec(i) | Ty::Boxed(i) | Ty::Slice(i) | Ty::Rc(i) => has_var(i),
-        Ty::FnPtr(ps, r) | Ty::FnBox(ps, r) => ps.iter().any(has_var) || has_var(r),
+        Ty::FnPtr(ps, r, _) | Ty::FnBox(ps, r, _) => ps.iter().any(has_var) || has_var(r),
         Ty::Assoc(..) | Ty::ArrayN(..) => true,
         Ty::Tuple(ts) | Ty::App(_, ts) => ts.iter().any(has_var),
         Ty::Res(a, b) | Ty::Map(a, b, _) => has_var(a) || has_var(b),
@@ -2972,8 +3061,8 @@ impl<'a> Fx<'a> {
             Ty::Rc(i) => Ty::Rc(Box::new(self.norm_ty(i))),
             Ty::Map(a, b, so) => Ty::Map(Box::new(self.norm_ty(a)), Box::new(self.norm_ty(b)), *so),
             Ty::Set(a, so) => Ty::Set(Box::new(self.norm_ty(a)), *so),
-            Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| self.norm_ty(x)).collect(), Box::new(self.norm_ty(r))),
-            Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.norm_ty(x)).collect(), Box::new(self.norm_ty(r))),
+            Ty::FnPtr(ps, r, hr) => Ty::FnPtr(ps.iter().map(|x| self.norm_ty(x)).collect(), Box::new(self.norm_ty(r)), *hr),
+            Ty::FnBox(ps, r, hr) => Ty::FnBox(ps.iter().map(|x| self.norm_ty(x)).collect(), Box::new(self.norm_ty(r)), *hr),
             t => t.clone(),
         }
     }
@@ -2996,8 +3085,8 @@ impl<'a> Fx<'a> {
             Ty::Rc(i) => Ty::Rc(Box::new(self.freshen(i))),
             Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.freshen(b)), n.clone()),
             Ty::ArrayN(t, n) => Ty::ArrayN(Box::new(self.freshen(t)), Box::new(self.freshen(n))),
-            Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| self.freshen(x)).collect(), Box::new(self.freshen(r))),
-            Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.freshen(x)).collect(), Box::new(self.freshen(r))),
+            Ty::FnPtr(ps, r, hr) => Ty::FnPtr(ps.iter().map(|x| self.freshen(x)).collect(), Box::new(self.freshen(r)), *hr),
+            Ty::FnBox(ps, r, hr) => Ty::FnBox(ps.iter().map(|x| self.freshen(x)).collect(), Box::new(self.freshen(r)), *hr),
             t => t.clone(),
         }
     }
@@ -3248,8 +3337,8 @@ impl<'a> Fx<'a> {
             Ty::Slice(i) => Ty::Slice(Box::new(self.deep_open_with(&i, floats))),
             Ty::Map(k, v, so) => Ty::Map(Box::new(self.deep_open_with(&k, floats)), Box::new(self.deep_open_with(&v, floats)), so),
             Ty::Set(k, so) => Ty::Set(Box::new(self.deep_open_with(&k, floats)), so),
-            Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| self.deep_open_with(x, floats)).collect(), Box::new(self.deep_open_with(&r, floats))),
-            Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.deep_open_with(x, floats)).collect(), Box::new(self.deep_open_with(&r, floats))),
+            Ty::FnPtr(ps, r, hr) => Ty::FnPtr(ps.iter().map(|x| self.deep_open_with(x, floats)).collect(), Box::new(self.deep_open_with(&r, floats)), hr),
+            Ty::FnBox(ps, r, hr) => Ty::FnBox(ps.iter().map(|x| self.deep_open_with(x, floats)).collect(), Box::new(self.deep_open_with(&r, floats)), hr),
             Ty::Assoc(b, n) => Ty::Assoc(Box::new(self.deep_open_with(&b, floats)), n),
             Ty::ArrayN(e, n) => Ty::ArrayN(Box::new(self.deep_open_with(&e, floats)), Box::new(self.deep_open_with(&n, floats))),
             t @ Ty::Int(_) => t,
@@ -3280,8 +3369,8 @@ impl<'a> Fx<'a> {
             Ty::Slice(i) => Ty::Slice(Box::new(self.deep(&i))),
             Ty::Map(k, v, so) => Ty::Map(Box::new(self.deep(&k)), Box::new(self.deep(&v)), so),
             Ty::Set(k, so) => Ty::Set(Box::new(self.deep(&k)), so),
-            Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|x| self.deep(x)).collect(), Box::new(self.deep(&r))),
-            Ty::FnBox(ps, r) => Ty::FnBox(ps.iter().map(|x| self.deep(x)).collect(), Box::new(self.deep(&r))),
+            Ty::FnPtr(ps, r, hr) => Ty::FnPtr(ps.iter().map(|x| self.deep(x)).collect(), Box::new(self.deep(&r)), hr),
+            Ty::FnBox(ps, r, hr) => Ty::FnBox(ps.iter().map(|x| self.deep(x)).collect(), Box::new(self.deep(&r)), hr),
             t => t,
         }
     }
@@ -3418,7 +3507,7 @@ impl<'a> Fx<'a> {
                 self.unify(b, d, what)
             }
             (Ty::Set(a, _), Ty::Set(b, _)) => self.unify(a, b, what),
-            (Ty::FnPtr(a, r), Ty::FnPtr(b, q)) | (Ty::FnBox(a, r), Ty::FnBox(b, q)) if a.len() == b.len() => {
+            (Ty::FnPtr(a, r, _), Ty::FnPtr(b, q, _)) | (Ty::FnBox(a, r, _), Ty::FnBox(b, q, _)) if a.len() == b.len() => {
                 for (x, y) in a.iter().zip(b) {
                     self.unify(x, y, what)?;
                 }
@@ -3446,7 +3535,7 @@ impl<'a> Fx<'a> {
             (Ty::Opt(a), Ty::Opt(b)) | (Ty::Vec(a), Ty::Vec(b)) | (Ty::Boxed(a), Ty::Boxed(b)) | (Ty::Slice(a), Ty::Slice(b)) => self.fits(a, b),
             (Ty::Res(a, b), Ty::Res(c, d)) | (Ty::Map(a, b, _), Ty::Map(c, d, _)) => self.fits(a, c) && self.fits(b, d),
             (Ty::Set(a, _), Ty::Set(b, _)) => self.fits(a, b),
-            (Ty::FnPtr(a, r), Ty::FnPtr(b, q)) | (Ty::FnBox(a, r), Ty::FnBox(b, q)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.fits(x, y)) && self.fits(r, q),
+            (Ty::FnPtr(a, r, _), Ty::FnPtr(b, q, _)) | (Ty::FnBox(a, r, _), Ty::FnBox(b, q, _)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.fits(x, y)) && self.fits(r, q),
             (Ty::Dyn(a), Ty::Dyn(b)) => crate::syntax::dyn_same(a, b),
             _ => false,
         }
@@ -3728,10 +3817,10 @@ impl<'a> Fx<'a> {
                 return Ok((self.closure_value(id, &w)?, w));
             }
         }
-        if let (Ty::FnPtr(ps, r), Ty::FnBox(qs, q)) = (self.resolve(&t), self.resolve(want)) {
-            self.unify(&Ty::FnPtr(ps.clone(), r.clone()), &Ty::FnPtr(qs.clone(), q.clone()), "function value")?;
+        if let (Ty::FnPtr(ps, r, _), Ty::FnBox(qs, q, _)) = (self.resolve(&t), self.resolve(want)) {
+            self.unify(&Ty::FnPtr(ps.clone(), r.clone(), 0), &Ty::FnPtr(qs.clone(), q.clone(), 0), "function value")?;
             let w = self.resolve(want);
-            return Ok((self.fnptr_box(&c, &Ty::FnPtr(ps, r), &w)?, w));
+            return Ok((self.fnptr_box(&c, &Ty::FnPtr(ps, r, 0), &w)?, w));
         }
         // a closure a generic function received, boxed as a closure value
         if let (Ty::Closure(id), Ty::FnBox(..)) = (self.resolve(&t), self.resolve(want)) {
@@ -3741,11 +3830,11 @@ impl<'a> Fx<'a> {
             }
         }
         // &fn_item where &dyn Fn is expected: the function value itself
-        if let (Ty::Ref(inner, _), Ty::FnBox(qs, q)) = (self.resolve(&t), self.resolve(want)) {
-            if let Ty::FnPtr(ps, r) = self.resolve(&inner) {
-                self.unify(&Ty::FnPtr(ps.clone(), r.clone()), &Ty::FnPtr(qs.clone(), q.clone()), "function value")?;
+        if let (Ty::Ref(inner, _), Ty::FnBox(qs, q, _)) = (self.resolve(&t), self.resolve(want)) {
+            if let Ty::FnPtr(ps, r, _) = self.resolve(&inner) {
+                self.unify(&Ty::FnPtr(ps.clone(), r.clone(), 0), &Ty::FnPtr(qs.clone(), q.clone(), 0), "function value")?;
                 let w = self.resolve(want);
-                return Ok((self.fnptr_box(&format!("(*{})", c), &Ty::FnPtr(ps, r), &w)?, w));
+                return Ok((self.fnptr_box(&format!("(*{})", c), &Ty::FnPtr(ps, r, 0), &w)?, w));
             }
         }
         // &closure / &mut closure passed for a generic parameter: export it, pass a pointer to its environment pointer
@@ -3780,6 +3869,11 @@ impl<'a> Fx<'a> {
         }
         if self.fits(want, &t) {
             self.unify(want, &t, "value")?;
+            let t = match (self.resolve(want), self.resolve(&t)) {
+                (Ty::FnPtr(_, _, whr), Ty::FnPtr(ps, r, thr)) if (thr == 0 && whr != 0) || (thr >= crate::syntax::FN_ITEM_BIT && whr < crate::syntax::FN_ITEM_BIT) => Ty::FnPtr(ps, r, whr),
+                (Ty::FnBox(_, _, whr), Ty::FnBox(ps, r, 0)) if whr != 0 => Ty::FnBox(ps, r, whr),
+                _ => t,
+            };
             return Ok((c, t));
         }
         if let Some(c2) = self.coerce(&c, &t, want) {
@@ -3791,6 +3885,11 @@ impl<'a> Fx<'a> {
             }
         }
         self.unify(want, &t, "value")?;
+        let t = match (self.resolve(want), self.resolve(&t)) {
+            (Ty::FnPtr(_, _, whr), Ty::FnPtr(ps, r, thr)) if (thr == 0 && whr != 0) || (thr >= crate::syntax::FN_ITEM_BIT && whr < crate::syntax::FN_ITEM_BIT) => Ty::FnPtr(ps, r, whr),
+            (Ty::FnBox(_, _, whr), Ty::FnBox(ps, r, 0)) if whr != 0 => Ty::FnBox(ps, r, whr),
+            _ => t,
+        };
         Ok((c, t))
     }
 
@@ -5549,7 +5648,7 @@ impl<'a> Fx<'a> {
                     // writing a zero-sized value through a pointer must not touch memory (it may be a dangling ZST address)
                     if matches!(&**l, Expr::Deref(_)) {
                         let pt = self.deep(&lt);
-                        if !has_var(&pt) && rust_layout(&pt, self.g).map_or(false, |l| l.0 == 0) && !needs_drop_glue(self.g, &pt, 0) {
+                        if !has_var(&pt) && !matches!(&pt, Ty::FnPtr(..)) && rust_layout(&pt, self.g).map_or(false, |l| l.0 == 0) && !needs_drop_glue(self.g, &pt, 0) {
                             let ptr = lc.strip_prefix("(*").and_then(|s| s.strip_suffix(')')).unwrap_or(&lc);
                             return Ok((format!("({{ (void)({}); (void)({}); }})", ptr, rc), Ty::Unit));
                         }
@@ -5930,7 +6029,8 @@ impl<'a> Fx<'a> {
                 };
                 let dt = self.deep(&t);
                 // a non-place reference to a zero-sized type (e.g. &Foo, &[]) is an aligned dangling address, no allocation
-                let zst_align = if !place && !*m && !needs_drop_glue(self.g, &dt, 0) {
+                // (a fn item is zero-sized in Rust layout but still represented as a C fn pointer when dereferenced)
+                let zst_align = if !place && !*m && !fn_item && !matches!(&dt, Ty::FnPtr(..)) && !needs_drop_glue(self.g, &dt, 0) {
                     if let Ty::Array(e, 0) = &dt {
                         Some(rust_layout(e, self.g).map(|l| l.1.to_string()).unwrap_or_else(|| format!("_Alignof({})", fty(e))))
                     } else if !has_var(&dt) {
@@ -6009,9 +6109,15 @@ impl<'a> Fx<'a> {
                 // std generic functions as values: size_of::<T> etc.
                 let short = n.trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("mem::");
                 if matches!(short, "size_of" | "align_of") && !self.g.funcs.contains_key(n.as_str()) {
-                    // a function item with nothing captured: a `fn() -> usize` value
+                    // a function item with nothing captured: zero-sized fn item unless coerced to fn()
                     let call = Expr::Call(n.clone(), targs.clone(), vec![]);
-                    let fp = Ty::FnPtr(vec![], Box::new(Ty::Int("usize")));
+                    let arg_s = targs.first().map(|t| rust_type_name(self.g, &self.deep(&self.src_ty(t)))).unwrap_or_default();
+                    let tag = if matches!(expect.map(|e| self.resolve(e)), Some(Ty::FnPtr(_, _, whr)) if whr < crate::syntax::FN_ITEM_BIT) {
+                        0
+                    } else {
+                        crate::syntax::intern_fn_item(format!("core::mem::{}<{}>", short, arg_s))
+                    };
+                    let fp = Ty::FnPtr(vec![], Box::new(Ty::Int("usize")), tag);
                     return self.expr_coerce(&Expr::Closure(vec![], Box::new(call)), &fp);
                 }
                 // a user generic function with explicit type arguments
@@ -6028,7 +6134,7 @@ impl<'a> Fx<'a> {
                         }
                         let map: HashMap<String, Ty> = f.generics.iter().cloned().zip(gargs.iter().cloned()).collect();
                         let ps: Vec<Ty> = f.params.iter().map(|p| self.norm_ty(&subst(&p.1, &map))).collect();
-                        let ft = Ty::FnPtr(ps, Box::new(self.norm_ty(&subst(&f.ret, &map))));
+                        let ft = Ty::FnPtr(ps, Box::new(self.norm_ty(&subst(&f.ret, &map))), 0);
                         if let Some(e) = expect {
                             let _ = self.unify(e, &ft, "function value");
                         }
@@ -6039,13 +6145,13 @@ impl<'a> Fx<'a> {
                 }
                 let hint = self.turbofish_hint(n, targs);
                 if let Some(fp @ Ty::FnPtr(..)) = expect.map(|e| self.resolve(e)) {
-                    let Ty::FnPtr(ref fps, _) = fp else { unreachable!() };
+                    let Ty::FnPtr(ref fps, _, _) = fp else { unreachable!() };
                     let v = self.var(n, Some(&fp)).or_else(|_| {
                         let ps: Vec<(Pat, Option<Ty>)> = (0..fps.len()).map(|i| (Pat::Bind(format!("__fa{}", i)), Some(fps[i].clone()))).collect();
                         let call = Expr::Call(n.clone(), targs.clone(), (0..fps.len()).map(|i| Expr::Var(format!("__fa{}", i))).collect());
                         self.expr_coerce(&Expr::Closure(ps, Box::new(call)), &fp)
                     })?;
-                    if let (Some(h), Ty::FnPtr(_, vr)) = (hint, self.resolve(&v.1)) {
+                    if let (Some(h), Ty::FnPtr(_, vr, _)) = (hint, self.resolve(&v.1)) {
                         let _ = self.unify(&h, &vr, "value");
                     }
                     return Ok(v);
@@ -6743,16 +6849,16 @@ impl<'a> Fx<'a> {
         if matches!(n, "Some" | "Option::Some" | "Ok" | "Result::Ok" | "Err" | "Result::Err") {
             let (pt, rt, init) = match n.rsplit("::").next().unwrap() {
                 "Some" => {
-                    let a = match expect.map(|e| self.resolve(e)) { Some(Ty::FnPtr(ps, _)) if ps.len() == 1 => ps[0].clone(), _ => self.new_var() };
+                    let a = match expect.map(|e| self.resolve(e)) { Some(Ty::FnPtr(ps, _, _)) if ps.len() == 1 => ps[0].clone(), _ => self.new_var() };
                     (a.clone(), Ty::Opt(Box::new(a.clone())), opt_some(&cty(&Ty::Opt(Box::new(a))), "a0"))
                 }
                 k => {
-                    let (o, e) = match expect.map(|e| self.resolve(e)) { Some(Ty::FnPtr(_, r)) => match self.resolve(&r) { Ty::Res(o, e) => (*o, *e), _ => (self.new_var(), self.new_var()) }, _ => (self.new_var(), self.new_var()) };
+                    let (o, e) = match expect.map(|e| self.resolve(e)) { Some(Ty::FnPtr(_, r, _)) => match self.resolve(&r) { Ty::Res(o, e) => (*o, *e), _ => (self.new_var(), self.new_var()) }, _ => (self.new_var(), self.new_var()) };
                     let ok = k == "Ok";
                     (if ok { o.clone() } else { e.clone() }, Ty::Res(Box::new(o.clone()), Box::new(e.clone())), format!("({}){{ {} }}", cty(&Ty::Res(Box::new(o), Box::new(e))), if ok { ".tag = 0, .u.ok = a0" } else { ".tag = 1, .u.err = a0" }))
                 }
             };
-            let t = Ty::FnPtr(vec![pt.clone()], Box::new(rt.clone()));
+            let t = Ty::FnPtr(vec![pt.clone()], Box::new(rt.clone()), 0);
             self.use_ty(&t);
             self.use_ty(&rt);
             let name = format!("fl_ctor_{}_{}", n.rsplit("::").next().unwrap(), mangle(&t));
@@ -6763,7 +6869,7 @@ impl<'a> Fx<'a> {
         }
         // a tuple struct or tuple variant constructor used as a function value
         let ctor_expect_ret = match expect.map(|e| self.resolve(e)) {
-            Some(Ty::FnPtr(_, r)) => Some(*r),
+            Some(Ty::FnPtr(_, r, _)) => Some(*r),
             _ => None,
         };
         let ctor: Option<(Ty, Vec<Ty>, String)> = if let Some(d) = self.g.structs.get(n).filter(|d| d.tuple && !d.fields.is_empty()) {
@@ -6783,7 +6889,7 @@ impl<'a> Fx<'a> {
             None
         };
         if let Some((rt, ps, var)) = ctor {
-            let t = Ty::FnPtr(ps.clone(), Box::new(rt.clone()));
+            let t = Ty::FnPtr(ps.clone(), Box::new(rt.clone()), 0);
             self.use_ty(&t);
             self.use_ty(&rt);
             let name = format!("fl_ctor_{}_{}", n.replace("::", "__"), mangle(&t));
@@ -6816,10 +6922,15 @@ impl<'a> Fx<'a> {
                 });
             }
             ps.extend(f.params.iter().map(|p| self.norm_ty(&subst(&p.1, &map))));
-            let t = Ty::FnPtr(ps, Box::new(self.norm_ty(&subst(&f.ret, &map))));
+            let item_path = crate::syntax::ITEM_TYPE_PATH.lock().unwrap().get(n).cloned().unwrap_or_else(|| n.to_string());
+            let tag = match expect.map(|e| self.resolve(e)) {
+                Some(Ty::FnPtr(_, _, whr)) if whr < crate::syntax::FN_ITEM_BIT => whr,
+                _ => crate::syntax::intern_fn_item(item_path),
+            };
+            let t = Ty::FnPtr(ps, Box::new(self.norm_ty(&subst(&f.ret, &map))), tag);
             if let Some(e) = expect {
                 if let Ty::FnPtr(..) | Ty::FnBox(..) = self.resolve(e) {
-                    let w = match self.resolve(e) { Ty::FnBox(a, r) => Ty::FnPtr(a, r), w => w };
+                    let w = match self.resolve(e) { Ty::FnBox(a, r, hr) => Ty::FnPtr(a, r, hr), w => w };
                     let _ = self.unify(&w, &t, "function value");
                 }
             }
@@ -6856,7 +6967,7 @@ impl<'a> Fx<'a> {
                 return self.var(&nn, expect);
             }
             if let Some(fp @ Ty::FnPtr(..)) = expect.map(|e| self.resolve(e)) {
-                let Ty::FnPtr(ref fps, _) = fp else { unreachable!() };
+                let Ty::FnPtr(ref fps, _, _) = fp else { unreachable!() };
                 let ps: Vec<(Pat, Option<Ty>)> = (0..fps.len()).map(|i| (Pat::Bind(format!("__fa{}", i)), Some(fps[i].clone()))).collect();
                 let call = Expr::Call(n.to_string(), vec![], (0..fps.len()).map(|i| Expr::Var(format!("__fa{}", i))).collect());
                 return self.expr_coerce(&Expr::Closure(ps, Box::new(call)), &fp);
@@ -8300,7 +8411,7 @@ impl<'a> Fx<'a> {
         };
         if hint.is_none() && !same_var && clos.len() >= 2 && clos.iter().all(|k| *k == clos[0]) && arms.iter().all(|a| closure_arity(self, &a.2).is_some() || matches!(a.2, Expr::Macro(..))) {
             // several closures in one match: they meet at a fn pointer type
-            hint = Some(Ty::FnPtr((0..clos[0]).map(|_| self.new_var()).collect(), Box::new(self.new_var())));
+            hint = Some(Ty::FnPtr((0..clos[0]).map(|_| self.new_var()).collect(), Box::new(self.new_var()), 0));
         }
         if hint.is_none() && arms.iter().any(|a| matches!(a.2, Expr::Closure(..))) {
             // arms mixing closures and fn items: the closures become fn pointers of the fn item's type
@@ -9014,8 +9125,8 @@ pub fn show(t: &Ty) -> String {
         Ty::Rc(t) => format!("Rc<{}>", show(t)),
         Ty::Assoc(b, n) => format!("<{}>::{}", show(b), n),
         Ty::ArrayN(t, n) => format!("[{}; {}]", show(t), show(n)),
-        Ty::FnPtr(ps, r) => format!("fn({}) -> {}", ps.iter().map(show).collect::<Vec<_>>().join(", "), show(r)),
-        Ty::FnBox(ps, r) => format!("Box<dyn Fn({}) -> {}>", ps.iter().map(show).collect::<Vec<_>>().join(", "), show(r)),
+        Ty::FnPtr(ps, r, _) => format!("fn({}) -> {}", ps.iter().map(show).collect::<Vec<_>>().join(", "), show(r)),
+        Ty::FnBox(ps, r, _) => format!("Box<dyn Fn({}) -> {}>", ps.iter().map(show).collect::<Vec<_>>().join(", "), show(r)),
     }
 }
 

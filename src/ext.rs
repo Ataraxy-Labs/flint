@@ -595,8 +595,8 @@ impl<'a> Fx<'a> {
                 }
             }
             // a function value for an Fn-bounded parameter: the bound settles its signature
-            if let (Some(Ty::FnPtr(bp, br) | Ty::FnBox(bp, br)), Ty::FnPtr(..)) = (bound.as_ref().map(|b| self.resolve(b)), self.resolve(&ct)) {
-                let _ = self.unify(&Ty::FnPtr(bp, br), &ct, "function argument");
+            if let (Some(Ty::FnPtr(bp, br, _) | Ty::FnBox(bp, br, _)), Ty::FnPtr(..)) = (bound.as_ref().map(|b| self.resolve(b)), self.resolve(&ct)) {
+                let _ = self.unify(&Ty::FnPtr(bp, br, 0), &ct, "function argument");
             }
             self.consume(a, &ct);
             cs.push(self.slot(c, p));
@@ -1623,7 +1623,14 @@ impl<'a> Fx<'a> {
                     Ty::Ref(i, _) => *i,
                     t => t,
                 };
-                (format!("\"{}\"", crate::emit::esc_c(&crate::emit::rust_type_name(self.g, &t))), Ty::Str)
+                let tn = if matches!(t, Ty::Closure(_)) {
+                    let cr = crate::emit::CRATE_NAME.get().map(|s| s.as_str()).unwrap_or("main");
+                    let fn_path = crate::syntax::ITEM_TYPE_PATH.lock().unwrap().get(&self.cur_fn).cloned().unwrap_or_else(|| self.cur_fn.clone());
+                    format!("{}::{}::{{{{closure}}}}", cr, fn_path)
+                } else {
+                    crate::emit::rust_type_name(self.g, &t)
+                };
+                (format!("\"{}\"", crate::emit::esc_c(&tn)), Ty::Str)
             }
             ("TypeId::of" | "any::TypeId::of", 0) => {
                 let t = targs.first().cloned().ok_or("TypeId::of needs a type")?;
@@ -2438,8 +2445,8 @@ impl<'a> Fx<'a> {
     pub fn call_value(&mut self, code: &str, t: &Ty, args: &[Expr]) -> R<(String, Ty)> {
         let t = self.resolve(t);
         let (ps, r, boxed) = match &t {
-            Ty::FnPtr(ps, r) => (ps.clone(), (**r).clone(), false),
-            Ty::FnBox(ps, r) => (ps.clone(), (**r).clone(), true),
+            Ty::FnPtr(ps, r, _) => (ps.clone(), (**r).clone(), false),
+            Ty::FnBox(ps, r, _) => (ps.clone(), (**r).clone(), true),
             other => return Err(format!("cannot call a value of type {}", show(&self.deep(other)))),
         };
         if ps.len() != args.len() {
@@ -2468,8 +2475,8 @@ impl<'a> Fx<'a> {
     fn closure_value_in(&mut self, id: usize, want: &Ty) -> R<String> {
         let (ps, body) = self.closures[id].clone();
         let (pts, rt, boxed) = match want {
-            Ty::FnPtr(a, r) => (a.clone(), (**r).clone(), false),
-            Ty::FnBox(a, r) => (a.clone(), (**r).clone(), true),
+            Ty::FnPtr(a, r, _) => (a.clone(), (**r).clone(), false),
+            Ty::FnBox(a, r, _) => (a.clone(), (**r).clone(), true),
             _ => unreachable!(),
         };
         if ps.len() != pts.len() {
@@ -2567,7 +2574,7 @@ impl<'a> Fx<'a> {
     // a closure a generic function received (environment pointer `env`) used where a closure value is wanted:
     // a thunk expands its body; the environment (pointers to the captured variables) moves to the heap
     pub fn global_closure_box(&mut self, gid: usize, env: &str, want: &Ty) -> R<String> {
-        let Ty::FnBox(pts, rt) = want else { unreachable!() };
+        let Ty::FnBox(pts, rt, _) = want else { unreachable!() };
         let (pts, rt) = (pts.clone(), (**rt).clone());
         let k = {
             let mut defs = self.g.closure_defs.borrow_mut();
@@ -2604,7 +2611,7 @@ impl<'a> Fx<'a> {
 
     // a fn pointer used where a closure value is wanted: wrap it with a thunk that ignores the environment
     pub fn fnptr_box(&mut self, code: &str, fp: &Ty, want: &Ty) -> R<String> {
-        let Ty::FnPtr(ps, r) = fp else { unreachable!() };
+        let Ty::FnPtr(ps, r, _) = fp else { unreachable!() };
         let name = format!("fl_fpt_{}", mangle(fp));
         if self.helper_done.insert(name.clone()) {
             let params: Vec<String> = ps.iter().enumerate().map(|(i, t)| format!("{} a{}", cty(t), i)).collect();
@@ -2769,7 +2776,7 @@ impl<'a> Fx<'a> {
     // type a closure's body with the parameter types of a `Fn(A..) -> R` bound (a dry run: the code is dropped),
     // unify its result with R and write the now-known parameter types into the closure as annotations
     pub fn closure_against_bound(&mut self, a: &Expr, bt: &Ty) -> Option<Expr> {
-        let Ty::FnBox(pts, rt) = self.resolve(bt) else { return None };
+        let Ty::FnBox(pts, rt, _) = self.resolve(bt) else { return None };
         let (ps, body, var_id) = match a {
             Expr::Closure(ps, b) => (ps.clone(), (**b).clone(), None),
             Expr::Var(n) => match self.lookup(n) {
@@ -3597,7 +3604,7 @@ impl<'a> Fx<'a> {
                 if tr == "Any" && !self.g.trait_sigs.contains_key("Any") && matches!(m, "is" | "downcast_ref" | "downcast_mut" | "downcast") && targs.len() == 1 {
                     // the vtable's one entry tags the concrete type
                     let want = self.src_ty(&targs[0]);
-                    let tag = format!("fl_vt_Any_{}", mangle(&self.deep(&want)));
+                    let tag = format!("fl_vt_Any_{}", crate::emit::mangle_any(&self.deep(&want)));
                     self.vtable("Any", &want)?;
                     let test = format!("(__ad.vt == {})", tag);
                     self.use_ty(&want);
@@ -4076,7 +4083,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
 
     // a closure argument of an adapter as a closure value of type fn(params) -> ret
     fn adapter_fn(&mut self, f: &Expr, params: Vec<Ty>, ret: Ty) -> R<(String, Ty)> {
-        let ft = Ty::FnBox(params, Box::new(ret));
+        let ft = Ty::FnBox(params, Box::new(ret), 0);
         let (c, t) = self.expr_coerce(f, &ft)?;
         self.unify(&ft, &t, "iterator adapter")?;
         let ft = self.resolve(&ft);
