@@ -5473,6 +5473,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
     // an existing iterator object)?
     fn needs_lazy(&mut self, e: &Expr) -> bool {
         match e {
+            // a terminal ends the chain: `it.next().map(f)` is Option::map
+            Expr::MCall(_, m, _, _) if matches!(m.as_str(), "next" | "next_back" | "nth" | "last" | "peek" | "find" | "position" | "max" | "min" | "count" | "sum" | "fold" | "collect") => false,
             Expr::Range(_, hi, _) => matches!(&**hi, Expr::Var(v) if v == ".."),
             Expr::Call(n, _, _) if matches!(n.trim_start_matches("std::").trim_start_matches("iter::"), "repeat" | "repeat_with" | "from_fn" | "successors") => true,
             // (a closure adapter only on an iterator: Option::map / Option::filter are not lazy)
