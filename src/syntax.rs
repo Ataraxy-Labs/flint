@@ -2327,6 +2327,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.i += 1;
             let n = p.ident()?;
             let ap = p.generics()?;
+            note_alias_defaults(&n, &p.last_gen);
             p.gparams = ap.clone();
             p.where_clause()?;
             p.expect("=")?;
@@ -2480,6 +2481,24 @@ impl<'a> Parser<'a> {
         matches!(self.peek(), Tok::P(x) if *x == p || (p == "<" && *x == "<<"))
     }
     // replace the current token by two (`<<` -> `<` `<`, `>>=` -> `>` `>=`)
+    // skip a balanced `<..>` group starting at the current `<`
+    fn skip_angles(&mut self) {
+        let mut d = 0i32;
+        loop {
+            match self.peek() {
+                Tok::P("<") => d += 1,
+                Tok::P("<<") => d += 2,
+                Tok::P(">") => d -= 1,
+                Tok::P(">>") => d -= 2,
+                Tok::Eof => return,
+                _ => {}
+            }
+            self.i += 1;
+            if d <= 0 {
+                return;
+            }
+        }
+    }
     fn split_tok(&mut self, a: &'static str, b: &'static str) {
         self.t[self.i] = Tok::P(a);
         self.t.insert(self.i + 1, Tok::P(b));
@@ -2818,6 +2837,15 @@ impl<'a> Parser<'a> {
     }
 
     pub fn ty(&mut self) -> R<Ty> {
+        // a type nested this deep is a parser loop (a branch that re-enters ty() without consuming a token): an
+        // error at the spot instead of a stack overflow
+        let d = TY_DEPTH.with(|c| { c.set(c.get() + 1); c.get() });
+        let r = if d > 2000 { Err(self.err("type nested too deeply (parser loop)")) } else { self.ty_inner() };
+        TY_DEPTH.with(|c| c.set(c.get() - 1));
+        r
+    }
+
+    fn ty_inner(&mut self) -> R<Ty> {
         if self.is_kw("_") {
             self.i += 1;
             return Ok(Ty::Var(u32::MAX)); // `_`: infer this
@@ -3013,6 +3041,10 @@ impl<'a> Parser<'a> {
             while self.eat("+") {
                 if let Tok::Lifetime(_) = self.peek() {
                     self.i += 1;
+                } else if self.is_kw("use") && matches!(self.peek_at(1), Tok::P("<")) {
+                    // `+ use<'_, K, V>`: which generics the hidden type captures, nothing flint needs
+                    self.i += 1;
+                    self.skip_angles();
                 } else {
                     self.ident()?;
                 }
@@ -3054,6 +3086,10 @@ impl<'a> Parser<'a> {
                         self.assoc_bound_pos.push((g.clone(), a, self.i + 2));
                     }
                 }
+                // `Buf<impl AsMut<[u8]>>`: the `>>` closes our own list and the enclosing one, which is not ours
+                if depth == 1 && matches!(self.peek(), Tok::P(">>")) {
+                    self.split_tok(">", ">");
+                }
                 match self.peek() {
                     Tok::P("<") | Tok::P("(") | Tok::P("[") => depth += 1,
                     Tok::P(">") | Tok::P(")") | Tok::P("]") => depth -= 1,
@@ -3089,6 +3125,10 @@ impl<'a> Parser<'a> {
                 }
             }
             return Ok(ty);
+        }
+        if (self.is_kw("Fn") || self.is_kw("FnMut") || self.is_kw("FnOnce")) && matches!(self.peek_at(1), Tok::P("(")) {
+            // 2015 edition: a bare trait in a type position is a trait object (`type Action = Fn(&T) + Send;`)
+            return self.dyn_trait();
         }
         if self.is_kw("Fn") || self.is_kw("FnMut") || self.is_kw("FnOnce") {
             return Err(self.err("bare Fn types need dyn or impl"));
@@ -3148,6 +3188,7 @@ impl<'a> Parser<'a> {
                 sp.gparams.clear();
                 sp.i = 2;
                 let ap = sp.generics()?;
+                note_alias_defaults(&short, &sp.last_gen);
                 sp.gparams = ap.clone();
                 sp.where_clause()?;
                 sp.expect("=")?;
@@ -3164,7 +3205,20 @@ impl<'a> Parser<'a> {
             }
             if !ps.is_empty() && self.is("<") {
                 let args = self.type_args()?;
-                let m: HashMap<String, Ty> = ps.into_iter().zip(args).collect();
+                let mut m: HashMap<String, Ty> = HashMap::new();
+                // `IResult<I, O>` of `type IResult<I, O, E = Error<I>>`: missing arguments take their defaults,
+                // which may mention the earlier parameters
+                let defs = ALIAS_DEFAULTS.lock().unwrap().get(&short).cloned().unwrap_or_default();
+                for (k, pn) in ps.iter().enumerate() {
+                    let v = match args.get(k) {
+                        Some(a) => a.clone(),
+                        None => match defs.iter().find(|d| &d.0 == pn).and_then(|d| d.1.clone()) {
+                            Some(d) => subst_params(&d, &m),
+                            None => continue,
+                        },
+                    };
+                    m.insert(pn.clone(), v);
+                }
                 return Ok(subst_params(&t, &m));
             }
             return Ok(t);
@@ -6082,8 +6136,12 @@ impl<'a> Parser<'a> {
                     continue;
                 }
                 let mut targs = Vec::new();
-                if self.is("::") && matches!(self.peek_at(1), Tok::P("<")) {
+                if self.is("::") && matches!(self.peek_at(1), Tok::P("<" | "<<")) {
                     self.i += 1;
+                    // `.cast::<<I as Tr>::Buffer>()`: the `<<` is the list's `<` and a qualified path's
+                    if matches!(self.peek(), Tok::P("<<")) {
+                        self.split_tok("<", "<");
+                    }
                     targs = self.type_args()?;
                 }
                 if self.is("(") {
@@ -6222,7 +6280,7 @@ impl<'a> Parser<'a> {
                         };
                         self.expect(")")?;
                         let e = if self.eat_kw("_") { Expr::Var("_".into()) } else { self.expr()? };
-                        if dir.contains("inout") && self.eat("=>") {
+                        if (dir == "inout" || dir == "inlateout") && self.eat("=>") {
                             let o = if self.eat_kw("_") { Expr::Var("_".into()) } else { self.expr()? };
                             kinds.push(format!("{}2:{}:{}", dir, class, name));
                             exprs.push(e);
@@ -7394,6 +7452,7 @@ impl<'a> Parser<'a> {
             sp.gparams.clear();
             sp.i = 2;
             let ap = sp.generics().ok()?;
+            note_alias_defaults(n, &sp.last_gen);
             sp.gparams = ap.clone();
             sp.where_clause().ok()?;
             sp.expect("=").ok()?;
@@ -9375,3 +9434,14 @@ pub fn add_simd_prelude(prog: &mut Program, src: &str) {
         }
     }
 }
+
+// type aliases' generic defaults (`type IResult<I, O, E = Error<I>>`), by alias name
+pub static ALIAS_DEFAULTS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<(String, Option<Ty>)>>>> = std::sync::LazyLock::new(Default::default);
+
+fn note_alias_defaults(n: &str, gens: &[(String, Option<Ty>)]) {
+    if gens.iter().any(|g| g.1.is_some()) {
+        ALIAS_DEFAULTS.lock().unwrap().insert(n.to_string(), gens.to_vec());
+    }
+}
+
+thread_local! { static TY_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }

@@ -2187,6 +2187,21 @@ impl<'a> Fx<'a> {
                 self.use_ty(&Ty::Vec(Box::new(Ty::String)));
                 (format!("({{ fl_str __p = {}; ({}){{ .m_prog = fl_str_from(__p.p, __p.len) }}; }})", p, cty(&t)), t)
             }
+            // the unchecked forms: the bytes are trusted to be UTF-8, so the result is the bytes viewed as text
+            ("str::from_utf8_unchecked" | "from_utf8_unchecked" | "str::from_utf8_unchecked_mut" | "from_utf8_unchecked_mut" | "String::from_utf8_unchecked" | "string::String::from_utf8_unchecked", 1) if !self.g.funcs.contains_key(n) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let (c, t) = self.deref_code(&c, &t);
+                let (ptr, len) = match self.resolve(&t) {
+                    Ty::Vec(_) | Ty::Ref(..) => (format!("(const char*)__b.p"), "__b.len".to_string()),
+                    Ty::Array(_, k) => (format!("(const char*)__b.a"), k.to_string()),
+                    other => return Err(format!("{} needs bytes, found {}", n, show(&other))),
+                };
+                if n.starts_with("String") {
+                    (format!("({{ __typeof__({0}) __b = {0}; fl_str_from({1}, {2}); }})", c, ptr, len), Ty::String)
+                } else {
+                    (format!("({{ __typeof__({0}) __b = {0}; (fl_str){{ {1}, {2} }}; }})", c, ptr, len), Ty::Str)
+                }
+            }
             ("str::from_utf8" | "String::from_utf8" | "String::from_utf8_lossy" | "string::String::from_utf8" | "string::String::from_utf8_lossy", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
                 let (c, t) = self.deref_code(&c, &t);
@@ -2740,7 +2755,11 @@ impl<'a> Fx<'a> {
     // checked integer conversion: Result<to, TryFromIntError>
     pub fn int_try_from(&mut self, a: &Expr, to: &Ty) -> R<(String, Ty)> {
         let (c, ft) = self.expr(a, None)?;
-        let (c, ft) = self.deref_code(&c, &ft);
+        self.int_try_code(&c, &ft, to)
+    }
+
+    pub fn int_try_code(&mut self, c: &str, ft: &Ty, to: &Ty) -> R<(String, Ty)> {
+        let (c, ft) = self.deref_code(c, ft);
         let ft = self.deep(&ft);
         let rt = Ty::Res(Box::new(to.clone()), Box::new(Ty::Named("TryFromIntError".into())));
         self.use_ty(&rt);
@@ -3631,6 +3650,21 @@ impl<'a> Fx<'a> {
             }
             ("as_ptr", 0) => (rc.to_string(), Ty::Ptr(Box::new(inner.clone()), true)),
             ("is_aligned", 0) => (format!("(((uintptr_t)({}) % _Alignof({})) == 0)", rc, cty(&self.deep(inner))), Ty::Bool),
+            // dst.copy_from(src, n) / src.copy_to(dst, n) and the _nonoverlapping forms: n elements, byte for byte
+            ("copy_from" | "copy_from_nonoverlapping" | "copy_to" | "copy_to_nonoverlapping", 2) => {
+                let (o, _) = self.expr_coerce(&args[0], &Ty::Ptr(Box::new(inner.clone()), m.starts_with("copy_to")))?;
+                let (n, _) = self.expr_coerce(&args[1], &Ty::Int("usize"))?;
+                let (dst, src) = if m.starts_with("copy_from") { (rc.to_string(), o) } else { (o, rc.to_string()) };
+                let f = if m.ends_with("nonoverlapping") { "memcpy" } else { "memmove" };
+                let sz = rust_layout(&self.deep(inner), self.g).map(|l| l.0.to_string()).unwrap_or_else(|| format!("sizeof({})", cty(&self.deep(inner))));
+                (format!("((void){}((void*)({}), (const void*)({}), (size_t)({}) * {}))", f, dst, src, n, sz), Ty::Unit)
+            }
+            ("write_bytes", 2) => {
+                let (v, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
+                let (n, _) = self.expr_coerce(&args[1], &Ty::Int("usize"))?;
+                let sz = rust_layout(&self.deep(inner), self.g).map(|l| l.0.to_string()).unwrap_or_else(|| format!("sizeof({})", cty(&self.deep(inner))));
+                (format!("((void)memset((void*)({}), (int)({}), (size_t)({}) * {}))", rc, v, n, sz), Ty::Unit)
+            }
             ("offset_from" | "offset_from_unsigned" | "sub_ptr" | "byte_offset_from" | "byte_offset_from_unsigned", 1) => {
                 let (o, _) = self.expr(&args[0], None)?;
                 if m.starts_with("byte_") {
@@ -3954,6 +3988,10 @@ impl<'a> Fx<'a> {
 
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        // unchecked forms whose precondition the caller guarantees: the checked form gives the same value
+        if m == "unwrap_unchecked" && args.is_empty() && !self.own_method(recv, m) {
+            return self.method(recv, "unwrap", targs, args, expect);
+        }
         // thread::Builder::new()[.name(..)][.stack_size(n)].spawn(f): io::Result<JoinHandle>
         if m == "spawn" && args.len() == 1 {
             let mut stack = None;
@@ -4101,6 +4139,18 @@ impl<'a> Fx<'a> {
             return self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec()));
         }
         // `f.write_str(s)` on a Formatter writes s as it is: `write!(f, "{}", s)`
+        // `f.write_char(c)`: the char as it is
+        if m == "write_char" && args.len() == 1 && !self.own_method(recv, m) {
+            let (_, rt) = self.expr(recv, None)?;
+            let fmt_recv = match self.deep(&rt) {
+                Ty::Formatter => true,
+                Ty::Ref(i, _) => matches!(*i, Ty::Formatter) || matches!(&*i, Ty::Ref(j, _) if matches!(**j, Ty::Formatter)),
+                _ => false,
+            };
+            if fmt_recv {
+                return self.expr(&Expr::Write(Box::new(recv.clone()), false, "{}".into(), args.to_vec()), expect);
+            }
+        }
         if (m == "write_str" || m == "pad") && args.len() == 1 && !self.own_method(recv, m) {
             let (_, rt) = self.expr(recv, None)?;
             let fmt_recv = match self.deep(&rt) {
@@ -5666,6 +5716,12 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let to = self.resolve(&o);
                 return self.int_try_from(recv, &to);
             }
+            // `let r: Result<u8, _> = x.try_into()`: checked, Err when x does not fit
+            ("try_into", 0) if matches!(self.resolve(&t), Ty::Int(_)) && matches!(expect.map(|e| self.resolve(e)), Some(Ty::Res(ref o, _)) if matches!(self.resolve(o), Ty::Int(_))) => {
+                let Some(Ty::Res(o, _)) = expect.map(|e| self.resolve(e)) else { unreachable!() };
+                let to = self.resolve(&o);
+                return self.int_try_code(c, &t, &to);
+            }
             ("into" | "try_into", 0) if t.is_num() && expect.map_or(false, |e| self.resolve(e).is_num()) => {
                 let to = self.resolve(expect.unwrap());
                 return Ok((format!("(({})({}))", cty(&to), c), to));
@@ -7227,8 +7283,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let al = rust_layout(&self.deep(&el), self.g).map(|l| l.1.to_string()).unwrap_or_else(|| format!("_Alignof({})", fty(&el)));
                 (wrap(format!("({0} ? {0} : ({1}*)(uintptr_t)({2}));", p, fty(&el), al)), Ty::Ptr(Box::new(el.clone()), m == "as_mut_ptr"))
             }
-            ("as_slice" | "as_mut_slice" | "to_bytes_with_nul" | "deref" | "deref_mut", 0) => {
-                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice" || m == "deref_mut");
+            ("as_slice" | "as_mut_slice" | "to_bytes_with_nul" | "deref" | "deref_mut" | "as_ref" | "as_mut" | "borrow" | "borrow_mut", 0) => {
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), matches!(m, "as_mut_slice" | "deref_mut" | "as_mut" | "borrow_mut"));
                 self.use_ty(&st);
                 (wrap(format!("({}){{ {}, {} }};", cty(&st), p, len)), st)
             }
@@ -7247,9 +7303,9 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let off = if m == "starts_with" { "0".to_string() } else { format!("{} - __o.len", len) };
                 (wrap(format!("{} __o = {}; bool __ok = __o.len <= {}; uint64_t __off = __ok ? {} : 0; for (uint64_t __k = 0; __ok && __k < __o.len; __k++) __ok = {}; __ok;", cty(&st), o, len, off, eq)), Ty::Bool)
             }
-            ("split_at", 1) => {
+            ("split_at" | "split_at_mut" | "split_at_unchecked" | "split_at_mut_unchecked", 1) => {
                 let (i, _) = self.expr_coerce(&args[0], &Ty::Int("usize"))?;
-                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), false);
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m.contains("mut"));
                 let tt = Ty::Tuple(vec![st.clone(), st.clone()]);
                 self.use_ty(&tt);
                 (wrap(format!("uint64_t __i = {}; if (__i > {}) fl_panic(\"mid > len\"); ({}){{ .m_0 = ({}){{ {}, __i }}, .m_1 = ({}){{ {} + __i, {} - __i }} }};", i, len, cty(&tt), cty(&st), p, cty(&st), p, len)), tt)
