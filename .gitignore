@@ -28,3 +28,4 @@ tests/ro_*
 tests/ferr_*
 tests/rerr_*
 conformance/bucket_*.txt
+__pycache__/
