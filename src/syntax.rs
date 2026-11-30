@@ -4848,7 +4848,26 @@ impl<'a> Parser<'a> {
                         stack.pop();
                     }
                     // a `let` binding of the same name: a local value shadows the item from there to the block's end
-                    Tok::Ident(kw) if !stack.is_empty() && kw == "let" && (self.t.get(k + 1) == Some(&Tok::Ident(n.clone())) || (self.t.get(k + 1) == Some(&Tok::Ident("mut".into())) && self.t.get(k + 2) == Some(&Tok::Ident(n.clone())))) => {
+                    // (also `let (a, n)`, `if let Some(n) =`, `while let`: a binding anywhere in the pattern)
+                    Tok::Ident(kw) if !stack.is_empty() && kw == "let" && {
+                        let mut j = k + 1;
+                        let mut d = 0i32;
+                        let mut bound = false;
+                        while j < close {
+                            match &self.t[j] {
+                                Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                                Tok::P(")") | Tok::P("]") | Tok::P("}") => d -= 1,
+                                Tok::P("=") | Tok::P(";") if d <= 0 => break,
+                                Tok::Ident(x) if *x == n && !matches!(self.t[j - 1], Tok::P("::") | Tok::P(".")) && !matches!(self.t.get(j + 1), Some(Tok::P("(") | Tok::P("::") | Tok::P("{") | Tok::P("!"))) => bound = true,
+                                _ => {}
+                            }
+                            if d < 0 {
+                                break;
+                            }
+                            j += 1;
+                        }
+                        bound
+                    } => {
                         let b = *stack.last().unwrap();
                         let e = b + tree_len(&self.t, b);
                         for x in k..e.min(close) {

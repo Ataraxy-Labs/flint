@@ -3567,6 +3567,9 @@ impl<'a> Fx<'a> {
 
     pub fn unify(&self, want: &Ty, got: &Ty, what: &str) -> R<()> {
         let (want, got) = (self.resolve(want), self.resolve(got));
+        if std::env::var_os("FLINT_TRACE_I32").is_some() && ((want == Ty::Int("i32") && is_flex(&got)) || (got == Ty::Int("i32") && is_flex(&want))) {
+            eprintln!("unify i32 ({}): {}", what, std::backtrace::Backtrace::force_capture());
+        }
         if want == got || got == Ty::Never || want == Ty::Never {
             return Ok(());
         }
@@ -4018,6 +4021,11 @@ impl<'a> Fx<'a> {
         if self.resolve(&t) == Ty::Never {
             let w = self.deep(want);
             if !matches!(w, Ty::Never | Ty::Unit) && !has_var(&w) {
+                // an open literal type in what is wanted (`(&str, {integer})`) stays open: the diverging value keeps
+                // type `!` and joins the other branches as such
+                if self.deep_open_with(want, true) != w {
+                    return Ok((c, t));
+                }
                 return Ok((self.never_as(&c, &t, &w), w));
             }
         }

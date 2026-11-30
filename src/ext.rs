@@ -6408,7 +6408,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 self.use_ty(&vt);
                 let vtc = cty(&vt);
                 let (ins, insn) = if m == "splice" {
-                    let src = Expr::MCall(Box::new(Expr::MCall(Box::new(args[1].clone()), "into_iter".into(), vec![], vec![])), "collect".into(), vec![vt.clone()], vec![]);
+                    let items = if is_chain(&args[1]) { args[1].clone() } else { Expr::MCall(Box::new(args[1].clone()), "into_iter".into(), vec![], vec![]) };
+                    let src = Expr::MCall(Box::new(items), "collect".into(), vec![vt.clone()], vec![]);
                     let (ic, _) = self.expr_coerce(&src, &vt)?;
                     (format!("{} __in = {}; ", vtc, ic), "__in.len")
                 } else {
