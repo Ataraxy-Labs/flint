@@ -2856,6 +2856,7 @@ impl<'a> Parser<'a> {
                 Ty::Dyn(t) if t == "Error" => Ty::Named("BoxError".into()),
                 t @ Ty::FnBox(..) => t,
                 Ty::Slice(e) => Ty::Vec(e), // Box<[T]>: an owned buffer, same layout as Vec<T>
+                Ty::Str => Ty::String,      // Box<str>: same (p, len, cap) layout as Box<[u8]>
                 t => Ty::Boxed(Box::new(t)),
             },
             "Result" => {

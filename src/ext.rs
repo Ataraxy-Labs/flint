@@ -987,7 +987,7 @@ impl<'a> Fx<'a> {
                     None => {
                         let (c, t) = self.expr(a, None)?;
                         let (c, t) = self.deref_code(&c, &t);
-                        cs.push(if self.resolve(&t) == Ty::String { format!("({}).p", c) } else { c });
+                        cs.push(if self.resolve(&t) == Ty::String { format!("({}).p", c) } else if self.resolve(&t) == Ty::Str { format!("fl_str_nul({})", c) } else { c });
                     }
                 }
             }
@@ -1433,8 +1433,8 @@ impl<'a> Fx<'a> {
                     Ty::Char => (format!("({{ fl_string __s = fl_str_new(); fl_str_push(&__s, {}); __s; }})", c), Ty::String),
                     Ty::String => (self.clone_code(&c, &Ty::String)?, Ty::String),
                     _ => {
-                        let s = self.as_cstr(&c, &t)?;
-                        (format!("({{ const char* __t = {}; fl_str_from(__t, strlen(__t)); }})", s), Ty::String)
+                        let s = self.as_flstr(&c, &t)?;
+                        (format!("({{ fl_str __t = {}; fl_str_from(__t.p, __t.len); }})", s), Ty::String)
                     }
                 }
             }
@@ -1579,7 +1579,7 @@ impl<'a> Fx<'a> {
                 let (c, t) = self.expr(&args[0], None)?;
                 let (c, t) = self.deref_code(&c, &t);
                 match self.resolve(&t) {
-                    Ty::Str => (format!("({{ const char* __t = {}; fl_str_from(__t, strlen(__t)); }})", c), Ty::String),
+                    Ty::Str => (format!("({{ fl_str __t = {}; fl_str_from(__t.p, __t.len); }})", c), Ty::String),
                     t => (self.clone_code(&c, &t)?, t),
                 }
             }
@@ -1587,7 +1587,7 @@ impl<'a> Fx<'a> {
             ("Path::new" | "path::Path::new" | "OsStr::new", 1) => {
                 let (c, t) = self.expr(&args[0], Some(&Ty::Str))?;
                 let (c, t) = self.deref_code(&c, &t);
-                (self.as_cstr(&c, &t)?, Ty::Str)
+                (self.as_flstr(&c, &t)?, Ty::Str)
             }
             ("PathBuf::from" | "OsString::from", 1) => return self.call("String::from", &[], args, expect).map(Some),
             ("PathBuf::new" | "OsString::new", 0) => ("fl_str_new()".into(), Ty::String),
@@ -1616,7 +1616,7 @@ impl<'a> Fx<'a> {
             ("any::type_name" | "type_name", 0) if !self.g.funcs.contains_key(name) => {
                 let t = targs.first().cloned().ok_or("type_name needs a type: type_name::<T>()")?;
                 let t = self.deep(&t);
-                (format!("\"{}\"", crate::emit::esc_c(&crate::emit::rust_type_name(self.g, &t))), Ty::Str)
+                (crate::emit::fl_str_lit(&crate::emit::rust_type_name(self.g, &t)), Ty::Str)
             }
             ("any::type_name_of_val" | "type_name_of_val", 1) if !self.g.funcs.contains_key(name) => {
                 let (_, t) = self.expr(&args[0], None)?;
@@ -1631,7 +1631,7 @@ impl<'a> Fx<'a> {
                 } else {
                     crate::emit::rust_type_name(self.g, &t)
                 };
-                (format!("\"{}\"", crate::emit::esc_c(&tn)), Ty::Str)
+                (crate::emit::fl_str_lit(&tn), Ty::Str)
             }
             ("TypeId::of" | "any::TypeId::of", 0) => {
                 let t = targs.first().cloned().ok_or("TypeId::of needs a type")?;
@@ -1895,14 +1895,14 @@ impl<'a> Fx<'a> {
                 }
             }
             ("ffi::CString::new" | "CString::new", 1) => {
-                let s = self.str_arg(Some(&args[0]))?;
+                let s = self.flstr_arg(Some(&args[0]))?;
                 let rt = Ty::Res(Box::new(Ty::Str), Box::new(Ty::Unit));
                 self.use_ty(&rt);
-                (format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), s), rt)
+                (format!("({{ fl_str __cs = {}; ({}){{ .tag = 0, .u.ok = (fl_str){{ fl_str_nul(__cs), __cs.len }} }}; }})", s, cty(&rt)), rt)
             }
             ("ffi::CStr::from_ptr" | "CStr::from_ptr", 1) => {
                 let (c, _) = self.expr(&args[0], None)?;
-                (format!("((const char*)({}))", c), Ty::Str)
+                (format!("fl_str_cstr((const char*)({}))", c), Ty::Str)
             }
             ("io::stdin" | "stdin", 0) => ("((S_Stdin){ 0 })".into(), Ty::Named("Stdin".into())),
             ("io::stdout" | "stdout", 0) => ("((S_Stdout){ 0 })".into(), Ty::Named("Stdout".into())),
@@ -1944,10 +1944,10 @@ impl<'a> Fx<'a> {
             ("fs::write", 2) => {
                 let path = self.str_arg(Some(&args[0]))?;
                 let (d, dt) = self.expr(&args[1], None)?;
-                let d = self.as_cstr(&d, &dt)?;
+                let d = self.as_flstr(&d, &dt)?;
                 let rt = Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Named("IoError".into())));
                 self.use_ty(&rt);
-                (format!("({{ const char* __d = {}; int __e = fl_write_file({}, __d, strlen(__d)); __e ? ({2}){{ .tag = 1, .u.err = {{ __e }} }} : ({2}){{ .tag = 0 }}; }})", d, path, cty(&rt)), rt)
+                (format!("({{ fl_str __d = {}; int __e = fl_write_file({}, __d.p, __d.len); __e ? ({2}){{ .tag = 1, .u.err = {{ __e }} }} : ({2}){{ .tag = 0 }}; }})", d, path, cty(&rt)), rt)
             }
             ("Rc::new" | "Arc::new" | "sync::Arc::new" | "rc::Rc::new", 1) => {
                 // through RefCell::new / Cell::new (the cell is its contents)
@@ -2454,7 +2454,7 @@ impl<'a> Fx<'a> {
             Ty::Float(_) => "0.0".into(),
             Ty::Bool => "false".into(),
             Ty::String => "fl_str_new()".into(),
-            Ty::Str => "\"\"".into(),
+            Ty::Str => "((fl_str){ \"\", 0ULL })".into(),
             Ty::Ref(i, _) if matches!(self.resolve(i), Ty::Slice(_)) => {
                 let Ty::Slice(e) = self.resolve(i) else { unreachable!() };
                 let al = rust_layout(&self.deep(&e), self.g).map(|l| l.1.to_string()).unwrap_or_else(|| format!("_Alignof({})", fty(&e)));
@@ -3365,8 +3365,8 @@ impl<'a> Fx<'a> {
                 (format!("{}.p", tmp), format!("{}.len", tmp), (**el).clone())
             }
             Ty::Str | Ty::String => {
-                let s = if t == Ty::String { format!("{}.p", tmp) } else { tmp.clone() };
-                let hi = hi_c.map(|h| if *incl { format!("({} + 1)", h) } else { h }).unwrap_or(format!("strlen({})", s));
+                let s = if t == Ty::String { format!("(fl_str){{ {0}.p, {0}.len }}", tmp) } else { tmp.clone() };
+                let hi = hi_c.map(|h| if *incl { format!("({} + 1)", h) } else { h }).unwrap_or(format!("{}.len", tmp));
                 return Ok((format!("({{ {} {} = {}; fl_substr({}, {}, {}); }})", cty(&t), tmp, c, s, lo_c, hi), Ty::Str));
             }
             _ => return Err(format!("cannot slice {}", show(&self.deep(&t)))),
@@ -4679,14 +4679,14 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
 
     fn parse_call(&mut self, s: &Expr, target: Option<Ty>) -> R<(String, Ty)> {
         let (c, t) = self.expr(s, None)?;
-        let cs = self.as_cstr(&c, &t)?;
+        let cs = self.as_flstr(&c, &t)?;
         let target = target.map(|t| self.resolve(&t)).unwrap_or_else(|| self.new_var());
         if let Ty::Var(_) = target {
             // the target is decided later (e.g. by what `.collect()` produces): pick the parser by name once known
             let rt = Ty::Res(Box::new(target.clone()), Box::new(Ty::Named("ParseIntError".into())));
             self.use_ty(&rt);
             let m = mangle(&target);
-            return Ok((format!("({{ const char* __ps = {}; fl_parsed __p = FL_PARSE_{}(__ps); ({}){{ .tag = !__p.ok, .u.ok = ({})FL_PVAL_{}(__p) }}; }})", cs, m, cty(&rt), cty(&target), m), rt));
+            return Ok((format!("({{ fl_str __ps = {}; fl_parsed __p = FL_PARSE_{}(__ps); ({}){{ .tag = !__p.ok, .u.ok = ({})FL_PVAL_{}(__p) }}; }})", cs, m, cty(&rt), cty(&target), m), rt));
         }
         let (code, err) = match &target {
             Ty::Int(n) if !n.starts_with('?') => {
@@ -4699,16 +4699,16 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     format!("fl_parse_uint(__ps, {})", if bits == 64 { "~0ULL".to_string() } else { format!("((1ULL << {}) - 1)", bits) })
                 };
                 let field = if signed(&t) { "i" } else { "u" };
-                (format!("({{ const char* __ps = {}; fl_parsed __p = {}; ({{RES}}){{ .tag = !__p.ok, .u.ok = ({})__p.{} }}; }})", cs, call, cty(&t), field), "ParseIntError")
+                (format!("({{ fl_str __ps = {}; fl_parsed __p = {}; ({{RES}}){{ .tag = !__p.ok, .u.ok = ({})__p.{} }}; }})", cs, call, cty(&t), field), "ParseIntError")
             }
-            Ty::Float(fk) => (format!("({{ const char* __ps = {}; fl_parsed __p = fl_parse_float{}(__ps); ({{RES}}){{ .tag = !__p.ok, .u.ok = ({})__p.f }}; }})", cs, if *fk == "f32" { "32" } else { "" }, cty(&target)), "ParseFloatError"),
+            Ty::Float(fk) => (format!("({{ fl_str __ps = {}; fl_parsed __p = fl_parse_float{}(__ps); ({{RES}}){{ .tag = !__p.ok, .u.ok = ({})__p.f }}; }})", cs, if *fk == "f32" { "32" } else { "" }, cty(&target)), "ParseFloatError"),
             Ty::Int(_) => {
                 self.unify(&Ty::Int("i32"), &target, "parse")?;
                 return self.parse_call(s, Some(Ty::Int("i32")));
             }
-            Ty::Char => (format!("({{ const char* __ps = {}; const char* __q = __ps; uint32_t __c = *__ps ? fl_utf8_next(&__q) : 0; ({{RES}}){{ .tag = !(*__ps && !*__q), .u.ok = __c }}; }})", cs), "ParseIntError"),
-            Ty::Bool => (format!("({{ const char* __ps = {}; ({{RES}}){{ .tag = !(strcmp(__ps, \"true\") == 0 || strcmp(__ps, \"false\") == 0), .u.ok = strcmp(__ps, \"true\") == 0 }}; }})", cs), "ParseIntError"),
-            Ty::String => (format!("({{ const char* __ps = {}; ({{RES}}){{ .tag = 0, .u.ok = fl_str_from(__ps, strlen(__ps)) }}; }})", cs), "ParseIntError"),
+            Ty::Char => (format!("({{ fl_str __ps = {}; const char* __q = __ps.p; uint32_t __c = __ps.len ? fl_utf8_next(&__q) : 0; ({{RES}}){{ .tag = !(__ps.len && __q == __ps.p + __ps.len), .u.ok = __c }}; }})", cs), "ParseIntError"),
+            Ty::Bool => (format!("({{ fl_str __ps = {}; int __tr = fl_str_eq(__ps, (fl_str){{ \"true\", 4 }}); ({{RES}}){{ .tag = !(__tr || fl_str_eq(__ps, (fl_str){{ \"false\", 5 }})), .u.ok = __tr }}; }})", cs), "ParseIntError"),
+            Ty::String => (format!("({{ fl_str __ps = {}; ({{RES}}){{ .tag = 0, .u.ok = fl_str_from(__ps.p, __ps.len) }}; }})", cs), "ParseIntError"),
             t => return Err(format!("cannot parse into {}", show(t))),
         };
         let rt = Ty::Res(Box::new(target), Box::new(Ty::Named(err.into())));
@@ -4736,7 +4736,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             Ty::Str => {
                 let s = self.fresh("hs");
                 let z = self.fresh("hz");
-                format!("const char* {0} = {1}; {2} uint8_t {3} = 0xff; {4}", s, val, emit_bytes(&s, &format!("strlen({})", s)), z, emit_bytes(&format!("&{}", z), "1"))
+                format!("fl_str {0} = {1}; {2} uint8_t {3} = 0xff; {4}", s, val, emit_bytes(&format!("{}.p", s), &format!("{}.len", s)), z, emit_bytes(&format!("&{}", z), "1"))
             }
             Ty::String => {
                 let z = self.fresh("hz");
@@ -4969,7 +4969,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 }
                 return Ok((c.to_string(), t.clone()));
             }
-            ("to_owned" | "to_string" | "into", 0) if t == Ty::Str => return Ok((format!("({{ const char* __t = {}; fl_str_from(__t, strlen(__t)); }})", c), Ty::String)),
+            ("to_owned" | "to_string" | "into", 0) if t == Ty::Str => return Ok((format!("({{ fl_str __t = {}; fl_str_from(__t.p, __t.len); }})", c), Ty::String)),
             ("to_string", 0) => {
                 let tmp = self.fresh("ts");
                 let sp_code = self.display_code(&tmp, &t, &plain_spec(), "__ms")?;
@@ -5549,7 +5549,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
     #[allow(clippy::too_many_arguments)]
     fn str_method(&mut self, c: &str, t: &Ty, lv: bool, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>, recv: &Expr) -> R<(String, Ty)> {
         let is_string = *t == Ty::String;
-        let s = if is_string { format!("({}).p", c) } else { c.to_string() };
+        let s = if is_string { format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", c) } else { c.to_string() };
         let nargs = args.len();
         // an argument that may be a &str or a char pattern
         let pat_arg = |x: &mut Self, k: usize| -> R<(String, bool)> {
@@ -5557,16 +5557,16 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             let (a, at) = x.deref_code(&a, &at);
             match x.resolve(&at) {
                 Ty::Char => Ok((a, true)),
-                _ => Ok((x.as_cstr(&a, &at)?, false)),
+                _ => Ok((x.as_flstr(&a, &at)?, false)),
             }
         };
         Ok(match (m, nargs) {
-            ("len" | "count_bytes", 0) => (if is_string { format!("({}).len", c) } else { format!("((uint64_t)strlen({}))", s) }, Ty::Int("usize")),
-            ("is_empty", 0) => (format!("({}[0] == 0)", s), Ty::Bool),
+            ("len" | "count_bytes", 0) => (format!("({}).len", c), Ty::Int("usize")),
+            ("is_empty", 0) => (format!("(({}).len == 0)", c), Ty::Bool),
             ("as_str" | "as_ref" | "trim_matches_none" | "to_string_lossy" | "deref" | "borrow", 0) => (s, Ty::Str),
             // `&str: Clone` copies the reference
             ("clone", 0) if !is_string => (s, Ty::Str),
-            ("as_ptr", 0) => (format!("((uint8_t*)({}))", s), Ty::Ptr(Box::new(Ty::Int("u8")), false)),
+            ("as_ptr", 0) => (format!("((uint8_t*)(({}).p))", c), Ty::Ptr(Box::new(Ty::Int("u8")), false)),
             ("to_str", 0) => {
                 let rt = Ty::Res(Box::new(Ty::Str), Box::new(Ty::Unit));
                 self.use_ty(&rt);
@@ -5574,24 +5574,20 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             }
             ("starts_with" | "ends_with" | "contains", 1) => {
                 let (p, ch) = pat_arg(self, 0)?;
-                let p = if ch { format!("({{ static char __cb[8]; fl_utf8(__cb, {}); (const char*)__cb; }})", p) } else { p };
+                let p = if ch { format!("({{ static char __cb[8]; int __cn = fl_utf8(__cb, {}); (fl_str){{ __cb, (uint64_t)__cn }}; }})", p) } else { p };
                 (match m {
-                    "starts_with" => format!("({{ const char* __s = {}; const char* __p = {}; strncmp(__s, __p, strlen(__p)) == 0; }})", s, p),
-                    "ends_with" => format!("({{ const char* __s = {}; const char* __p = {}; size_t __a = strlen(__s), __b = strlen(__p); __a >= __b && strcmp(__s + __a - __b, __p) == 0; }})", s, p),
-                    _ => format!("(strstr({}, {}) != 0)", s, p),
+                    "starts_with" => format!("(fl_str_starts_with({}, {}) != 0)", s, p),
+                    "ends_with" => format!("(fl_str_ends_with({}, {}) != 0)", s, p),
+                    _ => format!("(fl_str_find({}, {}) >= 0)", s, p),
                 }, Ty::Bool)
             }
             ("find" | "rfind", 1) => {
                 let (p, ch) = pat_arg(self, 0)?;
-                let p = if ch { format!("({{ static char __cb[8]; fl_utf8(__cb, {}); (const char*)__cb; }})", p) } else { p };
+                let p = if ch { format!("({{ static char __cb[8]; int __cn = fl_utf8(__cb, {}); (fl_str){{ __cb, (uint64_t)__cn }}; }})", p) } else { p };
                 let rt = Ty::Opt(Box::new(Ty::Int("usize")));
                 self.use_ty(&rt);
-                let finder = if m == "find" {
-                    "const char* __f = strstr(__s, __p);".to_string()
-                } else {
-                    "const char* __f = 0; for (const char* __q = __s; (__q = strstr(__q, __p)); __q++) { __f = __q; if (!*__q) break; }".to_string()
-                };
-                (format!("({{ const char* __s = {}; const char* __p = {}; {} OO_{}((__f != 0), (__f ? (uint64_t)(__f - __s) : 0)); }})", s, p, finder, cty(&rt)), rt)
+                let f = if m == "find" { "fl_str_find" } else { "fl_str_rfind" };
+                (format!("({{ int64_t __fi = {}({}, {}); OO_{}((__fi >= 0), ((uint64_t)__fi)); }})", f, s, p, cty(&rt)), rt)
             }
             ("trim", 0) => (format!("fl_trim({}, 1, 1)", s), Ty::Str),
             ("trim_start", 0) => (format!("fl_trim({}, 1, 0)", s), Ty::Str),
@@ -5602,8 +5598,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             ("to_ascii_lowercase", 0) => (format!("fl_str_map_ascii({}, 0)", s), Ty::String),
             ("replace", 2) => {
                 let (a, ach) = pat_arg(self, 0)?;
-                let a = if ach { format!("({{ static char __cb[8]; fl_utf8(__cb, {}); (const char*)__cb; }})", a) } else { a };
-                let b = self.str_arg(Some(&args[1]))?;
+                let a = if ach { format!("({{ static char __cb[8]; int __cn = fl_utf8(__cb, {}); (fl_str){{ __cb, (uint64_t)__cn }}; }})", a) } else { a };
+                let b = self.flstr_arg(Some(&args[1]))?;
                 (format!("fl_str_replace({}, {}, {})", s, a, b), Ty::String)
             }
             ("repeat", 1) => {
@@ -5611,13 +5607,13 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 (format!("fl_str_repeat({}, {})", s, n), Ty::String)
             }
             ("strip_prefix" | "strip_suffix", 1) => {
-                let p = self.str_arg(Some(&args[0]))?;
+                let p = self.flstr_arg(Some(&args[0]))?;
                 let rt = Ty::Opt(Box::new(Ty::Str));
                 self.use_ty(&rt);
                 if m == "strip_prefix" {
-                    (format!("({{ const char* __s = {}; const char* __p = {}; size_t __n = strlen(__p); strncmp(__s, __p, __n) == 0 ? OJ_{2}((__s + __n)) : ON_{2}; }})", s, p, cty(&rt)), rt)
+                    (format!("({{ fl_str __s = {}; fl_str __p = {}; fl_str_starts_with(__s, __p) ? OJ_{2}(((fl_str){{ __s.p + __p.len, __s.len - __p.len }})) : ON_{2}; }})", s, p, cty(&rt)), rt)
                 } else {
-                    (format!("({{ const char* __s = {}; const char* __p = {}; size_t __a = strlen(__s), __b = strlen(__p); (__a >= __b && strcmp(__s + __a - __b, __p) == 0) ? OJ_{2}((fl_substr(__s, 0, __a - __b))) : ON_{2}; }})", s, p, cty(&rt)), rt)
+                    (format!("({{ fl_str __s = {}; fl_str __p = {}; fl_str_ends_with(__s, __p) ? OJ_{2}(((fl_str){{ __s.p, __s.len - __p.len }})) : ON_{2}; }})", s, p, cty(&rt)), rt)
                 }
             }
             ("escape_unicode" | "escape_default" | "escape_debug", 0) => {
@@ -5625,13 +5621,13 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 (format!("fl_str_escape({}, {})", s, k), Ty::String)
             }
             ("eq_ignore_ascii_case", 1) => {
-                let p = self.str_arg(Some(&args[0]))?;
-                (format!("(strcasecmp({}, {}) == 0)", s, p), Ty::Bool)
+                let p = self.flstr_arg(Some(&args[0]))?;
+                (format!("(fl_str_eq_ascii_ci({}, {}) != 0)", s, p), Ty::Bool)
             }
             ("as_bytes", 0) => {
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
                 self.use_ty(&st);
-                (format!("({{ const char* __s = {}; ({}){{ (uint8_t*)__s, strlen(__s) }}; }})", s, cty(&st)), st)
+                (format!("({{ fl_str __s = {}; ({}){{ (uint8_t*)__s.p, __s.len }}; }})", s, cty(&st)), st)
             }
             ("parse", 0) => {
                 let target = targs.first().cloned().or_else(|| match expect.map(|e| self.resolve(e)) {
@@ -5644,8 +5640,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 if !lv {
                     return Err("push_str needs a mutable String place".into());
                 }
-                let p = self.str_arg(Some(&args[0]))?;
-                (format!("({{ const char* __t = {}; fl_str_push_str(&{}, __t, strlen(__t)); }})", p, c), Ty::Unit)
+                let p = self.flstr_arg(Some(&args[0]))?;
+                (format!("({{ fl_str __t = {}; fl_str_push_str(&{}, __t.p, __t.len); }})", p, c), Ty::Unit)
             }
             ("push", 1) if is_string => {
                 let (ch, _) = self.expr_coerce(&args[0], &Ty::Char)?;
@@ -5923,13 +5919,13 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 (wrap(format!("{0} __d; __d.len = __d.cap = {1}; __d.p = malloc((__d.len ? __d.len : 1) * sizeof *__d.p); for (uint64_t __k = 0; __k < __d.len; __k++) __d.p[__k] = {2}; __d;", cty(&vt), len, cl)), vt)
             }
             ("join" | "concat", _) => {
-                let sep = if m == "join" { self.str_arg(args.first())? } else { "\"\"".into() };
+                let sep = if m == "join" { self.flstr_arg(args.first())? } else { "((fl_str){ \"\", 0ULL })".into() };
                 let item = match self.resolve(&el) {
-                    Ty::String => format!("{}[__k].p", p),
+                    Ty::String => format!("(fl_str){{ {0}[__k].p, {0}[__k].len }}", p),
                     Ty::Str => format!("{}[__k]", p),
                     other => return Err(format!(".{}() on a sequence of {} is not supported yet", m, show(&self.deep(&other)))),
                 };
-                (wrap(format!("const char* __sep = {}; fl_string __r = fl_str_from(\"\", 0); for (uint64_t __k = 0; __k < {}; __k++) {{ if (__k) fl_str_push_str(&__r, __sep, strlen(__sep)); const char* __it = {}; fl_str_push_str(&__r, __it, strlen(__it)); }} __r;", sep, len, item)), Ty::String)
+                (wrap(format!("fl_str __sep = {}; fl_string __r = fl_str_from(\"\", 0); for (uint64_t __k = 0; __k < {}; __k++) {{ if (__k) fl_str_push_str(&__r, __sep.p, __sep.len); fl_str __it = {}; fl_str_push_str(&__r, __it.p, __it.len); }} __r;", sep, len, item)), Ty::String)
             }
             ("binary_search_by_key" | "binary_search_by", _) if nargs == (if m == "binary_search_by" { 1 } else { 2 }) => {
                 let f = self.callable(&args[nargs - 1])?;
@@ -5945,17 +5941,15 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     let (kt, rt) = (self.deep(&kt), self.deep(&rt));
                     let both_str = matches!((&kt, &rt), (Ty::Str | Ty::String, Ty::Str | Ty::String));
                     let cmp = if both_str {
-                        let a = self.as_cstr("__kv", &rt)?;
-                        let _ = a;
-                        let rs = self.as_cstr(&r, &rt)?;
-                        format!("strcmp({}, __kc)", rs)
+                        let rs = self.as_flstr(&r, &rt)?;
+                        format!("fl_str_cmp({}, __kc)", rs)
                     } else {
                         self.unify(&kt, &rt, "binary_search_by_key")?;
                         let rk = self.fresh("rk");
                         let cc = self.cmp_code(&rk, "__kv", &kt)?;
                         format!("({{ {} {} = {}; {}; }})", cty(&kt), rk, r, cc)
                     };
-                    let decl = if both_str { format!("const char* __kc = {};", self.as_cstr(&kc, &kt)?) } else { format!("{} __kv = {};", cty(&kt), kc) };
+                    let decl = if both_str { format!("fl_str __kc = {};", self.as_flstr(&kc, &kt)?) } else { format!("{} __kv = {};", cty(&kt), kc) };
                     (cmp, decl)
                 };
                 let rt = Ty::Res(Box::new(Ty::Int("usize")), Box::new(Ty::Int("usize")));
@@ -6478,21 +6472,21 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                         self.use_ty(&rt);
                         let v = self.fresh("ln");
                         let head = format!("for (uint64_t {k} = 0; {k} < {base}.len; {k}++)");
-                        return Ok(Source { setup: format!("fl_strs {} = fl_lines(fl_read_all(stdin).p); ", base), head, init: format!("{0} {1} = ({0}){{ .tag = 0, .u.ok = fl_str_from({2}.p[{3}], strlen({2}.p[{3}])) }}; ", cty(&rt), v, base, k), elem: v, elem_ty: rt });
+                        return Ok(Source { setup: format!("fl_string {0}__all = fl_read_all(stdin); fl_strs {0} = fl_lines((fl_str){{ {0}__all.p, {0}__all.len }}); ", base), head, init: format!("{0} {1} = ({0}){{ .tag = 0, .u.ok = fl_str_from({2}.p[{3}].p, {2}.p[{3}].len) }}; ", cty(&rt), v, base, k), elem: v, elem_ty: rt });
                     }
                     ("escape_unicode" | "escape_default" | "escape_debug", Ty::Char | Ty::Str | Ty::String) => {
                         // the escaped form as a String, then its characters
                         let sv = Expr::MCall(Box::new(Expr::MCall(r.clone(), m.clone(), vec![], vec![])), "to_string".into(), vec![], vec![]);
                         let (sc, _) = self.expr(&sv, None)?;
                         let sb = self.fresh("es");
-                        Ok(indexable(self, format!("fl_string {} = {}; fl_cps {} = fl_codepoints({}.p); ", sb, sc, base, sb), format!("{}.p", base), format!("{}.len", base), Ty::Char, 0))
+                        Ok(indexable(self, format!("fl_string {0} = {1}; fl_cps {2} = fl_codepoints((fl_str){{ {0}.p, {0}.len }}); ", sb, sc, base), format!("{}.p", base), format!("{}.len", base), Ty::Char, 0))
                     }
                     ("split_ascii_whitespace", Ty::Str | Ty::String) => {
-                        let s = if bt == Ty::String { format!("({}).p", bc) } else { bc.clone() };
+                        let s = if bt == Ty::String { format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", bc) } else { bc.clone() };
                         Ok(indexable(self, format!("fl_strs {} = fl_split_ascii_ws({}); ", base, s), format!("{}.p", base), format!("{}.len", base), Ty::Str, 0))
                     }
                     ("chars" | "bytes" | "char_indices" | "lines" | "split_whitespace" | "split", Ty::Str | Ty::String) => {
-                        let s = if bt == Ty::String { format!("({}).p", bc) } else { bc.clone() };
+                        let s = if bt == Ty::String { format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", bc) } else { bc.clone() };
                         match m.as_str() {
                             "chars" => Ok(indexable(self, format!("fl_cps {} = fl_codepoints({}); ", base, s), format!("{}.p", base), format!("{}.len", base), Ty::Char, 0)),
                             "char_indices" => {
@@ -6502,7 +6496,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                                 let head = if rev { format!("for (uint64_t {k} = {base}.len; {k}-- > 0; )") } else { format!("for (uint64_t {k} = 0; {k} < {base}.len; {k}++)") };
                                 Ok(Source { setup: format!("fl_cps {} = fl_codepoints({}); ", base, s), head, init: format!("{0} {1} = ({0}){{ .m_0 = {2}.off[{3}], .m_1 = {2}.p[{3}] }}; ", cty(&tt), v, base, k), elem: v, elem_ty: tt })
                             }
-                            "bytes" => Ok(indexable(self, format!("const uint8_t* {0} = (const uint8_t*)({1}); uint64_t {0}_n = strlen((const char*){0}); ", base, s), base.clone(), format!("{}_n", base), Ty::Int("u8"), 0)),
+                            "bytes" => Ok(indexable(self, format!("fl_str {0}__s = {1}; const uint8_t* {0} = (const uint8_t*){0}__s.p; uint64_t {0}_n = {0}__s.len; ", base, s), base.clone(), format!("{}_n", base), Ty::Int("u8"), 0)),
                             "lines" => Ok(indexable(self, format!("fl_strs {} = fl_lines({}); ", base, s), format!("{}.p", base), format!("{}.len", base), Ty::Str, 0)),
                             "split_whitespace" => Ok(indexable(self, format!("fl_strs {} = fl_split_ws({}); ", base, s), format!("{}.p", base), format!("{}.len", base), Ty::Str, 0)),
                             _ => {
@@ -6510,7 +6504,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                                 let (pc, pt) = self.deref_code(&pc, &pt);
                                 let call = match self.resolve(&pt) {
                                     Ty::Char => format!("fl_split_char({}, {})", s, pc),
-                                    _ => format!("fl_split({}, {})", s, self.as_cstr(&pc, &pt)?),
+                                    _ => format!("fl_split({}, {})", s, self.as_flstr(&pc, &pt)?),
                                 };
                                 Ok(indexable(self, format!("fl_strs {} = {}; ", base, call), format!("{}.p", base), format!("{}.len", base), Ty::Str, 0))
                             }
@@ -6773,7 +6767,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                                 let (e, et) = deref_elem(self);
                                 let push = match self.resolve(&et) {
                                     Ty::Char => format!("fl_str_push(&{}, {});", acc, e),
-                                    Ty::Str => format!("{{ const char* __t = {}; fl_str_push_str(&{}, __t, strlen(__t)); }}", e, acc),
+                                    Ty::Str => format!("{{ fl_str __t = {}; fl_str_push_str(&{}, __t.p, __t.len); }}", e, acc),
                                     Ty::String => format!("fl_str_push_str(&{0}, ({1}).p, ({1}).len);", acc, e),
                                     t => return Err(format!("cannot collect {} into a String", show(&self.deep(&t)))),
                                 };
