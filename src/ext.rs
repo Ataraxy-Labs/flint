@@ -711,7 +711,8 @@ impl<'a> Fx<'a> {
             root = b;
         }
         match root {
-            Expr::Var(n) => self.lookup(n).is_some() || self.g.statics.contains_key(n),
+            // (a static named by its module path too: `syntax::EDITION`)
+            Expr::Var(n) => self.lookup(n).is_some() || self.g.statics.contains_key(n) || self.g.statics.contains_key(&self.norm(n)) || (n.contains("::") && self.lookup(n.split("::").next().unwrap_or("")).is_none() && self.g.statics.contains_key(n.rsplit("::").next().unwrap_or(""))),
             _ => true,
         }
     }
@@ -2753,7 +2754,8 @@ impl<'a> Fx<'a> {
                     self.scopes.last_mut().unwrap().push((nm.clone(), t.clone(), cn));
                     names.push(Expr::Var(nm));
                 }
-                let as_call = self.g.funcs.contains_key(p.as_str()) || names.is_empty() || matches!(p.as_str(), "Some" | "Ok" | "Err" | "String::from" | "Box::new") || self.g.structs.get(p.as_str()).map_or(false, |d| d.tuple) || self.variant(p, None).is_some();
+                // (a module path to a free function, `emit::show`, is a call too)
+                let as_call = self.g.funcs.contains_key(p.as_str()) || self.g.funcs.get(self.norm(p).as_str()).map_or(false, |f| f.self_kind.is_none() && f.self_ty.is_none()) || names.is_empty() || matches!(p.as_str(), "Some" | "Ok" | "Err" | "String::from" | "Box::new") || self.g.structs.get(p.as_str()).map_or(false, |d| d.tuple) || self.variant(p, None).is_some();
                 let r = if as_call {
                     self.call(p, &[], &names, None)
                 } else if let Some((_, m)) = p.rsplit_once("::") {
@@ -3847,6 +3849,26 @@ impl<'a> Fx<'a> {
 
     fn method_inner(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
         let targs: Vec<Ty> = targs.iter().map(|t| self.src_ty(t)).collect();
+        // a mutating slice method on `v[a..b]`: the receiver is that slice of the place, borrowed mutably
+        if let Expr::Index(_, ix) = recv {
+            if matches!(**ix, Expr::Range(..)) && matches!(m, "sort" | "sort_unstable" | "sort_by" | "sort_by_key" | "sort_unstable_by" | "sort_unstable_by_key" | "sort_by_cached_key" | "reverse" | "swap" | "fill" | "copy_from_slice" | "clone_from_slice" | "rotate_left" | "rotate_right" | "iter_mut" | "fill_with") {
+                return self.method(&Expr::Ref(true, Box::new(recv.clone())), m, &targs, args, expect);
+            }
+        }
+        // `opt.map(f).unwrap_or_default()` where a T is wanted: f is expected to produce a T
+        if let (true, Expr::MCall(inner, im, _, _), Some(want)) = (matches!(m, "unwrap" | "expect" | "unwrap_or_default" | "unwrap_or" | "unwrap_or_else"), recv, expect) {
+            if im == "map" && !matches!(self.resolve(want), Ty::Var(_)) && matches!(self.peek_ty(inner).map(|t| self.resolve(&t)), Some(Ty::Opt(_))) {
+                let ot = Ty::Opt(Box::new(want.clone()));
+                let (c, t) = self.expr(recv, Some(&ot))?;
+                let tmp = self.fresh("om");
+                let nm = format!("__om{}", self.n);
+                self.scopes.push(vec![(nm.clone(), t.clone(), tmp.clone())]);
+                let r = self.method(&Expr::Var(nm), m, &targs, args, expect);
+                self.scopes.pop();
+                let (rc, rt2) = r?;
+                return Ok((format!("({{ {} {} = {}; {}; }})", cty(&self.resolve(&t)), tmp, c, rc), rt2));
+            }
+        }
         // `x.try_into().unwrap()` where an array is wanted: the conversion is told its target
         if let (true, Expr::MCall(_, tm, _, ta), Some(want)) = (matches!(m, "unwrap" | "expect"), recv, expect) {
             if tm == "try_into" && ta.is_empty() && matches!(self.resolve(want), Ty::Array(..)) {
@@ -5791,6 +5813,11 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             (Ty::Char, "to_ascii_lowercase", 0) => (format!("({{ uint32_t __c = {}; (__c >= 'A' && __c <= 'Z') ? __c + 32 : __c; }})", c), Ty::Char),
             (Ty::Char, "to_uppercase", 0) => (format!("fl_case({}, 1)", c), Ty::Char),
             (Ty::Char, "to_lowercase", 0) => (format!("fl_case({}, 0)", c), Ty::Char),
+            (Ty::Char, "encode_utf8", 1) => {
+                // the UTF-8 bytes written to the front of the buffer, as a str
+                let (b, _) = self.expr(&args[0], None)?;
+                (format!("({{ __typeof__({1}) __eb = {1}; int __n = fl_utf8((char*)__eb->a, {0}); (fl_str){{ (const char*)__eb->a, (uint64_t)__n }}; }})", c, b), Ty::Str)
+            }
             (Ty::Char, "len_utf8", 0) => (format!("({{ uint32_t __c = {}; (uint64_t)(__c < 0x80 ? 1 : __c < 0x800 ? 2 : __c < 0x10000 ? 3 : 4); }})", c), Ty::Int("usize")),
             (Ty::Char, "to_digit", 1) => {
                 let r = arg(self, 0, &Ty::Int("u32"))?;
@@ -5877,7 +5904,11 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let fexpr = if m == "map_or" { args.get(1) } else { args.first() }.ok_or("missing closure")?;
                 let f = self.callable(fexpr)?;
                 let argv = if m == "filter" { (format!("(&{})", opt_val(&ct, &tmp)), Ty::Ref(i.clone(), false)) } else { (opt_val(&ct, &tmp), (**i).clone()) };
+                if let (true, Some(Ty::Opt(want))) = (m == "map", expect.map(|e| self.resolve(e))) {
+                    self.clo_expect = Some(*want);
+                }
                 let (r, rt) = self.invoke(&f, vec![argv])?;
+                self.clo_expect = None;
                 match m {
                     "map" => {
                         let ot = Ty::Opt(Box::new(rt.clone()));
@@ -6004,6 +6035,27 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 self.unify(i, &vt, "get_or_insert_with")?;
                 let it = cty(&self.resolve(i));
                 (format!("({{ {0}* __o = &{1}; if (!{4}) {{ {3} __nv = {2}; *__o = {5}; }} &{6}; }})", ct, c, v, it, opt_is(&ct, "*__o"), opt_some(&ct, "__nv"), opt_val(&ct, "*__o")), Ty::Ref(i.clone(), true))
+            }
+            (Ty::Res(o, e), "map_or" | "map_or_else" | "is_ok_and" | "is_err_and", _) => {
+                let tmp = self.fresh("r");
+                let fexpr = if matches!(m, "map_or" | "map_or_else") { args.get(1) } else { args.first() }.ok_or("missing closure")?;
+                let f = self.callable(fexpr)?;
+                let argv = if m == "is_err_and" { (format!("{}.u.err", tmp), (**e).clone()) } else { (format!("{}.u.ok", tmp), (**o).clone()) };
+                let (r, rt) = self.invoke(&f, vec![argv])?;
+                match m {
+                    "is_ok_and" => (format!("({{ {0} {1} = {2}; !{1}.tag && ({3}); }})", ct, tmp, c, r), Ty::Bool),
+                    "is_err_and" => (format!("({{ {0} {1} = {2}; {1}.tag && ({3}); }})", ct, tmp, c, r), Ty::Bool),
+                    "map_or" => {
+                        let d = arg(self, 0, &rt)?;
+                        (format!("({{ {0} {1} = {2}; !{1}.tag ? ({3}) : ({4}); }})", ct, tmp, c, r, d), rt)
+                    }
+                    _ => {
+                        let df = self.callable(&args[0])?;
+                        let (d, dt) = self.invoke(&df, vec![(format!("{}.u.err", tmp), (**e).clone())])?;
+                        self.unify(&rt, &dt, "map_or_else")?;
+                        (format!("({{ {0} {1} = {2}; !{1}.tag ? ({3}) : ({4}); }})", ct, tmp, c, r, d), rt)
+                    }
+                }
             }
             (Ty::Res(o, e), "or_else", 1) => {
                 let tmp = self.fresh("r");
@@ -6436,6 +6488,11 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             }
             ("capacity", 0) if is_string => (format!("({}).cap", c), Ty::Int("usize")),
             ("into_boxed_str" | "into_string", 0) if is_string => (c.to_string(), Ty::String),
+            ("floor_char_boundary" | "ceil_char_boundary", 1) => {
+                let (i, _) = self.expr_coerce(&args[0], &Ty::Int("usize"))?;
+                let step = if m == "floor_char_boundary" { "__i--" } else { "__i++" };
+                (format!("({{ fl_str __s = {}; uint64_t __i = {}; if (__i >= __s.len) __i = __s.len; else while (__i > 0 && __i < __s.len && (__s.p[__i] & 0xC0) == 0x80) {}; __i; }})", s, i, step), Ty::Int("usize"))
+            }
             // ---- std::path (Path is str, PathBuf is String)
             ("to_path_buf" | "into_os_string", 0) => (format!("({{ fl_str __s = {}; fl_str_from(__s.p, __s.len); }})", s), Ty::String),
             ("display" | "as_path" | "as_os_str", 0) => (s, Ty::Str),

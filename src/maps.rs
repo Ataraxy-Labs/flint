@@ -333,6 +333,15 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                     (format!("({{ {} {}{} __dv; memset(&__dv, 0, sizeof __dv); bool __dt = {}_del(__m, &{}, &__dv); {}; }})", bind, setup, fty(&v), p, key, crate::emit::opt_of(&cty(&ot), "__dt", "__dv")), ot)
                 }
             }
+            ("retain", 1) => {
+                // the entries the closure rejects, found first, then removed
+                let f = self.callable_pub(&args[0])?;
+                let kr = Ty::Ref(Box::new(k.clone()), false);
+                let fargs = if is_set { vec![("(&__m->k[__j])".to_string(), kr)] } else { vec![("(&__m->k[__j])".to_string(), kr), ("(&__m->v[__j])".to_string(), Ty::Ref(Box::new(v.clone()), true))] };
+                let (keep, _) = self.invoke_pub(&f, fargs)?;
+                let del = if is_set { format!("char __o; {}_del(__m, &__gone[__g], &__o);", p) } else { format!("{} __dv; {}_del(__m, &__gone[__g], &__dv);", fty(&v), p) };
+                (format!("({{ {bind} {kt}* __gone = malloc((__m->len ? __m->len : 1) * sizeof *__gone); uint64_t __ng = 0; for (uint64_t __j = 0; __j < __m->len; __j++) if (!({keep})) __gone[__ng++] = __m->k[__j]; for (uint64_t __g = 0; __g < __ng; __g++) {{ {del} }} free(__gone); }})", kt = fty(&k)), Ty::Unit)
+            }
             ("clone", 0) => (self.clone_code(c, &t)?, t.clone()),
             ("extend", 1) => {
                 let (code, _) = self.pipeline_extend_map(&args[0], c, &t)?;

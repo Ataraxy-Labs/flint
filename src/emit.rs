@@ -2316,6 +2316,37 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
             let later_ok = !f.body.stmts[si + 1..].iter().any(|st| stmt_escapes(st, n)) && !f.body.tail.as_deref().map_or(false, |t| escapes(t, n, true));
             x.pending_free = if later_ok { Some(n.clone()) } else { None };
         }
+        // `let x = it.collect();` later stored in a struct field (`S { x, .. }`): collect into the field's type
+        if let Stmt::Let(Pat::Bind(n), None, Some(init @ Expr::MCall(_, cm, cta, ca))) = s {
+            if cm == "collect" && cta.is_empty() && ca.is_empty() {
+                let mut hint: Option<Ty> = None;
+                let mut look = |e: &Expr| {
+                    walk(e, &mut |y| {
+                        if let (Expr::StructLit(sn, fs), None) = (y, &hint) {
+                            if let Some(sd) = x.g.structs.get(sn.as_str()).filter(|d| d.generics.is_empty()) {
+                                for (fname, fe) in fs {
+                                    if matches!(fe, Expr::Var(v) if v == n) {
+                                        hint = sd.fields.iter().find(|(k, _)| k == fname).map(|(_, t)| t.clone());
+                                    }
+                                }
+                            }
+                        }
+                    })
+                };
+                for st in &f.body.stmts[si + 1..] {
+                    if let Stmt::Expr(e) | Stmt::Let(_, _, Some(e)) = st {
+                        look(e);
+                    }
+                }
+                if let Some(t) = &f.body.tail {
+                    look(t);
+                }
+                if let Some(t) = hint {
+                    body.push_str(&format!("  {}\n", x.stmt(&Stmt::Let(Pat::Bind(n.clone()), Some(t), Some(init.clone())))?));
+                    continue;
+                }
+            }
+        }
         body.push_str(&format!("  {}\n", x.stmt(s)?));
     }
     if let Some(t) = &f.body.tail {
@@ -6835,6 +6866,17 @@ impl<'a> Fx<'a> {
 
     fn if_else(&mut self, cc: String, mut tc: String, mut tt: Ty, el: Option<&Expr>, expect: Option<&Ty>) -> R<(String, Ty)> {
         let moved_before_else = self.moved.clone();
+        // a wanted unsized reference (`let s: &[T] = if c { &[a, b] } else { &[c] }`): both branches coerce to it
+        if let (Some(e), true) = (expect, el.is_some()) {
+            if let Ty::Ref(ei, _) = self.resolve(e) {
+                if matches!(self.resolve(&ei), Ty::Slice(_) | Ty::Dyn(_)) && self.resolve(&tt) != Ty::Never && !self.fits(e, &tt) {
+                    if let Some(c2) = self.coerce(&tc, &tt, e) {
+                        tc = c2;
+                        tt = self.resolve(e);
+                    }
+                }
+            }
+        }
         let (ec, et) = match el {
             Some(x) => {
                 let from_then = self.resolve(&tt) != Ty::Never;
@@ -10003,6 +10045,27 @@ pub fn check_borrows(b: &Block) -> R<()> {
                     });
                 }
             } else if let Some(kind) = mutated_places(e).iter().find(|(p, _)| overlap(p, &bp)).map(|x| x.1) {
+                // `x = &r[..]`: x is itself a reference that `r` reborrowed through, and it is given a value derived
+                // from that reborrow (the place x was never borrowed)
+                if kind == "assign" {
+                    let mut assigns = 0;
+                    let mut from_r = 0;
+                    walk(e, &mut |y| {
+                        if let Expr::Assign("=", lhs, rhs) = y {
+                            if root_var(lhs) == Some(x.as_str()) {
+                                assigns += 1;
+                                let mut v = Vec::new();
+                                crate::ext::free_vars(rhs, &mut v);
+                                if v.iter().any(|m| m == r) && matches!(**lhs, Expr::Var(_)) {
+                                    from_r += 1;
+                                }
+                            }
+                        }
+                    });
+                    if assigns > 0 && assigns == from_r {
+                        continue;
+                    }
+                }
                 return Err(if kind == "assign" {
                     format!("cannot assign to `{x}` because it is borrowed by `{r}`, which is used later (error[E0506])")
                 } else {

@@ -5034,7 +5034,7 @@ impl<'a> Parser<'a> {
         if self.fn_has_macro {
             self.var_scopes.push(HashMap::new());
         }
-        let r = self.block_inner();
+        let r = self.block_inner().map(collect_target_from_later_let);
         if self.fn_has_macro {
             self.var_scopes.pop();
         }
@@ -6425,7 +6425,7 @@ impl<'a> Parser<'a> {
             let rt = self.ty();
             let b = rt.and_then(|rt| {
                 let b = Expr::Block(self.block()?);
-                Ok(if matches!(rt, Ty::Var(_)) {
+                Ok(if matches!(rt, Ty::Var(_) | Ty::Never) {
                     b
                 } else {
                     Expr::Block(Block { stmts: vec![Stmt::Let(Pat::Bind("__cret".into()), Some(rt), Some(b))], tail: Some(Box::new(Expr::Var("__cret".into()))) })
@@ -8404,4 +8404,24 @@ pub fn add_range_prelude(prog: &mut Program) {
     prog.impls.extend(p.impls);
     prog.impl_targs.extend(p.impl_targs);
     prog.assoc.extend(p.assoc);
+}
+
+// `let x = it.collect();` whose type only a later `let y: T = x;` states: the collect is annotated with T
+fn collect_target_from_later_let(mut b: Block) -> Block {
+    for i in 0..b.stmts.len() {
+        let Stmt::Let(Pat::Bind(x), None, Some(Expr::MCall(_, cm, cta, ca))) = &b.stmts[i] else { continue };
+        if cm != "collect" || !cta.is_empty() || !ca.is_empty() {
+            continue;
+        }
+        let later = b.stmts[i + 1..].iter().find_map(|y| match y {
+            Stmt::Let(_, Some(t), Some(Expr::Var(v))) if v == x => Some(t.clone()),
+            _ => None,
+        });
+        if let Some(t) = later {
+            if let Stmt::Let(_, ann, _) = &mut b.stmts[i] {
+                *ann = Some(t);
+            }
+        }
+    }
+    b
 }
