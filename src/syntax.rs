@@ -62,6 +62,9 @@ const PUNCT: &[&str] = &[
     "}", "[", "]", ",", ";", ":", ".", "#", "?", "@", "'", "$",
 ];
 
+// #[target_feature(enable = "avx2,..")] of each fn by name: its C definition is compiled for those features
+pub static TARGET_FEATURES: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+
 // #[repr(..)] of each struct / enum by name: "C", "packed", "packed(2)", "align(16)", "u8", ..
 pub static REPRS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<String>>>> = std::sync::LazyLock::new(Default::default);
 
@@ -101,6 +104,8 @@ thread_local! {
     // and whether the function body being parsed is a tracked one
     static TRACKED_NAMES: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
     static TRACK_NEXT: std::cell::Cell<bool> = Default::default();
+    // #[target_feature(enable = "..")] just seen: the features, for the fn that follows
+    static TF_NEXT: std::cell::RefCell<Option<String>> = Default::default();
     static IN_TRACKED: std::cell::Cell<bool> = Default::default();
 }
 // names of the fns carrying #[track_caller]; those declared inside a `trait` block also go to TRACKED_DECLS
@@ -2461,6 +2466,19 @@ impl<'a> Parser<'a> {
             if self.is_kw("track_caller") && matches!(self.peek_at(1), Tok::P("]")) {
                 TRACK_NEXT.with(|c| c.set(true));
             }
+            if self.is_kw("target_feature") && matches!(self.peek_at(1), Tok::P("(")) {
+                if let (Tok::Ident(k), Tok::P("="), Tok::Str(f)) = (self.peek_at(2).clone(), self.peek_at(3).clone(), self.peek_at(4).clone()) {
+                    if k == "enable" {
+                        TF_NEXT.with(|c| {
+                            let mut c = c.borrow_mut();
+                            *c = Some(match c.take() {
+                                Some(o) => format!("{},{}", o, f),
+                                None => f,
+                            });
+                        });
+                    }
+                }
+            }
             if self.is_kw("cfg") && matches!(self.peek_at(1), Tok::P("(")) {
                 let start = self.i + 2;
                 let mut depth = 1;
@@ -3196,6 +3214,11 @@ impl<'a> Parser<'a> {
             "AtomicU32" => Ty::Int("u32"),
             "AtomicI32" => Ty::Int("i32"),
             "AtomicBool" => Ty::Bool,
+            "AtomicU8" => Ty::Int("u8"),
+            "AtomicI8" => Ty::Int("i8"),
+            "AtomicU16" => Ty::Int("u16"),
+            "AtomicI16" => Ty::Int("i16"),
+            "AtomicPtr" if self.is("<") => Ty::Ptr(Box::new(self.type_args()?.remove(0)), true),
             "Sender" | "Receiver" | "SyncSender" => Ty::Rc(Box::new(Ty::Vec(Box::new(self.type_args()?.remove(0))))),
             "JoinHandle" => Ty::Ref(Box::new(Ty::App("JoinHandle".into(), vec![self.type_args()?.remove(0)])), true),
             "Duration" => Ty::Int("u64"), // microseconds
@@ -4477,6 +4500,7 @@ impl<'a> Parser<'a> {
         }
         let base = self.ident()?;
         // tracked: the attribute is on this fn, or on the trait method this one implements
+        let target_features = TF_NEXT.with(|c| c.borrow_mut().take());
         let tracked = TRACK_NEXT.with(|c| c.replace(false)) || (owner.as_deref().map_or(false, |o| o != "Self") && TRACKED_DECLS.lock().unwrap().contains(&base));
         let tracked = tracked && TRACKED_DECLS.lock().unwrap().contains("#any");
         let def_pos = self.pos[fn_start.min(self.pos.len() - 1)];
@@ -4695,6 +4719,9 @@ impl<'a> Parser<'a> {
             self.t[tok_start..self.i].hash(&mut h);
             h.finish()
         };
+        if let Some(tf) = target_features {
+            TARGET_FEATURES.lock().unwrap().insert(name.clone(), tf);
+        }
         Ok((Func { name, self_kind, owner, params, ret, body, generics, self_ty, trait_name: None, trait_args: vec![], fn_bounds, assoc_bounds, src_hash }, has_body))
     }
 
@@ -6378,6 +6405,15 @@ impl<'a> Parser<'a> {
                     self.include_at(true)?;
                     return self.primary();
                 }
+                if self.is("!") && (s == "is_x86_feature_detected" || s == "is_aarch64_feature_detected") && !self.macros.contains_key(&s) {
+                    // the CPU is asked at run time (what the std_detect expansion calls)
+                    self.i += 1;
+                    let inner = self.group()?;
+                    if let Some(Tok::Str(f)) = inner.first() {
+                        return Ok(Expr::Call(format!("std_detect::detect::__is_feature_detected::{}", f.replace('.', "_")), vec![], vec![]));
+                    }
+                    return Err(self.err("feature detection needs a feature name"));
+                }
                 if self.is("!") && s == "cfg" {
                     self.i += 1;
                     let inner = self.group()?;
@@ -7170,6 +7206,10 @@ impl<'a> Parser<'a> {
             },
             Ty::Str => (16, 8),
             Ty::FnPtr(..) => (8, 8),
+            Ty::Named(n) if simd_bytes(n).is_some() => {
+                let b = simd_bytes(n)? as i128;
+                (b, b)
+            }
             Ty::Array(i, n) => {
                 let (s, a) = self.const_size(i)?;
                 (s * *n as i128, a)
@@ -8641,4 +8681,163 @@ pub fn add_range_prelude(prog: &mut Program) {
     prog.impls.extend(p.impls);
     prog.impl_targs.extend(p.impl_targs);
     prog.assoc.extend(p.assoc);
+}
+
+// ---- core::arch vector types and intrinsics, compiled to the C compiler's own (<immintrin.h> / <arm_neon.h>):
+// Rust's intrinsics have the C names, arguments and meaning; a const generic immediate (`_mm_srli_si128::<4>(a)`)
+// is the C intrinsic's last argument.
+pub fn simd_bytes(n: &str) -> Option<u64> {
+    match n {
+        "__m128i" | "__m128" | "__m128d" => Some(16),
+        "__m256i" | "__m256" | "__m256d" => Some(32),
+        _ => None,
+    }
+}
+
+pub const SIMD_PRELUDE_X86: &str = r#"
+#[repr(simd)] pub struct __m128i(i64, i64);
+#[repr(simd)] pub struct __m128(f32, f32, f32, f32);
+#[repr(simd)] pub struct __m128d(f64, f64);
+#[repr(simd)] pub struct __m256i(i64, i64, i64, i64);
+#[repr(simd)] pub struct __m256(f32, f32, f32, f32, f32, f32, f32, f32);
+#[repr(simd)] pub struct __m256d(f64, f64, f64, f64);
+impl Clone for __m128i { fn clone(&self) -> Self { *self } }
+impl Copy for __m128i {}
+impl Clone for __m128 { fn clone(&self) -> Self { *self } }
+impl Copy for __m128 {}
+impl Clone for __m128d { fn clone(&self) -> Self { *self } }
+impl Copy for __m128d {}
+impl Clone for __m256i { fn clone(&self) -> Self { *self } }
+impl Copy for __m256i {}
+impl Clone for __m256 { fn clone(&self) -> Self { *self } }
+impl Copy for __m256 {}
+impl Clone for __m256d { fn clone(&self) -> Self { *self } }
+impl Copy for __m256d {}
+extern "C" {
+    fn _mm_add_epi32(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_add_epi64(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_and_si128(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_andnot_si128(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_or_si128(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_xor_si128(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_cmpeq_epi8(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_cmpgt_epi8(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_cmplt_epi8(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_min_epu8(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_max_epu8(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_madd_epi16(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_maddubs_epi16(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_mul_epu32(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_mulhi_epu16(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_mullo_epi16(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_mullo_epi32(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_sad_epu8(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_sub_epi16(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_sub_epi32(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_unpackhi_epi64(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_unpacklo_epi64(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_unpackhi_epi8(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_unpacklo_epi8(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_shuffle_epi8(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_alignr_epi8(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_clmulepi64_si128(a: __m128i, b: __m128i) -> __m128i;
+    fn _mm_cvtsi128_si32(a: __m128i) -> i32;
+    fn _mm_cvtsi128_si64(a: __m128i) -> i64;
+    fn _mm_cvtsi32_si128(a: i32) -> __m128i;
+    fn _mm_cvtsi64_si128(a: i64) -> __m128i;
+    fn _mm_extract_epi32(a: __m128i) -> i32;
+    fn _mm_extract_epi64(a: __m128i) -> i64;
+    fn _mm_load_si128(p: *const __m128i) -> __m128i;
+    fn _mm_loadu_si128(p: *const __m128i) -> __m128i;
+    fn _mm_store_si128(p: *mut __m128i, a: __m128i);
+    fn _mm_storeu_si128(p: *mut __m128i, a: __m128i);
+    fn _mm_movemask_epi8(a: __m128i) -> i32;
+    fn _mm_set1_epi8(a: i8) -> __m128i;
+    fn _mm_set1_epi16(a: i16) -> __m128i;
+    fn _mm_set1_epi32(a: i32) -> __m128i;
+    fn _mm_set1_epi64x(a: i64) -> __m128i;
+    fn _mm_set_epi8(e15: i8, e14: i8, e13: i8, e12: i8, e11: i8, e10: i8, e9: i8, e8: i8, e7: i8, e6: i8, e5: i8, e4: i8, e3: i8, e2: i8, e1: i8, e0: i8) -> __m128i;
+    fn _mm_setr_epi8(e0: i8, e1: i8, e2: i8, e3: i8, e4: i8, e5: i8, e6: i8, e7: i8, e8: i8, e9: i8, e10: i8, e11: i8, e12: i8, e13: i8, e14: i8, e15: i8) -> __m128i;
+    fn _mm_set_epi16(e7: i16, e6: i16, e5: i16, e4: i16, e3: i16, e2: i16, e1: i16, e0: i16) -> __m128i;
+    fn _mm_set_epi32(e3: i32, e2: i32, e1: i32, e0: i32) -> __m128i;
+    fn _mm_set_epi64x(e1: i64, e0: i64) -> __m128i;
+    fn _mm_setzero_si128() -> __m128i;
+    fn _mm_shuffle_epi32(a: __m128i) -> __m128i;
+    fn _mm_slli_epi16(a: __m128i) -> __m128i;
+    fn _mm_slli_epi32(a: __m128i) -> __m128i;
+    fn _mm_slli_epi64(a: __m128i) -> __m128i;
+    fn _mm_srli_epi16(a: __m128i) -> __m128i;
+    fn _mm_srli_epi32(a: __m128i) -> __m128i;
+    fn _mm_srli_epi64(a: __m128i) -> __m128i;
+    fn _mm_slli_si128(a: __m128i) -> __m128i;
+    fn _mm_srli_si128(a: __m128i) -> __m128i;
+    fn _mm_testz_si128(a: __m128i, b: __m128i) -> i32;
+    fn _mm_cvtph_ps(a: __m128i) -> __m128;
+    fn _mm_cvtps_ph(a: __m128) -> __m128i;
+    fn _mm256_and_si256(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_andnot_si256(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_or_si256(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_xor_si256(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_cmpeq_epi8(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_min_epu8(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_max_epu8(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_shuffle_epi8(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_unpackhi_epi8(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_unpacklo_epi8(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_alignr_epi8(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_add_epi32(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_add_epi64(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_mul_epu32(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_madd_epi16(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_maddubs_epi16(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_sad_epu8(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_shuffle_epi32(a: __m256i) -> __m256i;
+    fn _mm256_broadcastsi128_si256(a: __m128i) -> __m256i;
+    fn _mm256_castsi256_si128(a: __m256i) -> __m128i;
+    fn _mm256_extracti128_si256(a: __m256i) -> __m128i;
+    fn _mm256_cvtph_ps(a: __m128i) -> __m256;
+    fn _mm256_cvtps_ph(a: __m256) -> __m128i;
+    fn _mm256_extract_epi64(a: __m256i) -> i64;
+    fn _mm256_extract_epi32(a: __m256i) -> i32;
+    fn _mm256_load_si256(p: *const __m256i) -> __m256i;
+    fn _mm256_loadu_si256(p: *const __m256i) -> __m256i;
+    fn _mm256_store_si256(p: *mut __m256i, a: __m256i);
+    fn _mm256_storeu_si256(p: *mut __m256i, a: __m256i);
+    fn _mm256_movemask_epi8(a: __m256i) -> i32;
+    fn _mm256_permute2x128_si256(a: __m256i, b: __m256i) -> __m256i;
+    fn _mm256_permute4x64_epi64(a: __m256i) -> __m256i;
+    fn _mm256_set1_epi8(a: i8) -> __m256i;
+    fn _mm256_set1_epi32(a: i32) -> __m256i;
+    fn _mm256_set1_epi64x(a: i64) -> __m256i;
+    fn _mm256_setzero_si256() -> __m256i;
+    fn _mm256_srli_epi16(a: __m256i) -> __m256i;
+    fn _mm256_slli_epi16(a: __m256i) -> __m256i;
+    fn _mm256_srli_epi64(a: __m256i) -> __m256i;
+    fn _mm256_slli_epi64(a: __m256i) -> __m256i;
+    fn _mm256_testz_si256(a: __m256i, b: __m256i) -> i32;
+}
+"#;
+
+// the intrinsics the prelude declares: their prototypes come from the C header, not from flint
+pub static SIMD_INTRINSICS: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| {
+    SIMD_PRELUDE_X86.split("fn ").skip(1).filter_map(|r| r.split('(').next()).map(|n| n.trim().to_string()).collect()
+});
+
+// a program that names an x86 vector type or intrinsic gets the declarations (on x86_64 hosts)
+pub fn add_simd_prelude(prog: &mut Program, src: &str) {
+    if !cfg!(target_arch = "x86_64") || !(src.contains("__m128") || src.contains("__m256") || src.contains("_mm_") || src.contains("_mm256_")) {
+        return;
+    }
+    if prog.structs.iter().any(|s| simd_bytes(&s.name).is_some()) {
+        return;
+    }
+    if let Ok(lx) = lex(SIMD_PRELUDE_X86) {
+        if let Ok(p) = parse(&lx) {
+            prog.structs.extend(p.structs);
+            prog.impls.extend(p.impls);
+            prog.impl_targs.extend(p.impl_targs);
+            prog.funcs.extend(p.funcs);
+            prog.externs.extend(p.externs);
+        }
+    }
 }

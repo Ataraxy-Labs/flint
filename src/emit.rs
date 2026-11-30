@@ -1379,6 +1379,10 @@ pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
         }
         Ty::Opt(i) => return enum_layout(&[vec![], vec![(**i).clone()]], &[0, 1], &[], g),
         Ty::Res(a, b) => return enum_layout(&[vec![(**a).clone()], vec![(**b).clone()]], &[0, 1], &[], g),
+        Ty::Named(n) if crate::syntax::simd_bytes(n).is_some() && g.structs.contains_key(n) => {
+            let b = crate::syntax::simd_bytes(n).unwrap();
+            (b, b, 0)
+        }
         Ty::Named(n) | Ty::App(n, _) => {
             let reprs = reprs_of(n);
             let num = |p: &str| repr_num(&reprs, p);
@@ -1836,7 +1840,15 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         .copied()
         .filter(|n| g.structs.get(*n).map_or(true, |d| d.generics.is_empty()) && g.enums.get(*n).map_or(true, |d| d.generics.is_empty()))
         .collect();
+    if concrete.iter().any(|n| crate::syntax::simd_bytes(n).is_some() && g.structs.contains_key(*n)) {
+        h.push_str("#include <immintrin.h>\n");
+    }
     for n in &concrete {
+        if crate::syntax::simd_bytes(n).is_some() && g.structs.contains_key(*n) {
+            // a core::arch vector type is the C compiler's own
+            h.push_str(&format!("typedef {0} S_{0};\n", n));
+            continue;
+        }
         h.push_str(&format!("typedef struct S_{0} S_{0};\n", n));
     }
     let mut done: HashSet<String> = HashSet::new();
@@ -1858,6 +1870,10 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
     }
     fn visit(n: &str, g: &Globals, done: &mut HashSet<String>, seen: &mut HashSet<String>, stack: &mut Vec<String>, out: &mut String) -> R<()> {
         if done.contains(n) {
+            return Ok(());
+        }
+        if crate::syntax::simd_bytes(n).is_some() && g.structs.contains_key(n) {
+            done.insert(n.into());
             return Ok(());
         }
         if stack.iter().any(|s| s == n) {
@@ -1968,7 +1984,7 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
     h.push_str(&defs.concat());
     const LIBC: &[&str] = &["abs", "labs", "strlen", "strcmp", "strncmp", "strcpy", "strcat", "printf", "puts", "putchar", "malloc", "calloc", "realloc", "free", "exit", "atoi", "atol", "atof", "getenv", "rand", "srand", "time", "sqrt", "sin", "cos", "tan", "pow", "exp", "log", "floor", "ceil", "fabs", "memcpy", "memset", "memcmp", "fflush", "getchar", "toupper", "tolower", "isdigit", "isalpha", "sleep", "usleep", "system", "qsort"];
     for f in &p.externs {
-        if LIBC.contains(&f.name.as_str()) {
+        if LIBC.contains(&f.name.as_str()) || crate::syntax::SIMD_INTRINSICS.contains(&f.name) {
             continue;
         }
         let mut ps: Vec<String> = f.params.iter().map(|(_, t)| if *t == Ty::Never { "...".to_string() } else { cty(&norm_assoc(g, t)) }).collect();
@@ -2150,7 +2166,25 @@ pub fn proto_of(f: &Func, m: &HashMap<String, Ty>, cname: &str) -> String {
     }
     let ret = subst(&f.ret, m);
     let nr = if ret == Ty::Never { "__attribute__((noreturn)) " } else { "" };
-    format!("{}{} {}({})", nr, cty(&ret), cname, ps.join(", "))
+    let tf = match crate::syntax::TARGET_FEATURES.lock().unwrap().get(&f.name) {
+        Some(fs) => format!("__attribute__((target(\"{}\"))) ", c_target_features(fs)),
+        None => String::new(),
+    };
+    format!("{}{}{} {}({})", tf, nr, cty(&ret), cname, ps.join(", "))
+}
+
+// Rust target feature names as clang's target attribute spells them
+fn c_target_features(fs: &str) -> String {
+    fs.split(',')
+        .map(|f| match f.trim() {
+            "pclmulqdq" => "pclmul",
+            "bmi1" => "bmi",
+            "sse4.1" | "sse4_1" => "sse4.1",
+            "sse4.2" | "sse4_2" => "sse4.2",
+            o => o,
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn fgen_map(name: &str, g: &Globals, args: &[Ty]) -> HashMap<String, Ty> {
@@ -6316,6 +6350,8 @@ impl<'a> Fx<'a> {
                 // `e as _` where a raw pointer is expected
                 let t = match (self.resolve(&t), expect.map(|e| self.resolve(e))) {
                     (Ty::Var(_), Some(e @ Ty::Ptr(..))) => e,
+                    // `e as _` where a number of a known type is expected (`const X: c_int = Y as _;`)
+                    (Ty::Var(_), Some(e @ (Ty::Int(_) | Ty::Float(_)))) if !matches!(e, Ty::Int(n) if n.starts_with('?')) => e,
                     _ => t,
                 };
                 // `as *const T` / `as *mut T`: the pointer cast rules, giving a raw pointer
