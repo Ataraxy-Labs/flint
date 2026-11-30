@@ -32,6 +32,14 @@ thread_local! {
     static PAT_TARGS: std::cell::RefCell<Option<(String, Vec<Ty>)>> = const { std::cell::RefCell::new(None) };
 }
 
+// private fields ("Type.field") and private inherent methods ("Type::method") declared inside a module: that module's path
+pub static PRIVATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+// the module each function inside a module was declared in
+pub static FN_MODS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+
+// the type arguments each trait gives its supertraits (`trait Foo<T>: Bar<i32> + Bar<T>`): (supertrait, arguments), in order
+pub static SUPER_ARGS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<(String, Vec<Ty>)>>>> = std::sync::LazyLock::new(Default::default);
+
 // trait default methods copied into an impl that did not write them (impl type::method names)
 pub static COPIED_DEFAULTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
@@ -639,6 +647,7 @@ pub struct Func {
     pub generics: Vec<String>,    // impl generics followed by the fn's own
     pub self_ty: Option<Ty>,      // the impl's target type (may mention generics)
     pub trait_name: Option<String>,
+    pub trait_args: Vec<Ty>,      // the trait's type arguments in the impl this method comes from (`impl Bar<i32> for S`)
     pub fn_bounds: Vec<(String, Ty)>, // `F: Fn(A) -> R` bounds on the fn's own generic parameters
     pub assoc_bounds: Vec<(String, String, Ty)>, // `P: Trait<Name = T>` bounds (fn and impl generics): <P>::Name == T
     pub src_hash: u64, // hash of the function's tokens (after macro expansion), for the lowering cache
@@ -723,7 +732,8 @@ pub struct Parser<'a> {
     extra_funcs: Vec<Func>, // functions synthesised from derives (Default on an enum)
     last_item: Option<Ty>,  // the `Item = T` binding seen by the last type_args
     last_binds: Vec<(String, Ty)>, // every `Name = T` binding seen by the last type_args
-    self_box: bool,         // the last method parsed takes `self: Box<Self>`
+    self_box: bool,        // the last method parsed takes `self: Box<Self>`
+    self_wrap: Option<Ty>,  // the last method parsed takes self through nested pointers: `self: &Box<Rc<Self>>` (the type under the reference)
     const_toks: std::rc::Rc<HashMap<String, Option<Vec<Tok>>>>, // `const NAME: T = <tokens>;` (None: the name is ambiguous)
     enum_discr: HashMap<String, i64>,                           // "Enum::Variant" -> discriminant, for constant evaluation
     const_env: std::cell::RefCell<Vec<HashMap<String, Expr>>>,  // locals of the const fn being evaluated
@@ -962,7 +972,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false };
+    let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None };
     if lx.toks.iter().any(|x| matches!(x, Tok::Ident(n) if n == "track_caller")) {
         TRACKED_NAMES.with(|t| *t.borrow_mut() = scan_tracked(&lx.toks));
     }
@@ -998,6 +1008,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         }
         if p.fn_qualifiers_then_fn() {
             let f = p.func(None, vec![], None)?;
+            if !p.mod_names.is_empty() {
+                FN_MODS.lock().unwrap().insert(f.name.clone(), p.mod_names.join("::"));
+            }
             p.seen_types.insert(f.name.clone());
             prog.funcs.push(f);
         } else if p.is_kw("struct") {
@@ -1065,6 +1078,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     p.skip_item();
                     continue;
                 }
+                let item_private = !p.is_kw("pub") && trait_name.is_none() && !p.mod_names.is_empty();
                 p.vis();
                 if p.is_kw("type") {
                     // `type Item = T;` : recorded so Self::Item / <X as Trait>::Item resolve
@@ -1129,13 +1143,29 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     continue;
                 }
                 p.self_box = false;
+                p.self_wrap = None;
                 let mut f = p.func(Some(owner.clone()), ig.clone(), Some(target.clone()))?;
                 f.trait_name = trait_name.clone();
+                if trait_name.is_some() {
+                    f.trait_args = prog.impl_targs.last().cloned().unwrap_or_default();
+                }
+                if let Some(w) = p.self_wrap.take() {
+                    // `self: &Box<Rc<Self>>`: a method of Box<Rc<Target>>
+                    let base = f.name.rsplit("::").next().unwrap().to_string();
+                    f.name = format!("{}::{}", type_key(&w), base);
+                    f.self_ty = Some(w);
+                }
                 if std::mem::take(&mut p.self_box) {
                     // `self: Box<Self>`: a method of Box<Target>
                     let base = f.name.rsplit("::").next().unwrap().to_string();
                     f.name = format!("Box_{}::{}", owner, base);
                     f.self_ty = Some(Ty::Boxed(Box::new(target.clone())));
+                }
+                if !p.mod_names.is_empty() {
+                    FN_MODS.lock().unwrap().insert(f.name.clone(), p.mod_names.join("::"));
+                    if item_private {
+                        PRIVATE.lock().unwrap().insert(f.name.clone(), p.mod_names.join("::"));
+                    }
                 }
                 let fb = p.fn_bounds.remove(&f.name);
                 if trait_name.as_deref() == Some("Debug") && f.name.ends_with("::fmt") {
@@ -1164,6 +1194,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 p.gen_defaults.insert(name.clone(), p.last_gen.clone());
             }
             let mut supers = Vec::new();
+            let mut super_args: Vec<(String, Vec<Ty>)> = Vec::new();
             if p.eat(":") {
                 let mut depth = 0i32;
                 while !p.is("{") && !p.is_kw("where") {
@@ -1171,11 +1202,30 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                         Tok::P("<") | Tok::P("(") => depth += 1,
                         Tok::P(">") | Tok::P(")") => depth -= 1,
                         Tok::P(">>") => depth -= 2,
-                        Tok::Ident(n) if depth == 0 && !matches!(p.peek_at(1), Tok::P("::")) && !matches!(p.t.get(p.i.wrapping_sub(1)), Some(Tok::P("?"))) && n != "for" && n != "dyn" => supers.push(n),
+                        Tok::Ident(n) if depth == 0 && !matches!(p.peek_at(1), Tok::P("::")) && !matches!(p.t.get(p.i.wrapping_sub(1)), Some(Tok::P("?"))) && n != "for" && n != "dyn" => {
+                            // the supertrait's own type arguments, when it has any
+                            let mut sargs = Vec::new();
+                            if matches!(p.peek_at(1), Tok::P("<")) {
+                                let (save, saved_g) = (p.i, p.gparams.clone());
+                                p.gparams = std::iter::once("Self".to_string()).chain(tgen.iter().cloned()).collect();
+                                p.i += 1;
+                                if let Ok(a) = p.type_args() {
+                                    sargs = a;
+                                }
+                                p.gt = false;
+                                p.i = save;
+                                p.gparams = saved_g;
+                            }
+                            super_args.push((n.clone(), sargs));
+                            supers.push(n)
+                        }
                         _ => {}
                     }
                     p.i += 1;
                 }
+            }
+            if super_args.iter().any(|(_, a)| !a.is_empty()) {
+                SUPER_ARGS.lock().unwrap().insert(name.clone(), super_args);
             }
             p.where_clause()?;
             p.expect("{")?;
@@ -2078,6 +2128,7 @@ impl<'a> Parser<'a> {
             "DefaultHasher" | "SipHasher" | "SipHasher13" if !self.struct_names.contains(&short) => Ty::Named("FlHasher".into()),
             // std::io::Error
             "Error" if (n == "fmt::Error" || n == "std::fmt::Error") => Ty::Named("FmtError".into()),
+            "Error" if (n == "io::Error" || n == "std::io::Error") => Ty::Named("IoError".into()),
             "Error" if !self.struct_names.contains(&short) && !n.contains("fmt::") && !self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if (k == "enum" || k == "trait" || k == "type") && x == "Error")) && self.t.iter().any(|t| matches!(t, Tok::Ident(x) if x == "io")) => Ty::Named("IoError".into()),
             "Option" => Ty::Opt(Box::new(self.type_args()?.remove(0))),
             "Vec" => Ty::Vec(Box::new(self.type_args()?.remove(0))),
@@ -2614,11 +2665,42 @@ impl<'a> Parser<'a> {
         Ok(if boxed { Ty::FnBox(ps, Box::new(ret)) } else { Ty::FnPtr(ps, Box::new(ret)) })
     }
 
+    // the type arguments of a bound's trait (`<Self, u8>` of `C: Factory<Self, u8>`), from the token after the trait name
+    fn bound_args_at(&mut self, pos: usize) -> Option<Vec<Ty>> {
+        let mut depth = 0i32;
+        let mut toks = Vec::new();
+        for t in self.t.iter().skip(pos) {
+            match t {
+                Tok::P("<") => depth += 1,
+                Tok::P(">") => depth -= 1,
+                Tok::P(">>") if depth == 1 => {
+                    toks.push(Tok::P(">"));
+                    depth = 0;
+                    break;
+                }
+                Tok::P(">>") => depth -= 2,
+                Tok::P("{") | Tok::P(";") | Tok::Eof => break,
+                _ => {}
+            }
+            toks.push(t.clone());
+            if depth == 0 {
+                break;
+            }
+        }
+        if depth != 0 || toks.first() != Some(&Tok::P("<")) {
+            return None;
+        }
+        let mut sp = self.sub_parser(&toks);
+        sp.type_args().ok().filter(|a| !a.is_empty() && !a.iter().any(|t| matches!(t, Ty::Var(_))))
+    }
+
     fn strukt(&mut self) -> R<Struct> {
         self.i += 1;
         let name = self.ident()?;
         self.note_reprs(&name);
+        let bp0 = BOUND_ARG_POS.with(|b| b.borrow().len());
         let generics = self.generics()?;
+        let bound_pos: Vec<(String, String, usize)> = BOUND_ARG_POS.with(|b| { let mut b = b.borrow_mut(); let k = bp0.min(b.len()); b.split_off(k) });
         if self.last_gen.iter().any(|g| g.1.is_some()) {
             self.gen_defaults.insert(name.clone(), self.last_gen.clone());
         }
@@ -2628,6 +2710,36 @@ impl<'a> Parser<'a> {
             self.self_ty = Some(if generics.is_empty() { Ty::Named(name.clone()) } else { Ty::App(name.clone(), generics.iter().map(|g| Ty::Param(g.clone())).collect()) });
         }
         let r = self.strukt_body(name, generics);
+        // `C: Factory<Self>` on the struct: `C::Out` in a field is the associated type of that impl, `<C as Factory<Self>>::Out`
+        let r = r.map(|mut st| {
+            let saved_gp = std::mem::replace(&mut self.gparams, st.generics.clone());
+            for (param, _tr, pos) in &bound_pos {
+                if bound_pos.iter().filter(|b| &b.0 == param).count() != 1 {
+                    continue;
+                }
+                let Some(args) = self.bound_args_at(*pos) else { continue };
+                fn fix(t: &Ty, param: &str, args: &[Ty]) -> Ty {
+                    let r = |x: &Ty| Box::new(fix(x, param, args));
+                    match t {
+                        Ty::Assoc(b, n) if matches!(&**b, Ty::Param(q) if q == param) => Ty::Assoc(Box::new(Ty::App("__tr".into(), std::iter::once((**b).clone()).chain(args.iter().cloned()).collect())), n.clone()),
+                        Ty::App(n, xs) => Ty::App(n.clone(), xs.iter().map(|x| fix(x, param, args)).collect()),
+                        Ty::Tuple(xs) => Ty::Tuple(xs.iter().map(|x| fix(x, param, args)).collect()),
+                        Ty::Opt(x) => Ty::Opt(r(x)),
+                        Ty::Vec(x) => Ty::Vec(r(x)),
+                        Ty::Boxed(x) => Ty::Boxed(r(x)),
+                        Ty::Rc(x) => Ty::Rc(r(x)),
+                        Ty::Ref(x, m) => Ty::Ref(r(x), *m),
+                        Ty::Array(x, k) => Ty::Array(r(x), *k),
+                        t => t.clone(),
+                    }
+                }
+                for f in st.fields.iter_mut() {
+                    f.1 = fix(&f.1, param, &args);
+                }
+            }
+            self.gparams = saved_gp;
+            st
+        });
         self.self_ty = self_was;
         // `F: FnOnce() -> T` on the struct: `F::Output` in a field is T
         let mut st = r?;
@@ -2681,6 +2793,9 @@ impl<'a> Parser<'a> {
                 if self.cfg_skip_elem() {
                     continue;
                 }
+                if !self.is_kw("pub") && !self.mod_names.is_empty() {
+                    PRIVATE.lock().unwrap().insert(format!("{}.{}", name, k), self.mod_names.join("::"));
+                }
                 self.vis();
                 fields.push((k.to_string(), self.ty()?));
                 k += 1;
@@ -2700,8 +2815,12 @@ impl<'a> Parser<'a> {
             if self.cfg_skip_elem() {
                 continue;
             }
+            let private = !self.is_kw("pub") && !self.mod_names.is_empty();
             self.vis();
             let f = self.ident()?;
+            if private {
+                PRIVATE.lock().unwrap().insert(format!("{}.{}", name, f), self.mod_names.join("::"));
+            }
             self.expect(":")?;
             fields.push((f, self.ty()?));
             if !self.eat(",") {
@@ -2998,6 +3117,7 @@ impl<'a> Parser<'a> {
                 generics: generics.clone(),
                 self_ty: Some(st),
                 trait_name: Some("Default".into()),
+                trait_args: vec![],
                 fn_bounds: vec![],
                 assoc_bounds: vec![],
                 src_hash: {
@@ -3320,8 +3440,14 @@ impl<'a> Parser<'a> {
                 self_kind = Some(SelfKind::Value);
                 if self.eat(":") {
                     match self.ty()? {
-                        Ty::Ref(_, m) => self_kind = Some(if m { SelfKind::RefMut } else { SelfKind::Ref }),
-                        Ty::Boxed(_) => self.self_box = true,
+                        Ty::Ref(i, m) => {
+                            self_kind = Some(if m { SelfKind::RefMut } else { SelfKind::Ref });
+                            if ptr_nest(&i) {
+                                self.self_wrap = Some(*i);
+                            }
+                        }
+                        Ty::Boxed(i) if !matches!(*i, Ty::Boxed(_) | Ty::Rc(_)) => self.self_box = true,
+                        t if ptr_nest(&t) => self.self_wrap = Some(t),
                         _ => {}
                     }
                 }
@@ -3457,7 +3583,7 @@ impl<'a> Parser<'a> {
             format!("{:?}", &self.t[tok_start..self.i]).hash(&mut h);
             h.finish()
         };
-        Ok((Func { name, self_kind, owner, params, ret, body, generics, self_ty, trait_name: None, fn_bounds, assoc_bounds, src_hash }, has_body))
+        Ok((Func { name, self_kind, owner, params, ret, body, generics, self_ty, trait_name: None, trait_args: vec![], fn_bounds, assoc_bounds, src_hash }, has_body))
     }
 
     // ---- patterns
@@ -4730,6 +4856,11 @@ impl<'a> Parser<'a> {
                     tys.extend(targs);
                     return Ok(Expr::Call("__qtrait".into(), tys, std::iter::once(Expr::Var(m)).chain(a).collect()));
                 }
+                if self.is("(") && m == "default" && matches!(t, Ty::Rc(_) | Ty::Boxed(_)) && matches!(self.peek_at(1), Tok::P(")")) {
+                    // <Rc<Box<T>>>::default(): the whole type decides what is built, not just the name its methods are filed under
+                    let a = self.args()?;
+                    return Ok(Expr::Call("__qpath".into(), std::iter::once(t).chain(targs).collect(), std::iter::once(Expr::Var(m)).chain(a).collect()));
+                }
                 if self.is("(") && (matches!(t, Ty::Assoc(..)) || (m == "default" && !matches!(t, Ty::Named(_) | Ty::Param(_) | Ty::Var(_)))) {
                     // <T as Tr>::A::f(..) or <CompoundType>::default(): keep the exact type
                     let a = self.args()?;
@@ -5596,7 +5727,7 @@ impl<'a> Parser<'a> {
     fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
         let mut t = toks.to_vec();
         t.push(Tok::Eof);
-        Parser { gen_defaults: self.gen_defaults.clone(), last_gen: vec![], pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: self.thread_locals.clone(), dup_items: self.dup_items.clone(), renames: 0, macro_block: false, bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, seen_types: Default::default() }
+        Parser { gen_defaults: self.gen_defaults.clone(), last_gen: vec![], pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: self.thread_locals.clone(), dup_items: self.dup_items.clone(), renames: 0, macro_block: false, bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, seen_types: Default::default() }
     }
 
     fn const_value_of(&self, toks: &[Tok], d: usize) -> Option<Expr> {
@@ -6386,6 +6517,15 @@ fn transcribe(body: &[Tok], b: &HashMap<String, Bind>) -> Result<Vec<Tok>, Strin
         i += 1;
     }
     Ok(out)
+}
+
+// Box<..> possibly inside Rc/Arc: a receiver type whose methods are filed under the boxed name
+fn ptr_nest(t: &Ty) -> bool {
+    match t {
+        Ty::Boxed(_) => true,
+        Ty::Rc(i) => ptr_nest(i),
+        _ => false,
+    }
 }
 
 // the name methods of a type are filed under: Point, i32, str, Vec, ...; `__any` for a blanket impl<T> .. for T
