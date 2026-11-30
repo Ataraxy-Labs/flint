@@ -665,6 +665,10 @@ fn real_main() {
         }
     }
     chunks.retain(|c| !c.is_empty());
+    // within a chunk, units keep program order: a unit may use a type another unit before it defines
+    for c in chunks.iter_mut() {
+        c.sort_unstable();
+    }
     let objdir = cache.join("obj");
     std::fs::create_dir_all(&objdir).unwrap_or_else(|e| fail(format!("cache dir: {}", e)));
     let hpath = cache.join(format!("h-{:016x}.h", hh));

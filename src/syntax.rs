@@ -5352,6 +5352,11 @@ impl<'a> Parser<'a> {
             if self.eat("}") {
                 break;
             }
+            // an empty statement after attributes (`#![allow(..)] ;`, as rustc's expanded output prints it)
+            if self.is(";") && !self.cfg_off {
+                self.i += 1;
+                continue;
+            }
             if std::mem::take(&mut self.cfg_off) {
                 // a configured-out statement: an if / match / loop chain spans several braces
                 let at = self.i;
