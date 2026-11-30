@@ -1061,6 +1061,18 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
     }
     pos.push(b.len());
     toks.push(Tok::Eof);
+    // `super let x = e;` (what pin! expands to): a let whose value outlives its block; without lifetimes it is a let
+    if toks.windows(2).any(|w| matches!(w, [Tok::Ident(a), Tok::Ident(b)] if a == "super" && b == "let")) {
+        let mut k = 0;
+        while k + 1 < toks.len() {
+            if matches!((&toks[k], &toks[k + 1]), (Tok::Ident(a), Tok::Ident(b)) if a == "super" && b == "let") {
+                toks.remove(k);
+                pos.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+    }
     Ok(Lexed { toks, pos })
 }
 
@@ -8849,11 +8861,31 @@ const POLL_PRELUDE: &str = r#"
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Poll<T> { Ready(T), Pending }
 "#;
+// std::task::RawWaker / RawWakerVTable: a data pointer and its vtable (flint runs futures directly, so a waker
+// built from them is never asked to wake anything)
+const RAW_WAKER_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct RawWakerVTable { clone: unsafe fn(*const ()) -> RawWaker, wake: unsafe fn(*const ()), wake_by_ref: unsafe fn(*const ()), drop: unsafe fn(*const ()) }
+impl RawWakerVTable {
+    pub const fn new(clone: unsafe fn(*const ()) -> RawWaker, wake: unsafe fn(*const ()), wake_by_ref: unsafe fn(*const ()), drop: unsafe fn(*const ())) -> RawWakerVTable {
+        RawWakerVTable { clone: clone, wake: wake, wake_by_ref: wake_by_ref, drop: drop }
+    }
+}
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct RawWaker { data: *const (), vtable: &'static RawWakerVTable }
+impl RawWaker {
+    pub const fn new(data: *const (), vtable: &'static RawWakerVTable) -> RawWaker { RawWaker { data: data, vtable: vtable } }
+    pub fn data(&self) -> *const () { self.data }
+    pub fn vtable(&self) -> &'static RawWakerVTable { self.vtable }
+}
+"#;
 const WAKER_PRELUDE: &str = r#"
 #[derive(Copy, Clone, Debug)]
 pub struct Waker { _p: u8 }
 impl Waker {
     pub fn noop() -> &'static Waker { Box::leak(Box::new(Waker { _p: 0 })) }
+    pub unsafe fn from_raw(_raw: RawWaker) -> Waker { Waker { _p: 0 } }
+    pub fn will_wake(&self, _other: &Waker) -> bool { true }
     pub fn from<T>(_w: T) -> Waker { Waker { _p: 0 } }
     pub fn wake(self) {}
     pub fn wake_by_ref(&self) {}
@@ -8866,6 +8898,11 @@ impl Context {
     pub fn from_waker(_w: &Waker) -> Context { Context { _p: 0 } }
     pub fn waker(&self) -> &Waker { Waker::noop() }
 }
+"#;
+// what pin!(x) expands to: a helper holding the value, and the Pin made from a borrow of it
+const PIN_HELPER_PRELUDE: &str = r#"
+pub struct PinMacroHelper<T> { pub value: T }
+pub fn pin_new_unchecked_in_helper<T>(h: &mut PinMacroHelper<T>) -> Pin<&mut T> { Pin { pointer: &mut h.value } }
 "#;
 const PIN_PRELUDE: &str = r#"
 #[derive(Copy, Clone, Debug)]
@@ -8967,9 +9004,15 @@ pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
             }
         };
         add_if("Poll", POLL_PRELUDE);
+        if src.contains("RawWaker") || src.contains("Waker") {
+            add_if("RawWaker", RAW_WAKER_PRELUDE);
+        }
         add_if("Waker", WAKER_PRELUDE);
         add_if("Context", CONTEXT_PRELUDE);
         add_if("Pin", PIN_PRELUDE);
+        if src.contains("PinMacroHelper") {
+            add_if("PinMacroHelper", PIN_HELPER_PRELUDE);
+        }
     }
     for (name, code) in [("PhantomPinned", PHANTOM_PINNED_PRELUDE), ("FpCategory", FP_CATEGORY_PRELUDE), ("Layout", LAYOUT_PRELUDE)] {
         // FpCategory also comes with f32/f64::classify
