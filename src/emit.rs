@@ -24,6 +24,8 @@ pub struct EnumDef {
 
 // the crate's name (the source file's stem), for std::any::type_name
 pub static CRATE_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+// a library crate (`flint check`): no `fn main` is required
+pub static LIB_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 // a type written the way std::any::type_name spells it
 pub fn rust_type_name(g: &Globals, t: &Ty) -> String {
@@ -381,7 +383,7 @@ pub fn globals(p: &Program) -> R<Globals> {
         ("FlExitStatus", vec![("code", Ty::Int("i32"))]),
         ("Utf8Error", vec![("valid_up_to", Ty::Int("usize"))]),
         ("FlOutput", vec![("status", Ty::Named("FlExitStatus".into())), ("stdout", vec_u8.clone()), ("stderr", vec_u8.clone())]),
-        ("FlCommand", vec![("prog", Ty::String), ("args", Ty::Vec(Box::new(Ty::String)))]),
+        ("FlCommand", vec![("prog", Ty::String), ("args", Ty::Vec(Box::new(Ty::String))), ("envs", Ty::Vec(Box::new(Ty::String)))]),
     ] {
         let copy = matches!(n, "FlInstant" | "FlSystemTime" | "FlMetadata" | "FlExitStatus" | "Utf8Error");
         structs.entry(n.to_string()).or_insert(StructDef { union: false, copy, generics: vec![], fields: fs.into_iter().map(|(a, b)| (a.to_string(), b)).collect(), tuple: false });
@@ -527,6 +529,7 @@ pub fn globals(p: &Program) -> R<Globals> {
         }
     }
     match funcs.get("main") {
+        None if LIB_MODE.load(std::sync::atomic::Ordering::Relaxed) => {}
         None => return Err("no fn main".into()),
         Some(f) if f.ret != Ty::Unit && !matches!(f.ret, Ty::Res(..)) => return Err("fn main must return () or a Result".into()),
         Some(f) if !f.generics.is_empty() => return Err("fn main cannot be generic".into()),
@@ -1392,6 +1395,10 @@ pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
         }
         Ty::Opt(i) => return enum_layout(&[vec![], vec![(**i).clone()]], &[0, 1], &[], g),
         Ty::Res(a, b) => return enum_layout(&[vec![(**a).clone()], vec![(**b).clone()]], &[0, 1], &[], g),
+        Ty::Named(n) if crate::syntax::simd_bytes(n).is_some() && g.structs.contains_key(n) => {
+            let b = crate::syntax::simd_bytes(n).unwrap();
+            (b, b, 0)
+        }
         Ty::Named(n) | Ty::App(n, _) => {
             let reprs = reprs_of(n);
             let num = |p: &str| repr_num(&reprs, p);
@@ -1911,7 +1918,15 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         .copied()
         .filter(|n| g.structs.get(*n).map_or(true, |d| d.generics.is_empty()) && g.enums.get(*n).map_or(true, |d| d.generics.is_empty()))
         .collect();
+    if concrete.iter().any(|n| crate::syntax::simd_bytes(n).is_some() && g.structs.contains_key(*n)) {
+        h.push_str("#include <immintrin.h>\n");
+    }
     for n in &concrete {
+        if crate::syntax::simd_bytes(n).is_some() && g.structs.contains_key(*n) {
+            // a core::arch vector type is the C compiler's own
+            h.push_str(&format!("typedef {0} S_{0};\n", n));
+            continue;
+        }
         h.push_str(&format!("typedef struct S_{0} S_{0};\n", n));
     }
     let mut done: HashSet<String> = HashSet::new();
@@ -1933,6 +1948,10 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
     }
     fn visit(n: &str, g: &Globals, done: &mut HashSet<String>, seen: &mut HashSet<String>, stack: &mut Vec<String>, out: &mut String) -> R<()> {
         if done.contains(n) {
+            return Ok(());
+        }
+        if crate::syntax::simd_bytes(n).is_some() && g.structs.contains_key(n) {
+            done.insert(n.into());
             return Ok(());
         }
         if stack.iter().any(|s| s == n) {
@@ -2051,7 +2070,7 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
     h.push_str(&late.concat());
     const LIBC: &[&str] = &["abs", "labs", "strlen", "strcmp", "strncmp", "strcpy", "strcat", "printf", "puts", "putchar", "malloc", "calloc", "realloc", "free", "exit", "atoi", "atol", "atof", "getenv", "rand", "srand", "time", "sqrt", "sin", "cos", "tan", "pow", "exp", "log", "floor", "ceil", "fabs", "memcpy", "memset", "memcmp", "fflush", "getchar", "toupper", "tolower", "isdigit", "isalpha", "sleep", "usleep", "system", "qsort"];
     for f in &p.externs {
-        if LIBC.contains(&f.name.as_str()) {
+        if LIBC.contains(&f.name.as_str()) || crate::syntax::SIMD_INTRINSICS.contains(&f.name) {
             continue;
         }
         let mut ps: Vec<String> = f.params.iter().map(|(_, t)| if *t == Ty::Never { "...".to_string() } else { cty(&norm_assoc(g, t)) }).collect();
@@ -2257,7 +2276,25 @@ pub fn proto_of(f: &Func, m: &HashMap<String, Ty>, cname: &str) -> String {
     }
     let ret = subst(&f.ret, m);
     let nr = if ret == Ty::Never { "__attribute__((noreturn)) " } else { "" };
-    format!("{}{} {}({})", nr, cty(&ret), cname, ps.join(", "))
+    let tf = match crate::syntax::TARGET_FEATURES.lock().unwrap().get(&f.name) {
+        Some(fs) => format!("__attribute__((target(\"{}\"))) ", c_target_features(fs)),
+        None => String::new(),
+    };
+    format!("{}{}{} {}({})", tf, nr, cty(&ret), cname, ps.join(", "))
+}
+
+// Rust target feature names as clang's target attribute spells them
+fn c_target_features(fs: &str) -> String {
+    fs.split(',')
+        .map(|f| match f.trim() {
+            "pclmulqdq" => "pclmul",
+            "bmi1" => "bmi",
+            "sse4.1" | "sse4_1" => "sse4.1",
+            "sse4.2" | "sse4_2" => "sse4.2",
+            o => o,
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn fgen_map(name: &str, g: &Globals, args: &[Ty]) -> HashMap<String, Ty> {
@@ -6505,6 +6542,8 @@ impl<'a> Fx<'a> {
                 // `e as _` where a raw pointer is expected
                 let t = match (self.resolve(&t), expect.map(|e| self.resolve(e))) {
                     (Ty::Var(_), Some(e @ Ty::Ptr(..))) => e,
+                    // `e as _` where a number of a known type is expected (`const X: c_int = Y as _;`)
+                    (Ty::Var(_), Some(e @ (Ty::Int(_) | Ty::Float(_)))) if !matches!(e, Ty::Int(n) if n.starts_with('?')) => e,
                     _ => t,
                 };
                 // `as *const T` / `as *mut T`: the pointer cast rules, giving a raw pointer
@@ -7070,6 +7109,12 @@ impl<'a> Fx<'a> {
                     _ => return None,
                 })
             }
+            // size_of / align_of in an array length: the type's Rust layout
+            Expr::Call(n, targs, args) if args.is_empty() && targs.len() == 1 && (n.ends_with("size_of") || n.ends_with("align_of")) => {
+                let t = self.deep(&subst(&targs[0], env));
+                let (size, align, _) = rust_layout(&t, self.g)?;
+                Some(if n.ends_with("size_of") { size as i128 } else { align as i128 })
+            }
             Expr::Call(n, targs, args) if n == "__assoc_const" && targs.len() == 1 && args.len() == 1 => {
                 let owner = self.deep(&subst(&targs[0], env));
                 let Expr::Var(name) = &args[0] else { return None };
@@ -7337,6 +7382,19 @@ impl<'a> Fx<'a> {
             self.use_ty(&t);
             let cname = self.request(n, &gargs);
             return Ok((cname, t));
+        }
+        // an extern "C" function used as a value: its C symbol is the function pointer
+        if let Some(f) = self.g.externs.get(n).cloned() {
+            if !f.params.iter().any(|p| p.1 == Ty::Never) {
+                let t = Ty::FnPtr(f.params.iter().map(|p| p.1.clone()).collect(), Box::new(f.ret.clone()), 0);
+                if let Some(e) = expect {
+                    if let Ty::FnPtr(..) = self.resolve(e) {
+                        let _ = self.unify(e, &t, "function value");
+                    }
+                }
+                self.use_ty(&t);
+                return Ok((format!("(&{})", f.name), t));
+            }
         }
         // a constructor or trait method used as a function value: a closure that calls it
         let arity = match n {
@@ -9371,6 +9429,331 @@ impl<'a> Fx<'a> {
         Ok(format!("{{ char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {} fclose(__ms); fl_panic(__mb); }}", parts.join(" ")))
     }
 
+    // asm!: GNU C inline assembly. Outputs are numbered before inputs (as GCC numbers them); Rust's x86 default
+    // Intel syntax is switched on around the template (`.intel_syntax prefix`, so operands may keep their `%`)
+    fn inline_asm(&mut self, args: &[Expr]) -> R<(String, Ty)> {
+        let (Some(Expr::Str(tmpl)), Some(Expr::Str(kinds)), Some(Expr::Str(opts))) = (args.first(), args.get(1), args.get(2)) else {
+            return Err("bad asm!".into());
+        };
+        let x86 = cfg!(any(target_arch = "x86_64", target_arch = "x86"));
+        let opts: Vec<&str> = opts.split(',').filter(|o| !o.is_empty()).collect();
+        if opts.iter().any(|o| o.starts_with("clobber_abi")) {
+            return Err("asm! clobber_abi is not supported yet".into());
+        }
+        let constraint = |class: &str| -> R<&'static str> {
+            Ok(match class {
+                "reg" => "r",
+                "reg_abcd" if x86 => "Q",
+                "reg_byte" if x86 => "q",
+                "xmm_reg" | "ymm_reg" if x86 => "x",
+                "vreg" if !x86 => "w",
+                "\"eax" | "\"rax" | "\"ax" | "\"al" if x86 => "a",
+                "\"ebx" | "\"rbx" | "\"bx" | "\"bl" if x86 => "b",
+                "\"ecx" | "\"rcx" | "\"cx" | "\"cl" if x86 => "c",
+                "\"edx" | "\"rdx" | "\"dx" | "\"dl" if x86 => "d",
+                "\"esi" | "\"rsi" | "\"si" if x86 => "S",
+                "\"edi" | "\"rdi" | "\"di" if x86 => "D",
+                o => return Err(format!("asm! register class {} is not supported yet", o.trim_start_matches('"'))),
+            })
+        };
+        if x86 && !opts.contains(&"att_syntax") {
+            return self.inline_asm_intel(tmpl, kinds, &opts, &args[3..]);
+        }
+        let mut pre = Vec::new();
+        let mut outs: Vec<String> = Vec::new(); // constraint(expr)
+        let mut ins: Vec<String> = Vec::new();
+        // per Rust operand: (is output, index within its list, is const, name)
+        let mut ops: Vec<(bool, usize, bool, String)> = Vec::new();
+        let mut late_ins: Vec<(usize, String)> = Vec::new(); // inputs tied to an output: (rust op, code)
+        let mut ei = 3;
+        for k in kinds.split('|').filter(|k| !k.is_empty()) {
+            let mut parts = k.splitn(3, ':');
+            let dir = parts.next().unwrap_or("");
+            let class = parts.next().unwrap_or("");
+            let name = parts.next().unwrap_or("").to_string();
+            let e = args.get(ei).ok_or("bad asm! operands")?;
+            ei += 1;
+            let tmp = self.fresh("asm");
+            match dir {
+                "const" => {
+                    let (c, _) = self.expr(e, None)?;
+                    ops.push((false, ins.len(), true, name));
+                    ins.push(format!("\"i\"({})", c));
+                }
+                "in" => {
+                    let (c, t) = self.expr(e, None)?;
+                    let t = self.deep(&t);
+                    pre.push(format!("{} {} = {};", cty(&t), tmp, c));
+                    ops.push((false, ins.len(), false, name));
+                    ins.push(format!("\"{}\"({})", constraint(class)?, tmp));
+                }
+                "out" | "lateout" | "inout" | "inlateout" => {
+                    let c = constraint(class)?;
+                    let place = if matches!(e, Expr::Var(v) if v == "_") {
+                        pre.push(format!("uint64_t {};", tmp));
+                        tmp.clone()
+                    } else {
+                        let (pc, _) = self.expr(e, None)?;
+                        pc
+                    };
+                    let early = if dir == "out" { "&" } else { "" };
+                    let mode = if dir.contains("inout") { "+" } else { "=" };
+                    ops.push((true, outs.len(), false, name));
+                    outs.push(format!("\"{}{}{}\"({})", mode, early, c, place));
+                }
+                "inout2" | "inlateout2" => {
+                    // inout(reg) a => b: b is the output, a goes in through the same register
+                    let (ic, it) = self.expr(e, None)?;
+                    let it = self.deep(&it);
+                    pre.push(format!("{} {} = {};", cty(&it), tmp, ic));
+                    let o = args.get(ei).ok_or("bad asm! operands")?;
+                    ei += 1;
+                    let place = if matches!(o, Expr::Var(v) if v == "_") {
+                        let t2 = self.fresh("asm");
+                        pre.push(format!("{} {};", cty(&it), t2));
+                        t2
+                    } else {
+                        self.expr(o, None)?.0
+                    };
+                    let c = constraint(class)?;
+                    ops.push((true, outs.len(), false, name));
+                    late_ins.push((outs.len(), tmp));
+                    outs.push(format!("\"={}\"({})", c, place));
+                }
+                _ => return Err(format!("asm! operand {} is not supported yet", dir)),
+            }
+        }
+        for (oi, code) in late_ins {
+            ins.push(format!("\"{}\"({})", oi, code));
+        }
+        let nouts = outs.len();
+        let gcc_no = |op: &(bool, usize, bool, String)| if op.0 { op.1 } else { nouts + op.1 };
+        // the template: {N} / {name} / {} with :modifiers; % doubled; {{ }} literal braces
+        let mut t = String::new();
+        let cs: Vec<char> = tmpl.chars().collect();
+        let mut i = 0;
+        let mut next_pos = 0;
+        while i < cs.len() {
+            match cs[i] {
+                '{' if cs.get(i + 1) == Some(&'{') => {
+                    t.push('{');
+                    i += 2;
+                }
+                '}' if cs.get(i + 1) == Some(&'}') => {
+                    t.push('}');
+                    i += 2;
+                }
+                '{' => {
+                    let end = cs[i..].iter().position(|&c| c == '}').map(|p| i + p).ok_or("bad asm! template")?;
+                    let inner: String = cs[i + 1..end].iter().collect();
+                    let (sel, modi) = inner.split_once(':').unwrap_or((inner.as_str(), ""));
+                    let op = if sel.is_empty() {
+                        next_pos += 1;
+                        ops.get(next_pos - 1)
+                    } else if let Ok(n) = sel.parse::<usize>() {
+                        ops.get(n)
+                    } else {
+                        ops.iter().find(|o| o.3 == sel)
+                    }
+                    .ok_or("asm! template names an operand that does not exist")?;
+                    let m = match (x86, modi) {
+                        (_, "") => "",
+                        (true, "l") => "b",
+                        (true, "h") => "h",
+                        (true, "x") => "w",
+                        (true, "e") => "k",
+                        (true, "r") => "q",
+                        (false, "w") => "w",
+                        (false, "x") => "x",
+                        _ => return Err(format!("asm! template modifier :{} is not supported yet", modi)),
+                    };
+                    let m = if op.2 { "c" } else { m };
+                    t.push_str(&format!("%{}{}", m, gcc_no(op)));
+                    i = end + 1;
+                }
+                '%' => {
+                    t.push_str("%%");
+                    i += 1;
+                }
+                c => {
+                    t.push(c);
+                    i += 1;
+                }
+            }
+        }
+        let t = if x86 && !opts.contains(&"att_syntax") { format!(".intel_syntax prefix\n{}\n.att_syntax prefix", t) } else { t };
+        let mut clob: Vec<&str> = Vec::new();
+        if !opts.contains(&"nomem") {
+            clob.push("\"memory\"");
+        }
+        if !opts.contains(&"preserves_flags") && x86 {
+            clob.push("\"cc\"");
+        }
+        let noret = opts.contains(&"noreturn");
+        let code = format!("({{ {} __asm__ volatile(\"{}\" : {} : {} : {}); {} }})", pre.join(" "), esc_c(&t), outs.join(", "), ins.join(", "), clob.join(", "), if noret { "__builtin_unreachable();" } else { "" });
+        Ok((code, if noret { Ty::Never } else { Ty::Unit }))
+    }
+
+    // x86 asm! in Rust's default Intel syntax. The C compiler prints operands AT&T-style (`%rax`), which Intel
+    // syntax rejects, so every register operand is pinned to a register of its own (a local register variable)
+    // and the template names that register directly.
+    fn inline_asm_intel(&mut self, tmpl: &str, kinds: &str, opts: &[&str], exprs: &[Expr]) -> R<(String, Ty)> {
+        const POOL: &[&str] = &["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"];
+        let reg_names = |r: &str, m: &str| -> String {
+            let (b, num) = (r.trim_start_matches('r'), r.starts_with("r") && r[1..].chars().all(|c| c.is_ascii_digit()));
+            if num {
+                return match m { "e" => format!("{}d", r), "x" => format!("{}w", r), "l" => format!("{}b", r), _ => r.to_string() };
+            }
+            // rax/rcx/rdx/rbx: eax ax al; rsi/rdi: esi si sil
+            match m {
+                "e" => format!("e{}", b),
+                "x" => b.to_string(),
+                "l" => if b.ends_with('x') { format!("{}l", &b[..1]) } else { format!("{}l", b) },
+                "h" if b.ends_with('x') => format!("{}h", &b[..1]),
+                _ => r.to_string(),
+            }
+        };
+        let explicit = |class: &str| -> Option<&'static str> {
+            Some(match class.trim_start_matches('"') {
+                "eax" | "rax" | "ax" | "al" => "rax",
+                "ebx" | "rbx" | "bx" | "bl" => "rbx",
+                "ecx" | "rcx" | "cx" | "cl" => "rcx",
+                "edx" | "rdx" | "dx" | "dl" => "rdx",
+                "esi" | "rsi" | "si" | "sil" => "rsi",
+                "edi" | "rdi" | "di" | "dil" => "rdi",
+                _ => return None,
+            })
+        };
+        let kinds: Vec<&str> = kinds.split('|').filter(|k| !k.is_empty()).collect();
+        let mut used: Vec<&str> = kinds.iter().filter_map(|k| k.split(':').nth(1)).filter_map(|c| if c.starts_with('"') { explicit(c) } else { None }).collect();
+        let mut pre = Vec::new();
+        let mut post = Vec::new();
+        let mut outs: Vec<String> = Vec::new();
+        let mut ins: Vec<String> = Vec::new();
+        // per Rust operand: (register name or "" for a const, const's input index, name)
+        let mut ops: Vec<(String, usize, String)> = Vec::new();
+        let mut ei = 0;
+        for k in kinds {
+            let mut parts = k.splitn(3, ':');
+            let dir = parts.next().unwrap_or("");
+            let class = parts.next().unwrap_or("");
+            let name = parts.next().unwrap_or("").to_string();
+            let e = exprs.get(ei).ok_or("bad asm! operands")?;
+            ei += 1;
+            if dir == "const" {
+                let (c, _) = self.expr(e, None)?;
+                ops.push((String::new(), ins.len(), name));
+                ins.push(format!("\"i\"({})", c));
+                continue;
+            }
+            let reg: &str = if class.starts_with('"') {
+                explicit(class).ok_or_else(|| format!("asm! register {} is not supported yet", class.trim_start_matches('"')))?
+            } else if matches!(class, "reg" | "reg_abcd" | "reg_byte") {
+                let r = POOL.iter().copied().find(|r| !used.contains(r) && (class == "reg" || matches!(*r, "rax" | "rcx" | "rdx"))).ok_or("asm! uses more registers than flint pins")?;
+                used.push(r);
+                r
+            } else {
+                return Err(format!("asm! register class {} is not supported yet", class));
+            };
+            let v = self.fresh("asmr");
+            let place_ty = |me: &mut Self, x: &Expr| -> R<Option<(String, Ty)>> {
+                if matches!(x, Expr::Var(n) if n == "_") {
+                    Ok(None)
+                } else {
+                    let (c, t) = me.expr(x, None)?;
+                    Ok(Some((c, me.deep(&t))))
+                }
+            };
+            match dir {
+                "in" => {
+                    let (c, _) = self.expr(e, None)?;
+                    pre.push(format!("register uint64_t {} __asm__(\"{}\") = (uint64_t)({});", v, reg, c));
+                    ins.push(format!("\"r\"({})", v));
+                }
+                "out" | "lateout" => {
+                    pre.push(format!("register uint64_t {} __asm__(\"{}\");", v, reg));
+                    outs.push(format!("\"=r\"({})", v));
+                    if let Some((c, t)) = place_ty(self, e)? {
+                        post.push(format!("{} = ({}){};", c, cty(&t), v));
+                    }
+                }
+                "inout" | "inlateout" => {
+                    let (c, t) = place_ty(self, e)?.ok_or("asm! inout needs a place")?;
+                    pre.push(format!("register uint64_t {} __asm__(\"{}\") = (uint64_t)({});", v, reg, c));
+                    outs.push(format!("\"+r\"({})", v));
+                    post.push(format!("{} = ({}){};", c, cty(&t), v));
+                }
+                "inout2" | "inlateout2" => {
+                    let (c, _) = self.expr(e, None)?;
+                    let o = exprs.get(ei).ok_or("bad asm! operands")?;
+                    ei += 1;
+                    pre.push(format!("register uint64_t {} __asm__(\"{}\") = (uint64_t)({});", v, reg, c));
+                    outs.push(format!("\"+r\"({})", v));
+                    if let Some((oc, ot)) = place_ty(self, o)? {
+                        post.push(format!("{} = ({}){};", oc, cty(&ot), v));
+                    }
+                }
+                _ => return Err(format!("asm! operand {} is not supported yet", dir)),
+            }
+            ops.push((reg.to_string(), 0, name));
+        }
+        let nouts = outs.len();
+        let mut t = String::new();
+        let cs: Vec<char> = tmpl.chars().collect();
+        let (mut i, mut next_pos) = (0, 0);
+        while i < cs.len() {
+            match cs[i] {
+                '{' if cs.get(i + 1) == Some(&'{') => {
+                    t.push('{');
+                    i += 2;
+                }
+                '}' if cs.get(i + 1) == Some(&'}') => {
+                    t.push('}');
+                    i += 2;
+                }
+                '{' => {
+                    let end = cs[i..].iter().position(|&c| c == '}').map(|p| i + p).ok_or("bad asm! template")?;
+                    let inner: String = cs[i + 1..end].iter().collect();
+                    let (sel, modi) = inner.split_once(':').unwrap_or((inner.as_str(), ""));
+                    let op = if sel.is_empty() {
+                        next_pos += 1;
+                        ops.get(next_pos - 1)
+                    } else if let Ok(n) = sel.parse::<usize>() {
+                        ops.get(n)
+                    } else {
+                        ops.iter().find(|o| o.2 == sel)
+                    }
+                    .ok_or("asm! template names an operand that does not exist")?;
+                    if op.0.is_empty() {
+                        t.push_str(&format!("%c{}", nouts + op.1));
+                    } else {
+                        t.push_str(&reg_names(&op.0, modi));
+                    }
+                    i = end + 1;
+                }
+                '%' => {
+                    t.push_str("%%");
+                    i += 1;
+                }
+                c => {
+                    t.push(c);
+                    i += 1;
+                }
+            }
+        }
+        let t = format!(".intel_syntax noprefix\n{}\n.att_syntax prefix", t);
+        let mut clob: Vec<&str> = Vec::new();
+        if !opts.contains(&"nomem") {
+            clob.push("\"memory\"");
+        }
+        if !opts.contains(&"preserves_flags") {
+            clob.push("\"cc\"");
+        }
+        let noret = opts.contains(&"noreturn");
+        let code = format!("({{ {} __asm__ volatile(\"{}\" : {} : {} : {}); {} {} }})", pre.join(" "), esc_c(&t), outs.join(", "), ins.join(", "), clob.join(", "), post.join(" "), if noret { "__builtin_unreachable();" } else { "" });
+        Ok((code, if noret { Ty::Never } else { Ty::Unit }))
+    }
+
     fn mac(&mut self, name: &str, args: &[Expr]) -> R<(String, Ty)> {
         Ok(match name {
             "__move" => ("((void)0)".into(), Ty::Unit),
@@ -9379,6 +9762,7 @@ impl<'a> Fx<'a> {
                 _ => return Err("an async block needs a body".into()),
             },
             "__await" => self.await_value(&args[0])?,
+            "__asm" => self.inline_asm(args)?,
             "__location" => {
                 // a source position: one static Location per site
                 let (c, t) = self.expr(&args[0], None)?;

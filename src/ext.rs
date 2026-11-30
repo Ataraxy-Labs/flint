@@ -1024,7 +1024,30 @@ impl<'a> Fx<'a> {
                     }
                 }
             }
+            // a const generic immediate (`_mm_srli_si128::<4>(a)`) is the C intrinsic's last argument
+            for t in &targs {
+                if let Ty::Named(k) = t {
+                    if let Some(v) = k.strip_prefix('#') {
+                        cs.push(v.to_string());
+                    }
+                }
+            }
             return Ok((format!("{}({})", f.name, cs.join(", ")), f.ret.clone()));
+        }
+        // `std::arch::x86_64::_mm_set1_epi8(..)`: the intrinsic the prelude declares
+        if let Some(last) = name.rsplit("::").next().filter(|l| name.contains("arch::") && self.g.externs.contains_key(*l)) {
+            return self.call(last, &targs, args, expect);
+        }
+        // is_x86_feature_detected!("avx2"): the CPU is asked at run time
+        if let Some(feat) = name.split("__is_feature_detected::").nth(1).filter(|_| args.is_empty()) {
+            let f = match feat {
+                "sse4_1" => "sse4.1",
+                "sse4_2" => "sse4.2",
+                "pclmulqdq" => "pclmul",
+                "bmi1" => "bmi",
+                o => o,
+            };
+            return Ok((format!("((bool)__builtin_cpu_supports(\"{}\"))", f), Ty::Bool));
         }
         if let Some(r) = self.std_call(name, &targs, args, expect)? {
             return Ok(r);
@@ -1618,6 +1641,34 @@ impl<'a> Fx<'a> {
                 };
                 (format!("(*({}))", a), inner)
             }
+            ("ptr::copy_nonoverlapping" | "ptr::copy" | "intrinsics::copy_nonoverlapping" | "intrinsics::copy", 3) => {
+                let (a, at) = self.expr(&args[0], None)?;
+                let inner = match self.resolve(&at) {
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => *i,
+                    other => return Err(format!("{} needs pointers, found {}", n, show(&other))),
+                };
+                let dt = Ty::Ptr(Box::new(inner.clone()), true);
+                let (b, _) = self.expr_coerce(&args[1], &dt)?;
+                let (k, _) = self.expr_coerce(&args[2], &Ty::Int("usize"))?;
+                let f = if n.ends_with("nonoverlapping") { "memcpy" } else { "memmove" };
+                let sz = if matches!(self.deep(&inner), Ty::Unit) { "0".to_string() } else { format!("sizeof({})", cty(&self.deep(&inner))) };
+                (format!("({{ uint64_t __n = (uint64_t)({}) * {}; if (__n) {}((void*)({}), (const void*)({}), __n); }})", k, sz, f, b, a), Ty::Unit)
+            }
+            ("ptr::write_bytes" | "intrinsics::write_bytes", 3) => {
+                let (a, at) = self.expr(&args[0], None)?;
+                let inner = match self.resolve(&at) {
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => *i,
+                    other => return Err(format!("ptr::write_bytes needs a pointer, found {}", show(&other))),
+                };
+                let (v, _) = self.expr_coerce(&args[1], &Ty::Int("u8"))?;
+                let (k, _) = self.expr_coerce(&args[2], &Ty::Int("usize"))?;
+                let sz = if matches!(self.deep(&inner), Ty::Unit) { "0".to_string() } else { format!("sizeof({})", cty(&self.deep(&inner))) };
+                (format!("({{ uint64_t __n = (uint64_t)({}) * {}; if (__n) memset((void*)({}), {}, __n); }})", k, sz, a, v), Ty::Unit)
+            }
+            ("sync::atomic::compiler_fence" | "atomic::compiler_fence", 1) => {
+                // the ordering argument is a constant; any fence keeps the compiler from moving memory accesses
+                ("({ __asm__ __volatile__(\"\" ::: \"memory\"); })".to_string(), Ty::Unit)
+            }
             ("ptr::swap", 2) => {
                 let (a, at) = self.expr(&args[0], None)?;
                 let (b, _) = self.expr_coerce(&args[1], &at)?;
@@ -1655,6 +1706,11 @@ impl<'a> Fx<'a> {
                 let tmp = self.fresh("dc");
                 let v = if let Ty::Opt(_) = self.deep(&t) { format!("(uint64_t){}", opt_is(&cty(&self.deep(&t)), &tmp)) } else if has_tag { format!("(uint64_t){}.tag", tmp) } else { "(uint64_t)0".into() };
                 (format!("({{ {} {} = {}; {}; }})", cty(&self.deep(&t)), tmp, c, v), Ty::Int("u64"))
+            }
+            ("intrinsics::discriminant_value", 1) if !self.g.funcs.contains_key(name) => {
+                // what #[derive(PartialEq, PartialOrd, Hash, ..)] compares enums by: the discriminant, as an isize
+                let (c, _) = self.std_call("mem::discriminant", &[], args, None)?.ok_or("discriminant_value")?;
+                (format!("((int64_t){})", c), Ty::Int("isize"))
             }
             ("mem::needs_drop" | "needs_drop", 0) if !self.g.funcs.contains_key(name) => {
                 let t = targs.first().cloned().ok_or("needs_drop needs a type: needs_drop::<T>()")?;
@@ -1998,6 +2054,15 @@ impl<'a> Fx<'a> {
                 self.use_ty(&rt);
                 (format!("({{ FILE* __fp = fopen({}, \"r\"); __fp ? ({1}){{ .tag = 0, .u.ok = {{ .m_f = (uint64_t)(uintptr_t)__fp }} }} : ({1}){{ .tag = 1, .u.err = {{ 1 }} }}; }})", path, cty(&rt)), rt)
             }
+            ("File::create" | "fs::File::create", 1) => {
+                let path = self.str_arg(Some(&args[0]))?;
+                let rt = Ty::Res(Box::new(Ty::Named("File".into())), Box::new(Ty::Named("IoError".into())));
+                self.use_ty(&rt);
+                (format!("({{ FILE* __fp = fopen({}, \"w\"); __fp ? ({1}){{ .tag = 0, .u.ok = {{ .m_f = (uint64_t)(uintptr_t)__fp }} }} : ({1}){{ .tag = 1, .u.err = {{ 1 }} }}; }})", path, cty(&rt)), rt)
+            }
+            // io::BufWriter / LineWriter: flint writes through C's own buffered FILE*, so the wrapper is its writer
+            ("BufWriter::new" | "io::BufWriter::new" | "LineWriter::new" | "io::LineWriter::new", 1) => self.expr(&args[0], None)?,
+            ("BufWriter::with_capacity" | "io::BufWriter::with_capacity", 2) => self.expr(&args[1], None)?,
             ("fs::read_to_string", 1) => {
                 let path = self.str_arg(Some(&args[0]))?;
                 let rt = Ty::Res(Box::new(Ty::String), Box::new(Ty::Named("IoError".into())));
@@ -2207,20 +2272,25 @@ impl<'a> Fx<'a> {
                 self.use_ty(&ot);
                 (format!("(({}){{ .m_v = {} }})", cty(&t), opt_none(&cty(&ot))), t)
             }
-            ("AtomicUsize::new" | "AtomicIsize::new" | "AtomicU64::new" | "AtomicI64::new" | "AtomicU32::new" | "AtomicI32::new" | "AtomicBool::new" | "AtomicU8::new" | "AtomicI8::new" | "AtomicU16::new" | "AtomicI16::new"
-            | "sync::atomic::AtomicUsize::new" | "sync::atomic::AtomicIsize::new" | "sync::atomic::AtomicU64::new" | "sync::atomic::AtomicI64::new" | "sync::atomic::AtomicU32::new" | "sync::atomic::AtomicI32::new" | "sync::atomic::AtomicBool::new"
-            | "atomic::AtomicUsize::new" | "atomic::AtomicU32::new" | "atomic::AtomicU64::new" | "atomic::AtomicBool::new", 1) => {
+            ("AtomicPtr::new" | "sync::atomic::AtomicPtr::new", 1) => {
+                let t = match &exp {
+                    Some(t @ Ty::Ptr(..)) => t.clone(),
+                    _ => Ty::Ptr(Box::new(self.new_var()), true),
+                };
+                return Ok(Some(self.expr_coerce(&args[0], &t)?));
+            }
+            ("AtomicBool::new" | "AtomicUsize::new" | "AtomicIsize::new" | "AtomicU64::new" | "AtomicI64::new" | "AtomicU32::new" | "AtomicI32::new" | "AtomicU16::new" | "AtomicI16::new" | "AtomicU8::new" | "AtomicI8::new" | "atomic::AtomicBool::new" | "atomic::AtomicUsize::new" | "atomic::AtomicIsize::new" | "atomic::AtomicU64::new" | "atomic::AtomicI64::new" | "atomic::AtomicU32::new" | "atomic::AtomicI32::new" | "atomic::AtomicU16::new" | "atomic::AtomicI16::new" | "atomic::AtomicU8::new" | "atomic::AtomicI8::new" | "sync::atomic::AtomicBool::new" | "sync::atomic::AtomicUsize::new" | "sync::atomic::AtomicIsize::new" | "sync::atomic::AtomicU64::new" | "sync::atomic::AtomicI64::new" | "sync::atomic::AtomicU32::new" | "sync::atomic::AtomicI32::new" | "sync::atomic::AtomicU16::new" | "sync::atomic::AtomicI16::new" | "sync::atomic::AtomicU8::new" | "sync::atomic::AtomicI8::new" | "std::sync::atomic::AtomicBool::new" | "std::sync::atomic::AtomicUsize::new" | "std::sync::atomic::AtomicIsize::new" | "std::sync::atomic::AtomicU64::new" | "std::sync::atomic::AtomicI64::new" | "std::sync::atomic::AtomicU32::new" | "std::sync::atomic::AtomicI32::new" | "std::sync::atomic::AtomicU16::new" | "std::sync::atomic::AtomicI16::new" | "std::sync::atomic::AtomicU8::new" | "std::sync::atomic::AtomicI8::new" | "core::sync::atomic::AtomicBool::new" | "core::sync::atomic::AtomicUsize::new" | "core::sync::atomic::AtomicIsize::new" | "core::sync::atomic::AtomicU64::new" | "core::sync::atomic::AtomicI64::new" | "core::sync::atomic::AtomicU32::new" | "core::sync::atomic::AtomicI32::new" | "core::sync::atomic::AtomicU16::new" | "core::sync::atomic::AtomicI16::new" | "core::sync::atomic::AtomicU8::new" | "core::sync::atomic::AtomicI8::new", 1) => {
                 let t = match n.rsplit("::").nth(1).unwrap_or("") {
                     "AtomicBool" => Ty::Bool,
+                    "AtomicU16" => Ty::Int("u16"),
+                    "AtomicI16" => Ty::Int("i16"),
+                    "AtomicU8" => Ty::Int("u8"),
+                    "AtomicI8" => Ty::Int("i8"),
                     "AtomicIsize" => Ty::Int("isize"),
                     "AtomicU64" => Ty::Int("u64"),
                     "AtomicI64" => Ty::Int("i64"),
                     "AtomicU32" => Ty::Int("u32"),
                     "AtomicI32" => Ty::Int("i32"),
-                    "AtomicU16" => Ty::Int("u16"),
-                    "AtomicI16" => Ty::Int("i16"),
-                    "AtomicU8" => Ty::Int("u8"),
-                    "AtomicI8" => Ty::Int("i8"),
                     _ => Ty::Int("usize"),
                 };
                 return Ok(Some(self.expr_coerce(&args[0], &t)?));
@@ -2503,6 +2573,16 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 (format!("({{ uint32_t __c = {}; {}; }})", c, opt_of(&cty(&t), "__c < 0x110000 && (__c < 0xD800 || __c > 0xDFFF)", "__c")), t)
             }
+            ("char::from_u32_unchecked", 1) => {
+                let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u32"))?;
+                (format!("((uint32_t)({}))", c), Ty::Char)
+            }
+            ("str::from_utf8_unchecked", 1) | ("str::from_utf8_unchecked_mut", 1) => {
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
+                self.use_ty(&st);
+                let (c, _) = self.expr_coerce(&args[0], &st)?;
+                (format!("({{ {} __b = {}; (fl_str){{ (const char*)__b.p, __b.len }}; }})", cty(&st), c), Ty::Str)
+            }
             ("char::from_digit", 2) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u32"))?;
                 let (r, _) = self.expr_coerce(&args[1], &Ty::Int("u32"))?;
@@ -2759,7 +2839,7 @@ impl<'a> Fx<'a> {
                     names.push(Expr::Var(nm));
                 }
                 // (a module path to a free function, `emit::show`, is a call too)
-                let as_call = self.g.funcs.contains_key(p.as_str()) || self.g.funcs.get(self.norm(p).as_str()).map_or(false, |f| f.self_kind.is_none() && f.self_ty.is_none()) || names.is_empty() || matches!(p.as_str(), "Some" | "Ok" | "Err" | "String::from" | "Box::new") || self.g.structs.get(p.as_str()).map_or(false, |d| d.tuple) || self.variant(p, None).is_some();
+                let as_call = self.g.funcs.contains_key(p.as_str()) || self.g.funcs.get(self.norm(p).as_str()).map_or(false, |f| f.self_kind.is_none() && f.self_ty.is_none()) || names.is_empty() || matches!(p.as_str(), "Some" | "Ok" | "Err" | "String::from" | "Box::new") || matches!(p.rsplit("::").next(), Some("from" | "new" | "from_str" | "from_iter" | "from_utf8" | "from_utf8_lossy" | "with_capacity")) && p.contains("::") || self.g.structs.get(p.as_str()).map_or(false, |d| d.tuple) || self.variant(p, None).is_some();
                 let r = if as_call {
                     self.call(p, &[], &names, None)
                 } else if let Some((_, m)) = p.rsplit_once("::") {
@@ -3174,12 +3254,17 @@ impl<'a> Fx<'a> {
 
     // thread::spawn: the closure becomes a C function on a real thread; captured values move into its environment
     fn spawn(&mut self, f: &Expr) -> R<(String, Ty)> {
-        self.spawn_in(f, None)
+        self.spawn_with(f, None)
+    }
+
+    // thread::spawn, or Builder::new()[.stack_size(n)].spawn(f) with that stack size
+    fn spawn_with(&mut self, f: &Expr, stack: Option<String>) -> R<(String, Ty)> {
+        self.spawn_in(f, None, stack)
     }
 
     // a thread running closure f; inside thread::scope (`scope` = the scope's C variable) the closure borrows what it
     // captures (the scope joins the thread before those variables go away) and the thread is recorded for joining
-    fn spawn_in(&mut self, f: &Expr, scope: Option<&str>) -> R<(String, Ty)> {
+    fn spawn_in(&mut self, f: &Expr, scope: Option<&str>, stack: Option<String>) -> R<(String, Ty)> {
         let (ps, body) = match f {
             Expr::Closure(ps, b) => (ps.clone(), (**b).clone()),
             Expr::Var(n) => match self.lookup(n) {
@@ -3257,7 +3342,12 @@ impl<'a> Fx<'a> {
             None => String::new(),
         };
         let rt = Ty::Ref(Box::new(jh.clone()), true);
-        Ok((format!("({{ {blk}* __b = calloc(1, sizeof *__b); __b->env = ({env_t}){{ {} }}; pthread_t __th; __atomic_fetch_add(&fl_threads_running, 1, __ATOMIC_SEQ_CST); pthread_create(&__th, 0, fl_thread_{k}, __b); __b->h.m_th = (uint64_t)__th; {record}&__b->h; }})", inits.join(", ")), rt))
+        let attr = match &stack {
+            Some(n) => format!("pthread_attr_t __at; pthread_attr_init(&__at); pthread_attr_setstacksize(&__at, (size_t)({})); ", n),
+            None => String::new(),
+        };
+        let attr_arg = if stack.is_some() { "&__at" } else { "0" };
+        Ok((format!("({{ {blk}* __b = calloc(1, sizeof *__b); __b->env = ({env_t}){{ {} }}; pthread_t __th; __atomic_fetch_add(&fl_threads_running, 1, __ATOMIC_SEQ_CST); {attr}pthread_create(&__th, {attr_arg}, fl_thread_{k}, __b); __b->h.m_th = (uint64_t)__th; {record}&__b->h; }})", inits.join(", ")), rt))
     }
 
     // type a closure's body with the parameter types of a `Fn(A..) -> R` bound (a dry run: the code is dropped),
@@ -3706,6 +3796,11 @@ impl<'a> Fx<'a> {
             Ty::Var(_) => return Err("type annotations needed before indexing".into()),
             t => return Err(format!("cannot index into {}", show(&self.deep(&t)))),
         };
+        // an element of a slice or Vec reached through a temporary base is still a place in the buffer: the value is
+        // read through a pointer to it, so `&tmp_slice()[i]` can take its address
+        if !pre.is_empty() && matches!(self.resolve(&t), Ty::Slice(_) | Ty::Ref(..)) {
+            return Ok((format!("(*({{ {}&{}; }}))", pre, code), el));
+        }
         if pre.is_empty() {
             Ok((code, el))
         } else {
@@ -3807,6 +3902,54 @@ impl<'a> Fx<'a> {
 
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        // thread::Builder::new()[.name(..)][.stack_size(n)].spawn(f): io::Result<JoinHandle>
+        if m == "spawn" && args.len() == 1 {
+            let mut stack = None;
+            let mut r = recv;
+            let mut ok = false;
+            loop {
+                match r {
+                    Expr::MCall(inner, bm, _, ba) if (bm == "stack_size" || bm == "name") && ba.len() == 1 => {
+                        if bm == "stack_size" && stack.is_none() {
+                            stack = Some(ba[0].clone());
+                        }
+                        r = inner;
+                    }
+                    Expr::Call(n, _, ca) if ca.is_empty() && (n == "Builder::new" || n.ends_with("thread::Builder::new")) => {
+                        ok = true;
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            if ok {
+                let stack_code = match stack {
+                    Some(e) => Some(self.expr_coerce(&e, &Ty::Int("usize"))?.0),
+                    None => None,
+                };
+                // a function given by name runs as a closure calling it
+                let f = match &args[0] {
+                    Expr::Var(n) if self.lookup(n).is_none() => Expr::Closure(vec![], Box::new(Expr::Call(n.clone(), vec![], vec![]))),
+                    e => e.clone(),
+                };
+                let (c, t) = self.spawn_with(&f, stack_code)?;
+                let rt = Ty::Res(Box::new(t), Box::new(Ty::Named("IoError".into())));
+                self.use_ty(&rt);
+                return Ok((format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), c), rt));
+            }
+        }
+        // slice::get_unchecked(_mut)(i or range): the element / subslice without the bounds check (in-bounds is the
+        // caller's promise, so the checked index computes the same value)
+        if matches!(m, "get_unchecked" | "get_unchecked_mut") && args.len() == 1 {
+            let mut rt = self.peek_ty(recv).map(|t| self.deep(&t));
+            while let Some(Ty::Ref(i, _)) = rt {
+                rt = Some(*i);
+            }
+            if matches!(rt, Some(Ty::Array(..) | Ty::Slice(_) | Ty::Vec(_) | Ty::Str | Ty::String)) {
+                let ix = Expr::Index(Box::new(Expr::Deref(Box::new(Expr::Ref(m.ends_with("_mut"), Box::new(recv.clone()))))), Box::new(args[0].clone()));
+                return self.expr(&Expr::Ref(m.ends_with("_mut"), Box::new(ix)), expect);
+            }
+        }
         // a temporary Option / Result with a destructor that is only looked at (`f().is_ok()`, `f().as_ref()`):
         // it lives until the enclosing statement ends
         if self.defer_temps.is_some() && matches!(m, "is_ok" | "is_err" | "is_some" | "is_none" | "as_ref" | "as_mut" | "as_deref" | "as_deref_mut") && args.is_empty() && matches!(recv, Expr::Call(..) | Expr::MCall(..) | Expr::CallE(..)) {
@@ -3905,8 +4048,21 @@ impl<'a> Fx<'a> {
         if (ADAPTERS.contains(&m) || matches!(m, "cycle" | "chain" | "map_while" | "fuse" | "peekable" | "scan")) && (is_chain(recv) || self.needs_lazy(recv)) && !self.own_method(recv, m) {
             return self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec()));
         }
+        // `f.write_str(s)` on a Formatter writes s as it is: `write!(f, "{}", s)`
+        if (m == "write_str" || m == "pad") && args.len() == 1 && !self.own_method(recv, m) {
+            let (_, rt) = self.expr(recv, None)?;
+            let fmt_recv = match self.deep(&rt) {
+                Ty::Formatter => true,
+                Ty::Ref(i, _) => matches!(*i, Ty::Formatter) || matches!(&*i, Ty::Ref(j, _) if matches!(**j, Ty::Formatter)),
+                _ => false,
+            };
+            if fmt_recv {
+                return self.expr(&Expr::Write(Box::new(recv.clone()), false, "{}".into(), args.to_vec()), expect);
+            }
+        }
         // f.debug_struct("Name").field("a", &a).finish() and friends
-        if m == "finish" && args.is_empty() {
+        if (m == "finish" || m == "finish_non_exhaustive") && args.is_empty() {
+            DEBUG_NON_EXHAUSTIVE.with(|c| c.set(m == "finish_non_exhaustive"));
             if let Some(r) = self.debug_builder(recv)? {
                 return Ok(r);
             }
@@ -4307,7 +4463,16 @@ impl<'a> Fx<'a> {
                 return Ok((format!("({{ {}* __h = &{}; pthread_join((pthread_t)__h->m_th, 0); ({}){{ .tag = 0{} }}; }})", cty(&bt), bc, cty(&rt), v), rt));
             }
         }
-        if (bt.is_int() || bt == Ty::Bool) && matches!(m, "fetch_add" | "fetch_sub" | "fetch_or" | "fetch_and" | "load" | "store" | "swap") && !args.is_empty() || (m == "load" && args.len() == 1) {
+        if (bt.is_int() || bt == Ty::Bool || matches!(bt, Ty::Ptr(..))) && matches!(m, "compare_exchange" | "compare_exchange_weak") && args.len() == 4 && (lv || bc.starts_with("(*")) {
+            // atomics: compare_exchange(current, new, success, failure) -> Result<previous, actual>
+            let (cur, _) = self.expr_coerce(&args[0], &bt)?;
+            let (new, _) = self.expr_coerce(&args[1], &bt)?;
+            let rt = Ty::Res(Box::new(bt.clone()), Box::new(bt.clone()));
+            self.use_ty(&rt);
+            let weak = if m == "compare_exchange_weak" { 1 } else { 0 };
+            return Ok((format!("({{ {0} __e = {1}; int __ok = __atomic_compare_exchange_n(&{2}, &__e, {3}, {4}, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); ({5}){{ .tag = !__ok, .u.ok = __e }}; }})", cty(&bt), cur, bc, new, weak, cty(&rt)), rt));
+        }
+        if (bt.is_int() || bt == Ty::Bool || matches!(bt, Ty::Ptr(..)) && matches!(m, "load" | "store" | "swap")) && matches!(m, "fetch_add" | "fetch_sub" | "fetch_or" | "fetch_and" | "fetch_xor" | "fetch_max" | "fetch_min" | "load" | "store" | "swap") && !args.is_empty() || (m == "load" && args.len() == 1) {
             // atomics: the Ordering argument is accepted and treated as SeqCst
             if !(lv || bc.starts_with("(*")) {
                 return Err(format!("atomic .{}() needs a place", m));
@@ -4322,6 +4487,8 @@ impl<'a> Fx<'a> {
                         "fetch_add" => format!("__atomic_fetch_add(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
                         "fetch_sub" => format!("__atomic_fetch_sub(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
                         "fetch_or" => format!("__atomic_fetch_or(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
+                        "fetch_xor" => format!("__atomic_fetch_xor(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
+                        "fetch_max" | "fetch_min" => format!("({{ {0}* __p = &{1}; {0} __v = {2}, __o = __atomic_load_n(__p, __ATOMIC_SEQ_CST); while (!(__o {3} __v ? 1 : __atomic_compare_exchange_n(__p, &__o, __v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))) {{}} __o; }})", cty(&bt), bc, v, if m == "fetch_max" { ">=" } else { "<=" }),
                         _ => format!("__atomic_fetch_and(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
                     }
                 }
@@ -5086,6 +5253,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
     }
 
     fn debug_builder(&mut self, recv: &Expr) -> R<Option<(String, Ty)>> {
+        let non_exhaustive = DEBUG_NON_EXHAUSTIVE.with(|c| c.replace(false));
         let mut steps: Vec<(&str, &[Expr])> = Vec::new();
         let mut e = recv;
         let (fexpr, kind, kargs) = loop {
@@ -5153,7 +5321,12 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 _ => return Ok(None),
             }
         }
-        if n == 0 {
+        if non_exhaustive {
+            // finish_non_exhaustive: `S { .. }` / `S { a: 1, .. }`
+            parts.push(lit(if n == 0 { &open } else { sep }));
+            parts.push(lit(".."));
+            parts.push(lit(&close));
+        } else if n == 0 {
             parts.push(lit(match kind {
                 "debug_struct" | "debug_tuple" => &name,
                 "debug_list" => "[]",
@@ -5759,6 +5932,15 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 return self.method(&inner, mm, &[], &[], None);
             }
             (Ty::Int(_), "next_power_of_two", 0) => (format!("({{ {0} __v = {1}, __p = 1; while (__p < __v) __p <<= 1; __p; }})", ct, c), t.clone()),
+            // isqrt: the floor square root, exact (a float estimate corrected with division, so no overflow)
+            (Ty::Int(_), "isqrt", 0) => {
+                let ct = cty(&t);
+                (format!("({{ {0} __x = {1}; {0} __r = ({0})sqrtl((long double)__x); while (__r > 0 && __r > __x / __r) __r--; while ((__r + 1) <= __x / (__r + 1)) __r++; __r; }})", ct, c), t.clone())
+            }
+            (Ty::Int(_), "ilog10" | "ilog", _) if (m == "ilog10" && args.is_empty()) || (m == "ilog" && args.len() == 1) => {
+                let base = if m == "ilog" { arg(self, 0, &t)? } else { "10".to_string() };
+                (format!("({{ {0} __v = {1}, __b = {2}; if (__v <= 0 || __b < 2) fl_panic(\"argument of integer logarithm must be positive\"); uint32_t __r = 0; while (__v >= __b) {{ __v /= __b; __r++; }} __r; }})", ct, c, base), Ty::Int("u32"))
+            }
             (Ty::Int(_), "ilog2", 0) => (format!("((uint32_t)(63 - __builtin_clzll((uint64_t)({}))))", c), Ty::Int("u32")),
             (Ty::Int(_), "rem_euclid", 1) => {
                 let o = arg(self, 0, &t)?;
@@ -6183,7 +6365,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     }
                     ("flush", 0) => {
                         let rt = rt_io(self, Ty::Unit);
-                        (format!("({{ fflush(stdout); ({}){{ .tag = 0 }}; }})", cty(&rt)), rt)
+                        let fp = if n == "File" { format!("(FILE*)(uintptr_t)({}).m_f", c) } else { "stdout".into() };
+                        (format!("({{ fflush({}); ({}){{ .tag = 0 }}; }})", fp, cty(&rt)), rt)
                     }
                     ("write" | "write_all", 1) => {
                         let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
@@ -6191,7 +6374,9 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                         let (b, _) = self.expr_coerce(&args[0], &st)?;
                         let rt = rt_io(self, if m == "write" { Ty::Int("usize") } else { Ty::Unit });
                         let val = if m == "write" { ".u.ok = __b.len" } else { ".tag = 0" };
-                        (format!("({{ {} __b = {}; fwrite(__b.p, 1, __b.len, stdout); ({}){{ {} }}; }})", cty(&st), b, cty(&rt), val), rt)
+                        // a File writes to its own FILE*, stdout / Stdout to stdout
+                        let fp = if n == "File" { format!("(FILE*)(uintptr_t)({}).m_f", c) } else { "stdout".into() };
+                        (format!("({{ {} __b = {}; fwrite(__b.p, 1, __b.len, {}); ({}){{ {} }}; }})", cty(&st), b, fp, cty(&rt), val), rt)
                     }
                     _ => return Err(format!("no method `{}` on {}", m, n)),
                 }
@@ -6247,6 +6432,13 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     let a = self.flstr_arg(Some(&args[0]))?;
                     (format!("({{ {} {} {}; }})", bind, push(&a), tail), ret_ty)
                 }
+                // env(k, v): set for the child only (kept as k, v pairs, applied around the run)
+                ("env", 2) => {
+                    let k = self.flstr_arg(Some(&args[0]))?;
+                    let v = self.flstr_arg(Some(&args[1]))?;
+                    let pushe = |x: &str| format!("{{ fl_str __a = {}; __c->m_envs.p = fl_grow(__c->m_envs.p, &__c->m_envs.cap, __c->m_envs.len + 1, sizeof(fl_string)); __c->m_envs.p[__c->m_envs.len++] = fl_str_from(__a.p, __a.len); }}", x);
+                    (format!("({{ {} {} {} {}; }})", bind, pushe(&k), pushe(&v), tail), ret_ty)
+                }
                 ("args", 1) => {
                     // any sequence or iterator of string-likes: each one pushed
                     let src = &args[0];
@@ -6275,7 +6467,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     } else {
                         format!("{0} __r = {{ .m_code = __code }};", cty(&ok))
                     };
-                    (format!("({{ {} uint64_t __n = __c->m_args.len; char** __av = malloc((__n + 2) * sizeof(char*)); __av[0] = fl_str_nul((fl_str){{ __c->m_prog.p, __c->m_prog.len }}); for (uint64_t __j = 0; __j < __n; __j++) __av[__j + 1] = fl_str_nul((fl_str){{ __c->m_args.p[__j].p, __c->m_args.p[__j].len }}); __av[__n + 1] = 0; fl_string __o = {{ 0 }}, __e2 = {{ 0 }}; int32_t __code = 0; int __e = fl_run(__av, {}, &__o, &__e2, &__code); for (uint64_t __j = 0; __j <= __n; __j++) free(__av[__j]); free(__av); {} __e ? ({}){{ .tag = 1, .u.err = {{ __e }} }} : ({}){{ .tag = 0, .u.ok = __r }}; }})", bind, if capture { 1 } else { 0 }, fill, cty(&rt), cty(&rt)), rt)
+                    (format!("({{ {} uint64_t __n = __c->m_args.len; char** __av = malloc((__n + 2) * sizeof(char*)); __av[0] = fl_str_nul((fl_str){{ __c->m_prog.p, __c->m_prog.len }}); for (uint64_t __j = 0; __j < __n; __j++) __av[__j + 1] = fl_str_nul((fl_str){{ __c->m_args.p[__j].p, __c->m_args.p[__j].len }}); __av[__n + 1] = 0; fl_string __o = {{ 0 }}, __e2 = {{ 0 }}; int32_t __code = 0; uint64_t __ne = __c->m_envs.len / 2; char** __old = __ne ? calloc(__ne, sizeof(char*)) : 0; for (uint64_t __j = 0; __j < __ne; __j++) {{ char* __k = fl_str_nul((fl_str){{ __c->m_envs.p[2*__j].p, __c->m_envs.p[2*__j].len }}); char* __v = fl_str_nul((fl_str){{ __c->m_envs.p[2*__j+1].p, __c->m_envs.p[2*__j+1].len }}); const char* __g = getenv(__k); __old[__j] = __g ? strdup(__g) : 0; setenv(__k, __v, 1); free(__k); free(__v); }} int __e = fl_run(__av, {}, &__o, &__e2, &__code); for (uint64_t __j = 0; __j < __ne; __j++) {{ char* __k = fl_str_nul((fl_str){{ __c->m_envs.p[2*__j].p, __c->m_envs.p[2*__j].len }}); if (__old[__j]) {{ setenv(__k, __old[__j], 1); free(__old[__j]); }} else unsetenv(__k); free(__k); }} free(__old); for (uint64_t __j = 0; __j <= __n; __j++) free(__av[__j]); free(__av); {} __e ? ({}){{ .tag = 1, .u.err = {{ __e }} }} : ({}){{ .tag = 0, .u.ok = __r }}; }})", bind, if capture { 1 } else { 0 }, fill, cty(&rt), cty(&rt)), rt)
                 }
                 _ => return Ok(None),
             }));
@@ -6284,7 +6476,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
         let inner = match &t { Ty::Ref(i, _) => named(&self.resolve(i)), _ => String::new() };
         if (n == "FlScope" || inner == "FlScope") && m == "spawn" && args.len() == 1 {
             let sc = if n == "FlScope" { format!("(&{})", c) } else { c.to_string() };
-            return Ok(Some(self.spawn_in(&args[0], Some(&sc))?));
+            return Ok(Some(self.spawn_in(&args[0], Some(&sc), None)?));
         }
         Ok(Some(match (n.as_str(), m, args.len()) {
             ("FlInstant", "elapsed", 0) => (format!("(fl_now_us(1) - ({}).m_us)", c), Ty::Int("u64")),
@@ -6537,6 +6729,14 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     _ => format!("fl_path_stem_ext(__s, &__o, {})", if m == "extension" { 1 } else { 0 }),
                 };
                 (format!("({{ fl_str __s = {}; fl_str __o; {} ? {} : {}; }})", s, call, opt_some(&rtc, "__o"), opt_none(&rtc)), rt)
+            }
+            // Path::ancestors: the path, its parent, its parent's parent, ... (an iterator object of &Path)
+            ("ancestors", 0) => {
+                let vt = Ty::Vec(Box::new(Ty::Str));
+                let it = Ty::App("FlIter".into(), vec![Ty::Str]);
+                self.use_ty(&vt);
+                self.use_ty(&it);
+                (format!("({{ fl_str __s = {}; {} __v = {{ 0 }}; for (;;) {{ __v.p = fl_grow(__v.p, &__v.cap, __v.len + 1, sizeof *__v.p); __v.p[__v.len++] = __s; fl_str __o; if (!fl_path_parent(__s, &__o)) break; __s = __o; }} ({}){{ .m_v = __v, .m_lo = 0, .m_hi = __v.len }}; }})", s, cty(&vt), cty(&it)), it)
             }
             ("join", 1) => {
                 let b = self.flstr_arg(Some(&args[0]))?;
@@ -6949,6 +7149,12 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let rt = Ty::Res(Box::new(Ty::Int("usize")), Box::new(Ty::Int("usize")));
                 self.use_ty(&rt);
                 (wrap(format!("{0} uint64_t __lo = 0, __hi = {1}; int __found = 0; while (__lo < __hi) {{ uint64_t __m = __lo + (__hi - __lo) / 2; int __c = {2}; if (__c == 0) {{ __lo = __m; __found = 1; break; }} if (__c < 0) __lo = __m + 1; else __hi = __m; }} __found ? ({3}){{ .tag = 0, .u.ok = __lo }} : ({3}){{ .tag = 1, .u.err = __lo }};", x, len, cmp, cty(&rt))), rt)
+            }
+            // partition_point(pred): the first index where pred is false (pred holds on a prefix)
+            ("partition_point", 1) => {
+                let f = self.callable(&args[0])?;
+                let (r, _) = self.invoke(&f, vec![(format!("(&{}[__m])", p), Ty::Ref(Box::new(el.clone()), false))])?;
+                (wrap(format!("uint64_t __lo = 0, __hi = {0}; while (__lo < __hi) {{ uint64_t __m = __lo + (__hi - __lo) / 2; if ({1}) __lo = __m + 1; else __hi = __m; }} __lo;", len, r)), Ty::Int("usize"))
             }
             ("binary_search", 1) => {
                 let (x, _) = self.expr_coerce(&args[0], &Ty::Ref(Box::new(el.clone()), false))?;
@@ -8199,4 +8405,9 @@ fn rust_zst(fx: &Fx, t: &Ty) -> bool {
 pub fn addr_expr(c: &str) -> bool {
     let t = c.trim_start_matches('(');
     t.starts_with('&') && !t.starts_with("&&")
+}
+
+thread_local! {
+    // the debug builder chain being finished ends in finish_non_exhaustive()
+    static DEBUG_NON_EXHAUSTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
