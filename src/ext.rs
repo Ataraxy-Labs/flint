@@ -684,6 +684,22 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // a C place: a local, a static, or something reached through a deref or index, not a unit struct's
+    // value written by its name (`A`), which is a temporary
+    pub fn is_place(&self, e: &Expr) -> bool {
+        if !is_lvalue(e) {
+            return false;
+        }
+        let mut root = e;
+        while let Expr::Field(b, _) = root {
+            root = b;
+        }
+        match root {
+            Expr::Var(n) => self.lookup(n).is_some() || self.g.statics.contains_key(n),
+            _ => true,
+        }
+    }
+
     fn adapt_receiver(&mut self, mut c: String, t: Ty, lv: bool, sk: SelfKind, owner: &Ty) -> R<String> {
         if std::mem::take(&mut self.recv_exact) {
             let want = match sk {
@@ -700,7 +716,7 @@ impl<'a> Fx<'a> {
                 self.unify(owner, &t, "method receiver")?;
                 let rt = self.raw(&t);
                 self.use_ty(&rt);
-                return Ok(if sk == SelfKind::Value { c } else if lv { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&rt), c) });
+                return Ok(if sk == SelfKind::Value { c } else if lv && !addr_expr(&c) { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&rt), c) });
             }
         }
         let mut t = self.resolve(&t);
@@ -708,7 +724,7 @@ impl<'a> Fx<'a> {
         if let (Ty::Ref(oi, _), SelfKind::Ref | SelfKind::RefMut, Ty::Ref(ti, _)) = (self.resolve(owner), sk, &t) {
             if !matches!(self.resolve(&oi), Ty::Ref(..) | Ty::Dyn(_)) && !matches!(self.resolve(ti), Ty::Ref(..)) && self.fits(&oi, ti) {
                 self.unify(&oi, ti, "method receiver")?;
-                return Ok(if lv { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) });
+                return Ok(if lv && !addr_expr(&c) { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) });
             }
         }
         // an impl for [T] called on an array or Vec: pass a slice of it
@@ -744,7 +760,7 @@ impl<'a> Fx<'a> {
                     }
                     if self.fits(&oi, &t2) && !matches!(self.resolve(&oi), Ty::Ref(..)) {
                         self.unify(&oi, &t2, "method receiver")?;
-                        return Ok(if lv && c2 == c { format!("(&{})", c2) } else if c2 != c { c2.strip_prefix("(*").and_then(|x| x.strip_suffix(')')).map(|x| x.to_string()).unwrap_or_else(|| format!("(&{})", c2)) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t2), c2) });
+                        return Ok(if lv && c2 == c && !addr_expr(&c2) { format!("(&{})", c2) } else if c2 != c { c2.strip_prefix("(*").and_then(|x| x.strip_suffix(')')).map(|x| x.to_string()).unwrap_or_else(|| format!("(&{})", c2)) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t2), c2) });
                     }
                     match t2.clone() {
                         Ty::Ref(i, _) if !matches!(self.resolve(&i), Ty::Slice(_)) => {
@@ -803,7 +819,7 @@ impl<'a> Fx<'a> {
                 if matches!(self.resolve(&t), Ty::Unit | Ty::Never) {
                     return Ok(format!("({{ {}; (void*)&fl_unit; }})", c));
                 }
-                Ok(if lv { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) })
+                Ok(if lv && !addr_expr(&c) { format!("(&{})", c) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t), c) })
             }
         }
     }
@@ -3676,7 +3692,7 @@ impl<'a> Fx<'a> {
                             let mut map: HashMap<String, Ty> = HashMap::new();
                             match_ty(&st, &self.deep(&t0), &mut map);
                             let gargs: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
-                            let lv = is_lvalue(recv) || c0.starts_with("(*");
+                            let lv = self.is_place(recv) || c0.starts_with("(*");
                             return self.call_fn(&name, gargs, Some((c0, t0, lv)), args, expect);
                         }
                     }
@@ -3728,7 +3744,7 @@ impl<'a> Fx<'a> {
                         match_ty(st, &bt0, &mut map);
                     }
                     let gargs: Vec<Ty> = f.generics.iter().map(|g| map.get(g).cloned().unwrap_or_else(|| self.new_var())).collect();
-                    let lv = is_lvalue(recv) || bc0.starts_with("(*");
+                    let lv = self.is_place(recv) || bc0.starts_with("(*");
                     return self.call_fn(&name, gargs, Some((bc0, bt0, lv)), args, expect);
                 }
                 bc0 = format!("(*{})", bc0);
@@ -3763,7 +3779,7 @@ impl<'a> Fx<'a> {
             }
         }
         let (bc, bt) = self.deref_code(&rc, &rt);
-        let lv = is_lvalue(recv) || bc.starts_with("(*");
+        let lv = self.is_place(recv) || bc.starts_with("(*");
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) | Ty::Rc(d) = &bt {
             if let Ty::Dyn(tr) = &**d {
@@ -4010,7 +4026,7 @@ impl<'a> Fx<'a> {
                                         let at = Ty::Ref(Box::new(t0.clone()), sk == SelfKind::RefMut);
                                         self.use_ty(&t0);
                                         let lv0 = (lv && c0 == rc) || c0.starts_with("(*");
-                                        (if lv0 { format!("(&{})", c0) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t0), c0) }, at)
+                                        (if lv0 && !addr_expr(&c0) { format!("(&{})", c0) } else { format!("(&(({}[1]){{ {} }})[0])", cty(&t0), c0) }, at)
                                     } else {
                                         (c0.clone(), t0.clone())
                                     };
@@ -7115,4 +7131,10 @@ fn rust_zst(fx: &Fx, t: &Ty) -> bool {
         return false;
     }
     matches!(t, Ty::Unit) || matches!(rust_layout(&t, fx.g), Some((0, _, _)))
+}
+
+// C code that computes an address (`&x`, `(&x)`): a value, not a place, so its own address needs a temporary
+pub fn addr_expr(c: &str) -> bool {
+    let t = c.trim_start_matches('(');
+    t.starts_with('&') && !t.starts_with("&&")
 }
