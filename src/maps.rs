@@ -705,7 +705,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             pre.push_str(&format!("{}* {} = &({}); ", cty(&recv.1), rv, recv.0));
             rv = format!("(*{})", rv);
         } else {
-            pre.push_str(&format!("{} {} = {}; ", cty(&recv.1), rv, recv.0));
+            pre.push_str(&format!("{}; ", vdecl(&self.resolve(&recv.1), &rv, &recv.0)));
         }
         let r = self.call_fn_pub(name, gargs, Some((rv, recv.1, true)), &names);
         self.scopes.pop();

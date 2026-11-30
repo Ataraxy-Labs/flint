@@ -8,6 +8,7 @@ pub enum Tok {
     Int(String),
     Float(String),
     Str(String),
+    DocStr(String),
     Char(u32),
     ByteStr(String),
     Lifetime(String),
@@ -92,7 +93,12 @@ fn scan_tracked(t: &[Tok]) -> std::collections::HashSet<String> {
                 if a == "track_caller" {
                     // the fn this attribute sits on: past other attributes and qualifiers
                     let mut k = i + 4;
-                    while k + 1 < t.len() && k < i + 64 {
+                    while k + 1 < t.len() && k < i + 512 {
+                        if t[k] == Tok::P("#") && (t.get(k + 1) == Some(&Tok::P("[")) || (t.get(k + 1) == Some(&Tok::P("!")) && t.get(k + 2) == Some(&Tok::P("[")))) {
+                            k += if t.get(k + 1) == Some(&Tok::P("!")) { 2 } else { 1 };
+                            k += tree_len(t, k).max(1);
+                            continue;
+                        }
                         match (&t[k], &t[k + 1]) {
                             (Tok::Ident(f), Tok::Ident(n)) if f == "fn" => {
                                 out.insert(n.clone());
@@ -269,12 +275,32 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
             }
         }
         if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            let start = i;
+            let inner = b.get(i + 2) == Some(&b'!');
+            let outer = b.get(i + 2) == Some(&b'/') && b.get(i + 3) != Some(&b'/');
+            let content_start = i + 3;
             while i < b.len() && b[i] != b'\n' {
                 i += 1;
+            }
+            if inner || outer {
+                let doc = src[content_start..i].to_string();
+                let emit: &[Tok] = if inner {
+                    &[Tok::P("#"), Tok::P("!"), Tok::P("["), Tok::Ident("doc".into()), Tok::P("="), Tok::DocStr(doc), Tok::P("]")]
+                } else {
+                    &[Tok::P("#"), Tok::P("["), Tok::Ident("doc".into()), Tok::P("="), Tok::DocStr(doc), Tok::P("]")]
+                };
+                for tk in emit {
+                    pos.push(start);
+                    toks.push(tk.clone());
+                }
             }
             continue;
         }
         if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+            let start = i;
+            let inner = b.get(i + 2) == Some(&b'!');
+            let outer = b.get(i + 2) == Some(&b'*') && b.get(i + 3) != Some(&b'*') && b.get(i + 3) != Some(&b'/');
+            let content_start = start + 3;
             i += 2;
             let mut depth = 1;
             while i + 1 < b.len() && depth > 0 {
@@ -288,8 +314,23 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
                     i += 1;
                 }
             }
-            if depth > 0 {
+            let content_end = if depth == 0 {
+                i - 2
+            } else {
                 i = b.len();
+                b.len()
+            };
+            if (inner || outer) && content_end >= content_start {
+                let doc = src[content_start..content_end].to_string();
+                let emit: &[Tok] = if inner {
+                    &[Tok::P("#"), Tok::P("!"), Tok::P("["), Tok::Ident("doc".into()), Tok::P("="), Tok::DocStr(doc), Tok::P("]")]
+                } else {
+                    &[Tok::P("#"), Tok::P("["), Tok::Ident("doc".into()), Tok::P("="), Tok::DocStr(doc), Tok::P("]")]
+                };
+                for tk in emit {
+                    pos.push(start);
+                    toks.push(tk.clone());
+                }
             }
             continue;
         }
@@ -735,6 +776,9 @@ pub struct Parser<'a> {
     last_binds: Vec<(String, Ty)>, // every `Name = T` binding seen by the last type_args
     self_box: bool,        // the last method parsed takes `self: Box<Self>`
     self_wrap: Option<Ty>,  // the last method parsed takes self through nested pointers: `self: &Box<Rc<Self>>` (the type under the reference)
+    var_scopes: Vec<HashMap<String, String>>,
+    var_seq: usize,
+    fn_has_macro: bool,
     const_toks: std::rc::Rc<HashMap<String, Option<Vec<Tok>>>>, // `const NAME: T = <tokens>;` (None: the name is ambiguous)
     enum_discr: HashMap<String, i64>,                           // "Enum::Variant" -> discriminant, for constant evaluation
     const_env: std::cell::RefCell<Vec<HashMap<String, Expr>>>,  // locals of the const fn being evaluated
@@ -781,6 +825,14 @@ fn tok_text(t: &Tok) -> String {
         Tok::Ident(s) => s.strip_suffix("__r").map(|b| format!("r#{}", b)).unwrap_or_else(|| s.clone()),
         Tok::Int(s) | Tok::Float(s) => s.clone(),
         Tok::Str(s) => format!("{:?}", s),
+        Tok::DocStr(s) => {
+            let mut h = 0usize;
+            while s.contains(&format!("\"{}", "#".repeat(h))) {
+                h += 1;
+            }
+            let hashes = "#".repeat(h);
+            format!("r{}\"{}\"{}", hashes, s, hashes)
+        }
         Tok::ByteStr(s) => format!("b{:?}", s),
         Tok::Char(c) => format!("{:?}", char::from_u32(*c).unwrap_or('?')),
         Tok::Lifetime(l) => format!("'{}", l),
@@ -973,7 +1025,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
-    let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None };
+    let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, var_scopes: vec![], var_seq: 0, fn_has_macro: false };
     if lx.toks.iter().any(|x| matches!(x, Tok::Ident(n) if n == "track_caller")) {
         TRACKED_NAMES.with(|t| *t.borrow_mut() = scan_tracked(&lx.toks));
     }
@@ -982,6 +1034,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
     while p.peek() != &Tok::Eof {
         p.bounds.clear();
         p.skip_attrs()?;
+        if p.peek() == &Tok::Eof {
+            break;
+        }
         p.vis();
         if std::mem::take(&mut p.cfg_off) {
             p.skip_item();
@@ -1008,7 +1063,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.i += 1; // unsafe extern "C" { .. }
         }
         if p.fn_qualifiers_then_fn() {
-            let f = p.func(None, vec![], None)?;
+            let mut f = p.func(None, vec![], None)?;
+            if !p.mod_names.is_empty() && !f.name.contains("::") && (p.seen_types.contains(&f.name) || p.dup_items.contains(&f.name)) {
+                f.name = format!("{}::{}", p.mod_names.join("::"), f.name);
+            }
             if !p.mod_names.is_empty() {
                 FN_MODS.lock().unwrap().insert(f.name.clone(), p.mod_names.join("::"));
             }
@@ -1056,6 +1114,74 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             };
             p.where_clause()?;
             p.impl_assoc_bounds = std::mem::take(&mut p.assoc_bound_pos);
+            // `where Xs: Add<Ys, Output = Rec>` where `Rec` is not in the impl header: `Rec` is `<Xs as Add<Ys>>::Output`
+            let mut impl_wmap: HashMap<String, Ty> = HashMap::new();
+            let header_str = format!("{:?} {:?}", target, first_trait);
+            for (bn, ba, bpos) in p.impl_assoc_bounds.clone() {
+                let save = p.i;
+                p.i = bpos;
+                let rhs = p.ty();
+                p.gt = false;
+                p.i = save;
+                if let Ok(Ty::Param(rec)) = rhs {
+                    if !header_str.contains(&format!("Param({:?})", rec)) {
+                        let mut k = bpos.saturating_sub(2);
+                        let mut d = 0i32;
+                        let mut open = None;
+                        while k > 0 {
+                            k -= 1;
+                            match &p.t[k] {
+                                Tok::P(">") => d += 1,
+                                Tok::P(">>") => d += 2,
+                                Tok::P("<") => {
+                                    if d == 0 {
+                                        open = Some(k);
+                                        break;
+                                    }
+                                    d -= 1;
+                                }
+                                Tok::P("{") | Tok::P(";") => break,
+                                _ => {}
+                            }
+                        }
+                        let mut targs = Vec::new();
+                        if let Some(op) = open {
+                            let mut d2 = 0i32;
+                            let mut toks = Vec::new();
+                            for tk in p.t.iter().skip(op) {
+                                match tk {
+                                    Tok::P("<") => d2 += 1,
+                                    Tok::P(">") => d2 -= 1,
+                                    Tok::P(">>") if d2 == 1 => {
+                                        toks.push(Tok::P(">"));
+                                        d2 = 0;
+                                        break;
+                                    }
+                                    Tok::P(">>") => d2 -= 2,
+                                    Tok::P("{") | Tok::P(";") | Tok::Eof => break,
+                                    _ => {}
+                                }
+                                toks.push(tk.clone());
+                                if d2 == 0 {
+                                    break;
+                                }
+                            }
+                            if d2 == 0 && toks.first() == Some(&Tok::P("<")) {
+                                let mut sp = p.sub_parser(&toks);
+                                if let Ok(a) = sp.type_args() {
+                                    targs = a;
+                                }
+                            }
+                        }
+                        let base = if targs.is_empty() {
+                            Ty::Param(bn)
+                        } else {
+                            Ty::App("__tr".into(), std::iter::once(Ty::Param(bn)).chain(targs).collect())
+                        };
+                        impl_wmap.insert(rec, Ty::Assoc(Box::new(base), ba));
+                    }
+                }
+            }
             // `impl Tr for <i32 as Int>::T`: the projection of an impl seen earlier
             let target = match &target {
                 Ty::Assoc(b, an) => prog.assoc.iter().find(|a| a.0 == type_key(b) && &a.1 == an).map(|a| a.2.clone()).unwrap_or(target.clone()),
@@ -1075,6 +1201,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.self_name = Some(owner.clone());
             while !p.eat("}") {
                 p.skip_attrs()?;
+                if p.eat("}") {
+                    break;
+                }
                 if std::mem::take(&mut p.cfg_off) {
                     p.skip_item();
                     continue;
@@ -1096,7 +1225,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     if p.eat("=") {
                         let at = p.ty();
                         p.gparams = saved_g.clone();
-                        let at = at?;
+                        let mut at = at?;
+                        if !impl_wmap.is_empty() {
+                            at = subst_params(&at, &impl_wmap);
+                        }
                         // the GAT's own parameters ride along in the generics list, marked with '@'
                         let mut ig2 = ig.clone();
                         ig2.extend(own_g.iter().map(|g| format!("@{}", g)));
@@ -1146,6 +1278,13 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 p.self_box = false;
                 p.self_wrap = None;
                 let mut f = p.func(Some(owner.clone()), ig.clone(), Some(target.clone()))?;
+                if !impl_wmap.is_empty() {
+                    f.ret = subst_params(&f.ret, &impl_wmap);
+                    for (_, pt) in &mut f.params {
+                        *pt = subst_params(pt, &impl_wmap);
+                    }
+                    f.assoc_bounds.retain(|(_, _, t)| !matches!(t, Ty::Param(n) if impl_wmap.contains_key(n)));
+                }
                 f.trait_name = trait_name.clone();
                 if trait_name.is_some() {
                     f.trait_args = prog.impl_targs.last().cloned().unwrap_or_default();
@@ -1237,6 +1376,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             let mut tr = Trait { const_defaults: vec![], name: name.clone(), generics: tgen.clone(), required: vec![], defaults: vec![], sigs: vec![], supers };
             while !p.eat("}") {
                 p.skip_attrs()?;
+                if p.eat("}") {
+                    break;
+                }
                 if std::mem::take(&mut p.cfg_off) {
                     p.skip_item();
                     continue;
@@ -1290,6 +1432,12 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             let mut out = Vec::new();
             p.use_tree(String::new(), &mut out);
             p.eat(";");
+            for (local, full) in &out {
+                if matches!(full.trim_start_matches("std::").trim_start_matches("core::").trim_start_matches("alloc::"), "option::IntoIter" | "vec::IntoIter" | "array::IntoIter") {
+                    p.aliases.insert(local.clone(), Ty::App("FlIter".into(), vec![Ty::Param("__T".into())]));
+                    p.alias_params.insert(local.clone(), vec!["__T".into()]);
+                }
+            }
             prog.uses.extend(out);
         } else if p.is_kw("mod") && matches!(p.peek_at(2), Tok::P("{")) {
             p.i += 3; // mod NAME {  ... the closing brace is skipped below
@@ -1320,6 +1468,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.i += 3;
             while !p.eat("}") {
                 p.skip_attrs()?;
+                if p.eat("}") {
+                    break;
+                }
                 if std::mem::take(&mut p.cfg_off) {
                     p.skip_item();
                     continue;
@@ -1391,6 +1542,38 @@ pub fn parse(lx: &Lexed) -> R<Program> {
     prog.uses.extend(std::mem::take(&mut p.local_uses));
     prog.bounds = std::mem::take(&mut p.fn_bounds);
     prog.funcs.extend(std::mem::take(&mut p.extra_funcs));
+    // extern declarations whose definition is provided locally (e.g. `#[no_mangle] fn` in a module):
+    // bind the extern name to a forwarding shim (preserving #[track_caller] declaration site for fn-ptr calls)
+    let mut keep_externs = Vec::new();
+    for mut ef in std::mem::take(&mut prog.externs) {
+        let local_target = prog.funcs.iter().find(|f| f.name != ef.name && f.name.rsplit("::").next() == Some(ef.name.as_str())).map(|f| f.name.clone());
+        if let Some(target) = local_target {
+            if !prog.funcs.iter().any(|f| f.name == ef.name) {
+                let mut params = Vec::new();
+                let mut call_args = Vec::new();
+                for (k, (_, pt)) in ef.params.iter().enumerate() {
+                    let pn = format!("__ep{}", k);
+                    params.push((Pat::Bind(pn.clone()), pt.clone()));
+                    call_args.push(Expr::Var(pn));
+                }
+                let call = Expr::Call(target, vec![], call_args);
+                let mut stmts = Vec::new();
+                let tail = if let Some(Stmt::Expr(decl_loc)) = ef.body.stmts.first().cloned() {
+                    stmts.push(Stmt::Let(Pat::Bind("__caller_loc".into()), None, Some(Expr::Macro("__caller".into(), vec![decl_loc]))));
+                    Expr::Macro("__track".into(), vec![call, Expr::Var("__caller_loc".into())])
+                } else {
+                    call
+                };
+                ef.params = params;
+                ef.trait_name = None;
+                ef.body = Block { stmts, tail: Some(Box::new(tail)) };
+                prog.funcs.push(ef);
+                continue;
+            }
+        }
+        keep_externs.push(ef);
+    }
+    prog.externs = keep_externs;
     if !prog.funcs.iter().any(|f| f.name == "main") {
         // `use path::to::f as main;`
         if let Some((_, full)) = prog.uses.iter().find(|(l, _)| l == "main").cloned() {
@@ -2163,7 +2346,7 @@ impl<'a> Parser<'a> {
             // shared ownership is modelled as a shared heap pointer; interior mutability as the value itself
             // (no reference counts and no runtime borrow checks: memory is never freed yet)
             "Rc" | "Arc" => Ty::Rc(Box::new(self.type_args()?.remove(0))),
-            "RefCell" | "Cell" => self.type_args()?.remove(0),
+            "RefCell" => self.type_args()?.remove(0),
             "Mutex" | "RwLock" => Ty::App("Mutex".into(), vec![self.type_args()?.remove(0)]),
             "AtomicUsize" => Ty::Int("usize"),
             "AtomicIsize" => Ty::Int("isize"),
@@ -2493,7 +2676,18 @@ impl<'a> Parser<'a> {
                 return Err(format!("macro {}: expected => in an arm", name));
             }
             j += 1;
-            let out = take_group(&body, &mut j)?;
+            let mut out = take_group(&body, &mut j)?;
+            if !self.var_scopes.is_empty() {
+                let mut def_map = HashMap::new();
+                for sc in &self.var_scopes {
+                    for (k, v) in sc {
+                        def_map.insert(k.clone(), v.clone());
+                    }
+                }
+                if !def_map.is_empty() {
+                    out = apply_def_scope(&out, &def_map);
+                }
+            }
             arms.push((pat, out));
             if body.get(j) == Some(&Tok::P(";")) {
                 j += 1;
@@ -3566,13 +3760,25 @@ impl<'a> Parser<'a> {
             self.fn_bounds.insert(name.clone(), all_bounds);
         }
         let has_body = !self.eat(";");
+        let saved_fhm = self.fn_has_macro;
+        let saved_vs = std::mem::take(&mut self.var_scopes);
+        if has_body {
+            let bend = (self.i + tree_len(&self.t, self.i)).min(self.t.len());
+            self.fn_has_macro = self.t[self.i..bend].iter().any(|tk| matches!(tk, Tok::Ident(w) if w == "macro_rules"));
+        } else {
+            self.fn_has_macro = false;
+        }
         let was_tracked = IN_TRACKED.with(|c| c.replace(tracked));
         let body = if has_body { self.block() } else { Ok(Block { stmts: vec![], tail: None }) };
         IN_TRACKED.with(|c| c.set(was_tracked));
+        self.fn_has_macro = saved_fhm;
+        self.var_scopes = saved_vs;
         let mut body = body?;
         if tracked && has_body {
             // the caller's location (this definition when the call did not pass one: a fn pointer, a trait object)
             body.stmts.insert(0, Stmt::Let(Pat::Bind("__caller_loc".into()), None, Some(Expr::Macro("__caller".into(), vec![location_lit(def_pos)]))));
+        } else if tracked && !has_body {
+            body.stmts.push(Stmt::Expr(location_lit(def_pos)));
         }
         if into_ret && has_body {
             body = Block { stmts: vec![], tail: Some(Box::new(Expr::Call("__into_ret".into(), vec![], vec![Expr::Block(body)]))) };
@@ -3615,7 +3821,7 @@ impl<'a> Parser<'a> {
             Tok::Int(s) => Expr::Int(s),
             Tok::Float(s) => Expr::Float(s),
             Tok::Char(c) => Expr::Char(c),
-            Tok::Str(s) => Expr::Str(s),
+            Tok::Str(s) | Tok::DocStr(s) => Expr::Str(s),
             Tok::ByteStr(s) => Expr::Ref(false, Box::new(Expr::Array(s.chars().map(|b| Expr::Int(format!("{}u8", b as u32))).collect()))),
             Tok::Ident(s) if s == "true" => Expr::Bool(true),
             Tok::Ident(s) if s == "false" => Expr::Bool(false),
@@ -3741,13 +3947,14 @@ impl<'a> Parser<'a> {
                     matches!(self.peek_at(k), Tok::Ident(_)) && matches!(self.peek_at(k + 1), Tok::P("@")) && matches!(self.peek_at(k + 2), Tok::P("..")) && matches!(self.peek_at(k + 3), Tok::P(",") | Tok::P("]"))
                 } {
                     let shared_ref = self.is_kw("ref") && !matches!(self.peek_at(1), Tok::Ident(s) if s == "mut");
+                    let mut_ref = self.is_kw("ref") && matches!(self.peek_at(1), Tok::Ident(s) if s == "mut");
                     while self.is_kw("ref") || self.is_kw("mut") {
                         self.i += 1;
                     }
                     let n = self.ident()?;
                     self.i += 2;
-                    // `ref rest @ ..` binds a shared slice: marked with a leading '&'
-                    v.push(Pat::Rest(Some(if shared_ref { format!("&{}", n) } else { n })));
+                    // `ref rest @ ..` / `ref mut rest @ ..` bind a reference to the subslice/subarray
+                    v.push(Pat::Rest(Some(if mut_ref { format!("&mut {}", n) } else if shared_ref { format!("&{}", n) } else { n })));
                 } else {
                     v.push(self.pat()?);
                 }
@@ -4040,10 +4247,68 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn lookup_var_scope(&self, name: &str) -> Option<String> {
+        for sc in self.var_scopes.iter().rev() {
+            if let Some(v) = sc.get(name) {
+                return Some(v.clone());
+            }
+        }
+        None
+    }
+
+    fn rename_pat_with(&mut self, p: &mut Pat, assigned: &mut HashMap<String, String>) {
+        let mut fresh_for = |n: &mut String| {
+            if n == "_" || n.contains("__h") || n.contains("__s") {
+                return;
+            }
+            let mapped = assigned.entry(n.clone()).or_insert_with(|| {
+                self.var_seq += 1;
+                format!("{}__s{}", n, self.var_seq)
+            }).clone();
+            if let Some(sc) = self.var_scopes.last_mut() {
+                sc.insert(n.clone(), mapped.clone());
+            }
+            *n = mapped;
+        };
+        match p {
+            Pat::Bind(n) | Pat::RefBind(n, _) => fresh_for(n),
+            Pat::Rest(Some(n)) => fresh_for(n),
+            Pat::At(n, inner) => {
+                fresh_for(n);
+                self.rename_pat_with(inner, assigned);
+            }
+            Pat::Ref(inner) => self.rename_pat_with(inner, assigned),
+            Pat::Tuple(ps) | Pat::Slice(ps) | Pat::Variant(_, ps) | Pat::Or(ps) => {
+                for q in ps {
+                    self.rename_pat_with(q, assigned);
+                }
+            }
+            Pat::Struct(_, fs, _) => {
+                for (_, q) in fs {
+                    self.rename_pat_with(q, assigned);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn rename_pat(&mut self, p: &mut Pat) {
+        if self.fn_has_macro && !self.var_scopes.is_empty() {
+            let mut assigned = HashMap::new();
+            self.rename_pat_with(p, &mut assigned);
+        }
+    }
+
     fn block(&mut self) -> R<Block> {
         // local type aliases and renamed imports are scoped to the block
         let saved_aliases = self.aliases.clone();
+        if self.fn_has_macro {
+            self.var_scopes.push(HashMap::new());
+        }
         let r = self.block_inner();
+        if self.fn_has_macro {
+            self.var_scopes.pop();
+        }
         self.aliases = saved_aliases;
         r
     }
@@ -4065,6 +4330,9 @@ impl<'a> Parser<'a> {
                 continue;
             }
             self.skip_attrs()?;
+            if self.eat("}") {
+                break;
+            }
             if std::mem::take(&mut self.cfg_off) {
                 // a configured-out statement: an if / match / loop chain spans several braces
                 let at = self.i;
@@ -4078,7 +4346,7 @@ impl<'a> Parser<'a> {
             }
             if self.eat_kw("let") {
                 PAT_TARGS.with(|p| *p.borrow_mut() = None);
-                let pat = self.pat()?;
+                let mut pat = self.pat()?;
                 let mut t = if self.eat(":") { Some(self.ty()?) } else { None };
                 // `let S::<A>(x, y) = ..`: the pattern's type arguments give the value's type
                 if t.is_none() {
@@ -4092,10 +4360,12 @@ impl<'a> Parser<'a> {
                 if self.eat_kw("else") {
                     let els = self.block()?;
                     self.expect(";")?;
+                    self.rename_pat(&mut pat);
                     stmts.push(Stmt::LetElse(pat, t, init.ok_or_else(|| self.err("let-else needs a value"))?, els));
                     continue;
                 }
                 self.expect(";")?;
+                self.rename_pat(&mut pat);
                 stmts.push(Stmt::Let(pat, t, init));
                 continue;
             }
@@ -4133,7 +4403,21 @@ impl<'a> Parser<'a> {
                 if self.expand_at(false).is_ok() {
                     let n_out = self.t.len() + inv - before;
                     let first = self.t.get(start).cloned();
-                    let declares = n_out > 0 && matches!(&first, Some(Tok::Ident(k)) if matches!(k.as_str(), "let" | "fn" | "struct" | "enum" | "impl" | "trait" | "static" | "const" | "use" | "macro_rules"));
+                    let mut declares = n_out > 0 && matches!(&first, Some(Tok::Ident(k)) if matches!(k.as_str(), "let" | "fn" | "struct" | "enum" | "impl" | "trait" | "static" | "const" | "use" | "macro_rules"));
+                    if !declares && n_out > 0 && matches!(self.t.get(start + n_out), Some(Tok::P(";") | Tok::P("}"))) {
+                        let mut d = 0i32;
+                        for tk in &self.t[start..start + n_out] {
+                            match tk {
+                                Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                                Tok::P(")") | Tok::P("]") | Tok::P("}") => d -= 1,
+                                Tok::Ident(k) if d == 0 && matches!(k.as_str(), "let" | "macro_rules" | "fn" | "struct" | "enum" | "impl" | "trait" | "static" | "const" | "use") => {
+                                    declares = true;
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
                     if declares {
                         continue;
                     }
@@ -4147,8 +4431,9 @@ impl<'a> Parser<'a> {
                 self.hoist_item();
                 continue;
             }
-            let block_like = self.block_like_start();
             let brace_macro = matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::P("!")) && matches!(self.peek_at(2), Tok::P("{"));
+            // a braced macro call in statement position is a statement of its own too (`m! {} |x| x`)
+            let block_like = self.block_like_start() || brace_macro;
             // a block-like expression statement ends at its closing brace (`match x {} (a, b)` is two
             // statements) unless a method call or `?` follows
             let e = if block_like { self.block_like_expr()? } else { self.expr()? };
@@ -4617,9 +4902,16 @@ impl<'a> Parser<'a> {
                 self.expect("]")?;
                 e = Expr::Index(Box::new(e), Box::new(ix));
                 e = track_call(e, "index", open_pos);
-            } else if self.is("(") && !matches!(e, Expr::Var(_)) {
+            } else if self.is("(") {
                 let a = self.args()?;
-                e = Expr::CallE(Box::new(e), a);
+                e = match e {
+                    Expr::Var(n) => Expr::Call(n, vec![], a),
+                    Expr::Cast(inner, Ty::App(ref tf, ref targs)) if tf == "<turbofish>" && matches!(&*inner, Expr::Var(_)) => {
+                        let Expr::Var(n) = *inner else { unreachable!() };
+                        Expr::Call(n, targs.clone(), a)
+                    }
+                    other => Expr::CallE(Box::new(other), a),
+                };
             } else if self.eat("?") {
                 e = Expr::Try(Box::new(e));
             } else {
@@ -4712,7 +5004,7 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 Ok(Expr::Char(c))
             }
-            Tok::Str(s) => {
+            Tok::Str(s) | Tok::DocStr(s) => {
                 self.i += 1;
                 Ok(Expr::Str(s))
             }
@@ -4864,6 +5156,9 @@ impl<'a> Parser<'a> {
                 }
                 if self.is("(") {
                     let a = self.args()?;
+                    if m == "default" && a.is_empty() && targs.is_empty() && matches!(t, Ty::Array(..) | Ty::Ref(..) | Ty::Slice(_) | Ty::Tuple(_) | Ty::Boxed(_) | Ty::Opt(_) | Ty::Vec(_)) {
+                        targs.push(t);
+                    }
                     return Ok(Expr::Call(name, targs, a));
                 }
                 let const_like = m.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
@@ -4927,12 +5222,19 @@ impl<'a> Parser<'a> {
                     }
                     "if" => {
                         if self.eat_kw("let") {
-                            let p = self.pat()?;
+                            let mut p = self.pat()?;
                             self.expect("=")?;
                             let e = self.cond()?;
-                            let t = self.block()?;
+                            if self.fn_has_macro {
+                                self.var_scopes.push(HashMap::new());
+                                self.rename_pat(&mut p);
+                            }
+                            let t = self.block();
+                            if self.fn_has_macro {
+                                self.var_scopes.pop();
+                            }
                             let el = self.else_part()?;
-                            return Ok(Expr::IfLet(p, Box::new(e), t, el));
+                            return Ok(Expr::IfLet(p, Box::new(e), t?, el));
                         }
                         let c = self.cond()?;
                         let t = self.block()?;
@@ -4941,21 +5243,37 @@ impl<'a> Parser<'a> {
                     }
                     "while" => {
                         if self.eat_kw("let") {
-                            let p = self.pat()?;
+                            let mut p = self.pat()?;
                             self.expect("=")?;
                             let e = self.cond()?;
-                            return Ok(Expr::WhileLet(None, p, Box::new(e), self.block()?));
+                            if self.fn_has_macro {
+                                self.var_scopes.push(HashMap::new());
+                                self.rename_pat(&mut p);
+                            }
+                            let b = self.block();
+                            if self.fn_has_macro {
+                                self.var_scopes.pop();
+                            }
+                            return Ok(Expr::WhileLet(None, p, Box::new(e), b?));
                         }
                         let c = self.cond()?;
                         return Ok(Expr::While(None, Box::new(c), self.block()?));
                     }
                     "for" => {
-                        let p = self.pat()?;
+                        let mut p = self.pat()?;
                         if !self.eat_kw("in") {
                             return Err(self.err("expected `in`"));
                         }
                         let it = self.cond()?;
-                        return Ok(Expr::For(None, p, Box::new(it), self.block()?));
+                        if self.fn_has_macro {
+                            self.var_scopes.push(HashMap::new());
+                            self.rename_pat(&mut p);
+                        }
+                        let b = self.block();
+                        if self.fn_has_macro {
+                            self.var_scopes.pop();
+                        }
+                        return Ok(Expr::For(None, p, Box::new(it), b?));
                     }
                     "loop" => return Ok(Expr::Loop(None, self.block()?)),
                     "move" if self.is("|") || self.is("||") => return self.closure(),
@@ -4970,16 +5288,24 @@ impl<'a> Parser<'a> {
                             self.skip_attrs()?;
                             let arm_off = std::mem::take(&mut self.cfg_off);
                             PAT_TARGS.with(|p| *p.borrow_mut() = None);
-                            let p = self.pat()?;
+                            let mut p = self.pat()?;
                             // `S::<A> { .. } =>`: the pattern's type arguments type the scrutinee
                             if let (Some((pn, ta)), Pat::Variant(n, _) | Pat::Struct(n, _, _)) = (PAT_TARGS.with(|x| x.borrow_mut().take()), &p) {
                                 if ascribe.is_none() && pn == *n && self.struct_names.contains(n) && ta.iter().any(|x| !matches!(x, Ty::Var(_))) {
                                     ascribe = Some(Ty::App(pn, ta));
                                 }
                             }
+                            if self.fn_has_macro {
+                                self.var_scopes.push(HashMap::new());
+                                self.rename_pat(&mut p);
+                            }
                             let guard = if self.eat_kw("if") { Some(self.guard()?) } else { None };
                             self.expect("=>")?;
-                            let body = if self.block_like_start() { self.block_like_expr()? } else { self.expr()? };
+                            let body = if self.block_like_start() { self.block_like_expr() } else { self.expr() };
+                            if self.fn_has_macro {
+                                self.var_scopes.pop();
+                            }
+                            let body = body?;
                             let blocky = matches!(body, Expr::Block(_) | Expr::If(..) | Expr::Match(..) | Expr::Loop(..) | Expr::While(..) | Expr::For(..) | Expr::IfLet(..));
                             if !arm_off {
                                 arms.push((p, guard, body));
@@ -5163,6 +5489,12 @@ impl<'a> Parser<'a> {
                     self.expect(")")?;
                     return Ok(Expr::Write(Box::new(target), s == "writeln", fmt, a));
                 }
+                if self.is("!") && s == "pin" {
+                    self.i += 1;
+                    let mut a = self.args()?;
+                    let v = a.pop().ok_or_else(|| self.err("pin! needs an expression"))?;
+                    return Ok(Expr::Call("Pin::new".into(), vec![], vec![Expr::Ref(true, Box::new(v))]));
+                }
                 if self.is("!") {
                     self.i += 1;
                     let (fmt, a) = self.macro_args()?;
@@ -5233,6 +5565,11 @@ impl<'a> Parser<'a> {
                 }
                 if self.is("(") {
                     let a = self.args()?;
+                    let name = if self.fn_has_macro && !name.contains("::") && targs.is_empty() {
+                        self.lookup_var_scope(&name).unwrap_or(name)
+                    } else {
+                        name
+                    };
                     return Ok(Expr::Call(name, targs, a));
                 }
                 if self.is("{") && !self.no_struct && (name.rsplit("::").next().unwrap().chars().next().map_or(false, |c| c.is_ascii_uppercase()) || self.struct_names.contains(name.rsplit("::").next().unwrap())) {
@@ -5254,7 +5591,12 @@ impl<'a> Parser<'a> {
                             }
                             _ => self.ident()?,
                         };
-                        let v = if self.eat(":") { self.expr()? } else { Expr::Var(f.clone()) };
+                        let v = if self.eat(":") {
+                            self.expr()?
+                        } else {
+                            let vn = if self.fn_has_macro { self.lookup_var_scope(&f).unwrap_or_else(|| f.clone()) } else { f.clone() };
+                            Expr::Var(vn)
+                        };
                         fs.push((f, v));
                         if !self.eat(",") {
                             self.expect("}")?;
@@ -5291,6 +5633,11 @@ impl<'a> Parser<'a> {
                     // `None::<T>` / `E::V::<T>` / `f::<T>` as a value: keep the type arguments as a marker cast
                     return Ok(Expr::Cast(Box::new(Expr::Var(name)), Ty::App("<turbofish>".into(), targs)));
                 }
+                let name = if self.fn_has_macro && !name.contains("::") {
+                    self.lookup_var_scope(&name).unwrap_or(name)
+                } else {
+                    name
+                };
                 Ok(Expr::Var(name))
             }
             _ => Err(self.err("expected an expression")),
@@ -5321,22 +5668,35 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        if self.fn_has_macro {
+            self.var_scopes.push(HashMap::new());
+            for (p, _) in &mut params {
+                self.rename_pat(p);
+            }
+        }
         let body = if self.eat("->") {
             // `|x| -> T { .. }`: the declared return type types the body
-            let rt = self.ty()?;
-            let b = Expr::Block(self.block()?);
-            if matches!(rt, Ty::Var(_)) {
-                b
-            } else {
-                Expr::Block(Block { stmts: vec![Stmt::Let(Pat::Bind("__cret".into()), Some(rt), Some(b))], tail: Some(Box::new(Expr::Var("__cret".into()))) })
-            }
+            let rt = self.ty();
+            let b = rt.and_then(|rt| {
+                let b = Expr::Block(self.block()?);
+                Ok(if matches!(rt, Ty::Var(_)) {
+                    b
+                } else {
+                    Expr::Block(Block { stmts: vec![Stmt::Let(Pat::Bind("__cret".into()), Some(rt), Some(b))], tail: Some(Box::new(Expr::Var("__cret".into()))) })
+                })
+            });
+            b
         } else {
             let saved = self.no_struct;
             self.no_struct = false;
-            let e = self.expr()?;
+            let e = self.expr();
             self.no_struct = saved;
             e
         };
+        if self.fn_has_macro {
+            self.var_scopes.pop();
+        }
+        let body = body?;
         // a `move` closure: its body starts with the marker statement `__move!()` (it owns copies of what it captures)
         let body = if is_move { Expr::Block(Block { stmts: vec![Stmt::Expr(Expr::Macro("__move".into(), vec![]))], tail: Some(Box::new(body)) }) } else { body };
         Ok(Expr::Closure(params, Box::new(body)))
@@ -5723,7 +6083,7 @@ impl<'a> Parser<'a> {
     fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
         let mut t = toks.to_vec();
         t.push(Tok::Eof);
-        Parser { gen_defaults: self.gen_defaults.clone(), last_gen: vec![], pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: self.thread_locals.clone(), dup_items: self.dup_items.clone(), renames: 0, macro_block: false, bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, seen_types: Default::default() }
+        Parser { gen_defaults: self.gen_defaults.clone(), last_gen: vec![], pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: self.thread_locals.clone(), dup_items: self.dup_items.clone(), renames: 0, macro_block: false, bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, seen_types: Default::default(), var_scopes: vec![], var_seq: 0, fn_has_macro: false }
     }
 
     fn const_value_of(&self, toks: &[Tok], d: usize) -> Option<Expr> {
@@ -6126,17 +6486,16 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
                             let neg = t.get(j) == Some(&Tok::P("-"));
                             let k = j + neg as usize;
                             match t.get(k) {
-                                Some(Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Char(_)) => 1 + neg as usize,
+                                Some(Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::DocStr(_) | Tok::Char(_)) => 1 + neg as usize,
                                 Some(Tok::Ident(x)) if x == "true" || x == "false" => 1,
                                 _ => return None,
                             }
                         }
                         "tt" => {
-                            let n = tree_len(t, j);
-                            if n == 0 {
+                            if matches!(t.get(j), None | Some(Tok::P(")") | Tok::P("]") | Tok::P("}"))) {
                                 return None;
                             }
-                            n
+                            tree_len(t, j)
                         }
                         "block" => {
                             if t.get(j) != Some(&Tok::P("{")) {
@@ -6147,7 +6506,7 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
                         _ => {
                             // expr / ty / pat / path / stmt / item: token trees up to a separator
                             let starts_ok = match (frag.as_str(), t.get(j)) {
-                                ("ty", Some(Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Char(_) | Tok::ByteStr(_))) => false,
+                                ("ty", Some(Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::DocStr(_) | Tok::Char(_) | Tok::ByteStr(_))) => false,
                                 ("path", Some(Tok::Ident(_) | Tok::P("::") | Tok::P("<"))) => true,
                                 ("path", _) => false,
                                 (_, None) => false,
@@ -6173,6 +6532,31 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
                                     if angle > 0 || was > 0 {
                                         k += tree_len(t, k);
                                         continue;
+                                    }
+                                    // closure parameter list `|a, b|`: commas inside are not expression separators
+                                    if t[k] == Tok::P("|") && (k == j || matches!(&t[k - 1], Tok::Ident(w) if matches!(w.as_str(), "move" | "async" | "static" | "return" | "break")) || matches!(&t[k - 1], Tok::P("=" | "+" | "-" | "*" | "/" | "%" | "&" | "^" | "!" | "&&" | "||" | "==" | "!=" | "<" | ">" | "<=" | ">=" | ".." | "..=" | ":" | "=>"))) {
+                                        let mut c = k + 1;
+                                        let mut ca = 0i32;
+                                        let mut closed = None;
+                                        while c < t.len() {
+                                            match &t[c] {
+                                                Tok::P("<") => ca += 1,
+                                                Tok::P("<<") => ca += 2,
+                                                Tok::P(">") if ca > 0 => ca -= 1,
+                                                Tok::P(">>") if ca > 1 => ca -= 2,
+                                                Tok::P("|") if ca == 0 => {
+                                                    closed = Some(c + 1);
+                                                    break;
+                                                }
+                                                Tok::P(")" | "]" | "}" | ";" | "=>") if ca == 0 => break,
+                                                _ => {}
+                                            }
+                                            c += tree_len(t, c);
+                                        }
+                                        if let Some(next_k) = closed {
+                                            k = next_k;
+                                            continue;
+                                        }
                                     }
                                 }
                                 if typeish {
@@ -6271,7 +6655,12 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
                 _ => return None,
             }
         } else {
-            if t.get(j) != Some(&p[i]) {
+            let eq = match (t.get(j), &p[i]) {
+                (Some(a), b) if a == b => true,
+                (Some(Tok::Ident(a)), Tok::Ident(b)) => a.split_once("__h").map_or(false, |(base, _)| base == b),
+                _ => false,
+            };
+            if !eq {
                 return None;
             }
             i += 1;
@@ -6281,21 +6670,43 @@ fn mmatch(p: &[Tok], t: &[Tok], b: &mut HashMap<String, Bind>) -> Option<usize> 
     Some(j)
 }
 
-// macro hygiene: local variables and loop labels a macro body introduces itself get a name of their own for this
-// expansion, so they neither capture nor shadow the caller's names that arrive through $fragments
-fn hygiene(body: &[Tok], k: usize) -> Vec<Tok> {
-    let id = |i: usize| -> Option<&str> { if let Some(Tok::Ident(x)) = body.get(i) { Some(x.as_str()) } else { None } };
-    let is = |i: usize, p: &str| body.get(i) == Some(&Tok::P(match p { "|" => "|", "," => ",", ":" => ":", "(" => "(", ")" => ")", "=" => "=", "{" => "{", ";" => ";", "in" => "in", _ => "" }));
+// collect scoped token ranges [lo, hi) for each local variable introduced in `body` (by `let`, `for`,
+// closures, match arms, or nested macro calls when `include_nested` is true)
+fn collect_binding_scopes(body: &[Tok], include_nested: bool) -> (HashMap<String, Vec<(usize, usize)>>, std::collections::HashSet<String>, std::collections::HashSet<usize>) {
+    let is = |i: usize, p: &str| body.get(i) == Some(&Tok::P(match p { "|" => "|", "," => ",", ":" => ":", "(" => "(", ")" => ")", "=" => "=", "{" => "{", ";" => ";", _ => "" }));
     let ok_name = |x: &str| x != "_" && x != "self" && x != "mut" && x != "ref" && x.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
-    let mut vars: std::collections::HashSet<String> = Default::default();
+    let enclosing_end = |from: usize| -> usize {
+        let mut d = 0i32;
+        for q in from..body.len() {
+            match &body[q] {
+                Tok::P("{") => d += 1,
+                Tok::P("}") => {
+                    if d == 0 {
+                        return q;
+                    }
+                    d -= 1;
+                }
+                _ => {}
+            }
+        }
+        body.len()
+    };
+    let mut scopes: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
     let mut labels: std::collections::HashSet<String> = Default::default();
     let mut closure_params: std::collections::HashSet<usize> = Default::default();
+    let mut add = |x: String, lo: usize, hi: usize| {
+        if lo < hi {
+            scopes.entry(x).or_default().push((lo, hi));
+        }
+    };
     let mut i = 0;
     while i < body.len() {
         let prev_dollar = i > 0 && body[i - 1] == Tok::P("$");
         match &body[i] {
             Tok::Ident(w) if (w == "let" || w == "for") && !prev_dollar => {
-                // the binding pattern: a name, or names inside a tuple pattern
+                let is_for = w == "for";
+                let is_cond_let = !is_for && i > 0 && matches!(&body[i - 1], Tok::Ident(k) if k == "if" || k == "while");
+                let mut bound: Vec<(String, usize)> = Vec::new();
                 let mut j = i + 1;
                 let mut depth = 0;
                 loop {
@@ -6305,7 +6716,7 @@ fn hygiene(body: &[Tok], k: usize) -> Vec<Tok> {
                         Some(Tok::P("$")) => j += 1,
                         Some(Tok::Ident(x)) if x == "mut" || x == "ref" => {}
                         Some(Tok::Ident(x)) if ok_name(x) && x != "in" && !is(j + 1, "(") && body.get(j + 1) != Some(&Tok::P("::")) && body.get(j + 1) != Some(&Tok::P("{")) => {
-                            vars.insert(x.clone());
+                            bound.push((x.clone(), j));
                         }
                         Some(Tok::P(",")) if depth > 0 => {}
                         _ => break,
@@ -6315,17 +6726,63 @@ fn hygiene(body: &[Tok], k: usize) -> Vec<Tok> {
                         break;
                     }
                 }
+                if is_for || is_cond_let {
+                    // scope is the pattern itself plus the `{ ... }` body after `in` / `=`
+                    let mut q = j;
+                    let mut d = 0i32;
+                    while q < body.len() {
+                        match &body[q] {
+                            Tok::P("(") | Tok::P("[") => d += 1,
+                            Tok::P(")") | Tok::P("]") => d -= 1,
+                            Tok::P("{") if d == 0 => break,
+                            Tok::P("}") | Tok::P(";") if d == 0 => { q = body.len(); break; }
+                            _ => {}
+                        }
+                        q += 1;
+                    }
+                    let (blo, bhi) = if q < body.len() { (q, (q + tree_len(body, q)).min(body.len())) } else { (body.len(), body.len()) };
+                    for (x, idx) in bound {
+                        add(x.clone(), idx, idx + 1);
+                        add(x, blo, bhi);
+                    }
+                } else {
+                    // plain `let pat [= init];`: scope is the pattern itself plus statements after `;` to end of block
+                    let mut q = j;
+                    let mut d = 0i32;
+                    while q < body.len() {
+                        match &body[q] {
+                            Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                            Tok::P(")") | Tok::P("]") => d -= 1,
+                            Tok::P("}") => {
+                                if d == 0 {
+                                    break;
+                                }
+                                d -= 1;
+                            }
+                            Tok::P(";") if d == 0 => break,
+                            _ => {}
+                        }
+                        q += 1;
+                    }
+                    let after_semi = if body.get(q) == Some(&Tok::P(";")) { q + 1 } else { q };
+                    let end = enclosing_end(after_semi);
+                    for (x, idx) in bound {
+                        add(x.clone(), idx, idx + 1);
+                        add(x, after_semi, end);
+                    }
+                }
             }
             Tok::P("|") if i == 0 || matches!(&body[i - 1], Tok::P("(") | Tok::P(",") | Tok::P("=") | Tok::P("{") | Tok::P(";") | Tok::P("=>")) || matches!(&body[i - 1], Tok::Ident(x) if x == "move" || x == "return") => {
                 // closure parameters up to the closing |
                 let mut j = i + 1;
                 let mut depth = 0;
+                let end = enclosing_end(i);
                 while j < body.len() && !(depth == 0 && is(j, "|")) {
                     match &body[j] {
                         Tok::P("(") | Tok::P("[") | Tok::P("<") => depth += 1,
                         Tok::P(")") | Tok::P("]") | Tok::P(">") => depth -= 1,
                         Tok::Ident(x) if ok_name(x) && body[j - 1] != Tok::P("$") && body[j - 1] != Tok::P(":") && body[j - 1] != Tok::P("&") && (is(j + 1, ",") || is(j + 1, "|") || is(j + 1, ":") || is(j + 1, ")")) => {
-                            vars.insert(x.clone());
+                            add(x.clone(), j, end);
                             closure_params.insert(j);
                         }
                         _ => {}
@@ -6339,51 +6796,143 @@ fn hygiene(body: &[Tok], k: usize) -> Vec<Tok> {
             }
             // match-arm bindings: `x =>`, `x @ ..`, `Some(x) =>`
             Tok::Ident(x) if ok_name(x) && !prev_dollar && i > 0 && matches!(&body[i - 1], Tok::P("{") | Tok::P(",") | Tok::P("|") | Tok::P("(")) && (matches!(body.get(i + 1), Some(Tok::P("=>")) | Some(Tok::P("@"))) || (is(i + 1, ")") && matches!(body.get(i + 2), Some(Tok::P("=>"))))) => {
-                vars.insert(x.clone());
+                let mut q = i + 1;
+                let mut d = 0i32;
+                while q < body.len() {
+                    match &body[q] {
+                        Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                        Tok::P(")") | Tok::P("]") | Tok::P("}") => d -= 1,
+                        Tok::P("=>") if d <= 0 => break,
+                        _ => {}
+                    }
+                    q += 1;
+                }
+                let arm_end = if q + 1 < body.len() {
+                    if body[q + 1] == Tok::P("{") {
+                        (q + 1 + tree_len(body, q + 1)).min(body.len())
+                    } else {
+                        let mut e = q + 1;
+                        while e < body.len() && !matches!(&body[e], Tok::P(",") | Tok::P("}")) {
+                            e += tree_len(body, e).max(1);
+                        }
+                        e
+                    }
+                } else {
+                    body.len()
+                };
+                add(x.clone(), i, arm_end);
             }
             _ => {}
         }
         i += 1;
     }
-    let _ = id;
-    // identifiers this body writes inside a nested macro call's arguments (`m!(.., (x, y), ..)`) may become bindings
-    // in that macro's expansion: they belong to this expansion too, so separate expansions never collide (an unbound
-    // marked name means the plain one, see unhygiene)
-    const KW: &[&str] = &["as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await", "dyn", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "bool", "char", "str", "box"];
-    let mut j = 0;
-    while j + 2 < body.len() {
-        let is_call = matches!(&body[j], Tok::Ident(_)) && body[j + 1] == Tok::P("!") && matches!(body[j + 2], Tok::P("(") | Tok::P("[") | Tok::P("{")) && !(j > 0 && body[j - 1] == Tok::P("$"));
-        let is_builtin = matches!(&body[j], Tok::Ident(m) if matches!(m.as_str(), "println" | "print" | "eprintln" | "eprint" | "format" | "write" | "writeln" | "panic" | "assert" | "assert_eq" | "assert_ne" | "debug_assert" | "debug_assert_eq" | "debug_assert_ne" | "vec" | "matches" | "unreachable" | "todo" | "unimplemented" | "stringify" | "concat" | "macro_rules" | "format_args" | "dbg" | "cfg" | "include_str" | "env" | "line" | "file" | "column"));
-        if !is_call || is_builtin {
-            j += 1;
-            continue;
-        }
-        let mut depth = 0i32;
-        let mut q = j + 2;
-        while q < body.len() {
-            match &body[q] {
-                Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
-                Tok::P(")") | Tok::P("]") | Tok::P("}") => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                Tok::Ident(x) if ok_name(x) && !KW.contains(&x.as_str()) => {
-                    let prev = &body[q - 1];
-                    let next = body.get(q + 1);
-                    let fragment_kind = q >= 2 && *prev == Tok::P(":") && body.get(q.wrapping_sub(3)) == Some(&Tok::P("$"));
-                    if !matches!(prev, Tok::P("$") | Tok::P(".") | Tok::P("::")) && !matches!(next, Some(Tok::P("(")) | Some(Tok::P("!")) | Some(Tok::P("::"))) && !fragment_kind {
-                        vars.insert(x.clone());
-                    }
-                }
-                _ => {}
+    if include_nested {
+        // identifiers this body writes inside a nested macro call's arguments (`m!(.., (x, y), ..)`) may become bindings
+        // in that macro's expansion: they belong to this expansion too, so separate expansions never collide (an unbound
+        // marked name means the plain one, see unhygiene)
+        const KW: &[&str] = &["as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await", "dyn", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "bool", "char", "str", "box"];
+        let mut j = 0;
+        while j + 2 < body.len() {
+            let is_call = matches!(&body[j], Tok::Ident(_)) && body[j + 1] == Tok::P("!") && matches!(body[j + 2], Tok::P("(") | Tok::P("[") | Tok::P("{")) && !(j > 0 && body[j - 1] == Tok::P("$"));
+            let is_builtin = matches!(&body[j], Tok::Ident(m) if matches!(m.as_str(), "println" | "print" | "eprintln" | "eprint" | "format" | "write" | "writeln" | "panic" | "assert" | "assert_eq" | "assert_ne" | "debug_assert" | "debug_assert_eq" | "debug_assert_ne" | "vec" | "matches" | "unreachable" | "todo" | "unimplemented" | "stringify" | "concat" | "macro_rules" | "format_args" | "dbg" | "cfg" | "include_str" | "env" | "line" | "file" | "column"));
+            if !is_call || is_builtin {
+                j += 1;
+                continue;
             }
-            q += 1;
+            let end = enclosing_end(j);
+            let mut depth = 0i32;
+            let mut q = j + 2;
+            while q < body.len() {
+                match &body[q] {
+                    Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
+                    Tok::P(")") | Tok::P("]") | Tok::P("}") => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    Tok::Ident(x) if ok_name(x) && !KW.contains(&x.as_str()) => {
+                        let prev = &body[q - 1];
+                        let next = body.get(q + 1);
+                        let fragment_kind = q >= 2 && *prev == Tok::P(":") && body.get(q.wrapping_sub(3)) == Some(&Tok::P("$"));
+                        if !matches!(prev, Tok::P("$") | Tok::P(".") | Tok::P("::") | Tok::P("@")) && !matches!(next, Some(Tok::P("(")) | Some(Tok::P("!")) | Some(Tok::P("::"))) && !(matches!(prev, Tok::P("{") | Tok::P(",")) && matches!(next, Some(Tok::P(":")))) && !fragment_kind {
+                            add(x.clone(), j, end);
+                        }
+                    }
+                    _ => {}
+                }
+                q += 1;
+            }
+            j = q.max(j + 1);
         }
-        j = q.max(j + 1);
     }
-    if vars.is_empty() && labels.is_empty() {
+    (scopes, labels, closure_params)
+}
+
+fn in_ranges(scopes: &HashMap<String, Vec<(usize, usize)>>, name: &str, idx: usize) -> bool {
+    scopes.get(name).map_or(false, |rs| rs.iter().any(|&(lo, hi)| idx >= lo && idx < hi))
+}
+
+// definition-site lexical capture for a local `macro_rules!`: free references to locals in scope at the
+// definition site are bound to their alpha-renamed names, unless shadowed inside the macro body
+fn apply_def_scope(body: &[Tok], def_map: &HashMap<String, String>) -> Vec<Tok> {
+    let (shadowed, _, _) = collect_binding_scopes(body, false);
+    let mut out = Vec::with_capacity(body.len());
+    let mut stack: Vec<bool> = Vec::new();
+    for i in 0..body.len() {
+        let t = &body[i];
+        match t {
+            Tok::P("{") => stack.push(i > 0 && matches!(&body[i - 1], Tok::Ident(x) if x.starts_with(|c: char| c.is_ascii_uppercase()))),
+            Tok::P("(") | Tok::P("[") => stack.push(false),
+            Tok::P("}") | Tok::P(")") | Tok::P("]") => {
+                stack.pop();
+            }
+            _ => {}
+        }
+        match t {
+            Tok::Ident(x) if def_map.contains_key(x) && !in_ranges(&shadowed, x, i) => {
+                let prev = if i > 0 { Some(&body[i - 1]) } else { None };
+                let next = body.get(i + 1);
+                let after_macro_rules = i >= 2 && body[i - 1] == Tok::P("!") && body[i - 2] == Tok::Ident("macro_rules".into());
+                if after_macro_rules || matches!(prev, Some(Tok::P("$")) | Some(Tok::P(".")) | Some(Tok::P("::"))) || matches!(next, Some(Tok::P("!")) | Some(Tok::P("::"))) {
+                    out.push(t.clone());
+                    continue;
+                }
+                let in_struct = stack.last() == Some(&true) && matches!(prev, Some(Tok::P("{")) | Some(Tok::P(",")));
+                if in_struct {
+                    if matches!(next, Some(Tok::P(":"))) {
+                        out.push(t.clone());
+                        continue;
+                    }
+                    if matches!(next, Some(Tok::P("}")) | Some(Tok::P(","))) {
+                        out.push(t.clone());
+                        out.push(Tok::P(":"));
+                        out.push(Tok::Ident(def_map[x].clone()));
+                        continue;
+                    }
+                }
+                out.push(Tok::Ident(def_map[x].clone()));
+            }
+            Tok::Str(sv) if sv.contains('{') => {
+                let mut sv2 = sv.clone();
+                for (v, mapped) in def_map {
+                    if !in_ranges(&shadowed, v, i) {
+                        sv2 = sv2.replace(&format!("{{{}}}", v), &format!("{{{}}}", mapped)).replace(&format!("{{{}:", v), &format!("{{{}:", mapped));
+                    }
+                }
+                out.push(Tok::Str(sv2));
+            }
+            _ => out.push(t.clone()),
+        }
+    }
+    out
+}
+
+// macro hygiene: local variables and loop labels a macro body introduces itself get a name of their own for this
+// expansion, so they neither capture nor shadow the caller's names that arrive through $fragments
+fn hygiene(body: &[Tok], k: usize) -> Vec<Tok> {
+    let (scopes, labels, closure_params) = collect_binding_scopes(body, true);
+    if scopes.is_empty() && labels.is_empty() {
         return body.to_vec();
     }
     let ren = |x: &str| format!("{}__h{}", x, k);
@@ -6401,7 +6950,7 @@ fn hygiene(body: &[Tok], k: usize) -> Vec<Tok> {
             _ => {}
         }
         match t {
-            Tok::Ident(x) if vars.contains(x) => {
+            Tok::Ident(x) if in_ranges(&scopes, x, i) => {
                 let prev = if i > 0 { Some(&body[i - 1]) } else { None };
                 let next = body.get(i + 1);
                 if matches!(prev, Some(Tok::P("$")) | Some(Tok::P(".")) | Some(Tok::P("::"))) || matches!(next, Some(Tok::P("!")) | Some(Tok::P("::"))) {
@@ -6425,11 +6974,13 @@ fn hygiene(body: &[Tok], k: usize) -> Vec<Tok> {
                 out.push(Tok::Ident(ren(x)));
             }
             Tok::Lifetime(l) if labels.contains(l) && !(i > 0 && body[i - 1] == Tok::P("$")) => out.push(Tok::Lifetime(ren(l))),
-            Tok::Str(sv) if !vars.is_empty() && sv.contains('{') => {
+            Tok::Str(sv) if !scopes.is_empty() && sv.contains('{') => {
                 // inline format arguments naming a renamed variable
                 let mut sv2 = sv.clone();
-                for v in &vars {
-                    sv2 = sv2.replace(&format!("{{{}}}", v), &format!("{{{}}}", ren(v))).replace(&format!("{{{}:", v), &format!("{{{}:", ren(v)));
+                for v in scopes.keys() {
+                    if in_ranges(&scopes, v, i) {
+                        sv2 = sv2.replace(&format!("{{{}}}", v), &format!("{{{}}}", ren(v))).replace(&format!("{{{}:", v), &format!("{{{}:", ren(v)));
+                    }
                 }
                 out.push(Tok::Str(sv2));
             }
@@ -6437,6 +6988,41 @@ fn hygiene(body: &[Tok], k: usize) -> Vec<Tok> {
         }
     }
     out
+}
+
+// the tokens are exactly one block-like expression: `if c {..} else {..}`, `match x {..}`, `loop {..}`, `{..}`, ..
+fn block_like_toks(t: &[Tok]) -> bool {
+    if t.is_empty() || t.last() != Some(&Tok::P("}")) {
+        return false;
+    }
+    let starts = match &t[0] {
+        Tok::P("{") => true,
+        Tok::Ident(k) if matches!(k.as_str(), "if" | "match" | "while" | "loop" | "for") => true,
+        Tok::Ident(k) if matches!(k.as_str(), "unsafe" | "const") => matches!(t.get(1), Some(Tok::P("{"))),
+        Tok::Ident(k) if k == "async" => matches!(t.get(1), Some(Tok::P("{"))) || (matches!(t.get(1), Some(Tok::Ident(m)) if m == "move") && matches!(t.get(2), Some(Tok::P("{")))),
+        Tok::Lifetime(_) => matches!(t.get(1), Some(Tok::P(":"))),
+        _ => false,
+    };
+    if !starts {
+        return false;
+    }
+    let mut depth = 0i32;
+    let mut k = 0;
+    while k < t.len() {
+        match &t[k] {
+            Tok::P("(") | Tok::P("[") | Tok::P("{") => depth += 1,
+            Tok::P(")") | Tok::P("]") => depth -= 1,
+            Tok::P("}") => {
+                depth -= 1;
+                if depth == 0 && k + 1 < t.len() && t[k + 1] != Tok::Ident("else".into()) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    true
 }
 
 fn transcribe(body: &[Tok], b: &HashMap<String, Bind>) -> Result<Vec<Tok>, String> {
@@ -6448,7 +7034,10 @@ fn transcribe(body: &[Tok], b: &HashMap<String, Bind>) -> Result<Vec<Tok>, Strin
                 Some(Tok::Ident(n)) if b.contains_key(n) => {
                     match &b[n] {
                         Bind::One(toks, is_expr) => {
-                            if *is_expr && toks.len() > 1 {
+                            // a block-like expression (`if c {}`, `match x {}`, ..) keeps its statement boundary, as with
+                            // rustc's invisible delimiters: `$e |x| x` after it starts a closure, `$e | X` a new arm
+                            let postfix = matches!(body.get(i + 2), Some(Tok::P(".") | Tok::P("?")) | Some(Tok::Ident(_)));
+                            if *is_expr && toks.len() > 1 && !(block_like_toks(toks) && !postfix) {
                                 out.push(Tok::P("("));
                                 out.extend(toks.iter().cloned());
                                 out.push(Tok::P(")"));
@@ -6775,16 +7364,130 @@ impl<T> MaybeUninit<T> {
 
 // std::panic::Location: where a #[track_caller] function was called from
 const LOCATION_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct FlCStr { s: &'static str }
+impl FlCStr {
+    pub fn count_bytes(&self) -> usize { self.s.len() }
+    pub fn as_ptr(&self) -> *const i8 { self.s.as_ptr() as *const i8 }
+    pub fn to_str(&self) -> Result<&'static str, ()> { Ok(self.s) }
+    pub fn to_bytes(&self) -> &'static [u8] { self.s.as_bytes() }
+}
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Location { file: &'static str, line: u32, column: u32 }
 impl Location {
     pub fn file(&self) -> &'static str { self.file }
-    pub fn file_as_c_str(&self) -> &'static CStr { self.file }
+    pub fn file_as_c_str(&self) -> FlCStr { FlCStr { s: self.file } }
     pub fn line(&self) -> u32 { self.line }
     pub fn column(&self) -> u32 { self.column }
 }
 impl fmt::Display for Location {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "{}:{}:{}", self.file, self.line, self.column) }
+}
+"#;
+
+// std::sync::Once: one-time initialization primitive
+const ONCE_PRELUDE: &str = r#"
+pub struct Once { done: bool }
+impl Once {
+    pub const fn new() -> Once { Once { done: false } }
+    pub fn is_completed(&self) -> bool { self.done }
+    pub fn call_once<F: FnOnce()>(&self, f: F) {
+        if !self.done {
+            unsafe { *(&self.done as *const bool as *mut bool) = true; }
+            f();
+        }
+    }
+}
+"#;
+
+// std::io::Cursor<T>: in-memory reader/writer cursor
+const CURSOR_PRELUDE: &str = r#"
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cursor<T> { inner: T, pos: u64 }
+impl<T> Cursor<T> {
+    pub fn new(inner: T) -> Cursor<T> { Cursor { inner: inner, pos: 0 } }
+    pub fn into_inner(self) -> T { self.inner }
+    pub fn get_ref(&self) -> &T { &self.inner }
+    pub fn get_mut(&mut self) -> &mut T { &mut self.inner }
+    pub fn position(&self) -> u64 { self.pos }
+    pub fn set_position(&mut self, pos: u64) { self.pos = pos; }
+}
+impl Cursor<Vec<u8>> {
+    pub fn write_str(&mut self, s: &str) -> Result<(), ()> {
+        for b in s.as_bytes() {
+            self.inner.push(*b);
+            self.pos += 1;
+        }
+        Ok(())
+    }
+}
+"#;
+
+// Minimal async/task prelude: Poll, Waker, Context, Pin
+const POLL_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Poll<T> { Ready(T), Pending }
+"#;
+const WAKER_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug)]
+pub struct Waker { _p: u8 }
+impl Waker {
+    pub fn noop() -> &'static Waker { Box::leak(Box::new(Waker { _p: 0 })) }
+    pub fn from<T>(_w: T) -> Waker { Waker { _p: 0 } }
+    pub fn wake(self) {}
+    pub fn wake_by_ref(&self) {}
+}
+"#;
+const CONTEXT_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug)]
+pub struct Context { _p: u8 }
+impl Context {
+    pub fn from_waker(_w: &Waker) -> Context { Context { _p: 0 } }
+    pub fn waker(&self) -> &Waker { Waker::noop() }
+}
+"#;
+const PIN_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug)]
+pub struct Pin<P> { pointer: P }
+impl<P> Pin<P> {
+    pub fn new(pointer: P) -> Pin<P> { Pin { pointer: pointer } }
+    pub unsafe fn new_unchecked(pointer: P) -> Pin<P> { Pin { pointer: pointer } }
+    pub fn into_inner(pin: Pin<P>) -> P { pin.pointer }
+    pub unsafe fn into_inner_unchecked(pin: Pin<P>) -> P { pin.pointer }
+}
+"#;
+
+// std::panic::AssertUnwindSafe<T>: wrapper tuple struct
+const ASSERT_UNWIND_SAFE_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AssertUnwindSafe<T>(pub T);
+impl<T> std::ops::Deref for AssertUnwindSafe<T> {
+    type Target = T;
+    fn deref(&self) -> &T { &self.0 }
+}
+impl<T> std::ops::DerefMut for AssertUnwindSafe<T> {
+    fn deref_mut(&mut self) -> &mut T { &mut self.0 }
+}
+"#;
+
+// std::cell::Cell<T>: real struct so Debug (`Cell { value: .. }`), layout, and Cell::from_mut work accurately
+const CELL_PRELUDE: &str = r#"
+#[derive(Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Cell<T: ?Sized> { value: T }
+impl<T> Cell<T> {
+    pub const fn new(value: T) -> Cell<T> { Cell { value: value } }
+    pub fn get(&self) -> T { unsafe { std::ptr::read(&self.value) } }
+    pub fn set(&self, val: T) { unsafe { let old = std::mem::replace(&mut *(&self.value as *const T as *mut T), val); std::mem::drop(old); } }
+    pub fn replace(&self, val: T) -> T { unsafe { std::mem::replace(&mut *(&self.value as *const T as *mut T), val) } }
+    pub fn swap(&self, other: &Cell<T>) { unsafe { std::mem::swap(&mut *(&self.value as *const T as *mut T), &mut *(&other.value as *const T as *mut T)); } }
+    pub fn into_inner(self) -> T { self.value }
+    pub fn get_mut(&mut self) -> &mut T { &mut self.value }
+    pub fn as_ptr(&self) -> *mut T { &self.value as *const T as *mut T }
+    pub fn take(&self) -> T where T: Default { self.replace(Default::default()) }
+    pub fn update<F: FnOnce(T) -> T>(&self, f: F) -> T { let new = f(self.get()); self.set(new); new }
+}
+impl<T> Clone for Cell<T> {
+    fn clone(&self) -> Cell<T> { Cell::new(self.get()) }
 }
 "#;
 
@@ -6814,6 +7517,71 @@ pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
         }
         TRACKED_NAMES.with(|t| *t.borrow_mut() = tracked);
         *TRACKED_DECLS.lock().unwrap() = decls;
+    }
+    let need_async = src.contains("Poll") || src.contains("Waker") || src.contains("Context") || src.contains("Pin") || src.contains("pin!") || src.contains("Box::pin");
+    if need_async {
+        let mut add_if = |name: &str, code: &str| {
+            if !prog.structs.iter().any(|s| s.name == name) && !prog.enums.iter().any(|e| e.name == name) {
+                if let Ok(lx) = lex(code) {
+                    if let Ok(p) = parse(&lx) {
+                        prog.funcs.extend(p.funcs);
+                        prog.structs.extend(p.structs);
+                        prog.enums.extend(p.enums);
+                        prog.impls.extend(p.impls);
+                        prog.impl_targs.extend(p.impl_targs);
+                        prog.assoc.extend(p.assoc);
+                    }
+                }
+            }
+        };
+        add_if("Poll", POLL_PRELUDE);
+        add_if("Waker", WAKER_PRELUDE);
+        add_if("Context", CONTEXT_PRELUDE);
+        add_if("Pin", PIN_PRELUDE);
+    }
+    if src.contains("Once") && !prog.structs.iter().any(|s| s.name == "Once") && !prog.enums.iter().any(|s| s.name == "Once") {
+        if let Ok(lx) = lex(ONCE_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
+    }
+    if src.contains("Cursor") && !prog.structs.iter().any(|s| s.name == "Cursor") && !prog.enums.iter().any(|s| s.name == "Cursor") {
+        if let Ok(lx) = lex(CURSOR_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
+    }
+    if src.contains("AssertUnwindSafe") && !prog.structs.iter().any(|s| s.name == "AssertUnwindSafe") && !prog.enums.iter().any(|s| s.name == "AssertUnwindSafe") {
+        if let Ok(lx) = lex(ASSERT_UNWIND_SAFE_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
+    }
+    if src.contains("Cell") && !prog.structs.iter().any(|s| s.name == "Cell") && !prog.enums.iter().any(|e| e.name == "Cell") {
+        if let Ok(lx) = lex(CELL_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
     }
     if src.contains("UnsafeCell") && !prog.structs.iter().any(|s| s.name == "UnsafeCell") {
         if let Ok(lx) = lex(UNSAFE_CELL_PRELUDE) {
