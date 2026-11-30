@@ -384,6 +384,9 @@ pub fn globals(p: &Program) -> R<Globals> {
         ("Utf8Error", vec![("valid_up_to", Ty::Int("usize"))]),
         ("FlOutput", vec![("status", Ty::Named("FlExitStatus".into())), ("stdout", vec_u8.clone()), ("stderr", vec_u8.clone())]),
         ("FlCommand", vec![("prog", Ty::String), ("args", Ty::Vec(Box::new(Ty::String))), ("envs", Ty::Vec(Box::new(Ty::String)))]),
+        // a Debug builder held in a variable (`let mut d = f.debug_struct("E"); d.field(..); d.finish()`): the
+        // formatter's FILE*, fields written so far, and the kind (0 struct, 1 tuple, 2 list, 3 set)
+        ("FlDbgB", vec![("f", Ty::Int("u64")), ("n", Ty::Int("u64")), ("k", Ty::Int("u64"))]),
     ] {
         let copy = matches!(n, "FlInstant" | "FlSystemTime" | "FlMetadata" | "FlExitStatus" | "Utf8Error");
         structs.entry(n.to_string()).or_insert(StructDef { union: false, copy, generics: vec![], fields: fs.into_iter().map(|(a, b)| (a.to_string(), b)).collect(), tuple: false });

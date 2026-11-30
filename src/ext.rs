@@ -841,7 +841,14 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // a call that trait dispatch resolved to a type's function (`NumCast::from(1)` in T = isize -> isize::from)
+    pub fn call_via_trait(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        VIA_TRAIT.with(|c| c.set(true));
+        self.call(name, targs, args, expect)
+    }
+
     pub fn call(&mut self, name: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        let via_trait = VIA_TRAIT.with(|c| c.replace(false));
         if self.lookup(name).is_none() {
             if let Some(base) = unhygiene(name) {
                 return self.call(base, targs, args, expect);
@@ -1049,7 +1056,10 @@ impl<'a> Fx<'a> {
             };
             return Ok((format!("((bool)__builtin_cpu_supports(\"{}\"))", f), Ty::Bool));
         }
-        if let Some(r) = self.std_call(name, &targs, args, expect)? {
+        STD_FROM_OK.with(|c| c.set(!via_trait));
+        let r = self.std_call(name, &targs, args, expect);
+        STD_FROM_OK.with(|c| c.set(true));
+        if let Some(r) = r? {
             return Ok(r);
         }
         // `T::f` where T is a generic parameter of this instance, or `Self::f`
@@ -1248,7 +1258,7 @@ impl<'a> Fx<'a> {
                 let key = crate::syntax::type_key(&self.deep(&want));
                 let full = format!("{}::{}", key, m);
                 if self.g.funcs.contains_key(&full) {
-                    return self.call(&full, targs, args, expect).map(Some);
+                    return self.call_via_trait(&full, targs, args, expect).map(Some);
                 }
                 if m == "default" && args.is_empty() {
                     if let Ty::Rc(_) = self.raw(expect.unwrap()) {
@@ -1266,7 +1276,7 @@ impl<'a> Fx<'a> {
         if owner.contains("::") {
             let short = format!("{}::{}", seg, m);
             if self.g.funcs.contains_key(&short) || self.g.structs.contains_key(seg) || self.g.enums.contains_key(seg) || self.g.traits.contains(seg) {
-                return self.call(&short, targs, args, expect).map(Some);
+                return self.call_via_trait(&short, targs, args, expect).map(Some);
             }
         }
         if let Some(t) = self.path_type(seg, targs, expect) {
@@ -1279,7 +1289,7 @@ impl<'a> Fx<'a> {
                     }
                 }
                 if seg != key {
-                    return self.call(&full, targs, args, expect).map(Some);
+                    return self.call_via_trait(&full, targs, args, expect).map(Some);
                 }
             }
             if m == "default" && args.is_empty() {
@@ -1308,7 +1318,7 @@ impl<'a> Fx<'a> {
                     let key = crate::syntax::type_key(&self.deep(&want));
                     let full = format!("{}::{}", key, m);
                     if self.g.funcs.contains_key(&full) {
-                        return self.call(&full, targs, args, expect).map(Some);
+                        return self.call_via_trait(&full, targs, args, expect).map(Some);
                     }
                     // Self inside the result (`fn from(i: i32) -> Option<Self>`): read it off the expected type
                     let sig = self.g.trait_sigs[seg].iter().find(|f| f.name.rsplit("::").next() == Some(m) && f.self_kind.is_none()).cloned();
@@ -1318,7 +1328,7 @@ impl<'a> Fx<'a> {
                         if let Some(st) = found.get("Self").filter(|t| !matches!(t, Ty::Var(_))) {
                             let full = format!("{}::{}", crate::syntax::type_key(st), m);
                             if self.g.funcs.contains_key(&full) {
-                                return self.call(&full, targs, args, expect).map(Some);
+                                return self.call_via_trait(&full, targs, args, expect).map(Some);
                             }
                         }
                     }
@@ -1327,7 +1337,7 @@ impl<'a> Fx<'a> {
             // only one type implements it: that one
             let impls: Vec<String> = self.g.funcs.iter().filter(|(k, f)| f.trait_name.as_deref() == Some(seg) && k.rsplit("::").next() == Some(m) && !k.starts_with("__any::")).map(|(k, _)| k.clone()).collect();
             if impls.len() == 1 && expect.map_or(true, |e| matches!(self.resolve(e), Ty::Var(_))) {
-                return self.call(&impls[0], targs, args, expect).map(Some);
+                return self.call_via_trait(&impls[0], targs, args, expect).map(Some);
             }
             // Self from an argument declared as Self / &Self
             let sig = self.g.trait_sigs[seg].iter().find(|f| f.name.rsplit("::").next() == Some(m) && f.self_kind.is_none()).cloned();
@@ -1346,7 +1356,7 @@ impl<'a> Fx<'a> {
                         let key = crate::syntax::type_key(&self.deep(&at));
                         let full = format!("{}::{}", key, m);
                         if self.g.funcs.contains_key(&full) {
-                            return self.call(&full, targs, args, expect).map(Some);
+                            return self.call_via_trait(&full, targs, args, expect).map(Some);
                         }
                     }
                 }
@@ -1385,7 +1395,7 @@ impl<'a> Fx<'a> {
                     let key = crate::syntax::type_key(&self.deep(&want));
                     let full = format!("{}::{}", key, m);
                     if self.g.funcs.contains_key(&full) {
-                        return self.call(&full, targs, args, expect).map(Some);
+                        return self.call_via_trait(&full, targs, args, expect).map(Some);
                     }
                 }
             }
@@ -2686,7 +2696,11 @@ impl<'a> Fx<'a> {
                 };
                 return self.int_try_from(&args[0], &to).map(Some);
             }
-            (_, 1) if n.ends_with("::from") && !self.g.funcs.contains_key(n) && matches!(n.split("::").next(), Some("i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "i128" | "u128" | "f64" | "f32")) => {
+            // `usize::from(x)` for a primitive x is std's From even when a crate's own trait also defines
+            // `usize::from` (num-traits' NumCast::from -> Option<usize>): no crate can impl From<u8> for usize, and
+            // the other trait is only reachable where it is imported, which flattened code no longer shows
+            (_, 1) if n.ends_with("::from") && matches!(n.split("::").next(), Some("i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" | "i128" | "u128" | "f64" | "f32"))
+                && (!self.g.funcs.contains_key(n) || STD_FROM_OK.with(|c| c.get()) && matches!(self.peek_ty(&args[0]).map(|t| { let t = self.deref_code("", &t).1; self.resolve(&t) }), Some(Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char))) => {
                 let tn = n.split("::").next().unwrap();
                 let t = if tn.starts_with('f') { Ty::Float(if tn == "f32" { "f32" } else { "f64" }) } else { Ty::Int(Box::leak(tn.to_string().into_boxed_str())) };
                 let (c, _) = self.expr(&args[0], None)?;
@@ -4139,6 +4153,30 @@ impl<'a> Fx<'a> {
             return self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec()));
         }
         // `f.write_str(s)` on a Formatter writes s as it is: `write!(f, "{}", s)`
+        // Debug builders kept in variables: created from a formatter, then field / entry / finish on the variable
+        if matches!(m, "debug_struct" | "debug_tuple" | "debug_list" | "debug_set") && args.len() <= 1 && !self.own_method(recv, m) {
+            if let Some(r) = self.dbg_builder_new(recv, m, args)? {
+                return Ok(r);
+            }
+        }
+        // only a builder held in a place (`dbg.field(..)`, `dbg.field(..).field(..)`): a chain from
+        // `f.debug_struct(..)` is the chained form handled at finish, and peeking it at every link is exponential
+        let mut root = recv;
+        while let Expr::MCall(r, mm, _, _) = root {
+            if !matches!(mm.as_str(), "field" | "entry") {
+                break;
+            }
+            root = r;
+        }
+        let held = matches!(root, Expr::Var(_) | Expr::Field(..) | Expr::Deref(_));
+        if held && matches!(m, "field" | "entry" | "finish" | "finish_non_exhaustive") && !self.own_method(recv, m) {
+            let is_b = |x: &Self, t: &Ty| matches!(x.deep(t), Ty::Named(ref n) if n == "FlDbgB") || matches!(x.deep(t), Ty::Ref(ref i, _) if matches!(**i, Ty::Named(ref n) if n == "FlDbgB"));
+            if let Some(t) = self.peek_ty(recv) {
+                if is_b(self, &t) {
+                    return self.dbg_builder_step(recv, m, args);
+                }
+            }
+        }
         // `f.write_char(c)`: the char as it is
         if m == "write_char" && args.len() == 1 && !self.own_method(recv, m) {
             let (_, rt) = self.expr(recv, None)?;
@@ -8535,4 +8573,75 @@ pub fn std_stream(n: &str) -> Option<&'static str> {
         "Stderr" | "StderrLock" => Some("stderr"),
         _ => None,
     }
+}
+
+impl<'a> Fx<'a> {
+    fn dbg_builder_new(&mut self, recv: &Expr, m: &str, args: &[Expr]) -> R<Option<(String, Ty)>> {
+        let Some(ft) = self.peek_ty(recv) else { return Ok(None) };
+        let fmt = match self.deep(&ft) {
+            Ty::Formatter => true,
+            Ty::Ref(i, _) => matches!(*i, Ty::Formatter) || matches!(&*i, Ty::Ref(j, _) if matches!(**j, Ty::Formatter)),
+            _ => false,
+        };
+        if !fmt {
+            return Ok(None);
+        }
+        let (fc, ft) = self.expr(recv, None)?;
+        let (fc, _) = self.deref_code(&fc, &ft);
+        let k = match m { "debug_struct" => 0, "debug_tuple" => 1, "debug_list" => 2, _ => 3 };
+        let name = if k <= 1 { self.flstr_arg(args.first())? } else { "((fl_str){ \"\", 0 })".to_string() };
+        let t = Ty::Named("FlDbgB".into());
+        self.use_ty(&t);
+        Ok(Some((format!("({{ FILE* __df = {}; fl_str __dn = {}; fwrite(__dn.p, 1, __dn.len, __df); ({}){{ .m_f = (uint64_t)(uintptr_t)__df, .m_n = 0, .m_k = {} }}; }})", fc, name, cty(&t), k), t)))
+    }
+
+    fn dbg_builder_step(&mut self, recv: &Expr, m: &str, args: &[Expr]) -> R<(String, Ty)> {
+        let (rc, rt) = self.expr(recv, None)?;
+        let bt = Ty::Named("FlDbgB".into());
+        let ptr = match self.deep(&rt) {
+            Ty::Ref(..) => rc.clone(),
+            _ if is_lvalue(recv) => format!("(&{})", rc),
+            _ => format!("({{ static __thread {} __tb; __tb = {}; &__tb; }})", cty(&bt), rc),
+        };
+        let pre = "FILE* __df = (FILE*)(uintptr_t)__b->m_f;";
+        let open = "static const char* __op[] = { \" { \", \"(\", \"[\", \"{\" };";
+        match (m, args.len()) {
+            ("field" | "entry", 1 | 2) => {
+                let mut parts = vec![format!("{} {} fputs(__b->m_n ? \", \" : __op[__b->m_k], __df);", pre, open)];
+                if args.len() == 2 {
+                    let k = self.flstr_arg(Some(&args[0]))?;
+                    parts.push(format!("{{ fl_str __fk = {}; fwrite(__fk.p, 1, __fk.len, __df); fputs(\": \", __df); }}", k));
+                }
+                let (vc, vt) = self.expr(args.last().unwrap(), None)?;
+                let (vc, vt) = self.deref_code(&vc, &vt);
+                let tmp = self.fresh("dv");
+                let d = self.debug_code(&tmp, &vt, "__df")?;
+                if matches!(self.deep(&vt), Ty::Unit) {
+                    parts.push(format!("{{ (void)({}); {} }}", vc, d));
+                } else {
+                    parts.push(format!("{{ {} {} = {}; {} }}", cty(&self.deep(&vt)), tmp, vc, d));
+                }
+                let rty = Ty::Ref(Box::new(bt.clone()), true);
+                Ok((format!("({{ {}* __b = {}; {} __b->m_n++; __b; }})", cty(&bt), ptr, parts.join(" ")), rty))
+            }
+            ("finish" | "finish_non_exhaustive", 0) => {
+                let rt = Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Named("FmtError".into())));
+                self.use_ty(&rt);
+                let ne = m == "finish_non_exhaustive";
+                let close = "static const char* __cl[] = { \" }\", \")\", \"]\", \"}\" };";
+                let body = if ne {
+                    format!("{} {} fputs(__b->m_n ? \", ..\" : (__b->m_k == 0 ? \" {{ ..\" : \"(..\"), __df); fputs(__cl[__b->m_k], __df);", pre, close)
+                } else {
+                    format!("{} {} if (__b->m_n) fputs(__cl[__b->m_k], __df); else if (__b->m_k == 2) fputs(\"[]\", __df); else if (__b->m_k == 3) fputs(\"{{}}\", __df);", pre, close)
+                };
+                Ok((format!("({{ {}* __b = {}; {} ({}){{ .tag = 0 }}; }})", cty(&bt), ptr, body, cty(&rt)), rt))
+            }
+            _ => Err(format!("no method `{}` with {} argument(s) on a Debug builder", m, args.len())),
+        }
+    }
+}
+
+thread_local! {
+    static VIA_TRAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STD_FROM_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
