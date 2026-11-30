@@ -2401,7 +2401,11 @@ impl<'a> Parser<'a> {
                     t => Ty::Ref(Box::new(t), m),
                 }
             } else {
-                Ty::Ref(Box::new(self.ty()?), m)
+                match self.ty()? {
+                    // `&(dyn Fn(..) + Sync)`: a parenthesised dyn Fn is the same closure object as `&dyn Fn(..)`
+                    t @ Ty::FnBox(..) => t,
+                    t => Ty::Ref(Box::new(t), m),
+                }
             };
             return Ok(if double { Ty::Ref(Box::new(inner), false) } else { inner });
         }
