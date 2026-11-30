@@ -6140,7 +6140,7 @@ impl<'a> Fx<'a> {
                 let dt = self.deep(&t);
                 // a non-place reference to a zero-sized type (e.g. &Foo, &[]) is an aligned dangling address, no allocation
                 // (a fn item is zero-sized in Rust layout but still represented as a C fn pointer when dereferenced)
-                let zst_align = if !place && !*m && !fn_item && !matches!(&dt, Ty::FnPtr(..)) && !needs_drop_glue(self.g, &dt, 0) {
+                let zst_align = if !place && !*m && !matches!(&dt, Ty::FnPtr(..)) && !needs_drop_glue(self.g, &dt, 0) {
                     if let Ty::Array(e, 0) = &dt {
                         Some(rust_layout(e, self.g).map(|l| l.1.to_string()).unwrap_or_else(|| format!("_Alignof({})", fty(e))))
                     } else if !has_var(&dt) {
