@@ -2033,6 +2033,11 @@ impl<'a> Fx<'a> {
             ("thread::yield_now", 0) => ("sched_yield()".into(), Ty::Unit),
             // a busy-wait hint: nothing to do in portable C beyond a compiler barrier
             ("hint::spin_loop" | "std::hint::spin_loop" | "core::hint::spin_loop" | "sync::atomic::spin_loop_hint" | "std::sync::atomic::spin_loop_hint", 0) => ("__asm__ __volatile__(\"\" ::: \"memory\")".into(), Ty::Unit),
+            // `hint::assert_unchecked(cond)`: the caller promises cond; nothing to run
+            ("hint::assert_unchecked" | "std::hint::assert_unchecked" | "core::hint::assert_unchecked" | "assert_unchecked", 1) if !self.g.funcs.contains_key(n) => {
+                let (c, _) = self.expr_coerce(&args[0], &Ty::Bool)?;
+                (format!("((void)({}))", c), Ty::Unit)
+            }
             ("hint::unreachable_unchecked" | "intrinsics::unreachable" | "std::intrinsics::unreachable" | "core::intrinsics::unreachable" | "std::hint::unreachable_unchecked" | "core::hint::unreachable_unchecked", 0) => ("__builtin_unreachable()".into(), Ty::Never),
             ("ptr::eq", 2) => {
                 let (a, _) = self.expr(&args[0], None)?;
@@ -2083,6 +2088,47 @@ impl<'a> Fx<'a> {
             ("ffi::CStr::from_ptr" | "CStr::from_ptr", 1) => {
                 let (c, _) = self.expr(&args[0], None)?;
                 (format!("fl_str_cstr((const char*)({}))", c), Ty::Str)
+            }
+            // io::Error from the OS: the errno value it carries
+            ("io::Error::last_os_error" | "Error::last_os_error" | "std::io::Error::last_os_error", 0) if !self.g.funcs.contains_key(n) => {
+                let t = Ty::Named("IoError".into());
+                self.use_ty(&t);
+                (format!("(({}){{ .m_code = errno }})", cty(&t)), t)
+            }
+            ("io::Error::from_raw_os_error" | "Error::from_raw_os_error" | "std::io::Error::from_raw_os_error", 1) if !self.g.funcs.contains_key(n) => {
+                let (c, _) = self.expr_coerce(&args[0], &Ty::Int("i32"))?;
+                let t = Ty::Named("IoError".into());
+                self.use_ty(&t);
+                (format!("(({}){{ .m_code = {} }})", cty(&t), c), t)
+            }
+            // the process prelude's system calls (named apart from methods called read / write / kill)
+            ("__fl_sys_read", 3) | ("__fl_sys_write", 3) => {
+                let (fd, _) = self.expr_coerce(&args[0], &Ty::Int("i32"))?;
+                let (p, _) = self.expr(&args[1], None)?;
+                let (k, _) = self.expr_coerce(&args[2], &Ty::Int("usize"))?;
+                let f = if n == "__fl_sys_read" { "read" } else { "write" };
+                (format!("((int64_t){}({}, (void*)({}), (size_t)({})))", f, fd, p, k), Ty::Int("isize"))
+            }
+            ("__fl_sys_close", 1) => {
+                let (fd, _) = self.expr_coerce(&args[0], &Ty::Int("i32"))?;
+                (format!("((void)close({}))", fd), Ty::Unit)
+            }
+            ("__fl_sys_kill", 2) => {
+                let (pid, _) = self.expr_coerce(&args[0], &Ty::Int("i32"))?;
+                let (sig, _) = self.expr_coerce(&args[1], &Ty::Int("i32"))?;
+                (format!("((void)kill({}, {}))", pid, sig), Ty::Unit)
+            }
+            ("__fl_sys_waitpid", 2) => {
+                let (pid, _) = self.expr_coerce(&args[0], &Ty::Int("i32"))?;
+                let (st, _) = self.expr(&args[1], None)?;
+                (format!("((int32_t)waitpid({}, (int*)({}), 0))", pid, st), Ty::Int("i32"))
+            }
+            // the process prelude's way to make an ExitStatus from a wait status code
+            ("__fl_exit_status", 1) => {
+                let (c, _) = self.expr_coerce(&args[0], &Ty::Int("i32"))?;
+                let t = Ty::Named("FlExitStatus".into());
+                self.use_ty(&t);
+                (format!("(({}){{ .m_code = {} }})", cty(&t), c), t)
             }
             ("io::stdin" | "stdin", 0) => ("((S_Stdin){ 0 })".into(), Ty::Named("Stdin".into())),
             ("io::stdout" | "stdout", 0) => ("((S_Stdout){ 0 })".into(), Ty::Named("Stdout".into())),
@@ -6104,6 +6150,11 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             (Ty::Int(_), "is_positive", 0) => (format!("({} > 0)", c), Ty::Bool),
             (Ty::Int(_), "is_negative", 0) => (format!("({} < 0)", c), Ty::Bool),
             // ---- floats
+            // `x.to_int_unchecked::<u8>()`: the caller guarantees x fits, so it is the plain conversion
+            (Ty::Float(_), "to_int_unchecked", 0) if matches!(expect.map(|e| self.resolve(e)), Some(Ty::Int(_))) => {
+                let to = self.resolve(expect.unwrap());
+                (format!("(({})({}))", cty(&to), c), to)
+            }
             (Ty::Float(_), "sqrt" | "abs" | "floor" | "ceil" | "round" | "trunc" | "sin" | "cos" | "tan" | "exp" | "ln" | "log10" | "log2" | "cbrt" | "asin" | "acos" | "atan", 0) => {
                 let f = match m {
                     "abs" => "fabs",
@@ -6609,6 +6660,30 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     let es = self.as_flstr(&ec, &et)?;
                     (format!("({{ {} {} for (uint64_t __j = 0; __j < {}; __j++) {} {}; }})", bind, setup, len, push(&es), tail), ret_ty)
                 }
+                // stdin / stdout / stderr(Stdio): inherit (0), piped (1) or null (2), applied at spawn
+                ("stdin" | "stdout" | "stderr", 1) => {
+                    let (sc, _) = self.expr(&args[0], None)?;
+                    let f = match m { "stdin" => "sin", "stdout" => "sout", _ => "serr" };
+                    (format!("({{ {} __c->m_{} = ({}).m___mode; {}; }})", bind, f, sc, tail), ret_ty)
+                }
+                // spawn(): the child runs with the configured pipes; a Child (the process prelude) holds their ends
+                ("spawn", 0) => {
+                    let argv = format!("uint64_t __n = __c->m_args.len; char** __av = malloc((__n + 2) * sizeof(char*)); __av[0] = fl_str_nul((fl_str){{ __c->m_prog.p, __c->m_prog.len }}); for (uint64_t __j = 0; __j < __n; __j++) __av[__j + 1] = fl_str_nul((fl_str){{ __c->m_args.p[__j].p, __c->m_args.p[__j].len }}); __av[__n + 1] = 0;");
+                    let envs_set = "uint64_t __ne = __c->m_envs.len / 2; char** __old = __ne ? calloc(__ne, sizeof(char*)) : 0; for (uint64_t __j = 0; __j < __ne; __j++) { char* __k = fl_str_nul((fl_str){ __c->m_envs.p[2*__j].p, __c->m_envs.p[2*__j].len }); char* __v = fl_str_nul((fl_str){ __c->m_envs.p[2*__j+1].p, __c->m_envs.p[2*__j+1].len }); const char* __g = getenv(__k); __old[__j] = __g ? strdup(__g) : 0; setenv(__k, __v, 1); free(__k); free(__v); }";
+                    let envs_restore = "for (uint64_t __j = 0; __j < __ne; __j++) { char* __k = fl_str_nul((fl_str){ __c->m_envs.p[2*__j].p, __c->m_envs.p[2*__j].len }); if (__old[__j]) { setenv(__k, __old[__j], 1); free(__old[__j]); } else unsetenv(__k); free(__k); } free(__old); for (uint64_t __j = 0; __j <= __n; __j++) free(__av[__j]); free(__av);";
+                    let i32t = Ty::Int("i32");
+                    self.scopes.push(vec![
+                        ("__fl_se".into(), i32t.clone(), "__se".into()),
+                        ("__fl_pid".into(), i32t.clone(), "__spid".into()),
+                        ("__fl_f0".into(), i32t.clone(), "__sfd[0]".into()),
+                        ("__fl_f1".into(), i32t.clone(), "__sfd[1]".into()),
+                        ("__fl_f2".into(), i32t.clone(), "__sfd[2]".into()),
+                    ]);
+                    let r = self.call("__fl_child_new", &[], &["__fl_se", "__fl_pid", "__fl_f0", "__fl_f1", "__fl_f2"].map(|v| Expr::Var(v.into())), None);
+                    self.scopes.pop();
+                    let (cc, ct) = r?;
+                    (format!("({{ {} {} {} int __sfd[3] = {{ -1, -1, -1 }}; int32_t __spid = 0; int32_t __se = fl_spawn(__av, __c->m_sin, __c->m_sout, __c->m_serr, __sfd, &__spid); {} {}; }})", bind, argv, envs_set, envs_restore, cc), ct)
+                }
                 ("output" | "status" | "spawn_wait", 0) => {
                     let capture = m == "output";
                     let ok = if capture { Ty::Named("FlOutput".into()) } else { Ty::Named("FlExitStatus".into()) };
@@ -6652,6 +6727,12 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 self.use_ty(&st);
                 let rt = io(self, st.clone());
                 (format!("(({}){{ .tag = 0, .u.ok = ({}){{ .m_us = ({}).m_mtime }} }})", cty(&rt), cty(&st), c), rt)
+            }
+            ("IoError", "raw_os_error", 0) => {
+                let ot = Ty::Opt(Box::new(Ty::Int("i32")));
+                self.use_ty(&ot);
+                let otc = cty(&ot);
+                (format!("({{ int32_t __k = ({}).m_code; {}; }})", c, opt_some(&otc, "__k")), ot)
             }
             ("FlExitStatus", "success", 0) => (format!("(({}).m_code == 0)", c), Ty::Bool),
             ("FlExitStatus", "code", 0) => {
@@ -7333,6 +7414,12 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let (o, _) = self.expr_coerce(&args[0], &st)?;
                 let cl = self.clone_code("__o.p[__k]", &el)?;
                 (wrap(format!("{} __o = {}; if (__o.len != {}) fl_panic(\"source slice length does not match destination slice length\"); for (uint64_t __k = 0; __k < __o.len; __k++) {}[__k] = {};", cty(&st), o, len, p, cl)), Ty::Unit)
+            }
+            ("eq_ignore_ascii_case", 1) if matches!(self.resolve(&el), Ty::Int("u8")) => {
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), false);
+                self.use_ty(&st);
+                let (o, _) = self.expr_coerce(&args[0], &st)?;
+                (wrap(format!("{} __o = {}; bool __eq = __o.len == {}; for (uint64_t __k = 0; __eq && __k < __o.len; __k++) {{ uint8_t __x = {}[__k], __y = __o.p[__k]; if (__x >= 'A' && __x <= 'Z') __x += 32; if (__y >= 'A' && __y <= 'Z') __y += 32; __eq = __x == __y; }} __eq;", cty(&st), o, len, p)), Ty::Bool)
             }
             ("starts_with" | "ends_with", 1) => {
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), false);

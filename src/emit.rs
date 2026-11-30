@@ -383,7 +383,7 @@ pub fn globals(p: &Program) -> R<Globals> {
         ("FlExitStatus", vec![("code", Ty::Int("i32"))]),
         ("Utf8Error", vec![("valid_up_to", Ty::Int("usize"))]),
         ("FlOutput", vec![("status", Ty::Named("FlExitStatus".into())), ("stdout", vec_u8.clone()), ("stderr", vec_u8.clone())]),
-        ("FlCommand", vec![("prog", Ty::String), ("args", Ty::Vec(Box::new(Ty::String))), ("envs", Ty::Vec(Box::new(Ty::String)))]),
+        ("FlCommand", vec![("prog", Ty::String), ("args", Ty::Vec(Box::new(Ty::String))), ("envs", Ty::Vec(Box::new(Ty::String))), ("sin", Ty::Int("i32")), ("sout", Ty::Int("i32")), ("serr", Ty::Int("i32"))]),
         // a Debug builder held in a variable (`let mut d = f.debug_struct("E"); d.field(..); d.finish()`): the
         // formatter's FILE*, fields written so far, and the kind (0 struct, 1 tuple, 2 list, 3 set)
         ("FlDbgB", vec![("f", Ty::Int("u64")), ("n", Ty::Int("u64")), ("k", Ty::Int("u64"))]),
@@ -2666,7 +2666,64 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
         }
         reqs.push((n, a));
     }
+    let text = if crate::syntax::NAKED_FNS.lock().unwrap().contains(&f.name) { naked_text(f, &cname).unwrap_or(text) } else { text };
     Ok(Unit { cname, text, proto, reqs })
+}
+
+// a naked function: its body is one naked_asm!, emitted as file-scope assembly that defines the C symbol (the C
+// side only declares it, so the compiler adds no prologue). Intel syntax unless the asm asks for AT&T.
+fn naked_text(f: &Func, cname: &str) -> Option<String> {
+    fn find(e: &Expr) -> Option<(String, String, Vec<(String, String)>)> {
+        match e {
+            Expr::Macro(m, a) if m == "__asm" => {
+                let (Some(Expr::Str(t)), Some(Expr::Str(k)), Some(Expr::Str(o))) = (a.first(), a.get(1), a.get(2)) else { return None };
+                let mut syms = Vec::new();
+                for (i, kind) in k.split('|').filter(|x| !x.is_empty()).enumerate() {
+                    let mut p = kind.splitn(3, ':');
+                    let (dir, _, name) = (p.next().unwrap_or(""), p.next(), p.next().unwrap_or(""));
+                    if dir != "sym" { return None; }
+                    if let Some(Expr::Var(v)) = a.get(3 + i) {
+                        syms.push((if name.is_empty() { i.to_string() } else { name.to_string() }, fname(v)));
+                    } else {
+                        return None;
+                    }
+                }
+                Some((t.clone(), o.clone(), syms))
+            }
+            Expr::Block(b) => b.tail.as_deref().and_then(find).or_else(|| b.stmts.iter().find_map(|s| if let Stmt::Expr(e) = s { find(e) } else { None })),
+            _ => None,
+        }
+    }
+    let (tmpl, opts, syms) = f.body.tail.as_deref().and_then(find).or_else(|| f.body.stmts.iter().find_map(|s| if let Stmt::Expr(e) = s { find(e) } else { None }))?;
+    let mut body = tmpl.replace("{{", "\u{1}").replace("}}", "\u{2}");
+    for (k, (n, sym)) in syms.iter().enumerate() {
+        body = body.replace(&format!("{{{}}}", n), &format!("FL_SYM({})", sym)).replace(&format!("{{{}}}", k), &format!("FL_SYM({})", sym));
+    }
+    let body = body.replace('\u{1}', "{").replace('\u{2}', "}");
+    let att = opts.split(',').any(|o| o == "att_syntax");
+    let (pre, post) = if att { ("", "") } else { (".intel_syntax noprefix\\n", "\\n.att_syntax prefix") };
+    // the symbol's spelling: macOS prefixes C names with `_`
+    Some(format!(
+        "#ifdef __APPLE__\n#define FL_SYM(x) \"_\" #x\n__asm__(\".text\\n.globl _{c}\\n.p2align 4\\n_{c}:\\n{pre}\" {b} \"{post}\\n\");\n#else\n#define FL_SYM(x) #x\n__asm__(\".text\\n.globl {c}\\n.type {c},@function\\n.p2align 4\\n{c}:\\n{pre}\" {b} \"{post}\\n.size {c}, .-{c}\\n\");\n#endif\n#undef FL_SYM\n",
+        c = cname, pre = pre, post = post, b = c_str_lit_with_syms(&body)
+    ))
+}
+
+// asm text as a C string literal, with FL_SYM(name) left outside the quotes so the macro supplies the symbol
+fn c_str_lit_with_syms(s: &str) -> String {
+    let mut out = String::from("\"");
+    let mut rest = s;
+    while let Some(p) = rest.find("FL_SYM(") {
+        out.push_str(&esc_c(&rest[..p]));
+        let close = rest[p..].find(')').map(|c| p + c + 1).unwrap_or(rest.len());
+        out.push_str("\" ");
+        out.push_str(&rest[p..close]);
+        out.push_str(" \"");
+        rest = &rest[close..];
+    }
+    out.push_str(&esc_c(rest));
+    out.push('"');
+    out
 }
 
 pub fn has_var(t: &Ty) -> bool {
