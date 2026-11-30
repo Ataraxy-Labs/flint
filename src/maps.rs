@@ -159,8 +159,8 @@ impl<'a> Fx<'a> {
                 format!("({{ uint64_t __h = 17; for (uint64_t __k = 0; __k < ({}).len; __k++) __h = __h * 31 + {}; __h; }})", c, inner)
             }
             Ty::Opt(i) => {
-                let inner = self.hash_code(&format!("({}).val", c), i)?;
-                format!("(({0}).tag ? {1} + 1 : 0)", c, inner)
+                let inner = self.hash_code(&crate::emit::opt_val(&cty(&t), c), i)?;
+                format!("({0} ? {1} + 1 : 0)", crate::emit::opt_is(&cty(&t), c), inner)
             }
             Ty::Named(_) | Ty::App(..) => {
                 let h = self.helper("hash", &t)?;
@@ -277,7 +277,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 let vc = self.slot(vc, &v);
                 let ot = Ty::Opt(Box::new(v.clone()));
                 self.use_ty(&ot);
-                (format!("({{ {b} {kt} __k = {kc}; {vt} __v = {vc}; int64_t __e = {p}_find(__m, &__k); {ot} __o = {{ 0 }}; if (__e >= 0) {{ __o.tag = 1; __o.val = __m->v[__e]; __m->v[__e] = __v; }} else {{ int __x; {p}_put(__m, __k, __v, &__x); }} __o; }})", b = bind, kt = fty(&k), vt = fty(&v), ot = cty(&ot)), ot)
+                (format!("({{ {b} {kt} __k = {kc}; {vt} __v = {vc}; int64_t __e = {p}_find(__m, &__k); {ot} __o = {{ 0 }}; if (__e >= 0) {{ __o = OJ_{ot}((__m->v[__e])); __m->v[__e] = __v; }} else {{ int __x; {p}_put(__m, __k, __v, &__x); }} __o; }})", b = bind, kt = fty(&k), vt = fty(&v), ot = cty(&ot)), ot)
             }
             ("insert", 1) if is_set => {
                 let (kc, _) = self.expr_coerce(&args[0], &k)?;
@@ -287,13 +287,13 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 let (setup, key) = self.key_arg(&args[0], &k)?;
                 let ot = Ty::Opt(Box::new(Ty::Ref(Box::new(v.clone()), m == "get_mut")));
                 self.use_ty(&ot);
-                (format!("({{ {} {}int64_t __e = {}_find(__m, &{}); __e >= 0 ? ({}){{ .tag = 1, .val = &__m->v[__e] }} : ({}){{ .tag = 0 }}; }})", bind, setup, p, key, cty(&ot), cty(&ot)), ot)
+                (format!("({{ {} {}int64_t __e = {}_find(__m, &{}); __e >= 0 ? OJ_{}((&__m->v[__e])) : ON_{}; }})", bind, setup, p, key, cty(&ot), cty(&ot)), ot)
             }
             ("get", 1) if is_set => {
                 let (setup, key) = self.key_arg(&args[0], &k)?;
                 let ot = Ty::Opt(Box::new(Ty::Ref(Box::new(k.clone()), false)));
                 self.use_ty(&ot);
-                (format!("({{ {} {}int64_t __e = {}_find(__m, &{}); __e >= 0 ? ({}){{ .tag = 1, .val = &__m->k[__e] }} : ({}){{ .tag = 0 }}; }})", bind, setup, p, key, cty(&ot), cty(&ot)), ot)
+                (format!("({{ {} {}int64_t __e = {}_find(__m, &{}); __e >= 0 ? OJ_{}((&__m->k[__e])) : ON_{}; }})", bind, setup, p, key, cty(&ot), cty(&ot)), ot)
             }
             ("contains_key" | "contains", 1) => {
                 let (setup, key) = self.key_arg(&args[0], &k)?;
@@ -306,7 +306,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                 } else {
                     let ot = Ty::Opt(Box::new(v.clone()));
                     self.use_ty(&ot);
-                    (format!("({{ {} {}{} __o = {{ 0 }}; __o.tag = {}_del(__m, &{}, &__o.val); __o; }})", bind, setup, cty(&ot), p, key), ot)
+                    (format!("({{ {} {}{} __dv; memset(&__dv, 0, sizeof __dv); bool __dt = {}_del(__m, &{}, &__dv); {}; }})", bind, setup, fty(&v), p, key, crate::emit::opt_of(&cty(&ot), "__dt", "__dv")), ot)
                 }
             }
             ("clone", 0) => (self.clone_code(c, &t)?, t.clone()),
@@ -516,9 +516,31 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                         return Err(e);
                     }
                 };
+                // the type implements the trait several times (impl Bar<i32> / impl Bar<bool>): this slot is the method
+                // of the impl with the arguments of the specialisation it belongs to
+                let origin = f.trait_name.clone().filter(|n| n.contains("__dyn")).unwrap_or_else(|| tr.to_string());
+                let (fname_, gargs) = match (crate::syntax::dyn_args(&origin), self.g.overloads.get(&fname_).cloned()) {
+                    (Some((base, sargs)), Some(list)) => {
+                        let by_args = list.iter().find(|c| self.g.funcs.get(*c).map_or(false, |g| g.trait_name.as_deref() == Some(base.as_str()) && g.trait_args == sargs));
+                        let by_sig = || list.iter().find(|c| self.g.funcs.get(*c).map_or(false, |g| g.trait_name.as_deref() == Some(base.as_str()) && g.params.len() == f.params.len() && g.params.iter().zip(&f.params).all(|(a, b)| a.1 == b.1)));
+                        match by_args.or_else(by_sig).cloned() {
+                            Some(c) if c != fname_ => {
+                                let g = &self.g.funcs[&c];
+                                let mut map: HashMap<String, Ty> = HashMap::new();
+                                if let Some(st) = &g.self_ty {
+                                    crate::ext::match_ty(st, &concrete, &mut map);
+                                }
+                                let ga: Vec<Ty> = g.generics.iter().map(|x| map.get(x).cloned().unwrap_or_else(|| self.new_var())).collect();
+                                (c, ga)
+                            }
+                            _ => (fname_, gargs),
+                        }
+                    }
+                    _ => (fname_, gargs),
+                };
                 // `dyn Getter<(i32,), (i32,)>` over `impl<X> Getter<X, X> for Identity`: the object's trait
                 // arguments bind the impl's generics
-                if let Some((base, sargs)) = crate::syntax::dyn_args(tr) {
+                if let Some((base, sargs)) = crate::syntax::dyn_args(&origin) {
                     let mut map: HashMap<String, Ty> = HashMap::new();
                     for (itr, target, ig, itargs) in &self.g.trait_impls {
                         if *itr != base || itargs.len() != sargs.len() {
@@ -585,6 +607,14 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
     pub fn dyn_call(&mut self, c: &str, tr: &str, m: &str, args: &[Expr]) -> R<(String, Ty)> {
         let sigs = self.sigs_of(tr).ok_or_else(|| format!("unknown trait {}", tr))?;
         let k = sigs.iter().position(|f| f.name.rsplit("::").next() == Some(m)).ok_or_else(|| format!("trait {} has no method {}", tr, m))?;
+        // the method comes from several supertraits (CompareTo<i64> + CompareTo<u64>): the one the arguments fit
+        let same: Vec<usize> = sigs.iter().enumerate().filter(|(_, f)| f.name.rsplit("::").next() == Some(m) && f.params.len() == args.len()).map(|(i, _)| i).collect();
+        let k = if same.len() > 1 {
+            let ats: Vec<Option<Ty>> = args.iter().map(|a| self.peek_ty(a)).collect();
+            same.iter().copied().find(|&i| sigs[i].params.iter().zip(&ats).all(|((_, pt), at)| at.as_ref().map_or(true, |at| !matches!(self.resolve(at), Ty::Int(n) if n.starts_with('?')) && self.fits(&self.src_ty(pt), at))))
+                .or_else(|| same.iter().copied().find(|&i| sigs[i].params.iter().zip(&ats).all(|((_, pt), at)| at.as_ref().map_or(true, |at| self.fits(&self.src_ty(pt), at)))))
+                .unwrap_or(k)
+        } else { k };
         let f = &sigs[k];
         if f.self_kind.is_none() {
             return Err(format!("{}::{} cannot be called on a trait object", tr, m));
