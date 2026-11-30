@@ -2294,10 +2294,12 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
             if x.resolve(&ty) == Ty::Never {
                 body.push_str(&format!("  {};\n", c));
             } else {
-                // locals drop first, then the tail's temporaries, then the parameters
+                // locals drop first, then the tail's temporaries (and mutex guards), then the parameters
                 let scope = x.scopes[0].clone();
                 let np = n_params.min(scope.len());
                 let mut drops = x.drop_calls(&scope[np..])?;
+                let unlocks: Vec<String> = std::mem::take(&mut x.pending_unlocks);
+                drops.push_str(&unlocks.join(" "));
                 for (_, glue) in deferred.iter().rev() {
                     drops.push_str(glue);
                 }
@@ -2311,7 +2313,8 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
         } else {
             let (c, _) = x.expr(t, Some(&ret))?;
             let cl: Vec<String> = std::mem::take(&mut x.pending_clears);
-            body.push_str(&format!("  {} {};\n", cl.join(" "), c));
+            let unlocks: Vec<String> = std::mem::take(&mut x.pending_unlocks);
+            body.push_str(&format!("  {} {}; {}\n", cl.join(" "), c, unlocks.join(" ")));
             let scope = x.scopes[0].clone();
             body.push_str(&format!("  {}\n", x.drop_calls(&scope)?));
         }
@@ -5468,7 +5471,7 @@ impl<'a> Fx<'a> {
                     }
                 }
                 // a field of a non-place value (e.g. `{ ...; w }.0 += ...`) needs temporary storage so C can take its address
-                let c = if wm && !raw_is_ptr && !is_addressable(x) && !matches!(self.resolve(&t), Ty::Unit | Ty::Never) {
+                let c = if wm && !raw_is_ptr && !is_addressable(x) && !matches!(&**x, Expr::Field(..) | Expr::Index(..) | Expr::Deref(..)) && !c.starts_with("(*") && !matches!(self.resolve(&t), Ty::Unit | Ty::Never) {
                     let dt = self.deep(&t);
                     self.use_ty(&dt);
                     format!("(({}[1]){{ {} }})[0]", cty(&dt), c)
@@ -7587,6 +7590,17 @@ impl<'a> Fx<'a> {
                 format!("({0} != {1} ? ({0} ? 1 : -1) : ({0} ? {2} : 0))", opt_is(&cty(&t), a), opt_is(&cty(&t), b), inner)
             }
             Ty::App(n, targs) if n == "Reverse" => self.cmp_code(&format!("{}.m_0", b), &format!("{}.m_0", a), &targs[0])?,
+            // a hand-written `impl Ord`: call it, also for values nested in BTreeMap/BTreeSet/derived types
+            Ty::Named(_) | Ty::App(..) if self.g.funcs.get(&format!("{}::cmp", crate::syntax::type_key(&t))).map_or(false, |f| f.trait_name.as_deref() == Some("Ord")) => {
+                match self.resolve_method(&t, "cmp")? {
+                    Some((name, gargs)) => {
+                        let cname = self.request(&name, &gargs);
+                        let ct = cty(&t);
+                        format!("({{ {0} __ca = {1}; {0} __cb = {2}; (int)({3}(&__ca, &__cb).tag) - 1; }})", ct, a, b, cname)
+                    }
+                    None => return Err(format!("cannot order {}", show(&t))),
+                }
+            }
             Ty::Named(_) | Ty::App(..) if !self.expand_here(&t) => {
                 let h = self.helper("cmp", &t)?;
                 format!("{}(&{}, &{})", h, a, b)
