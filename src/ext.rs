@@ -3779,7 +3779,8 @@ impl<'a> Fx<'a> {
             }
         }
         let (bc, bt) = self.deref_code(&rc, &rt);
-        let lv = self.is_place(recv) || bc.starts_with("(*");
+        // `(*x)` code is a place only when x is: a dereferenced call result (`borrow().m()`) is a temporary to drop
+        let lv = self.is_place(recv) || (bc.starts_with("(*") && !matches!(recv, Expr::Call(..) | Expr::MCall(..) | Expr::CallE(..)));
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) | Ty::Rc(d) = &bt {
             if let Ty::Dyn(tr) = &**d {
