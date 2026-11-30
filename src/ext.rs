@@ -289,7 +289,7 @@ impl<'a> Fx<'a> {
     pub fn resolve_method(&mut self, t: &Ty, m: &str) -> R<Option<(String, Vec<Ty>)>> {
         // an integer literal of undecided type: pick the integer type that has this method (i32 when several do)
         let mut inner = self.resolve(t);
-        while let Ty::Ref(i, _) | Ty::Boxed(i) = inner.clone() {
+        while let Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) = inner.clone() {
             inner = self.resolve(&i);
         }
         if let Ty::Int(n) = &inner {
@@ -375,7 +375,7 @@ impl<'a> Fx<'a> {
         let (Some(f), Some(bs)) = (g.funcs.get(name), g.bounds.get(name)) else { return Ok(()) };
         for (gn, a) in f.generics.iter().zip(gargs) {
             let mut inner = self.resolve(a);
-            while let Ty::Vec(i) | Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Opt(i) | Ty::Array(i, _) = inner.clone() {
+            while let Ty::Vec(i) | Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) | Ty::Weak(i) | Ty::Opt(i) | Ty::Array(i, _) = inner.clone() {
                 inner = self.resolve(&i);
             }
             if !matches!(&inner, Ty::Int(n) if n.starts_with('?')) {
@@ -741,8 +741,8 @@ impl<'a> Fx<'a> {
                             c2 = format!("(*{})", c2);
                             t2 = self.resolve(&i);
                         }
-                        // a Box auto-derefs to what it holds (`impl Tr for &isize` called on a Box<isize>)
-                        Ty::Boxed(i) if !matches!(self.resolve(&i), Ty::Slice(_) | Ty::Dyn(_)) => {
+                        // a Box or Rc auto-derefs to what it holds (`impl Tr for &isize` called on a Box<isize> or Rc<isize>)
+                        Ty::Boxed(i) | Ty::Rc(i) if !matches!(self.resolve(&i), Ty::Slice(_) | Ty::Dyn(_)) => {
                             c2 = format!("(*{})", c2);
                             t2 = self.resolve(&i);
                         }
@@ -768,14 +768,14 @@ impl<'a> Fx<'a> {
                 break;
             }
             match t.clone() {
-                Ty::Ref(i, _) | Ty::Boxed(i) if matches!(self.resolve(&i), Ty::Ref(..) | Ty::Boxed(_)) || sk == SelfKind::Value => {
+                Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) if matches!(self.resolve(&i), Ty::Ref(..) | Ty::Boxed(_) | Ty::Rc(_)) || sk == SelfKind::Value => {
                     // an unsized struct's pointer is its value representation
                     if !crate::emit::unsized_app(&self.deep(&i)) {
                         c = format!("(*{})", c);
                     }
                     t = self.resolve(&i);
                 }
-                Ty::Boxed(i) => t = Ty::Ref(i, true),
+                Ty::Boxed(i) | Ty::Rc(i) => t = Ty::Ref(i, true),
                 _ => break,
             }
         }
@@ -832,7 +832,7 @@ impl<'a> Fx<'a> {
         }
         // a closure behind references (&F, &mut F): call through them
         let looked = self.lookup(name).map(|(t, c)| {
-            if matches!(self.resolve(&t), Ty::Ref(..)) {
+            if matches!(self.resolve(&t), Ty::Ref(..) | Ty::Boxed(_) | Ty::Rc(_)) {
                 let (c2, t2) = self.deref_code(&c, &t);
                 if matches!(self.resolve(&t2), Ty::Closure(_)) {
                     return (self.resolve(&t2), c2);
@@ -1509,22 +1509,13 @@ impl<'a> Fx<'a> {
                 let t = Ty::Tuple(vec![q.clone(), q.clone()]);
                 self.use_ty(&t);
                 self.use_ty(&Ty::Vec(Box::new(self.resolve(&match &q { Ty::Rc(v) => (**v).clone(), _ => unreachable!() }))));
-                (format!("({{ void* __q = fl_rc_alloc(64, 16); memset(__q, 0, 64); ({}){{ .m_0 = __q, .m_1 = __q }}; }})", cty(&t)), t)
+                (format!("({{ void* __q = fl_rc_uncounted_alloc(64, 16); ({}){{ .m_0 = __q, .m_1 = __q }}; }})", cty(&t)), t)
             }
             ("drop" | "mem::drop", 1) => {
-                self.rc_fresh = false;
                 let (c, t) = self.expr(&args[0], None)?;
-                // dropping an Rc this function made (a local still owning its count, or a fresh one): one owner less
-                let made = std::mem::take(&mut self.rc_fresh) && Self::rc_producer(&args[0]);
-                let owner = matches!(&args[0], Expr::Var(v) if self.lookup(v).map_or(false, |(_, cn)| self.rc_made.contains(&cn)));
-                if (made || owner) && matches!(self.raw(&t), Ty::Rc(_)) {
-                    self.consume(&args[0], &t);
-                    let glue = self.rc_drop_code("__dv", &t)?;
-                    return Ok(Some((format!("({{ {} __dv = {}; {}}})", self.cty_late(&t), c, glue), Ty::Unit)));
-                }
                 self.consume(&args[0], &t);
                 let call = self.drop_glue("__dv", &t)?;
-                (format!("({{ {} __dv = {}; {}}})", cty(&t), c, call), Ty::Unit)
+                (format!("({{ {} __dv = {}; {}}})", self.cty_late(&t), c, call), Ty::Unit)
             }
             ("block_on" | "executor::block_on" | "futures::executor::block_on", 1) => return Ok(Some(self.expr(&args[0], expect)?)),
             ("ptr::null" | "ptr::null_mut", 0) => {
@@ -1714,21 +1705,134 @@ impl<'a> Fx<'a> {
                 }
             }
             ("Weak::new" | "rc::Weak::new" | "sync::Weak::new", 0) if !self.g.funcs.contains_key(name) => {
-                let el = match (targs.first(), self.raw(expect.unwrap_or(&Ty::Unit))) {
-                    (Some(t), _) => t.clone(),
-                    (None, Ty::Rc(i)) => *i,
+                let el = match (targs.first(), self.resolve(expect.unwrap_or(&Ty::Unit))) {
+                    (Some(t), _) => self.src_ty(t),
+                    (None, Ty::Weak(i)) => *i,
                     _ => self.new_var(),
                 };
-                let t = Ty::Rc(Box::new(el));
+                let t = Ty::Weak(Box::new(el));
+                self.use_ty(&t);
                 (format!("(({})0)", cty(&self.resolve(&t))), t)
             }
             ("Rc::downgrade" | "Arc::downgrade" | "rc::Rc::downgrade" | "sync::Arc::downgrade", 1) if !self.g.funcs.contains_key(name) => {
                 let (c, t) = self.expr(&args[0], None)?;
-                let (c, t) = match self.raw(&t) {
-                    Ty::Ref(i, _) => (format!("(*{})", c), self.raw(&i)),
+                let (c, t) = match self.resolve(&t) {
+                    Ty::Ref(i, _) => (format!("(*{})", c), self.resolve(&i)),
                     t => (c, t),
                 };
-                (c, t)
+                let inner = match &t {
+                    Ty::Rc(i) => (**i).clone(),
+                    _ => return Err(format!("Rc::downgrade needs &Rc<T>, found {}", show(&self.deep(&t)))),
+                };
+                let wt = Ty::Weak(Box::new(inner));
+                self.use_ty(&wt);
+                let ptr = self.rc_box_ptr("__dw", &wt);
+                (format!("({{ __auto_type __dw = {}; fl_weak_inc({}); __dw; }})", c, ptr), wt)
+            }
+            ("Rc::strong_count" | "Arc::strong_count" | "rc::Rc::strong_count" | "sync::Arc::strong_count"
+             | "Rc::weak_count" | "Arc::weak_count" | "rc::Rc::weak_count" | "sync::Arc::weak_count"
+             | "Weak::strong_count" | "rc::Weak::strong_count" | "sync::Weak::strong_count"
+             | "Weak::weak_count" | "rc::Weak::weak_count" | "sync::Weak::weak_count", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let (c, t) = match self.resolve(&t) {
+                    Ty::Ref(i, _) => (format!("(*{})", c), self.resolve(&i)),
+                    t => (c, t),
+                };
+                let f = if n.ends_with("strong_count") {
+                    "fl_rc_strong"
+                } else if matches!(t, Ty::Weak(_)) || n.contains("Weak::") {
+                    "fl_weak_weak"
+                } else {
+                    "fl_rc_weak"
+                };
+                let ptr = self.rc_box_ptr("__rcq", &t);
+                (format!("({{ __auto_type __rcq = {}; {}({}); }})", c, f, ptr), Ty::Int("usize"))
+            }
+            ("Rc::try_unwrap" | "Arc::try_unwrap" | "rc::Rc::try_unwrap" | "sync::Arc::try_unwrap", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                self.consume(&args[0], &t);
+                let rt = self.resolve(&t);
+                let Ty::Rc(inner) = rt.clone() else {
+                    return Err(format!("Rc::try_unwrap needs an Rc, found {}", show(&self.deep(&t))));
+                };
+                let res = Ty::Res(inner.clone(), Box::new(rt.clone()));
+                self.use_ty(&res);
+                let ptr = self.rc_box_ptr("__ru", &rt);
+                let okv = if matches!(self.resolve(&inner), Ty::Unit) { "(char)0" } else { "(*__ru)" };
+                (format!("({{ __auto_type __ru = {}; fl_rc_try_unwrap({}) ? ({}){{ .tag = 0, .u.ok = {} }} : ({}){{ .tag = 1, .u.err = __ru }}; }})", c, ptr, cty(&res), okv, cty(&res)), res)
+            }
+            ("Rc::get_mut" | "Arc::get_mut" | "rc::Rc::get_mut" | "sync::Arc::get_mut", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let (c, rt) = match self.resolve(&t) {
+                    Ty::Ref(i, _) => (format!("(*{})", c), self.resolve(&i)),
+                    t => (c, t),
+                };
+                let Ty::Rc(inner) = rt.clone() else {
+                    return Err(format!("Rc::get_mut needs &mut Rc<T>, found {}", show(&self.deep(&t))));
+                };
+                let ot = Ty::Opt(Box::new(Ty::Ref(inner, true)));
+                self.use_ty(&ot);
+                let ptr = self.rc_box_ptr("__rg", &rt);
+                (format!("({{ __auto_type __rg = {}; {}; }})", c, opt_of(&cty(&ot), &format!("fl_rc_is_unique({})", ptr), "__rg")), ot)
+            }
+            ("Rc::make_mut" | "Arc::make_mut" | "rc::Rc::make_mut" | "sync::Arc::make_mut", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let Ty::Ref(ri, _) = self.resolve(&t) else {
+                    return Err(format!("Rc::make_mut needs &mut Rc<T>, found {}", show(&self.deep(&t))));
+                };
+                let rt = self.resolve(&ri);
+                let Ty::Rc(inner) = rt.clone() else {
+                    return Err(format!("Rc::make_mut needs &mut Rc<T>, found {}", show(&self.deep(&t))));
+                };
+                let di = self.deep(&inner);
+                let cl = self.clone_code("(**__rm)", &di)?;
+                let dg = self.drop_glue("(*__old)", &di)?;
+                let res_ty = Ty::Ref(inner, true);
+                (format!("({{ {0}* __rm = {1}; if (!fl_rc_is_unique(*__rm)) {{ {0} __old = *__rm; {0} __nb = fl_rc_alloc(sizeof({2}) ? sizeof({2}) : 1, _Alignof({2})); *__nb = {3}; *__rm = __nb; if (fl_rc_dec(__old)) {{ {4}}} }} *__rm; }})", cty(&rt), c, fty(&di), cl, dg), res_ty)
+            }
+            ("Rc::as_ptr" | "Arc::as_ptr" | "Weak::as_ptr" | "rc::Rc::as_ptr" | "sync::Arc::as_ptr" | "rc::Weak::as_ptr" | "sync::Weak::as_ptr", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let (c, rt) = match self.resolve(&t) {
+                    Ty::Ref(i, _) => (format!("(*{})", c), self.resolve(&i)),
+                    t => (c, t),
+                };
+                let inner = match rt {
+                    Ty::Rc(i) | Ty::Weak(i) => i,
+                    other => return Err(format!("as_ptr needs &Rc<T> or &Weak<T>, found {}", show(&self.deep(&other)))),
+                };
+                (c, Ty::Ptr(inner, false))
+            }
+            ("Weak::clone" | "rc::Weak::clone" | "sync::Weak::clone", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let (c, rt) = match self.resolve(&t) {
+                    Ty::Ref(i, _) => (format!("(*{})", c), self.resolve(&i)),
+                    t => (c, t),
+                };
+                (self.weak_clone_code(&c, &rt), rt)
+            }
+            ("Weak::upgrade" | "rc::Weak::upgrade" | "sync::Weak::upgrade", 1) if !self.g.funcs.contains_key(name) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let (c, rt) = match self.resolve(&t) {
+                    Ty::Ref(i, _) => (format!("(*{})", c), self.resolve(&i)),
+                    t => (c, t),
+                };
+                let Ty::Weak(inner) = rt.clone() else {
+                    return Err(format!("Weak::upgrade needs &Weak<T>, found {}", show(&self.deep(&t))));
+                };
+                let rct = Ty::Rc(inner);
+                let ot = Ty::Opt(Box::new(rct.clone()));
+                self.use_ty(&ot);
+                let ptr = self.rc_box_ptr("__wu", &rt);
+                (format!("({{ __auto_type __wu = {}; {}; }})", c, opt_of(&cty(&ot), &format!("fl_weak_upgrade({})", ptr), "__wu")), ot)
+            }
+            ("Weak::ptr_eq" | "rc::Weak::ptr_eq" | "sync::Weak::ptr_eq", 2) if !self.g.funcs.contains_key(name) => {
+                let (a, at) = self.expr(&args[0], None)?;
+                let (b, bt) = self.expr(&args[1], None)?;
+                let (a, at) = match self.resolve(&at) { Ty::Ref(i, _) => (format!("(*{})", a), self.resolve(&i)), t => (a, t) };
+                let (b, bt) = match self.resolve(&bt) { Ty::Ref(i, _) => (format!("(*{})", b), self.resolve(&i)), t => (b, t) };
+                let pa = self.rc_box_ptr("__pa", &at);
+                let pb = self.rc_box_ptr("__pb", &bt);
+                (format!("({{ __auto_type __pa = {}; __auto_type __pb = {}; (void*)({}) == (void*)({}); }})", a, b, pa, pb), Ty::Bool)
             }
             ("ExitCode::from" | "process::ExitCode::from", 1) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u8"))?;
@@ -1830,32 +1934,32 @@ impl<'a> Fx<'a> {
                 }
                 let hint = match &exp {
                     // Rc<[T]> from an array: the array's elements are T, the caller unsizes it
-                    Some(Ty::Ref(i, _)) if matches!(self.resolve(i), Ty::Slice(_)) => match (self.resolve(i), inner_arg) {
+                    Some(Ty::Rc(i) | Ty::Ref(i, _)) if matches!(self.resolve(i), Ty::Slice(_)) => match (self.resolve(i), inner_arg) {
                         (Ty::Slice(e), Expr::Array(xs)) => Some(Ty::Array(e, xs.len())),
                         _ => None,
                     },
-                    Some(Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) && !crate::emit::unsized_app(&self.deep(i)) => Some((**i).clone()),
+                    Some(Ty::Rc(i) | Ty::Ref(i, _)) if !matches!(self.resolve(i), Ty::Dyn(_)) && !crate::emit::unsized_app(&self.deep(i)) => Some((**i).clone()),
                     _ => None,
                 };
                 let (c, t) = match &hint {
                     Some(h) => self.expr_coerce(&args[0], h)?,
                     None => self.expr(&args[0], None)?,
                 };
+                self.consume(&args[0], &t);
                 self.use_ty(&t);
-                self.rc_fresh = true;
                 (format!("({{ {0}* __b = fl_rc_alloc(sizeof({0}) ? sizeof({0}) : 1, _Alignof({0})); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), Ty::Rc(Box::new(t)))
             }
             ("Rc::clone" | "Arc::clone", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
                 // a new owner of the same box: the count goes up
-                if let Ty::Ref(i, _) = self.raw(&t) {
-                    if let Ty::Rc(_) = self.raw(&i) {
-                        let rt = self.raw(&i);
+                if let Ty::Ref(i, _) = self.resolve(&t) {
+                    if let Ty::Rc(_) = self.resolve(&i) {
+                        let rt = self.resolve(&i);
                         return Ok(Some((self.rc_clone_code(&format!("(*{})", c), &rt), rt)));
                     }
                 }
-                if let Ty::Rc(_) = self.raw(&t) {
-                    let rt = self.raw(&t);
+                if let Ty::Rc(_) = self.resolve(&t) {
+                    let rt = self.resolve(&t);
                     return Ok(Some((self.rc_clone_code(&c, &rt), rt)));
                 }
                 match self.resolve(&t) {
@@ -1864,9 +1968,13 @@ impl<'a> Fx<'a> {
                 }
             }
             ("Rc::ptr_eq" | "Arc::ptr_eq", 2) => {
-                let (a, _) = self.expr(&args[0], None)?;
-                let (b, _) = self.expr(&args[1], None)?;
-                (format!("((void*)*({}) == (void*)*({}))", a, b), Ty::Bool)
+                let (a, at) = self.expr(&args[0], None)?;
+                let (b, bt) = self.expr(&args[1], None)?;
+                let (a, at) = match self.resolve(&at) { Ty::Ref(i, _) => (format!("(*{})", a), self.resolve(&i)), t => (a, t) };
+                let (b, bt) = match self.resolve(&bt) { Ty::Ref(i, _) => (format!("(*{})", b), self.resolve(&i)), t => (b, t) };
+                let pa = self.rc_box_ptr("__pa", &at);
+                let pb = self.rc_box_ptr("__pb", &bt);
+                (format!("({{ __auto_type __pa = {}; __auto_type __pb = {}; (void*)({}) == (void*)({}); }})", a, b, pa, pb), Ty::Bool)
             }
             ("Mutex::new" | "RwLock::new" | "sync::Mutex::new" | "sync::RwLock::new", 1) => {
                 let hint = match &exp {
@@ -1877,6 +1985,7 @@ impl<'a> Fx<'a> {
                     Some(h) => self.expr_coerce(&args[0], h)?,
                     None => self.expr(&args[0], None)?,
                 };
+                self.consume(&args[0], &t);
                 let mt = Ty::App("Mutex".into(), vec![t]);
                 self.use_ty(&mt);
                 (format!("(({}){{ .m_lk = 0, .m_val = {} }})", cty(&mt), c), mt)
@@ -1894,10 +2003,12 @@ impl<'a> Fx<'a> {
                 return Ok(Some(self.expr_coerce(&args[0], &t)?));
             }
             ("RefCell::new" | "cell::RefCell::new", 1) => {
-                return Ok(Some(match &exp {
+                let (c, t) = match &exp {
                     Some(e) => self.expr_coerce(&args[0], &e.clone())?,
                     None => self.expr(&args[0], None)?,
-                }));
+                };
+                self.consume(&args[0], &t);
+                return Ok(Some((c, t)));
             }
             ("Cell::from_mut" | "cell::Cell::from_mut", 1) => {
                 let (c, t) = self.expr(&args[0], None)?;
@@ -1956,6 +2067,7 @@ impl<'a> Fx<'a> {
                     Some(h) => self.expr_coerce(&args[0], h)?,
                     None => self.expr(&args[0], None)?,
                 };
+                self.consume(&args[0], &t);
                 let bt = Ty::Boxed(Box::new(t.clone()));
                 self.use_ty(&t);
                 (format!("({{ {0}* __b = fl_alloc(sizeof({0}), _Alignof({0})); *__b = {1}; __b; }})", fty(&t), self.slot(c, &t)), bt)
@@ -1977,7 +2089,7 @@ impl<'a> Fx<'a> {
                 } else {
                     self.expr(&args[0], None)?
                 };
-                if let Ty::Ref(i, _) | Ty::Boxed(i) = self.resolve(&t) {
+                if let Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) = self.resolve(&t) {
                     if let Ty::Dyn(tr) = self.resolve(&i) {
                         // the vtable keeps the concrete size and alignment after its drop entry
                         let k = self.dyn_drop_index(&tr) + if n.ends_with("align_of_val") { 2 } else { 1 };
@@ -1985,7 +2097,7 @@ impl<'a> Fx<'a> {
                     }
                 }
                 // an unsized struct: its sized prefix, then the tail the fat pointer describes
-                if let Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Ptr(i, _) = self.resolve(&t) {
+                if let Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) | Ty::Ptr(i, _) = self.resolve(&t) {
                     let it = self.deep(&i);
                     if crate::emit::unsized_app(&it) {
                         self.use_ty(&Ty::Ref(Box::new(it.clone()), false));
@@ -2246,7 +2358,7 @@ impl<'a> Fx<'a> {
             return false;
         }
         match self.deep(t) {
-            Ty::String | Ty::Vec(_) | Ty::Boxed(_) | Ty::Map(..) | Ty::Set(..) | Ty::Rc(_) | Ty::FnBox(..) => true,
+            Ty::String | Ty::Vec(_) | Ty::Boxed(_) | Ty::Map(..) | Ty::Set(..) | Ty::Rc(_) | Ty::Weak(_) | Ty::FnBox(..) => true,
             Ty::Opt(i) | Ty::Array(i, _) => self.needs_drop_ty(&i, depth + 1),
             Ty::Tuple(ts) => ts.iter().any(|x| self.needs_drop_ty(x, depth + 1)),
             Ty::Res(a, b) => self.needs_drop_ty(&a, depth + 1) || self.needs_drop_ty(&b, depth + 1),
@@ -2289,11 +2401,16 @@ impl<'a> Fx<'a> {
 
     pub fn default_code(&mut self, t: &Ty) -> R<String> {
         // Rc<T> / Arc<T> / Box<T>: a fresh allocation holding T's default
-        if let Ty::Rc(inner) = self.raw(t) {
+        if let Ty::Rc(inner) = self.resolve(t) {
             let d = self.default_code(&inner)?;
             let it = self.resolve(&inner);
             self.use_ty(&it);
             return Ok(format!("({{ {0}* __rc = fl_rc_alloc(sizeof({0}) ? sizeof({0}) : 1, _Alignof({0})); *__rc = {1}; __rc; }})", fty(&it), d));
+        }
+        if let Ty::Weak(_) = self.resolve(t) {
+            let wt = self.resolve(t);
+            self.use_ty(&wt);
+            return Ok(format!("(({})0)", cty(&wt)));
         }
         if let Ty::Boxed(inner) = self.raw(t) {
             if !matches!(self.resolve(&inner), Ty::Dyn(_) | Ty::Slice(_) | Ty::Str) {
@@ -2762,7 +2879,7 @@ impl<'a> Fx<'a> {
         for (n, t, _) in &caps {
             self.consume(&Expr::Var(n.clone()), t);
         }
-        let rt = Ty::Rc(Box::new(jh.clone()));
+        let rt = Ty::Ref(Box::new(jh.clone()), true);
         Ok((format!("({{ {blk}* __b = calloc(1, sizeof *__b); __b->env = ({env_t}){{ {} }}; pthread_t __th; __atomic_fetch_add(&fl_threads_running, 1, __ATOMIC_SEQ_CST); pthread_create(&__th, 0, fl_thread_{k}, __b); __b->h.m_th = (uint64_t)__th; &__b->h; }})", inits.join(", ")), rt))
     }
 
@@ -2814,9 +2931,12 @@ impl<'a> Fx<'a> {
         }
     }
 
-    // the address of an Rc's box, from its pointer (thin, or the data half of a fat one)
+    // the address of an Rc / Weak box, from its pointer (thin, or the data half of a fat one)
     pub fn rc_box_ptr(&self, c: &str, t: &Ty) -> String {
-        let Ty::Rc(i) = self.raw(t) else { return c.to_string() };
+        let i = match self.resolve(t) {
+            Ty::Rc(i) | Ty::Weak(i) => i,
+            _ => return c.to_string(),
+        };
         let di = self.deep(&i);
         match &di {
             Ty::Dyn(_) => format!("({}).d", c),
@@ -2826,27 +2946,40 @@ impl<'a> Fx<'a> {
         }
     }
 
-    // Rc::clone: the same pointer, one more owner
+    // Rc::clone: the same pointer, one more strong owner
     pub fn rc_clone_code(&mut self, c: &str, t: &Ty) -> String {
-        self.rc_fresh = true;
-        format!("({{ __auto_type __rcc = {}; fl_rc_inc({}); __rcc; }})", c, self.rc_box_ptr("__rcc", t))
+        let v = self.fresh("rcc");
+        format!("({{ __auto_type {0} = {1}; fl_rc_inc({2}); {0}; }})", v, c, self.rc_box_ptr(&v, t))
     }
 
-    // an Rc owner goes away: one count less, and the contents are dropped when it was the last
+    // Weak::clone: the same pointer, one more weak handle
+    pub fn weak_clone_code(&mut self, c: &str, t: &Ty) -> String {
+        let v = self.fresh("wkc");
+        format!("({{ __auto_type {0} = {1}; fl_weak_inc({2}); {0}; }})", v, c, self.rc_box_ptr(&v, t))
+    }
+
+    // an Rc owner goes away: one strong count less, and the contents are dropped when it was the last
     pub fn rc_drop_code(&mut self, c: &str, t: &Ty) -> R<String> {
-        let Ty::Rc(i) = self.raw(t) else { return Ok(String::new()) };
+        let Ty::Rc(i) = self.resolve(t) else { return Ok(String::new()) };
         let di = self.deep(&i);
-        let ptr = self.rc_box_ptr("__rd", t);
+        let rd = self.fresh("rd");
+        let ptr = self.rc_box_ptr(&rd, t);
         let inner = match &di {
             Ty::Dyn(tr) => {
                 let k = self.dyn_drop_index(tr);
-                format!("void (*__df)(void*) = (void (*)(void*))__rd.vt[{}]; if (__df) __df(__rd.d); ", k)
+                format!("void (*__df)(void*) = (void (*)(void*)){0}.vt[{1}]; if (__df) __df({0}.d); ", rd, k)
             }
-            Ty::Slice(_) | Ty::Str => String::new(),
-            _ if crate::emit::unsized_app(&di) || has_var(&di) => String::new(),
-            _ => self.drop_glue("(*__rd)", &di)?,
+            Ty::Slice(e) => {
+                let k = self.fresh("dk");
+                let dg = self.drop_glue(&format!("{}.p[{}]", rd, k), e)?;
+                if dg.is_empty() { String::new() } else { format!("for (uint64_t {k} = 0; {k} < {rd}.len; {k}++) {{ {dg}}} ") }
+            }
+            Ty::Str => String::new(),
+            _ if crate::emit::unsized_app(&di) => self.unsized_drop(&rd, &di)?,
+            _ if has_var(&di) => String::new(),
+            _ => self.drop_glue(&format!("(*{})", rd), &di)?,
         };
-        Ok(format!("{{ __auto_type __rd = {}; if (fl_rc_dec({})) {{ {}}} }} ", c, ptr, inner))
+        Ok(format!("{{ __auto_type {} = {}; if (fl_rc_dec({})) {{ {}}} }} ", rd, c, ptr, inner))
     }
 
     // whether `e` makes a new Rc owner: Rc::new / Arc::new, or a clone of an Rc
@@ -3448,19 +3581,50 @@ impl<'a> Fx<'a> {
                 }
             }
         }
-        // Rc::clone: copy the pointer
-        if m == "clone" && args.is_empty() && matches!(self.raw(&rt), Ty::Rc(_)) {
-            let t = self.raw(&rt);
-            return Ok((self.rc_clone_code(&rc, &t), rt));
-        }
-        // Weak::upgrade: the pointer if there is one
-        if m == "upgrade" && args.is_empty() {
-            if let Ty::Rc(i) = self.raw(&rt) {
-                let t = Ty::Rc(i);
-                let ot = Ty::Opt(Box::new(t.clone()));
-                self.use_ty(&ot);
-                return Ok((format!("({{ {0} __w = {1}; {2}; }})", cty(&self.resolve(&t)), rc, opt_of(&cty(&ot), "__w != 0", "__w")), ot));
+        // Weak<T> methods (through any &Weak<T> references)
+        {
+            let (mut wc, mut wt) = (rc.clone(), self.resolve(&rt));
+            while let Ty::Ref(i, _) = wt.clone() {
+                if !matches!(self.resolve(&i), Ty::Ref(..) | Ty::Weak(_)) {
+                    break;
+                }
+                wc = format!("(*{})", wc);
+                wt = self.resolve(&i);
             }
+            if let Ty::Weak(i) = wt.clone() {
+                match (m, args.len()) {
+                    ("clone", 0) => return Ok((self.weak_clone_code(&wc, &wt), wt)),
+                    ("upgrade", 0) => {
+                        let rct = Ty::Rc(i);
+                        let ot = Ty::Opt(Box::new(rct.clone()));
+                        self.use_ty(&ot);
+                        let ptr = self.rc_box_ptr("__wu", &wt);
+                        return Ok((format!("({{ __auto_type __wu = {}; {}; }})", wc, opt_of(&cty(&ot), &format!("fl_weak_upgrade({})", ptr), "__wu")), ot));
+                    }
+                    ("strong_count", 0) => {
+                        let ptr = self.rc_box_ptr("__wq", &wt);
+                        return Ok((format!("({{ __auto_type __wq = {}; fl_rc_strong({}); }})", wc, ptr), Ty::Int("usize")));
+                    }
+                    ("weak_count", 0) => {
+                        let ptr = self.rc_box_ptr("__wq", &wt);
+                        return Ok((format!("({{ __auto_type __wq = {}; fl_weak_weak({}); }})", wc, ptr), Ty::Int("usize")));
+                    }
+                    ("as_ptr", 0) => return Ok((wc, Ty::Ptr(i, false))),
+                    ("ptr_eq", 1) => {
+                        let (b, bt) = self.expr(&args[0], None)?;
+                        let (b, bt) = match self.resolve(&bt) { Ty::Ref(j, _) => (format!("(*{})", b), self.resolve(&j)), t => (b, t) };
+                        let pa = self.rc_box_ptr("__pa", &wt);
+                        let pb = self.rc_box_ptr("__pb", &bt);
+                        return Ok((format!("({{ __auto_type __pa = {}; __auto_type __pb = {}; (void*)({}) == (void*)({}); }})", wc, b, pa, pb), Ty::Bool));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // Rc::clone: copy the pointer and bump the strong count
+        if m == "clone" && args.is_empty() && matches!(self.resolve(&rt), Ty::Rc(_)) {
+            let t = self.resolve(&rt);
+            return Ok((self.rc_clone_code(&rc, &t), t));
         }
         // a method whose receiver is declared through shared pointers around a box (`self: &Arc<Rc<Box<Self>>>`):
         // the layer of the receiver with those same pointers is what it takes
@@ -3574,7 +3738,7 @@ impl<'a> Fx<'a> {
         let lv = is_lvalue(recv);
         let (bc, bt) = self.deref_code(&rc, &rt);
         let bt = self.resolve(&bt);
-        if let Ty::Boxed(d) | Ty::Ref(d, _) = &bt {
+        if let Ty::Boxed(d) | Ty::Ref(d, _) | Ty::Rc(d) = &bt {
             if let Ty::Dyn(tr) = &**d {
                 if matches!(tr.as_str(), "ToString" | "Display") && m == "to_string" && args.is_empty() && !self.g.trait_sigs.contains_key(tr.as_str()) {
                     // the object's printer, into a buffer
@@ -6225,7 +6389,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                                     mode = if mu { 2 } else { 1 };
                                 }
                             }
-                            Ty::Boxed(inner) => {
+                            Ty::Boxed(inner) | Ty::Rc(inner) => {
                                 c = format!("(*{})", c);
                                 t = self.resolve(&inner);
                             }
@@ -6882,7 +7046,7 @@ pub fn match_ty(pat: &Ty, actual: &Ty, map: &mut HashMap<String, Ty>) {
                 match_ty(p, x, map);
             }
         }
-        (Ty::Vec(p), Ty::Vec(a)) | (Ty::Opt(p), Ty::Opt(a)) | (Ty::Boxed(p), Ty::Boxed(a)) | (Ty::Slice(p), Ty::Slice(a)) | (Ty::Array(p, _), Ty::Array(a, _)) | (Ty::Ref(p, _), Ty::Ref(a, _)) | (Ty::Ptr(p, _), Ty::Ptr(a, _)) => match_ty(p, a, map),
+        (Ty::Vec(p), Ty::Vec(a)) | (Ty::Opt(p), Ty::Opt(a)) | (Ty::Boxed(p), Ty::Boxed(a)) | (Ty::Rc(p), Ty::Rc(a)) | (Ty::Weak(p), Ty::Weak(a)) | (Ty::Slice(p), Ty::Slice(a)) | (Ty::Array(p, _), Ty::Array(a, _)) | (Ty::Ref(p, _), Ty::Ref(a, _)) | (Ty::Ptr(p, _), Ty::Ptr(a, _)) => match_ty(p, a, map),
         (Ty::Res(p, q), Ty::Res(a, b)) | (Ty::Map(p, q, _), Ty::Map(a, b, _)) => {
             match_ty(p, a, map);
             match_ty(q, b, map);

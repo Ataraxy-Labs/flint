@@ -17,22 +17,65 @@ static inline void* fl_alloc(size_t size, size_t align) {
     return aligned_alloc(align, (size + align - 1) / align * align);
 }
 
-// Rc / Arc boxes: a (mark, strong count) header before the value. A pointer without the mark (a channel, a join
-// handle, a value flint made some other way) is not counted.
+// Rc / Arc boxes: a (mark, strong count, weak count) header before the value.
 #define FL_RC_MARK 0x52635f666c696e74ULL
 static inline void* fl_rc_alloc(size_t size, size_t align) {
-    size_t h = align > 16 ? align : 16;
+    size_t h = align > 32 ? align : 32;
     char* b = (char*)fl_alloc(size + h, h) + h;
-    ((uint64_t*)b)[-2] = FL_RC_MARK;
-    ((int64_t*)b)[-1] = 1;
+    ((uint64_t*)b)[-3] = FL_RC_MARK;
+    ((int64_t*)b)[-2] = 1;
+    ((int64_t*)b)[-1] = 0;
+    return b;
+}
+// uncounted shared block with a zeroed header (channels), so reading the mark word is always in bounds
+static inline void* fl_rc_uncounted_alloc(size_t size, size_t align) {
+    size_t h = align > 32 ? align : 32;
+    char* b = (char*)fl_alloc(size + h, h) + h;
+    memset(b - h, 0, size + h);
     return b;
 }
 static inline void fl_rc_inc(const void* p) {
-    if (p && ((const uint64_t*)p)[-2] == FL_RC_MARK) __atomic_add_fetch(&((int64_t*)p)[-1], 1, __ATOMIC_RELAXED);
+    if (p && ((const uint64_t*)p)[-3] == FL_RC_MARK) __atomic_add_fetch(&((int64_t*)p)[-2], 1, __ATOMIC_RELAXED);
 }
-// one owner less: true when it was the last (the contents are then dropped, once)
+// one strong owner less: true when it was the last (the contents are then dropped, once)
 static inline int fl_rc_dec(const void* p) {
-    return p && ((const uint64_t*)p)[-2] == FL_RC_MARK && __atomic_sub_fetch(&((int64_t*)p)[-1], 1, __ATOMIC_ACQ_REL) == 0;
+    return p && ((const uint64_t*)p)[-3] == FL_RC_MARK && __atomic_sub_fetch(&((int64_t*)p)[-2], 1, __ATOMIC_ACQ_REL) == 0;
+}
+static inline void fl_weak_inc(const void* p) {
+    if (p && ((const uint64_t*)p)[-3] == FL_RC_MARK) __atomic_add_fetch(&((int64_t*)p)[-1], 1, __ATOMIC_RELAXED);
+}
+static inline void fl_weak_dec(const void* p) {
+    if (p && ((const uint64_t*)p)[-3] == FL_RC_MARK) __atomic_sub_fetch(&((int64_t*)p)[-1], 1, __ATOMIC_ACQ_REL);
+}
+static inline int fl_weak_upgrade(const void* p) {
+    if (!p || ((const uint64_t*)p)[-3] != FL_RC_MARK) return 0;
+    int64_t* sp = &((int64_t*)p)[-2];
+    int64_t cur = __atomic_load_n(sp, __ATOMIC_RELAXED);
+    while (cur > 0) {
+        if (__atomic_compare_exchange_n(sp, &cur, cur + 1, 1, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return 1;
+    }
+    return 0;
+}
+static inline uint64_t fl_rc_strong(const void* p) {
+    return (p && ((const uint64_t*)p)[-3] == FL_RC_MARK) ? (uint64_t)__atomic_load_n(&((const int64_t*)p)[-2], __ATOMIC_RELAXED) : 0;
+}
+static inline uint64_t fl_rc_weak(const void* p) {
+    return (p && ((const uint64_t*)p)[-3] == FL_RC_MARK) ? (uint64_t)__atomic_load_n(&((const int64_t*)p)[-1], __ATOMIC_RELAXED) : 0;
+}
+static inline uint64_t fl_weak_weak(const void* p) {
+    if (!p || ((const uint64_t*)p)[-3] != FL_RC_MARK) return 0;
+    if (__atomic_load_n(&((const int64_t*)p)[-2], __ATOMIC_RELAXED) == 0) return 0;
+    return (uint64_t)__atomic_load_n(&((const int64_t*)p)[-1], __ATOMIC_RELAXED);
+}
+static inline int fl_rc_try_unwrap(const void* p) {
+    if (!p || ((const uint64_t*)p)[-3] != FL_RC_MARK) return 0;
+    int64_t cur = 1;
+    return __atomic_compare_exchange_n(&((int64_t*)p)[-2], &cur, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+}
+static inline int fl_rc_is_unique(const void* p) {
+    return p && ((const uint64_t*)p)[-3] == FL_RC_MARK
+        && __atomic_load_n(&((const int64_t*)p)[-2], __ATOMIC_ACQUIRE) == 1
+        && __atomic_load_n(&((const int64_t*)p)[-1], __ATOMIC_ACQUIRE) == 0;
 }
 
 static __thread jmp_buf fl_catch_bufs[32];
