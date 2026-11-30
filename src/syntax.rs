@@ -2561,6 +2561,11 @@ impl<'a> Parser<'a> {
         if self.eat(">") {
             return Ok(v);
         }
+        if self.is(">>") {
+            // `Header<>>`: an empty argument list whose `>` the lexer joined with the next one
+            self.t[self.i] = Tok::P(">");
+            return Ok(v);
+        }
         loop {
             let pushed = self.is("{") && !{
                 // a const argument block: evaluate it when it is a constant expression (parsed from a copy of
@@ -2596,8 +2601,8 @@ impl<'a> Parser<'a> {
                         self.i = j;
                         false
                     }
-                    None if closes && depth == 0 => {
-                        // a const argument flint cannot evaluate (`{ STRUCT_VARIANT_ID }`): kept as an opaque
+                    None if closes && depth == 0 && j >= at + 3 && self.t[at + 1..j - 1].iter().all(|t| matches!(t, Tok::Ident(_) | Tok::P("::"))) && !self.t[at + 1..j - 1].iter().any(|t| matches!(t, Tok::Ident(n) if self.gparams.contains(n))) => {
+                        // a named constant flint cannot evaluate (`{ STRUCT_VARIANT_ID }`): kept as an opaque
                         // constant named by its tokens, equal only to the same spelling
                         let text: String = self.t[at + 1..j - 1].iter().map(|t| format!("{:?}", t)).collect::<Vec<_>>().join(" ");
                         v.push(Ty::Named(format!("#{{{}}}", text.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect::<String>())));
@@ -2851,6 +2856,9 @@ impl<'a> Parser<'a> {
                     return Ok(Ty::ArrayN(Box::new(t), Box::new(Ty::Named(format!("__cexpr{}", ce.len() - 1)))));
                 }
                 _ => {
+                    if std::env::var_os("FLINT_CONST_DEBUG").is_some() {
+                        eprintln!("array length {:?} -> value {:?}", len, self.const_value(&len, 0));
+                    }
                     self.i = at;
                     return Err(self.err("array length must be a constant expression"));
                 }
@@ -3069,6 +3077,9 @@ impl<'a> Parser<'a> {
         }
         if self.is("<") && self.peek_at(1) == &Tok::P(">") {
             self.i += 2; // empty generic arguments: `i32<>`, `S<>`
+        } else if self.is("<") && self.peek_at(1) == &Tok::P(">>") {
+            self.i += 1;
+            self.t[self.i] = Tok::P(">"); // `S<>>`: the second `>` closes an outer list
         }
         Ok(match short.as_str() {
             "i8" => Ty::Int("i8"),
@@ -5334,6 +5345,10 @@ impl<'a> Parser<'a> {
                 continue;
             }
             self.skip_attrs()?;
+            if self.is(";") || self.is("}") {
+                // an inner attribute (`#![allow(..)]`) followed by an empty statement or the block's end
+                continue;
+            }
             if self.eat("}") {
                 break;
             }
@@ -6834,11 +6849,21 @@ fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
                     }
                     j += 1;
                 }
+                let body = t[ii + 1..(j + 1).min(t.len())].to_vec();
+                // also under its impl's type (`fn AsciiSet::contains`): method names repeat across types
+                if let Some(o) = &owner {
+                    let okey = format!("fn {}::{}", o, n);
+                    if m.contains_key(&okey) {
+                        m.insert(okey, None);
+                    } else {
+                        m.insert(okey, Some(body.clone()));
+                    }
+                }
                 let key = format!("fn {}", n);
                 if m.contains_key(&key) {
                     m.insert(key, None);
                 } else {
-                    m.insert(key, Some(t[ii + 1..(j + 1).min(t.len())].to_vec()));
+                    m.insert(key, Some(body));
                 }
                 i = j + 1;
                 continue;
@@ -7207,7 +7232,10 @@ impl<'a> Parser<'a> {
                     None => Some(e.clone()),
                 }
             }
-            Expr::Field(b, f) => match self.const_value(b, d + 1)? {
+            Expr::Field(b, f) => match self.const_value(b, d + 1).map(|v| match v {
+                Expr::Ref(_, x) => *x, // a field through a reference (`self.mask` for `&self`)
+                v => v,
+            })? {
                 Expr::Tuple(v) => self.const_value(v.get(f.parse::<usize>().ok()?)?, d + 1),
                 Expr::Call(_, _, v) => self.const_value(v.get(f.parse::<usize>().ok()?)?, d + 1),
                 Expr::StructLit(_, fs) => self.const_value(&fs.iter().find(|(n, _)| n == f)?.1, d + 1),
@@ -7225,6 +7253,8 @@ impl<'a> Parser<'a> {
                 _ => None,
             },
             Expr::Block(b) if b.stmts.is_empty() => self.const_value(b.tail.as_ref()?, d + 1),
+            // #[track_caller] bookkeeping around an index: the index itself
+            Expr::Macro(n, a) if n == "__track" && !a.is_empty() => self.const_value(&a[0], d + 1),
             _ => Some(e.clone()),
         }
     }
@@ -7303,7 +7333,12 @@ impl<'a> Parser<'a> {
             return None; // a std function (`std::mem::size_of`), never a program's const fn of the same name
         }
         let last = n.rsplit("::").next().unwrap_or(n);
-        let toks = self.const_toks.get(&format!("fn {}", last))?.clone()?;
+        // `Type::f` / a method whose receiver's type is known (`Type::f` spelled by the caller): that type's fn
+        let owned = n.rsplit_once("::").and_then(|(o, l)| self.const_toks.get(&format!("fn {}::{}", o.rsplit("::").next().unwrap_or(o), l)).cloned().flatten());
+        let toks = match owned {
+            Some(t) => t,
+            None => self.const_toks.get(&format!("fn {}", last))?.clone()?,
+        };
         let mut sp = self.sub_parser(&toks);
         sp.gparams.clear();
         let f = sp.func(None, vec![], None).ok()?;
@@ -7311,6 +7346,19 @@ impl<'a> Parser<'a> {
             return None;
         }
         Some(f)
+    }
+
+    // an expression whose value is a bool (so `!` is logical, not bitwise, on its 0/1 constant value)
+    fn const_is_bool(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Bool(_) => true,
+            Expr::Bin(op, _, _) => matches!(*op, "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||"),
+            Expr::Un("!", x) => self.const_is_bool(x),
+            Expr::Block(b) => b.tail.as_deref().map_or(false, |t| self.const_is_bool(t)),
+            Expr::MCall(_, m, t, a) => self.const_fn_of(&Expr::Call(m.clone(), t.clone(), a.clone())).map_or(false, |f| f.ret == Ty::Bool),
+            Expr::Call(..) => self.const_fn_of(e).map_or(false, |f| f.ret == Ty::Bool),
+            _ => false,
+        }
     }
 
     // a call of a `const fn`: its body evaluated with the arguments bound
@@ -7399,6 +7447,7 @@ impl<'a> Parser<'a> {
             Expr::Un("-", x) => -ev(x)?,
             Expr::Un("!", x) => match self.const_value(x, d + 1)? {
                 Expr::Bool(b) => !b as i128,
+                _ if self.const_is_bool(x) => (ev(x)? == 0) as i128,
                 _ => !ev(x)?,
             },
             Expr::Bin(op, a, b) => {
@@ -7483,6 +7532,37 @@ impl<'a> Parser<'a> {
                 Expr::Repeat(_, n) => n as i128,
                 _ => return None,
             },
+            // a const fn method on a constant value (`CONTROLS.contains(0x00)`)
+            Expr::MCall(r, m, targs, a) if !matches!(m.as_str(), "ilog10" | "ilog2" | "count_ones" | "pow" | "min" | "max" | "abs" | "isqrt" | "len") && self.const_env.borrow().len() < 32 => {
+                let recv = self.const_bind_value(r, d + 1)?;
+                let owner = match &recv {
+                    Expr::StructLit(o, _) => Some(o.clone()),
+                    Expr::Ref(_, x) => match &**x {
+                        Expr::StructLit(o, _) => Some(o.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let call = Expr::Call(owner.map_or(m.clone(), |o| format!("{}::{}", o, m)), targs.clone(), a.clone());
+                let f = self.const_fn_of(&call)?;
+                if f.self_kind.is_none() {
+                    return None;
+                }
+                let mut env = HashMap::new();
+                env.insert("self".to_string(), recv);
+                for ((p, _), x) in f.params.iter().zip(a) {
+                    match p {
+                        Pat::Bind(pn) => {
+                            env.insert(pn.clone(), self.const_bind_value(x, d + 1)?);
+                        }
+                        _ => return None,
+                    }
+                }
+                self.const_env.borrow_mut().push(env);
+                let v = self.const_block_value(&f.body, d + 1);
+                self.const_env.borrow_mut().pop();
+                ev(&v?)?
+            }
             // integer methods usable in constants (`u8::MAX.ilog10() as usize + 1`)
             Expr::MCall(r, m, _, a) if a.len() <= 1 && matches!(m.as_str(), "ilog10" | "ilog2" | "count_ones" | "pow" | "min" | "max" | "abs" | "isqrt") => {
                 let v = ev(r)?;

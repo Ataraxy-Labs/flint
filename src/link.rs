@@ -730,7 +730,7 @@ impl Linker {
                 Some(Res::Std(p)) => {
                     // a glob of std (`mod core { pub use std::*; }`): a path through this module names std's
                     // item; as a plain name in scope it stays as it is (flint knows std items by name)
-                    if !prelude && name.chars().next().map_or(false, |c| c.is_alphabetic()) {
+                    if !prelude && STD_ROOTS.contains(&p.as_str()) && name.chars().next().map_or(false, |c| c.is_alphabetic()) {
                         return Some(Res::Std(format!("{}::{}", p, name)));
                     }
                 }
@@ -1105,7 +1105,9 @@ impl<'a> Emitter<'a> {
             if let Tok::Ident(n) = &t[j] {
                 let prev = if j > 0 { t.get(j - 1) } else { None };
                 let next = t.get(j + 1);
-                let bound = matches!(prev, Some(Tok::Ident(k)) if k == "let" || k == "mut" || k == "ref" || k == "for")
+                // `for x in` binds x; `impl Tr for T` does not (there `for` follows a type, not a statement start)
+                let loop_for = matches!(prev, Some(Tok::Ident(k)) if k == "for") && (j < 2 || matches!(t.get(j - 2), Some(Tok::P("{") | Tok::P(";") | Tok::P("}") | Tok::P(":") | Tok::P("=>") | Tok::P(",") | Tok::P("("))));
+                let bound = matches!(prev, Some(Tok::Ident(k)) if k == "let" || k == "mut" || k == "ref") || loop_for
                     || is_p(next, "@")
                     || (is_p(next, ":") && !is_p(t.get(j + 2), ":"))
                     || (in_closure && (is_p(next, ",") || is_p(next, "|")));
@@ -1288,6 +1290,9 @@ impl<'a> Emitter<'a> {
             if is_p(next, ":") && !is_p(t.get(k + 1), ":") {
                 return None;
             }
+            if std::env::var("FLINT_LINK_TRACE").map_or(false, |v| v == first) {
+                eprintln!("trace {} single: locals={} generics={}", first, self.locals.iter().any(|g| g.contains(first)), self.generics.iter().any(|g| g.contains(first)));
+            }
             if self.generics.iter().any(|g| g.contains(first)) || self.locals.iter().any(|g| g.contains(first)) {
                 return None;
             }
@@ -1295,6 +1300,9 @@ impl<'a> Emitter<'a> {
             return None; // `T::Assoc`
         }
         let ns_last = if is_p(next, "(") { Ns::Value } else if is_p(next, "{") { Ns::Type } else { Ns::Both };
+        if std::env::var("FLINT_LINK_TRACE").map_or(false, |v| v == first) {
+            eprintln!("trace {} in module {} (block {}): {:?} locals={} generics={}", first, m, self.l.mods[m].is_block, self.l.lookup(m, first, ns_last), self.locals.iter().any(|g| g.contains(first)), self.generics.iter().any(|g| g.contains(first)));
+        }
         // resolve the longest prefix
         let c = self.l.mods[m].krate;
         let first_ns = if segs.len() > 1 { Ns::Type } else { ns_last };
