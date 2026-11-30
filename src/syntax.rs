@@ -2962,6 +2962,9 @@ impl<'a> Parser<'a> {
             "Sender" | "Receiver" | "SyncSender" => Ty::Rc(Box::new(Ty::Vec(Box::new(self.type_args()?.remove(0))))),
             "JoinHandle" => Ty::Ref(Box::new(Ty::App("JoinHandle".into(), vec![self.type_args()?.remove(0)])), true),
             "Duration" => Ty::Int("u64"), // microseconds
+            "Instant" if !self.struct_names.contains(&short) => Ty::Named("FlInstant".into()),
+            "SystemTime" if !self.struct_names.contains(&short) => Ty::Named("FlSystemTime".into()),
+            "Command" if !self.struct_names.contains(&short) && n.contains("process") || (short == "Command" && !self.struct_names.contains(&short) && self.t.iter().any(|t| matches!(t, Tok::Ident(x) if x == "process"))) => Ty::Named("FlCommand".into()),
             "ExitCode" => Ty::Int("u8"),  // std::process::ExitCode: the exit status
             // VecDeque and LinkedList are Vecs (front operations shift)
             "VecDeque" | "LinkedList" if self.is("<") && !self.struct_names.contains(&short) => Ty::Vec(Box::new(self.type_args()?.remove(0))),

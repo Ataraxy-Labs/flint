@@ -9,6 +9,14 @@
 #include <pthread.h>
 #include <sched.h>
 #include <setjmp.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <limits.h>
 // std::panic::catch_unwind: a stack of landing pads; a panic inside one unwinds (longjmp) to it
 // heap memory for one value: malloc's 16-byte alignment, or aligned_alloc for over-aligned types (repr(align))
 static inline void* fl_alloc(size_t size, size_t align) {
@@ -336,6 +344,52 @@ static fl_strs fl_str_matches(fl_str s, fl_str pat) {
   while ((f = fl_memmem(p, (size_t)(end - p), pat.p, pat.len))) { fl_strs_push(&v, f, pat.len); p = f + pat.len; }
   return v;
 }
+// std::path on '/'-separated strings (Path is str, PathBuf is String)
+static fl_str fl_path_trim(fl_str p) { while (p.len > 1 && p.p[p.len - 1] == '/') p.len--; return p; }
+static int fl_path_parent(fl_str p, fl_str* out) {
+  p = fl_path_trim(p); if (!p.len || (p.len == 1 && p.p[0] == '/')) return 0;
+  int64_t i = (int64_t)p.len - 1; while (i >= 0 && p.p[i] != '/') i--;
+  if (i < 0) { *out = (fl_str){ p.p, 0 }; return 1; }
+  uint64_t e = (uint64_t)i; while (e > 0 && p.p[e - 1] == '/') e--;
+  *out = (fl_str){ p.p, e ? e : 1 }; if (!e && p.p[0] != '/') out->len = 0; return 1;
+}
+static int fl_path_file_name(fl_str p, fl_str* out) {
+  p = fl_path_trim(p); if (!p.len || (p.len == 1 && p.p[0] == '/')) return 0;
+  int64_t i = (int64_t)p.len - 1; while (i >= 0 && p.p[i] != '/') i--;
+  fl_str n = { p.p + i + 1, p.len - (uint64_t)(i + 1) };
+  if ((n.len == 2 && n.p[0] == '.' && n.p[1] == '.') || (n.len == 1 && n.p[0] == '.')) return 0;
+  *out = n; return 1;
+}
+// file stem (which = 0) or extension (which = 1)
+static int fl_path_stem_ext(fl_str p, fl_str* out, int which) {
+  fl_str n; if (!fl_path_file_name(p, &n)) return 0;
+  int64_t d = (int64_t)n.len - 1; while (d > 0 && n.p[d] != '.') d--;
+  if (d <= 0) { if (which) return 0; *out = n; return 1; }
+  *out = which ? (fl_str){ n.p + d + 1, n.len - (uint64_t)d - 1 } : (fl_str){ n.p, (uint64_t)d }; return 1;
+}
+static fl_string fl_path_join(fl_str a, fl_str b) {
+  if (b.len && b.p[0] == '/') return fl_str_from(b.p, b.len);
+  fl_string r = fl_str_from(a.p, a.len);
+  if (a.len && a.p[a.len - 1] != '/') fl_str_push_str(&r, "/", 1);
+  fl_str_push_str(&r, b.p, b.len); return r;
+}
+static fl_string fl_path_with_ext(fl_str p, fl_str e) {
+  fl_str n; fl_str base = p;
+  if (fl_path_file_name(p, &n)) { fl_str st; fl_path_stem_ext(p, &st, 0); base = (fl_str){ p.p, (uint64_t)(st.p - p.p) + st.len }; }
+  fl_string r = fl_str_from(base.p, base.len);
+  if (e.len) { fl_str_push_str(&r, ".", 1); fl_str_push_str(&r, e.p, e.len); }
+  return r;
+}
+static int fl_path_stat(fl_str p, int what) {
+  char* c = fl_str_nul(p); struct stat sb; int ok = stat(c, &sb) == 0; free(c);
+  if (!ok) return 0; if (what == 1) return S_ISDIR(sb.st_mode); if (what == 2) return S_ISREG(sb.st_mode); return 1;
+}
+static fl_strs fl_path_components(fl_str p) {
+  fl_strs v = {0}; uint64_t i = 0;
+  if (p.len && p.p[0] == '/') { fl_strs_push(&v, "/", 1); i = 1; }
+  while (i < p.len) { uint64_t j = i; while (j < p.len && p.p[j] != '/') j++; if (j > i && !(j - i == 1 && p.p[i] == '.' && v.len)) fl_strs_push(&v, p.p + i, j - i); i = j + 1; }
+  return v;
+}
 static fl_strs fl_split_char(fl_str s, uint32_t c) { char b[8]; int n = fl_utf8(b, c); return fl_split(s, (fl_str){ b, (uint64_t)n }); }
 static fl_strs fl_split_ws(fl_str s) {
   fl_strs v = {0}; const char* p = s.p; const char* end = s.p + s.len;
@@ -412,6 +466,90 @@ static fl_string fl_read_all(FILE* f) { fl_string r = fl_str_from("", 0); char b
 static int64_t fl_read_line(fl_string* s) { int64_t n = 0; int c; while ((c = fgetc(stdin)) != EOF) { char ch = (char)c; fl_str_push_str(s, &ch, 1); n++; if (c == '\n') break; } return n; }
 static int fl_read_file(const char* path, fl_string* out) { FILE* f = fopen(path, "rb"); if (!f) return errno ? errno : 2; *out = fl_read_all(f); fclose(f); return 0; }
 static int fl_write_file(const char* path, const char* data, size_t n) { FILE* f = fopen(path, "wb"); if (!f) return errno ? errno : 2; fwrite(data, 1, n, f); fclose(f); return 0; }
+static int fl_utf8_valid(const char* p, uint64_t n) {
+  for (uint64_t i = 0; i < n; ) {
+    unsigned char c = (unsigned char)p[i]; int k = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
+    if (!k || i + k > n) return 0;
+    for (int j = 1; j < k; j++) if (((unsigned char)p[i + j] & 0xC0) != 0x80) return 0;
+    i += (uint64_t)k;
+  }
+  return 1;
+}
+typedef struct fl_scope { pthread_t* th; uint64_t len, cap; } fl_scope;
+// std::fs / std::env / std::time / std::process helpers (errors are errno values)
+static uint64_t fl_now_us(int mono) { struct timespec ts; clock_gettime(mono ? CLOCK_MONOTONIC : CLOCK_REALTIME, &ts); return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL; }
+static int fl_mkdir_p(const char* path) {
+  char* b = strdup(path); size_t n = strlen(b); int e = 0;
+  for (size_t i = 1; i <= n && !e; i++) if (i == n || b[i] == '/') { char c = b[i]; b[i] = 0; if (mkdir(b, 0777) && errno != EEXIST) e = errno; b[i] = c; }
+  if (!e) { struct stat sb; if (stat(path, &sb) || !S_ISDIR(sb.st_mode)) e = errno ? errno : ENOTDIR; }
+  free(b); return e;
+}
+static int fl_realpath(const char* path, fl_string* out) { char* r = realpath(path, 0); if (!r) return errno; *out = fl_str_from(r, strlen(r)); free(r); return 0; }
+static int fl_rename(const char* a, const char* b) { return rename(a, b) ? errno : 0; }
+static int fl_remove_file(const char* a) { return unlink(a) ? errno : 0; }
+static int fl_metadata(const char* path, uint64_t* len, uint64_t* mtime_us, uint32_t* kind) {
+  struct stat sb; if (stat(path, &sb)) return errno; *len = (uint64_t)sb.st_size;
+#ifdef __APPLE__
+  *mtime_us = (uint64_t)sb.st_mtimespec.tv_sec * 1000000ULL + (uint64_t)sb.st_mtimespec.tv_nsec / 1000ULL;
+#else
+  *mtime_us = (uint64_t)sb.st_mtim.tv_sec * 1000000ULL + (uint64_t)sb.st_mtim.tv_nsec / 1000ULL;
+#endif
+  *kind = S_ISDIR(sb.st_mode) ? 1 : S_ISREG(sb.st_mode) ? 2 : 0; return 0;
+}
+#ifdef __APPLE__
+extern int _NSGetExecutablePath(char* buf, uint32_t* size);
+#endif
+static int fl_current_exe(fl_string* out) {
+  char b[4096];
+#ifdef __APPLE__
+  uint32_t n = sizeof b; if (_NSGetExecutablePath(b, &n)) return ENAMETOOLONG;
+  char* r = realpath(b, 0); if (!r) return errno; *out = fl_str_from(r, strlen(r)); free(r); return 0;
+#else
+  ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1); if (n < 0) return errno; *out = fl_str_from(b, (uint64_t)n); return 0;
+#endif
+}
+#if defined(__aarch64__) || defined(__arm64__)
+#define FL_ARCH "aarch64"
+#elif defined(__x86_64__)
+#define FL_ARCH "x86_64"
+#else
+#define FL_ARCH "unknown"
+#endif
+#ifdef __APPLE__
+#define FL_OS "macos"
+#else
+#define FL_OS "linux"
+#endif
+extern char** environ;
+// run argv[0] with argv: capture != 0 collects stdout and stderr; the exit status goes to *code (-1 - signal when killed)
+static int fl_run(char** argv, int capture, fl_string* out, fl_string* err, int32_t* code) {
+  int po[2] = { -1, -1 }, pe[2] = { -1, -1 };
+  posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
+  if (capture) {
+    if (pipe(po) || pipe(pe)) return errno;
+    posix_spawn_file_actions_adddup2(&fa, po[1], 1); posix_spawn_file_actions_adddup2(&fa, pe[1], 2);
+    posix_spawn_file_actions_addclose(&fa, po[0]); posix_spawn_file_actions_addclose(&fa, pe[0]);
+    posix_spawn_file_actions_addclose(&fa, po[1]); posix_spawn_file_actions_addclose(&fa, pe[1]);
+  }
+  pid_t pid; int e = posix_spawnp(&pid, argv[0], &fa, 0, argv, environ);
+  posix_spawn_file_actions_destroy(&fa);
+  if (capture) { close(po[1]); close(pe[1]); }
+  if (e) { if (capture) { close(po[0]); close(pe[0]); } return e; }
+  *out = fl_str_from("", 0); *err = fl_str_from("", 0);
+  if (capture) {
+    struct pollfd fds[2] = { { po[0], POLLIN, 0 }, { pe[0], POLLIN, 0 } }; int open_n = 2; char buf[65536];
+    while (open_n) {
+      if (poll(fds, 2, -1) < 0) { if (errno == EINTR) continue; break; }
+      for (int k = 0; k < 2; k++) if (fds[k].fd >= 0 && (fds[k].revents & (POLLIN | POLLHUP | POLLERR))) {
+        ssize_t n = read(fds[k].fd, buf, sizeof buf);
+        if (n > 0) fl_str_push_str(k ? err : out, buf, (uint64_t)n); else { close(fds[k].fd); fds[k].fd = -1; open_n--; }
+      }
+    }
+  }
+  int st; while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return errno;
+  *code = WIFEXITED(st) ? WEXITSTATUS(st) : -1 - (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+  return 0;
+}
 extern int fl_chan_lk; extern int fl_threads_running;
 static inline void fl_chan_acquire(void) { while (__atomic_exchange_n(&fl_chan_lk, 1, __ATOMIC_ACQUIRE)) sched_yield(); }
 static inline void fl_chan_release(void) { __atomic_store_n(&fl_chan_lk, 0, __ATOMIC_RELEASE); }

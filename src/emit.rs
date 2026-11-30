@@ -371,6 +371,21 @@ pub fn globals(p: &Program) -> R<Globals> {
     // std's hashers (DefaultHasher / SipHasher): a running 64-bit state
     structs.entry("FlHasher".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec![], fields: vec![("state".into(), Ty::Int("u64"))], tuple: false });
     structs.entry("BinaryHeap".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Vec(Box::new(Ty::Param("T".into()))))], tuple: false });
+    // std::time / std::fs / std::process values
+    let u64t = Ty::Int("u64");
+    let vec_u8 = Ty::Vec(Box::new(Ty::Int("u8")));
+    for (n, fs) in [
+        ("FlInstant", vec![("us", u64t.clone())]),
+        ("FlSystemTime", vec![("us", u64t.clone())]),
+        ("FlMetadata", vec![("len", u64t.clone()), ("mtime", u64t.clone()), ("kind", Ty::Int("u32"))]),
+        ("FlExitStatus", vec![("code", Ty::Int("i32"))]),
+        ("Utf8Error", vec![("valid_up_to", Ty::Int("usize"))]),
+        ("FlOutput", vec![("status", Ty::Named("FlExitStatus".into())), ("stdout", vec_u8.clone()), ("stderr", vec_u8.clone())]),
+        ("FlCommand", vec![("prog", Ty::String), ("args", Ty::Vec(Box::new(Ty::String)))]),
+    ] {
+        let copy = matches!(n, "FlInstant" | "FlSystemTime" | "FlMetadata" | "FlExitStatus" | "Utf8Error");
+        structs.entry(n.to_string()).or_insert(StructDef { union: false, copy, generics: vec![], fields: fs.into_iter().map(|(a, b)| (a.to_string(), b)).collect(), tuple: false });
+    }
     structs.entry("OnceLock".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Opt(Box::new(Ty::Param("T".into()))))], tuple: false });
     structs.entry("Mutex".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("lk".into(), Ty::Int("u32")), ("val".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("JoinHandle".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("th".into(), Ty::Int("u64")), ("res".into(), Ty::Param("T".into()))], tuple: false });
@@ -3567,9 +3582,6 @@ impl<'a> Fx<'a> {
 
     pub fn unify(&self, want: &Ty, got: &Ty, what: &str) -> R<()> {
         let (want, got) = (self.resolve(want), self.resolve(got));
-        if std::env::var_os("FLINT_TRACE_I32").is_some() && ((want == Ty::Int("i32") && is_flex(&got)) || (got == Ty::Int("i32") && is_flex(&want))) {
-            eprintln!("unify i32 ({}): {}", what, std::backtrace::Backtrace::force_capture());
-        }
         if want == got || got == Ty::Never || want == Ty::Never {
             return Ok(());
         }
@@ -7035,6 +7047,20 @@ impl<'a> Fx<'a> {
         }
         if let Some(t) = self.g.statics.get(n) {
             return Ok((format!("g_{}", n.replace("::", "__")), t.clone()));
+        }
+        if !self.g.consts.contains_key(n) && !self.g.statics.contains_key(n) {
+            let short = n.trim_start_matches("std::");
+            if matches!(short, "time::UNIX_EPOCH" | "UNIX_EPOCH" | "time::SystemTime::UNIX_EPOCH" | "SystemTime::UNIX_EPOCH") {
+                let t = Ty::Named("FlSystemTime".into());
+                self.use_ty(&t);
+                return Ok((format!("(({}){{ .m_us = 0 }})", cty(&t)), t));
+            }
+            if matches!(short, "env::consts::ARCH" | "consts::ARCH") {
+                return Ok(("((fl_str){ FL_ARCH, sizeof(FL_ARCH) - 1 })".into(), Ty::Str));
+            }
+            if matches!(short, "env::consts::OS" | "consts::OS") {
+                return Ok(("((fl_str){ FL_OS, sizeof(FL_OS) - 1 })".into(), Ty::Str));
+            }
         }
         if let Some(r) = crate::ext::std_const(n) {
             return Ok(r);
