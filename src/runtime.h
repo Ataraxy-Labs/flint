@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -17,6 +18,7 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <limits.h>
+#include <dirent.h>
 // std::panic::catch_unwind: a stack of landing pads; a panic inside one unwinds (longjmp) to it
 // heap memory for one value: malloc's 16-byte alignment, or aligned_alloc for over-aligned types (repr(align))
 static inline void* fl_alloc(size_t size, size_t align) {
@@ -498,6 +500,29 @@ static int fl_mkdir_p(const char* path) {
 static int fl_realpath(const char* path, fl_string* out) { char* r = realpath(path, 0); if (!r) return errno; *out = fl_str_from(r, strlen(r)); free(r); return 0; }
 static int fl_rename(const char* a, const char* b) { return rename(a, b) ? errno : 0; }
 static int fl_remove_file(const char* a) { return unlink(a) ? errno : 0; }
+// kind: 1 directory, 2 regular file, 3 symbolic link (only when not following links), 0 anything else
+static int fl_metadata2(const char* path, int follow, uint64_t* len, uint64_t* mtime_us, uint32_t* kind) {
+  struct stat sb; if (follow ? stat(path, &sb) : lstat(path, &sb)) return errno; *len = (uint64_t)sb.st_size;
+#ifdef __APPLE__
+  *mtime_us = (uint64_t)sb.st_mtimespec.tv_sec * 1000000ULL + (uint64_t)sb.st_mtimespec.tv_nsec / 1000ULL;
+#else
+  *mtime_us = (uint64_t)sb.st_mtim.tv_sec * 1000000ULL + (uint64_t)sb.st_mtim.tv_nsec / 1000ULL;
+#endif
+  *kind = S_ISDIR(sb.st_mode) ? 1 : S_ISREG(sb.st_mode) ? 2 : S_ISLNK(sb.st_mode) ? 3 : 0; return 0;
+}
+// a directory's entries one at a time: the name and, when the file system says, the kind (0 = ask lstat)
+static uint64_t fl_dir_open(fl_str p) { char* c = fl_str_nul(p); DIR* d = opendir(c); free(c); return (uint64_t)(uintptr_t)d; }
+static bool fl_dir_next(uint64_t h, fl_string* name, uint32_t* kind) {
+  struct dirent* e = readdir((DIR*)(uintptr_t)h); if (!e) return 0;
+  name->len = 0; fl_str_push_str(name, e->d_name, strlen(e->d_name));
+#ifdef DT_DIR
+  *kind = e->d_type == DT_DIR ? 1 : e->d_type == DT_REG ? 2 : e->d_type == DT_LNK ? 3 : 0;
+#else
+  *kind = 0;
+#endif
+  return 1;
+}
+static void fl_dir_close(uint64_t h) { if (h) closedir((DIR*)(uintptr_t)h); }
 static int fl_metadata(const char* path, uint64_t* len, uint64_t* mtime_us, uint32_t* kind) {
   struct stat sb; if (stat(path, &sb)) return errno; *len = (uint64_t)sb.st_size;
 #ifdef __APPLE__
@@ -585,6 +610,8 @@ static int fl_spawn(char** argv, int mi, int mo, int me, int* fds, int32_t* pid_
   *pid_out = pid;
   return 0;
 }
+// io::Sink writes go nowhere
+static FILE* fl_devnull(void) { static FILE* f; if (!f) f = fopen("/dev/null", "w"); return f; }
 extern int fl_chan_lk; extern int fl_threads_running;
 static inline void fl_chan_acquire(void) { while (__atomic_exchange_n(&fl_chan_lk, 1, __ATOMIC_ACQUIRE)) sched_yield(); }
 static inline void fl_chan_release(void) { __atomic_store_n(&fl_chan_lk, 0, __ATOMIC_RELEASE); }

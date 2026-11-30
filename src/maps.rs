@@ -122,6 +122,10 @@ impl<'a> Fx<'a> {
             }
         }
         for k in 1..parts.len() {
+            // `AtomicPtr::new` never shortens to a free fn `new`: the segment dropped would name a type
+            if k == parts.len() - 1 && parts[k - 1].chars().next().map_or(false, |ch| ch.is_ascii_uppercase()) {
+                break;
+            }
             let c = parts[k..].join("::");
             if k + 1 < parts.len() && self.g.funcs.contains_key(&c) {
                 return c;
