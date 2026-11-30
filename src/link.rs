@@ -39,6 +39,7 @@ struct Def {
     ns: Ns,
     is_enum: bool,
     keep: bool, // extern / #[no_mangle] / the root's main: its name is its link name
+    is_pub: bool,
     module: usize,
     variants: Vec<String>,
 }
@@ -51,8 +52,8 @@ struct Module {
     path: Vec<String>,
     defs: HashMap<String, Vec<usize>>,
     mods: HashMap<String, usize>,
-    imports: Vec<(String, Vec<String>, bool)>, // (local name, path, path is absolute `::x`)
-    globs: Vec<(Vec<String>, bool)>,
+    imports: Vec<(String, Vec<String>, bool, bool)>, // (local name, path, path is absolute `::x`, pub)
+    globs: Vec<(Vec<String>, bool, bool)>,            // (path, absolute, pub)
 }
 
 pub struct CrateIn {
@@ -79,6 +80,7 @@ struct Linker {
     defs: Vec<Def>,
     block_mods: HashMap<(usize, usize), usize>, // (crate, token index of a fn body's `{`) -> its block scope
     def_at: HashMap<(usize, usize), usize>,     // (crate, token index of a defined name) -> def
+    cur_pub: bool,                               // the item being collected is `pub`
     variant_at: HashSet<(usize, usize)>,         // (crate, token index) of enum variant names where they are declared
     cache: std::cell::RefCell<HashMap<(usize, String, u8), Option<Res>>>,
     busy: std::cell::RefCell<HashSet<(usize, String, u8)>>,
@@ -319,7 +321,7 @@ fn item_at(t: &[Tok], i: usize) -> Option<Item> {
             }
             let end = to_semi(n);
             // an initializer that is a block (`const _: () = { .. };`) can hold items
-            let body = (n..end).find(|&j| is_p(t.get(j), "=")).filter(|&j| is_p(t.get(j + 1), "{")).map(|j| j + 1);
+            let body = (n..end).find(|&j| is_p(t.get(j), "=")).and_then(|j| if is_p(t.get(j + 1), "{") { Some(j + 1) } else if is_kw(t.get(j + 1), "unsafe") && is_p(t.get(j + 2), "{") { Some(j + 2) } else { None });
             let name = if ident(&t[n]) == Some("_") { None } else { Some(n) };
             mk(if w == "const" { Kind::Const } else { Kind::Static }, name, end, body)
         }
@@ -446,7 +448,7 @@ impl Linker {
 
     fn add_def(&mut self, c: usize, m: usize, name_at: usize, ns: Ns, keep: bool) -> usize {
         let name = ident(&self.crates[c].toks[name_at]).unwrap_or("_").to_string();
-        self.defs.push(Def { name: name.clone(), global: name.clone(), ns, is_enum: false, keep, module: m, variants: vec![] });
+        self.defs.push(Def { name: name.clone(), global: name.clone(), ns, is_enum: false, keep, is_pub: self.cur_pub, module: m, variants: vec![] });
         let d = self.defs.len() - 1;
         self.mods[m].defs.entry(name).or_default().push(d);
         self.def_at.insert((c, name_at), d);
@@ -454,6 +456,8 @@ impl Linker {
     }
 
     fn collect_item(&mut self, c: usize, m: usize, it: &Item) {
+        // foreign items count as public (their declarations are usually `pub`, and they are link names anyway)
+        self.cur_pub = it.kind == Kind::ExternBlock || (it.start..it.kw).any(|k| is_kw(self.crates[c].toks.get(k), "pub"));
         let keep_name = it.attrs.iter().any(|a| a == "no_mangle" || a == "export_name");
         match it.kind {
             Kind::Fn => {
@@ -546,25 +550,27 @@ impl Linker {
             }
             Kind::Use => {
                 let t = &self.crates[c].toks;
+                let is_pub = (it.start..it.kw).any(|k| is_kw(t.get(k), "pub"));
                 let mut i = it.kw + 1;
                 let abs = is_p(t.get(i), "::");
                 let mut out = Vec::new();
                 use_tree(t, &mut i, vec![], &mut out);
                 for (local, path) in out {
                     if local == "*" {
-                        self.mods[m].globs.push((path, abs));
+                        self.mods[m].globs.push((path, abs, is_pub));
                     } else if local != "_" {
-                        self.mods[m].imports.push((local, path, abs));
+                        self.mods[m].imports.push((local, path, abs, is_pub));
                     }
                 }
             }
             Kind::ExternCrate => {
                 let t = &self.crates[c].toks;
+                let is_pub = (it.start..it.kw).any(|k| is_kw(t.get(k), "pub"));
                 let n = t.get(it.kw + 2).and_then(ident).unwrap_or("_").to_string();
                 let alias = if is_kw(t.get(it.kw + 3), "as") { t.get(it.kw + 4).and_then(ident).unwrap_or("_").to_string() } else { n.clone() };
                 if alias != "_" {
                     // `extern crate serde as _serde;` makes `_serde::x` name serde's items
-                    self.mods[m].imports.push((alias, vec!["::extern".into(), n], true));
+                    self.mods[m].imports.push((alias, vec!["::extern".into(), n], true, is_pub));
                 }
             }
             Kind::ExternBlock => {
@@ -663,20 +669,22 @@ impl Linker {
     // a name in module m's scope (its items, imports, globs; a block scope then its enclosing scopes; then the
     // extern prelude)
     fn lookup(&self, m: usize, name: &str, ns: Ns) -> Option<Res> {
-        self.lookup_p(m, name, ns, true)
+        self.lookup_p(m, name, ns, true, true)
     }
 
     // prelude: false for what a module exports to a path or glob (its items and imports, not the names every
     // module of its crate can see)
-    fn lookup_p(&self, m: usize, name: &str, ns: Ns, prelude: bool) -> Option<Res> {
-        let key = (m, name.to_string(), ns as u8 | if prelude { 8 } else { 0 });
+    // private: whether the module's private imports count (looked up from inside it or a module within it;
+    // a glob or path from elsewhere only sees `pub use`)
+    fn lookup_p(&self, m: usize, name: &str, ns: Ns, prelude: bool, private: bool) -> Option<Res> {
+        let key = (m, name.to_string(), ns as u8 | if prelude { 8 } else { 0 } | if private { 16 } else { 0 });
         if let Some(r) = self.cache.borrow().get(&key) {
             return r.clone();
         }
         if !self.busy.borrow_mut().insert(key.clone()) {
             return None; // a cycle of imports
         }
-        let r = self.lookup_uncached(m, name, ns, prelude);
+        let r = self.lookup_uncached(m, name, ns, prelude, private);
         self.busy.borrow_mut().remove(&key);
         // a miss may only be a cut import cycle (`pub use self::unix::*` / `use crate::*`): only hits are final
         if r.is_some() {
@@ -685,10 +693,10 @@ impl Linker {
         r
     }
 
-    fn lookup_uncached(&self, m: usize, name: &str, ns: Ns, prelude: bool) -> Option<Res> {
+    fn lookup_uncached(&self, m: usize, name: &str, ns: Ns, prelude: bool, private: bool) -> Option<Res> {
         let md = &self.mods[m];
         if let Some(ds) = md.defs.get(name) {
-            if let Some(&d) = ds.iter().find(|&&d| Self::ns_ok(self.defs[d].ns, ns)) {
+            if let Some(&d) = ds.iter().find(|&&d| Self::ns_ok(self.defs[d].ns, ns) && (private || self.defs[d].is_pub)) {
                 return Some(Res::Def(d));
             }
         }
@@ -697,17 +705,20 @@ impl Linker {
                 return Some(Res::Module(s));
             }
         }
-        for (local, path, abs) in &md.imports {
-            if local == name {
+        for (local, path, abs, is_pub) in &md.imports {
+            if local == name && (private || *is_pub) {
                 if let Some(r) = self.resolve_use_path(m, path, *abs, ns) {
                     return Some(r);
                 }
             }
         }
-        for (path, abs) in &md.globs {
+        for (path, abs, is_pub) in &md.globs {
+            if !private && !*is_pub {
+                continue;
+            }
             match self.resolve_use_path(m, path, *abs, Ns::Type) {
                 Some(Res::Module(g)) if g != m => {
-                    if let Some(r) = self.lookup_local(g, name, ns) {
+                    if let Some(r) = self.lookup_local(g, name, ns, m) {
                         return Some(r);
                     }
                 }
@@ -717,14 +728,17 @@ impl Linker {
                     }
                 }
                 Some(Res::Std(p)) => {
-                    // a glob of std: the name stays as it is (flint knows std items by name)
-                    let _ = p;
+                    // a glob of std (`mod core { pub use std::*; }`): a path through this module names std's
+                    // item; as a plain name in scope it stays as it is (flint knows std items by name)
+                    if !prelude && name.chars().next().map_or(false, |c| c.is_alphabetic()) {
+                        return Some(Res::Std(format!("{}::{}", p, name)));
+                    }
                 }
                 _ => {}
             }
         }
         if md.is_block {
-            return self.lookup_p(md.parent.unwrap(), name, ns, prelude);
+            return self.lookup_p(md.parent.unwrap(), name, ns, prelude, private);
         }
         if prelude {
             self.extern_prelude(md.krate, name)
@@ -734,11 +748,24 @@ impl Linker {
     }
 
     // what a path step or glob import into module g finds: its own items, imports and globs
-    fn lookup_local(&self, g: usize, name: &str, ns: Ns) -> Option<Res> {
+    fn lookup_local(&self, g: usize, name: &str, ns: Ns, from: usize) -> Option<Res> {
         if self.mods[g].is_block {
             return None;
         }
-        self.lookup_p(g, name, ns, false)
+        self.lookup_p(g, name, ns, false, self.within(from, g))
+    }
+
+    // module m is g or inside it (so g's private names are visible from m)
+    fn within(&self, mut m: usize, g: usize) -> bool {
+        loop {
+            if m == g {
+                return true;
+            }
+            match self.mods[m].parent {
+                Some(p) => m = p,
+                None => return false,
+            }
+        }
     }
 
     fn extern_prelude(&self, c: usize, name: &str) -> Option<Res> {
@@ -761,7 +788,7 @@ impl Linker {
             // `extern crate x`
             let n = path.get(1)?;
             let r = self.extern_prelude(c, n).or_else(|| if n == &self.crates[c].name { Some(Res::Module(self.crates[c].root)) } else { None })?;
-            return self.walk(r, &path[2..], ns);
+            return self.walk(r, &path[2..], ns, m);
         } else if abs {
             if self.crates[c].edition < 2018 {
                 // `::x` in 2015 is the crate root's x
@@ -796,11 +823,11 @@ impl Linker {
             }
             break;
         }
-        self.walk(r, rest, ns)
+        self.walk(r, rest, ns, m)
     }
 
     // follow the remaining segments from r
-    fn walk(&self, mut r: Res, rest: &[String], ns: Ns) -> Option<Res> {
+    fn walk(&self, mut r: Res, rest: &[String], ns: Ns, from: usize) -> Option<Res> {
         for (k, s) in rest.iter().enumerate() {
             let last = k + 1 == rest.len();
             let want = if last { ns } else { Ns::Type };
@@ -809,7 +836,7 @@ impl Linker {
                     if s == "super" {
                         Res::Module(self.mods[x].parent.unwrap_or(x))
                     } else {
-                        self.lookup_local(x, s, want).or_else(|| if last && ns == Ns::Both { None } else { None })?
+                        self.lookup_local(x, s, want, from)?
                     }
                 }
                 Res::Std(p) => Res::Std(format!("{}::{}", p, s)),
@@ -845,7 +872,7 @@ impl Linker {
 
 pub fn link(crates_in: &[CrateIn], out_path: &str) -> Result<(), String> {
     use std::io::Write;
-    let mut l = Linker { crates: vec![], mods: vec![], defs: vec![], block_mods: HashMap::new(), def_at: HashMap::new(), variant_at: HashSet::new(), cache: Default::default(), busy: Default::default() };
+    let mut l = Linker { crates: vec![], mods: vec![], defs: vec![], block_mods: HashMap::new(), def_at: HashMap::new(), cur_pub: true, variant_at: HashSet::new(), cache: Default::default(), busy: Default::default() };
     let mut key_ix: HashMap<String, usize> = HashMap::new();
     for ci in crates_in {
         let c = l.crates.len();
@@ -1221,7 +1248,7 @@ impl<'a> Emitter<'a> {
             let c = self.l.mods[m].krate;
             let first = ident(&t[j + 1]).unwrap();
             let r = if self.l.crates[c].edition < 2018 {
-                self.l.lookup_local(self.l.crates[c].root, first, Ns::Type).or_else(|| self.l.extern_prelude(c, first))
+                self.l.lookup_local(self.l.crates[c].root, first, Ns::Type, m).or_else(|| self.l.extern_prelude(c, first))
             } else {
                 self.l.extern_prelude(c, first)
             }?;
@@ -1304,7 +1331,7 @@ impl<'a> Emitter<'a> {
     }
 
     // follow the path at j from its first segment's resolution r; the replacement for what it names
-    fn finish_path(&self, _m: usize, j: usize, to: usize, mut r: Res) -> Option<(usize, String)> {
+    fn finish_path(&self, m: usize, j: usize, to: usize, mut r: Res) -> Option<(usize, String)> {
         let t = self.toks();
         let (segs, k) = self.segs_at(j, to);
         let first = segs[0].as_str();
@@ -1320,7 +1347,7 @@ impl<'a> Emitter<'a> {
                     if s == "super" {
                         Some(Res::Module(self.l.mods[*x].parent.unwrap_or(*x)))
                     } else {
-                        self.l.lookup_local(*x, s, want).or_else(|| self.l.lookup_local(*x, s, Ns::Both))
+                        self.l.lookup_local(*x, s, want, m).or_else(|| self.l.lookup_local(*x, s, Ns::Both, m))
                     }
                 }
                 Res::Std(p) => Some(Res::Std(format!("{}::{}", p, s))),
@@ -1349,7 +1376,26 @@ impl<'a> Emitter<'a> {
                 let p = p.replacen("core::", "std::", 1).replacen("alloc::", "std::", 1);
                 let p = if p == "core" || p == "alloc" { "std".to_string() } else { p };
                 let spelled = segs[..used].join("::");
-                if spelled == p || (used == 1 && p.rsplit("::").next() == Some(first)) {
+                // `use std::collections::HashMap;` then `HashMap` stays as it is; but a prelude name imported
+                // from elsewhere (`use core::fmt::Result;`) is not the prelude's item: spelled out in full
+                let prelude_path = match first {
+                    "Option" | "Some" | "None" => Some("std::option::"),
+                    "Result" | "Ok" | "Err" => Some("std::result::"),
+                    "Vec" => Some("std::vec::"),
+                    "String" | "ToString" => Some("std::string::"),
+                    "Box" => Some("std::boxed::"),
+                    "Iterator" | "IntoIterator" | "DoubleEndedIterator" | "ExactSizeIterator" | "Extend" | "FromIterator" => Some("std::iter::"),
+                    "Clone" => Some("std::clone::"),
+                    "Copy" | "Send" | "Sized" | "Sync" | "Unpin" => Some("std::marker::"),
+                    "Default" => Some("std::default::"),
+                    "Drop" | "Fn" | "FnMut" | "FnOnce" => Some("std::ops::"),
+                    "From" | "Into" | "AsRef" | "AsMut" | "TryFrom" | "TryInto" => Some("std::convert::"),
+                    "PartialEq" | "Eq" | "PartialOrd" | "Ord" => Some("std::cmp::"),
+                    "ToOwned" => Some("std::borrow::"),
+                    _ => None,
+                };
+                let is_prelude_item = prelude_path.map_or(true, |pp| p.starts_with(pp));
+                if spelled == p || (used == 1 && p.rsplit("::").next() == Some(first) && is_prelude_item) {
                     return None;
                 }
                 p

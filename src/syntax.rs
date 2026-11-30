@@ -2596,6 +2596,14 @@ impl<'a> Parser<'a> {
                         self.i = j;
                         false
                     }
+                    None if closes && depth == 0 => {
+                        // a const argument flint cannot evaluate (`{ STRUCT_VARIANT_ID }`): kept as an opaque
+                        // constant named by its tokens, equal only to the same spelling
+                        let text: String = self.t[at + 1..j - 1].iter().map(|t| format!("{:?}", t)).collect::<Vec<_>>().join(" ");
+                        v.push(Ty::Named(format!("#{{{}}}", text.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect::<String>())));
+                        self.i = j;
+                        false
+                    }
                     None => {
                         self.i = at;
                         true
@@ -3640,6 +3648,34 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    // an extra bound on a trait object or impl Trait (`+ Send`, `+ ?Sized`, `+ path::Captures<'a>`): it constrains
+    // the hidden type only, so it is read past
+    fn skip_extra_bound(&mut self) -> R<()> {
+        self.eat("?");
+        self.eat("::");
+        self.ident()?;
+        while self.eat("::") {
+            self.ident()?;
+        }
+        if self.is("<") {
+            let mut d = 0i32;
+            loop {
+                match self.peek() {
+                    Tok::P("<") => d += 1,
+                    Tok::P(">") => d -= 1,
+                    Tok::P(">>") => d -= 2,
+                    Tok::Eof => break,
+                    _ => {}
+                }
+                self.i += 1;
+                if d <= 0 {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn dyn_trait(&mut self) -> R<Ty> {
         if self.is("(") {
             self.i += 1;
@@ -3676,7 +3712,7 @@ impl<'a> Parser<'a> {
                 if let Tok::Lifetime(_) = self.peek() {
                     self.i += 1;
                 } else {
-                    self.ident()?;
+                    self.skip_extra_bound()?;
                 }
             }
             return Ok(t);
@@ -3704,7 +3740,7 @@ impl<'a> Parser<'a> {
                 if let Tok::Lifetime(_) = self.peek() {
                     self.i += 1;
                 } else {
-                    self.ident()?;
+                    self.skip_extra_bound()?;
                 }
             }
             return Ok(Ty::App("FlIter".into(), vec![t]));
@@ -3714,7 +3750,7 @@ impl<'a> Parser<'a> {
             if let Tok::Lifetime(_) = self.peek() {
                 self.i += 1;
             } else {
-                self.ident()?;
+                self.skip_extra_bound()?;
             }
         }
         // `dyn Foo<isize>`: a copy of Foo specialised to these type arguments (built in globals)
@@ -4392,7 +4428,12 @@ impl<'a> Parser<'a> {
             let mut want = false;
             let mut at_start = true;
             let mut sq = 0i32; // [ ] depth: `[u8; N]: Bound`
-            while !((self.is("{") || self.is(";")) && sq == 0) && self.peek() != &Tok::Eof {
+            while !((self.is("{") || self.is(";")) && sq == 0 && depth <= 0) && self.peek() != &Tok::Eof {
+                if self.is("{") {
+                    // a const argument block inside a bound (`T: Has<{ ID }>`): not the body
+                    self.i += 1 + tree_len(&self.t, self.i).saturating_sub(1);
+                    continue;
+                }
                 match self.peek() {
                     Tok::P("[") => sq += 1,
                     Tok::P("]") => sq -= 1,
@@ -7258,6 +7299,9 @@ impl<'a> Parser<'a> {
     // the `const fn` a call names
     fn const_fn_of(&self, e: &Expr) -> Option<Func> {
         let Expr::Call(n, _, args) = e else { return None };
+        if n.starts_with("std::") {
+            return None; // a std function (`std::mem::size_of`), never a program's const fn of the same name
+        }
         let last = n.rsplit("::").next().unwrap_or(n);
         let toks = self.const_toks.get(&format!("fn {}", last))?.clone()?;
         let mut sp = self.sub_parser(&toks);
