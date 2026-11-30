@@ -1271,7 +1271,9 @@ impl<'a> Emitter<'a> {
             return None;
         }
         // `let mut x` / `ref mut x` bind; `&mut T` / `*mut T` are types
-        if matches!(prev, Some(Tok::Ident(k)) if k == "mut" || k == "ref") && !matches!(t.get(j.wrapping_sub(2)), Some(Tok::P("&")) | Some(Tok::P("*")) | Some(Tok::P("&&"))) {
+        let ref_before = |k: usize| matches!(t.get(k), Some(Tok::P("&")) | Some(Tok::P("*")) | Some(Tok::P("&&")));
+        let type_mut = ref_before(j.wrapping_sub(2)) || (matches!(t.get(j.wrapping_sub(2)), Some(Tok::Lifetime(_))) && ref_before(j.wrapping_sub(3)));
+        if matches!(prev, Some(Tok::Ident(k)) if k == "mut" || k == "ref") && !type_mut {
             return None;
         }
         if is_p(prev, "'") {
