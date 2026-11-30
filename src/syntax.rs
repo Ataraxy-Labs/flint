@@ -2860,6 +2860,13 @@ impl<'a> Parser<'a> {
                 let a = self.type_args()?;
                 Ty::App("FlIter".into(), vec![a.last().cloned().unwrap_or(Ty::Unit)])
             }
+            // str::CharIndices<'a>: what char_indices() returns, an iterator object over (byte index, char)
+            "CharIndices" if !self.struct_names.contains(&short) => {
+                if self.is("<") {
+                    self.type_args()?;
+                }
+                Ty::App("FlIter".into(), vec![Ty::Tuple(vec![Ty::Int("usize"), Ty::Char])])
+            }
             "Chars" if !self.struct_names.contains(&short) => {
                 if self.is("<") {
                     self.type_args()?;
@@ -2932,6 +2939,10 @@ impl<'a> Parser<'a> {
             "AtomicU32" => Ty::Int("u32"),
             "AtomicI32" => Ty::Int("i32"),
             "AtomicBool" => Ty::Bool,
+            "AtomicU16" => Ty::Int("u16"),
+            "AtomicI16" => Ty::Int("i16"),
+            "AtomicU8" => Ty::Int("u8"),
+            "AtomicI8" => Ty::Int("i8"),
             "Sender" | "Receiver" | "SyncSender" => Ty::Rc(Box::new(Ty::Vec(Box::new(self.type_args()?.remove(0))))),
             "JoinHandle" => Ty::Ref(Box::new(Ty::App("JoinHandle".into(), vec![self.type_args()?.remove(0)])), true),
             "Duration" => Ty::Int("u64"), // microseconds
@@ -8080,6 +8091,46 @@ impl fmt::Display for Location {
 "#;
 
 // std::sync::Once: one-time initialization primitive
+// std::marker::PhantomPinned: a zero-sized marker
+const PHANTOM_PINNED_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PhantomPinned;
+"#;
+
+// std::num::FpCategory and the classifier f32/f64::classify calls
+const FP_CATEGORY_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FpCategory { Nan, Infinite, Zero, Subnormal, Normal }
+fn __fl_classify(x: f64) -> FpCategory {
+    if x.is_nan() { FpCategory::Nan } else if x.is_infinite() { FpCategory::Infinite } else if x == 0.0 { FpCategory::Zero } else if x.is_normal() { FpCategory::Normal } else { FpCategory::Subnormal }
+}
+"#;
+
+// std::alloc::Layout: a size and a power-of-two alignment
+const LAYOUT_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Layout { size: usize, align: usize }
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct LayoutError;
+impl Layout {
+    pub fn new<T>() -> Layout { Layout { size: std::mem::size_of::<T>(), align: std::mem::align_of::<T>() } }
+    pub fn from_size_align(size: usize, align: usize) -> Result<Layout, LayoutError> {
+        if align == 0 || (align & (align - 1)) != 0 || size > (isize::MAX as usize) - (align - 1) { Err(LayoutError) } else { Ok(Layout { size: size, align: align }) }
+    }
+    pub unsafe fn from_size_align_unchecked(size: usize, align: usize) -> Layout { Layout { size: size, align: align } }
+    pub fn size(&self) -> usize { self.size }
+    pub fn align(&self) -> usize { self.align }
+    pub fn array<T>(n: usize) -> Result<Layout, LayoutError> {
+        match std::mem::size_of::<T>().checked_mul(n) { Some(s) => Layout::from_size_align(s, std::mem::align_of::<T>()), None => Err(LayoutError) }
+    }
+    pub fn pad_to_align(&self) -> Layout { let a = self.align; Layout { size: (self.size + a - 1) & !(a - 1), align: a } }
+    pub fn align_to(&self, align: usize) -> Result<Layout, LayoutError> { Layout::from_size_align(self.size, if align > self.align { align } else { self.align }) }
+}
+impl std::fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "invalid parameters to Layout::from_size_align") }
+}
+"#;
+
 const ONCE_PRELUDE: &str = r#"
 pub struct Once { done: bool }
 impl Once {
@@ -8232,6 +8283,22 @@ pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
         add_if("Waker", WAKER_PRELUDE);
         add_if("Context", CONTEXT_PRELUDE);
         add_if("Pin", PIN_PRELUDE);
+    }
+    for (name, code) in [("PhantomPinned", PHANTOM_PINNED_PRELUDE), ("FpCategory", FP_CATEGORY_PRELUDE), ("Layout", LAYOUT_PRELUDE)] {
+        // FpCategory also comes with f32/f64::classify
+        let used = src.contains(name) || (name == "FpCategory" && src.contains("classify"));
+        if used && !prog.structs.iter().any(|s| s.name == name) && !prog.enums.iter().any(|e| e.name == name) {
+            if let Ok(lx) = lex(code) {
+                if let Ok(p) = parse(&lx) {
+                    prog.funcs.extend(p.funcs);
+                    prog.structs.extend(p.structs);
+                    prog.enums.extend(p.enums);
+                    prog.impls.extend(p.impls);
+                    prog.impl_targs.extend(p.impl_targs);
+                    prog.assoc.extend(p.assoc);
+                }
+            }
+        }
     }
     if src.contains("Once") && !prog.structs.iter().any(|s| s.name == "Once") && !prog.enums.iter().any(|s| s.name == "Once") {
         if let Ok(lx) = lex(ONCE_PRELUDE) {
