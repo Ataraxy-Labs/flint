@@ -92,7 +92,7 @@ const STD_ROOTS: &[&str] = &["std", "core", "alloc", "proc_macro", "test"];
 // always renamed, so it can never be mistaken for the std one
 const STD_NAMES: &[&str] = &[
     "Option", "Some", "None", "Result", "Ok", "Err", "Vec", "String", "Box", "Rc", "Arc", "Weak", "Cell", "RefCell", "HashMap", "HashSet", "BTreeMap", "BTreeSet", "VecDeque", "BinaryHeap", "LinkedList", "Mutex", "RwLock", "Condvar", "Duration", "Instant", "SystemTime", "Formatter", "Ordering", "Error", "Display", "Debug", "Clone", "Copy", "Default", "Iterator", "IntoIterator", "DoubleEndedIterator", "ExactSizeIterator", "Extend", "FromIterator", "From", "Into", "TryFrom", "TryInto", "AsRef", "AsMut", "PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Hasher", "Drop", "Deref", "DerefMut", "Fn", "FnMut", "FnOnce", "Send", "Sync", "Sized", "Unpin", "Path", "PathBuf", "File", "Write", "Read", "BufRead", "Seek", "Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not", "Index", "IndexMut", "Range", "Borrow", "BorrowMut", "ToOwned", "ToString", "Cow", "Pin", "Future", "Poll", "Context", "Waker", "Any", "TypeId", "PhantomData", "ManuallyDrop", "MaybeUninit", "NonNull", "Once", "OnceCell", "OnceLock", "LazyLock", "Wrapping", "Reverse", "FromStr", "Termination", "ExitCode", "Stdin", "Stdout", "Stderr", "Chars", "Bytes", "Lines", "Iter", "IterMut", "IntoIter", "Entry", "Keys", "Values", "Drain", "Peekable", "Rev", "Map", "Filter", "Zip", "Chain", "Enumerate", "Take", "Skip", "Cycle", "Sum", "Product", "Step", "Location", "Arguments", "Alignment", "Layout", "Global", "Allocator", "Thread", "JoinHandle", "Sender", "Receiver", "SyncSender", "Barrier", "AtomicBool", "AtomicUsize", "AtomicIsize", "AtomicU8", "AtomicU16", "AtomicU32", "AtomicU64", "AtomicI32", "AtomicI64", "AtomicPtr", "Infallible", "ParseIntError", "ParseFloatError", "Utf8Error", "FromUtf8Error", "OsString", "OsStr", "CString", "CStr", "Command", "Child", "Output", "Stdio", "SocketAddr", "IpAddr", "TcpStream", "TcpListener", "main", "drop", "FmtError", "Self",
-];
+ "UnsafeCell", "ChildStdin", "ChildStdout", "ChildStderr", "DirEntry", "ReadDir", "FileType", "Metadata", "ExitStatus", "Backtrace", "BacktraceStatus", "ThreadId", "ErrorKind", "Sink", "WaitTimeoutResult", "RawFd", "LocalKey",];
 
 fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect()
@@ -1442,7 +1442,15 @@ impl<'a> Emitter<'a> {
                     _ => None,
                 };
                 let is_prelude_item = prelude_path.map_or(true, |pp| p.starts_with(pp));
-                if spelled == p || (used == 1 && p.rsplit("::").next() == Some(first) && is_prelude_item) {
+                // an imported enum variant (`use ..::Ordering::{Relaxed, ..}`, then `Relaxed`) is spelled with its
+                // enum, which flint knows; a bare `Relaxed` it does not
+                let variant = p.rsplit("::").nth(1).map_or(false, |e| e.chars().next().map_or(false, |c| c.is_ascii_uppercase())) && prelude_path.is_none();
+                // std names that mean two things (atomic vs cmp `Ordering`) keep their module
+                let ambiguous = p.ends_with("atomic::Ordering");
+                if ambiguous && used == 1 {
+                    return Some((consumed, p));
+                }
+                if spelled == p || (used == 1 && p.rsplit("::").next() == Some(first) && is_prelude_item && !variant) {
                     return None;
                 }
                 p

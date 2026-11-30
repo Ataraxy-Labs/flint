@@ -3560,6 +3560,8 @@ impl<'a> Parser<'a> {
             "Metadata" if !self.struct_names.contains(&short) => Ty::Named("FlMetadata".into()),
             "Condvar" if !self.struct_names.contains(&short) => Ty::Named("FlCondvar".into()),
             // std::thread::ThreadId: the thread's pthread id, compared and hashed as a number
+            // std::sync::atomic::Ordering as a value of its own (flint's atomics are sequentially consistent)
+            "Ordering" if n.contains("atomic") => Ty::Int("u8"),
             "ThreadId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
             "Sink" if n.contains("io::Sink") => Ty::Named("FlIoSink".into()),
             // io::ErrorKind: its variants are small integers (as io::Error::kind() returns them)
@@ -9203,6 +9205,8 @@ impl<T> MaybeUninit<T> {
     pub fn write(&mut self, val: T) -> &mut T { unsafe { self.value = val; &mut self.value } }
     pub fn as_ptr(&self) -> *const T { unsafe { &self.value as *const T } }
     pub fn as_mut_ptr(&mut self) -> *mut T { unsafe { &mut self.value as *mut T } }
+    pub unsafe fn assume_init_drop(&mut self) { unsafe { std::ptr::drop_in_place(&mut self.value as *mut T) } }
+    pub const fn uninit_array<const N: usize>() -> [MaybeUninit<T>; N] { unsafe { std::mem::zeroed() } }
 }
 "#;
 

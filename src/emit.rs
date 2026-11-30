@@ -4106,6 +4106,22 @@ impl<'a> Fx<'a> {
                     if let Some((ea, n)) = arr_len(self, a, b) {
                         if self.fits(&eb, &ea) {
                             let _ = self.unify(&eb, &ea, "unsizing");
+                            // the arguments other than the unsized tail are the same on both sides
+                            // (`&AlignAs<[u8; N], T>` -> `&AlignAs<[u8], u32>` settles T)
+                            let (mut x, mut y) = (self.resolve(a), self.resolve(b));
+                            while let (Ty::App(m, xa), Ty::App(m2, ya)) = (x.clone(), y.clone()) {
+                                if m != m2 { break; }
+                                let Some(k) = unsized_tail_of(&m) else { break };
+                                for (j, (p, q)) in xa.iter().zip(ya.iter()).enumerate() {
+                                    if j != k {
+                                        let _ = self.unify(p, q, "unsizing");
+                                    }
+                                }
+                                match (xa.get(k), ya.get(k)) {
+                                    (Some(p), Some(q)) => { x = self.resolve(p); y = self.resolve(q); }
+                                    _ => break,
+                                }
+                            }
                             self.use_ty(&to);
                             let Ty::App(sn, sa) = self.deep(b) else { return None };
                             let store = format!("S_{}__{}", sn, sa.iter().map(mangle).collect::<Vec<_>>().join("_"));
@@ -7422,6 +7438,15 @@ impl<'a> Fx<'a> {
                 }
                 if let Some(ct) = self.g.consts.get(&full) {
                     return Ok((format!("c_{}", full.replace("::", "__")), ct.clone()));
+                }
+                // a blanket impl's const (`impl<T> Pointable for T { const ALIGN: usize = align_of::<T>(); }`):
+                // evaluated with the blanket's parameter bound to this type
+                let suffix = format!("::{}", cn);
+                let blanket: Option<String> = self.g.inline_consts.iter().find(|(k, v)| k.ends_with(&suffix) && matches!(v.3, Ty::Param(_)) && k.matches("::").count() == 1).map(|(k, _)| k.clone());
+                if let Some(bk) = blanket {
+                    if let Some(r) = self.inline_const(&bk, Some(self.resolve(&t))) {
+                        return r;
+                    }
                 }
             }
         }
