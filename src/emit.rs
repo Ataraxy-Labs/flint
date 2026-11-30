@@ -7070,7 +7070,22 @@ impl<'a> Fx<'a> {
         });
         let mut map: HashMap<String, Ty> = HashMap::new();
         crate::ext::match_ty(&target, &owner, &mut map);
+        if std::env::var_os("FLINT_CONST_DEBUG").is_some() {
+            eprintln!("inline_const {} owner={:?} target={:?} ig={:?} map={:?} self={:?}", full, self.deep(&owner), target, ig, map, self.sub.get("Self").map(|t| self.deep(t)));
+        }
         let saved = self.sub.clone();
+        // `Self::L` inside a method of the same impl: the owner's arguments are still open, but this instance has the
+        // impl's generics bound already (`One::g::<V32>` has V = V32)
+        let open = |x: &Self, t: Option<&Ty>| t.map_or(true, |t| matches!(x.resolve(t), Ty::Var(_)));
+        if ig.iter().all(|g| open(self, map.get(g)) && self.sub.get(g).map_or(false, |t| !matches!(self.resolve(t), Ty::Var(_) | Ty::Param(_)))) {
+            for g in &ig {
+                let bound = self.sub[g].clone();
+                if let Some(v) = map.get(g).cloned() {
+                    let _ = self.unify(&v, &bound, "const");
+                }
+                map.insert(g.clone(), bound);
+            }
+        }
         for g in &ig {
             let v = map.get(g).cloned().unwrap_or_else(|| self.new_var());
             self.sub.insert(g.clone(), v);
@@ -7243,7 +7258,13 @@ impl<'a> Fx<'a> {
             self.use_ty(&t);
             return Ok((format!("(({}){{ 0 }})", cty(&t)), t));
         }
-        if let Some(r) = self.inline_const(n, None) {
+        // `Self::LOOP_SIZE` (already spelled `One::LOOP_SIZE`) inside an instance of One<V>: Self's arguments bind
+        // the impl's generics, so `4 * V::BYTES` sees this instance's V
+        let self_owner = n.rsplit_once("::").and_then(|(o, _)| {
+            let st = self.sub.get("Self").map(|t| self.deep(t))?;
+            (crate::syntax::type_key(&st) == o).then_some(st)
+        });
+        if let Some(r) = self.inline_const(n, self_owner) {
             return r;
         }
         if let Some(t) = self.g.consts.get(n) {
@@ -7262,6 +7283,20 @@ impl<'a> Fx<'a> {
                 // the parameter's declared type is not tracked: the value behaves like an integer literal
                 let v = v.to_string();
                 return self.int_lit(&v, expect);
+            }
+        }
+        // `V::Mask::first_offset` as a value: the associated type of a generic parameter, settled for this instance
+        if let Some((p, rest)) = n.split_once("::") {
+            if let Some((a, m)) = rest.split_once("::").filter(|(_, m)| !m.contains("::")) {
+                if let Some(pt) = self.sub.get(p).cloned() {
+                    let pt = self.deep(&pt);
+                    if let Some(at) = self.assoc_of(&pt, a).map(|t| self.deep(&t)) {
+                        let full = format!("{}::{}", crate::syntax::type_key(&at), m);
+                        if full != n {
+                            return self.var(&full, expect);
+                        }
+                    }
+                }
             }
         }
         // T::CONST where T is a generic parameter: the impl's associated const

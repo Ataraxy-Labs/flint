@@ -22,6 +22,13 @@ impl<'a> Fx<'a> {
         if exists(name) {
             return name.to_string();
         }
+        // `V::splat` where V is a generic parameter of this instance: resolved through V's impls, never by dropping
+        // the `V::` (that finds an unrelated free fn `splat`)
+        if let Some((head, _)) = name.split_once("::") {
+            if self.sub.contains_key(head) && head != "Self" {
+                return name.to_string();
+            }
+        }
         // `use` declarations: an alias for the first path segment, or a glob that brings names in
         if self.lookup(name.split("::").next().unwrap_or("")).is_none() {
             let (head, rest) = match name.split_once("::") {

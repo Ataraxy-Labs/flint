@@ -1056,7 +1056,20 @@ impl<'a> Fx<'a> {
         let mut name = name.to_string();
         let mut owner_args: Option<Vec<Ty>> = None;
         if let Some((tn, m)) = name.clone().rsplit_once("::") {
-            if let Some(t) = self.sub.get(tn).cloned() {
+            // `V::Mask::f`: an associated type of a generic parameter, settled to the impl's type for this instance
+            let assoc_owner = tn.split_once("::").and_then(|(p, a)| {
+                let pt = self.sub.get(p).cloned()?;
+                let pt = self.deep(&pt);
+                if a.contains("::") { return None; }
+                self.assoc_of(&pt, a).map(|t| self.deep(&t))
+            });
+            if let Some(t) = assoc_owner {
+                let key = crate::syntax::type_key(&t);
+                if let Ty::App(_, a) = &t {
+                    owner_args = Some(a.clone());
+                }
+                name = format!("{}::{}", key, m);
+            } else if let Some(t) = self.sub.get(tn).cloned() {
                 match self.resolve(&t) {
                     Ty::Named(n) => name = format!("{}::{}", n, m),
                     Ty::App(n, a) => {
@@ -1069,6 +1082,30 @@ impl<'a> Fx<'a> {
             // a trait method called through the trait: Shape::area(&c)
             if !self.g.funcs.contains_key(&name) && self.g.traits.contains(tn) && !args.is_empty() && !self.g.trait_sigs.get(tn).map_or(false, |sigs| sigs.iter().any(|f| f.name.rsplit("::").next() == Some(m) && f.self_kind.is_none())) {
                 return self.method(&args[0], m, &[], &args[1..], expect);
+            }
+        }
+        // `Self::splat(x)` / `S::<B>::splat(x)` where impl S<A> and impl S<B> both define splat: the impl is the
+        // one for the owner's arguments (given, or this method's own impl when called from inside it)
+        if let (Some(list), Some((owner, _))) = (self.g.overloads.get(&name).cloned(), name.rsplit_once("::")) {
+            let inherent = list.iter().all(|c| self.g.funcs[c].trait_name.is_none() && self.g.funcs[c].self_ty.is_some());
+            if inherent {
+                let mine = self.g.funcs.get(&self.cur_fn).and_then(|f| f.self_ty.clone()).map(|t| self.deep(&subst(&t, &self.sub)));
+                // a turbofish that cannot be the method's own (none of the impls' methods take generics) is the type's
+                let n_owner = self.g.structs.get(owner).map(|d| d.generics.len()).or_else(|| self.g.enums.get(owner).map(|d| d.generics.len())).unwrap_or(0);
+                let fish = (!targs.is_empty() && targs.len() == n_owner && list.iter().all(|c| self.g.funcs[c].generics.is_empty())).then(|| Ty::App(owner.to_string(), targs.to_vec()));
+                let want = owner_args.clone().map(|a| Ty::App(owner.to_string(), a)).or(fish).or_else(|| mine.filter(|t| crate::syntax::type_key(t) == owner));
+                if let Some(w) = want {
+                    let hit = list.iter().find(|c| {
+                        let st = self.g.funcs[*c].self_ty.clone().unwrap();
+                        let mut map = HashMap::new();
+                        match_ty(&st, &w, &mut map);
+                        let st = subst(&st, &map);
+                        !has_var(&st) && self.fits(&st, &w)
+                    });
+                    if let Some(h) = hit {
+                        name = h.clone();
+                    }
+                }
             }
         }
         if !self.g.funcs.contains_key(&name) && name.ends_with("::from") && args.len() == 1 && !self.g.traits.contains(name.trim_end_matches("::from")) {
@@ -1090,6 +1127,9 @@ impl<'a> Fx<'a> {
             };
             let conv = self.convert_into(&c, &t, &to)?.ok_or_else(|| format!("no From<{}> for {}", show(&self.deep(&t)), owner))?;
             return Ok((conv, to));
+        }
+        if std::env::var_os("FLINT_CALL_TRACE").is_some() {
+            eprintln!("call {} known={} ov={:?}", name, self.g.funcs.contains_key(&name), self.g.overloads.get(&name));
         }
         if !self.g.funcs.contains_key(&name) {
             if let Some(r) = self.call_fallback(&name, &targs, args, expect)? {
