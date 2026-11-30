@@ -2918,7 +2918,7 @@ impl<'a> Parser<'a> {
                 let b = g.pop().unwrap();
                 Ty::Res(Box::new(g.pop().unwrap()), Box::new(b))
             }
-            "HashMap" | "BTreeMap" => {
+            "HashMap" | "BTreeMap" if !self.struct_names.contains(&short) => {
                 let mut g = self.type_args()?;
                 if g.len() != 2 {
                     return Err(self.err("maps need two type arguments"));
@@ -2926,7 +2926,7 @@ impl<'a> Parser<'a> {
                 let v = g.pop().unwrap();
                 Ty::Map(Box::new(g.pop().unwrap()), Box::new(v), short == "BTreeMap")
             }
-            "HashSet" | "BTreeSet" => Ty::Set(Box::new(self.type_args()?.remove(0)), short == "BTreeSet"),
+            "HashSet" | "BTreeSet" if !self.struct_names.contains(&short) => Ty::Set(Box::new(self.type_args()?.remove(0)), short == "BTreeSet"),
             // shared ownership is modelled as a shared heap pointer; interior mutability as the value itself
             // (no reference counts and no runtime borrow checks: memory is never freed yet)
             "Rc" | "Arc" => Ty::Rc(Box::new(self.type_args()?.remove(0))),
