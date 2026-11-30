@@ -6,7 +6,7 @@
 import collections, concurrent.futures as cf, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crates as C
-FLINT = os.environ.get("FLINT", os.path.expanduser("~/flint-cargo/target/release/flint"))
+FLINT = os.environ.get("FLINT") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target/release/flint")
 
 def bundle(cr, k, outdir):
     # the crate and everything it depends on, linked into one flat program
@@ -66,6 +66,8 @@ def main():
     cr = C.load(exp)
     roots = [k for k, m in cr.items() if m["name"] == root and "bin" in m["types"]]
     order = C.closure(cr, roots[0])
+    if os.environ.get("ONLY"):
+        order = [k for k in order if re.search(os.environ["ONLY"], cr[k]["name"])]
     res = {}
     t0 = time.time()
     bdir = exp.rstrip("/") + "-bundles"

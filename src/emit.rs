@@ -7107,6 +7107,19 @@ impl<'a> Fx<'a> {
             let cname = self.request(n, &gargs);
             return Ok((cname, t));
         }
+        // an extern "C" function used as a value: its C symbol is the function pointer
+        if let Some(f) = self.g.externs.get(n).cloned() {
+            if !f.params.iter().any(|p| p.1 == Ty::Never) {
+                let t = Ty::FnPtr(f.params.iter().map(|p| p.1.clone()).collect(), Box::new(f.ret.clone()), 0);
+                if let Some(e) = expect {
+                    if let Ty::FnPtr(..) = self.resolve(e) {
+                        let _ = self.unify(e, &t, "function value");
+                    }
+                }
+                self.use_ty(&t);
+                return Ok((format!("(&{})", f.name), t));
+            }
+        }
         // a constructor or trait method used as a function value: a closure that calls it
         let arity = match n {
             "Some" | "Ok" | "Err" | "Option::Some" | "Result::Ok" | "Result::Err" => Some(1),

@@ -678,7 +678,10 @@ impl Linker {
         }
         let r = self.lookup_uncached(m, name, ns, prelude);
         self.busy.borrow_mut().remove(&key);
-        self.cache.borrow_mut().insert(key, r.clone());
+        // a miss may only be a cut import cycle (`pub use self::unix::*` / `use crate::*`): only hits are final
+        if r.is_some() {
+            self.cache.borrow_mut().insert(key, r.clone());
+        }
         r
     }
 

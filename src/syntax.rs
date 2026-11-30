@@ -1409,6 +1409,7 @@ pub struct Parser<'a> {
     pub local_uses: Vec<(String, String)>,
     const_generics: std::collections::HashSet<String>,
     struct_names: std::rc::Rc<std::collections::HashSet<String>>,
+    enum_names: std::rc::Rc<std::collections::HashSet<String>>, // every `enum NAME` in the program
     bounds: Vec<(String, String)>, // (generic parameter, trait) bounds seen in the current item
     fn_bounds: HashMap<String, Vec<(String, String)>>,
     extra_funcs: Vec<Func>, // functions synthesised from derives (Default on an enum)
@@ -1726,7 +1727,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
     }
     let life_arity_map = scan_life_arity(&lx.toks);
     LIFE_ARITY.lock().unwrap().extend(life_arity_map.iter().map(|(k, v)| (k.clone(), *v)));
-    let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts: std::rc::Rc::new(consts), gt: false, mod_depth: 0, aliases: Default::default(), alias_params: Default::default(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: std::rc::Rc::new(lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect()), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: Default::default(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, var_scopes: vec![], var_seq: 0, fn_has_macro: false, in_hr: false, in_type_name: false, scope_path: vec![], life_arity: std::rc::Rc::new(life_arity_map) };
+    let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts: std::rc::Rc::new(consts), gt: false, mod_depth: 0, aliases: Default::default(), alias_params: Default::default(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: std::rc::Rc::new(lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect()), enum_names: std::rc::Rc::new(lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "enum" => Some(n.clone()), _ => None }).collect()), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: Default::default(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, var_scopes: vec![], var_seq: 0, fn_has_macro: false, in_hr: false, in_type_name: false, scope_path: vec![], life_arity: std::rc::Rc::new(life_arity_map) };
     if lx.toks.iter().any(|x| matches!(x, Tok::Ident(n) if n == "track_caller")) {
         TRACKED_NAMES.with(|t| *t.borrow_mut() = scan_tracked(&lx.toks));
     }
@@ -1804,7 +1805,44 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             let ig = p.generics()?;
             p.gparams = ig.clone();
             let first_start = p.i;
-            let first = p.ty()?;
+            // `impl PartialEq<Self> for X`: Self in the trait's arguments is the target type, parsed first
+            let mut self_set = false;
+            {
+                let (mut k, mut d, mut for_at, mut has_self) = (p.i, 0i32, None, false);
+                while k < p.t.len() {
+                    match &p.t[k] {
+                        Tok::P("<") => d += 1,
+                        Tok::P(">") => d -= 1,
+                        Tok::P(">>") => d -= 2,
+                        Tok::P("{") | Tok::P(";") | Tok::Eof if d <= 0 => break,
+                        Tok::Ident(w) if d <= 0 && w == "where" => break,
+                        Tok::Ident(w) if d <= 0 && w == "for" && !matches!(p.t.get(k + 1), Some(Tok::P("<"))) => {
+                            for_at = Some(k);
+                            break;
+                        }
+                        Tok::Ident(w) if w == "Self" => has_self = true,
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                if let (Some(fa), true, None) = (for_at, has_self, &p.self_ty) {
+                    let save = p.i;
+                    p.i = fa + 1;
+                    if let Ok(tg) = p.ty() {
+                        p.self_name = Some(type_key(&tg));
+                        p.self_ty = Some(tg);
+                        self_set = true;
+                    }
+                    p.gt = false;
+                    p.i = save;
+                }
+            }
+            let first = p.ty();
+            if self_set {
+                p.self_ty = None;
+                p.self_name = None;
+            }
+            let first = first?;
             let first_end = p.i;
             let first_trait = if p.is_kw("for") { Some(first.clone()) } else { None };
             let (trait_name, target, tgt_span) = if p.eat_kw("for") {
@@ -2962,7 +3000,7 @@ impl<'a> Parser<'a> {
         if self.gparams.iter().any(|g| *g == short) && !n.contains("::") {
             return Ok(Ty::Param(short)); // a generic parameter shadows std names (`trait Index<Result>`)
         }
-        if !n.contains("::") && matches!(short.as_str(), "Box" | "Vec" | "Option" | "Result" | "String" | "Rc" | "Arc" | "Cell" | "RefCell" | "HashMap" | "HashSet" | "Mutex" | "Duration" | "Formatter") && (self.struct_names.contains(&short) || self.t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(x)] if k == "enum" && *x == short))) {
+        if !n.contains("::") && matches!(short.as_str(), "Box" | "Vec" | "Option" | "Result" | "String" | "Rc" | "Arc" | "Cell" | "RefCell" | "HashMap" | "HashSet" | "Mutex" | "Duration" | "Formatter") && (self.struct_names.contains(&short) || self.enum_names.contains(&short)) {
             // a user type that shadows a std name
             if self.is("<") {
                 let a = self.type_args()?;
@@ -3026,7 +3064,12 @@ impl<'a> Parser<'a> {
             "c_int" => Ty::Int("i32"),
             "c_uint" => Ty::Int("u32"),
             "c_long" | "c_longlong" => Ty::Int("i64"),
-            "c_ulong" | "size_t" => Ty::Int("u64"),
+            "c_ulong" | "c_ulonglong" | "size_t" => Ty::Int("u64"),
+            "c_short" => Ty::Int("i16"),
+            "c_ushort" => Ty::Int("u16"),
+            "ssize_t" | "c_ssize_t" | "ptrdiff_t" | "c_ptrdiff_t" => Ty::Int("i64"),
+            // char is unsigned on Linux/Android for arm64 (and other non-x86) targets, signed elsewhere
+            "c_char" if cfg!(all(any(target_os = "linux", target_os = "android"), not(any(target_arch = "x86_64", target_arch = "x86")))) => Ty::Int("u8"),
             "c_char" | "c_schar" => Ty::Int("i8"),
             "c_uchar" => Ty::Int("u8"),
             "c_double" => Ty::Float("f64"),
@@ -3129,6 +3172,11 @@ impl<'a> Parser<'a> {
             }
             "HashMap" | "BTreeMap" => {
                 let mut g = self.type_args()?;
+                if g.len() == 3 && short == "HashMap" {
+                    // HashMap<K, V, S>: flint's maps hash with their own function (iteration order is
+                    // unspecified either way)
+                    g.pop();
+                }
                 if g.len() != 2 {
                     return Err(self.err("maps need two type arguments"));
                 }
@@ -7016,7 +7064,7 @@ impl<'a> Parser<'a> {
     fn sub_parser(&self, toks: &[Tok]) -> Parser<'a> {
         let mut t = toks.to_vec();
         t.push(Tok::Eof);
-        Parser { gen_defaults: self.gen_defaults.clone(), last_gen: vec![], pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: self.thread_locals.clone(), dup_items: self.dup_items.clone(), renames: 0, macro_block: false, bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, seen_types: Default::default(), var_scopes: vec![], var_seq: 0, fn_has_macro: false, in_hr: self.in_hr, in_type_name: self.in_type_name, scope_path: vec![], life_arity: self.life_arity.clone() }
+        Parser { gen_defaults: self.gen_defaults.clone(), last_gen: vec![], pos: vec![self.pos.get(self.i).copied().unwrap_or(0); t.len()], t, _l: std::marker::PhantomData, macros: self.macros.clone(), expansions: 0, i: 0, self_ty: self.self_ty.clone(), self_name: self.self_name.clone(), gparams: self.gparams.clone(), no_struct: false, consts: self.consts.clone(), gt: false, mod_depth: 0, aliases: self.aliases.clone(), alias_params: self.alias_params.clone(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: self.const_generics.clone(), struct_names: self.struct_names.clone(), enum_names: self.enum_names.clone(), const_toks: self.const_toks.clone(), enum_discr: self.enum_discr.clone(), const_env: Default::default(), alias_src: self.alias_src.clone(), mod_names: self.mod_names.clone(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: self.thread_locals.clone(), dup_items: self.dup_items.clone(), renames: 0, macro_block: false, bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, seen_types: Default::default(), var_scopes: vec![], var_seq: 0, fn_has_macro: false, in_hr: self.in_hr, in_type_name: self.in_type_name, scope_path: vec![], life_arity: self.life_arity.clone() }
     }
 
     fn const_value_of(&self, toks: &[Tok], d: usize) -> Option<Expr> {
@@ -7351,6 +7399,26 @@ impl<'a> Parser<'a> {
                 Expr::Repeat(_, n) => n as i128,
                 _ => return None,
             },
+            // integer methods usable in constants (`u8::MAX.ilog10() as usize + 1`)
+            Expr::MCall(r, m, _, a) if a.len() <= 1 && matches!(m.as_str(), "ilog10" | "ilog2" | "count_ones" | "pow" | "min" | "max" | "abs" | "isqrt") => {
+                let v = ev(r)?;
+                let x = match a.first() {
+                    Some(x) => Some(ev(x)?),
+                    None => None,
+                };
+                match (m.as_str(), x) {
+                    // a negative value here is u128::MAX's bit pattern (constants are evaluated in i128)
+                    ("ilog10", None) if v != 0 => (v as u128).ilog10() as i128,
+                    ("ilog2", None) if v != 0 => (v as u128).ilog2() as i128,
+                    ("count_ones", None) => (v as u128).count_ones() as i128,
+                    ("abs", None) => v.checked_abs()?,
+                    ("isqrt", None) if v >= 0 => v.isqrt(),
+                    ("pow", Some(e)) if (0..128).contains(&e) => v.checked_pow(e as u32)?,
+                    ("min", Some(e)) => v.min(e),
+                    ("max", Some(e)) => v.max(e),
+                    _ => return None,
+                }
+            }
             _ => return None,
         })
     }

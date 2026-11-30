@@ -3688,7 +3688,7 @@ impl<'a> Fx<'a> {
             return self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec()));
         }
         // `f.write_str(s)` on a Formatter writes s as it is: `write!(f, "{}", s)`
-        if m == "write_str" && args.len() == 1 && !self.own_method(recv, m) {
+        if (m == "write_str" || m == "pad") && args.len() == 1 && !self.own_method(recv, m) {
             let (_, rt) = self.expr(recv, None)?;
             let fmt_recv = match self.deep(&rt) {
                 Ty::Formatter => true,
@@ -5464,6 +5464,10 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 return self.method(&inner, mm, &[], &[], None);
             }
             (Ty::Int(_), "next_power_of_two", 0) => (format!("({{ {0} __v = {1}, __p = 1; while (__p < __v) __p <<= 1; __p; }})", ct, c), t.clone()),
+            (Ty::Int(_), "ilog10" | "ilog", _) if (m == "ilog10" && args.is_empty()) || (m == "ilog" && args.len() == 1) => {
+                let base = if m == "ilog" { arg(self, 0, &t)? } else { "10".to_string() };
+                (format!("({{ {0} __v = {1}, __b = {2}; if (__v <= 0 || __b < 2) fl_panic(\"argument of integer logarithm must be positive\"); uint32_t __r = 0; while (__v >= __b) {{ __v /= __b; __r++; }} __r; }})", ct, c, base), Ty::Int("u32"))
+            }
             (Ty::Int(_), "ilog2", 0) => (format!("((uint32_t)(63 - __builtin_clzll((uint64_t)({}))))", c), Ty::Int("u32")),
             (Ty::Int(_), "rem_euclid", 1) => {
                 let o = arg(self, 0, &t)?;
