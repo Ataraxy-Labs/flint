@@ -1079,6 +1079,23 @@ pub fn lex(src: &str) -> Result<Lexed, String> {
     }
     pos.push(b.len());
     toks.push(Tok::Eof);
+    // `Box<Fn(i32)>`, `&FnMut()` (2015 edition, before `dyn`): a bare Fn trait object is `dyn Fn`
+    let mut k = 1;
+    while k + 1 < toks.len() {
+        let bare = matches!(&toks[k], Tok::Ident(f) if f == "Fn" || f == "FnMut" || f == "FnOnce") && toks[k + 1] == Tok::P("(");
+        let after = match &toks[k - 1] {
+            Tok::P("<") | Tok::P("&") | Tok::P("&&") => true,
+            Tok::Ident(m) if m == "mut" => k >= 2 && matches!(toks[k - 2], Tok::P("&") | Tok::P("&&")),
+            _ => false,
+        };
+        if bare && after {
+            toks.insert(k, Tok::Ident("dyn".into()));
+            let p = pos[k];
+            pos.insert(k, p);
+            k += 1;
+        }
+        k += 1;
+    }
     // `super let x = e;` (what pin! expands to): a let whose value outlives its block; without lifetimes it is a let
     if toks.windows(2).any(|w| matches!(w, [Tok::Ident(a), Tok::Ident(b)] if a == "super" && b == "let")) {
         let mut k = 0;
