@@ -181,11 +181,21 @@ static fl_strs fl_split_ws(const char* s) {
 }
 static fl_string fl_char_escape(uint32_t c, int kind) {
   char b[32];
-  if (kind > 0 && (c == '\t' || c == '\r' || c == '\n' || c == '\\' || c == '\'' || c == '"')) { b[0] = '\\'; b[1] = c == '\t' ? 't' : c == '\r' ? 'r' : c == '\n' ? 'n' : (char)c; b[2] = 0; }
+  if (kind > 0 && (c == '\t' || c == '\r' || c == '\n' || c == '\\' || (c == '\'' && kind != 3) || c == '"')) { b[0] = '\\'; b[1] = c == '\t' ? 't' : c == '\r' ? 'r' : c == '\n' ? 'n' : (char)c; b[2] = 0; }
   else if (kind > 0 && c >= 0x20 && c < 0x7f) { b[0] = (char)c; b[1] = 0; }
-  else if (kind == 2 && c >= 0xa0) { int n = fl_utf8(b, c); b[n] = 0; }
+  else if (kind >= 2 && c >= 0xa0) { int n = fl_utf8(b, c); b[n] = 0; }
   else snprintf(b, sizeof b, "\\u{%x}", c);
   return fl_str_from(b, strlen(b));
+}
+static fl_string fl_str_escape(const char* s, int kind) {
+  fl_string r = fl_str_new();
+  const char* p = s;
+  while (*p) {
+    uint32_t c = fl_utf8_next(&p);
+    fl_string e = fl_char_escape(c, kind);
+    fl_str_push_str(&r, e.p, e.len);
+  }
+  return r;
 }
 static fl_strs fl_split_ascii_ws(const char* s) {
   fl_strs v = {0}; const char* p = s;
