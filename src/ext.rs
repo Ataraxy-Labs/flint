@@ -59,6 +59,9 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
         const KINDS: &[&str] = &["NotFound", "PermissionDenied", "ConnectionRefused", "ConnectionReset", "ConnectionAborted", "NotConnected", "AddrInUse", "AddrNotAvailable", "BrokenPipe", "AlreadyExists", "WouldBlock", "InvalidInput", "InvalidData", "TimedOut", "WriteZero", "Interrupted", "Unsupported", "UnexpectedEof", "OutOfMemory", "Other"];
         return KINDS.iter().position(|x| *x == k).map(|i| (format!("((int32_t){})", i + 1), Ty::Int("i32")));
     }
+    if tn == "BacktraceStatus" || tn == "backtrace::BacktraceStatus" {
+        return ["Unsupported", "Disabled", "Captured"].iter().position(|x| *x == k).map(|i| (format!("((int32_t){})", i), Ty::Int("i32")));
+    }
     if tn == "ExitCode" || tn == "process::ExitCode" {
         return match k {
             "SUCCESS" => Some(("((uint8_t)0)".into(), Ty::Int("u8"))),
@@ -1882,7 +1885,8 @@ impl<'a> Fx<'a> {
                 let (k, _) = self.expr_coerce(&args[0], &Ty::Int("i32"))?;
                 let (m, _) = self.expr(&args[1], None)?;
                 let t = Ty::Named("IoError".into());
-                (format!("({{ (void)({}); ((S_IoError){{ .m_code = {} }}); }})", m, k), t)
+                // a custom error keeps its kind as a negative code, apart from the OS's errno values
+                (format!("({{ (void)({}); ((S_IoError){{ .m_code = -({}) }}); }})", m, k), t)
             }
             (_, 1) if n.starts_with("NonZero") && matches!(n.rsplit("::").next(), Some("new" | "new_unchecked")) && !self.g.funcs.contains_key(name) => {
                 let tn = n.split("::").next().unwrap().trim_start_matches("NonZero").to_lowercase();
@@ -2090,6 +2094,23 @@ impl<'a> Fx<'a> {
                 (format!("fl_str_cstr((const char*)({}))", c), Ty::Str)
             }
             // io::Error from the OS: the errno value it carries
+            ("thread::Builder::new" | "std::thread::Builder::new" | "Builder::new", 0) if !self.g.funcs.contains_key("Builder::new") => {
+                let t = Ty::Named("FlThreadBuilder".into());
+                self.use_ty(&t);
+                (format!("(({}){{ .m_stack = 0 }})", cty(&t)), t)
+            }
+            // thread::current().id(): the calling thread's pthread id
+            ("__fl_thread_id", 0) => ("((uint64_t)(uintptr_t)pthread_self())".into(), Ty::Int("u64")),
+            ("Backtrace::capture" | "Backtrace::force_capture" | "Backtrace::disabled" | "backtrace::Backtrace::capture" | "backtrace::Backtrace::force_capture" | "backtrace::Backtrace::disabled", 0) if !self.g.funcs.contains_key(n) => {
+                let t = Ty::Named("FlBacktrace".into());
+                self.use_ty(&t);
+                (format!("(({}){{ .m_st = 1 }})", cty(&t)), t)
+            }
+            ("Condvar::new" | "sync::Condvar::new" | "Condvar::default", 0) if !self.g.funcs.contains_key(n) => {
+                let t = Ty::Named("FlCondvar".into());
+                self.use_ty(&t);
+                (format!("(({}){{ .m_seq = 0 }})", cty(&t)), t)
+            }
             ("io::Error::last_os_error" | "Error::last_os_error" | "std::io::Error::last_os_error", 0) if !self.g.funcs.contains_key(n) => {
                 let t = Ty::Named("IoError".into());
                 self.use_ty(&t);
@@ -2133,6 +2154,7 @@ impl<'a> Fx<'a> {
             ("io::stdin" | "stdin", 0) => ("((S_Stdin){ 0 })".into(), Ty::Named("Stdin".into())),
             ("io::stdout" | "stdout", 0) => ("((S_Stdout){ 0 })".into(), Ty::Named("Stdout".into())),
             ("io::stderr" | "stderr", 0) => ("((S_Stderr){ 0 })".into(), Ty::Named("Stderr".into())),
+            ("io::sink" | "std::io::sink", 0) if !self.g.funcs.contains_key(n) => ("((S_FlIoSink){ 0 })".into(), Ty::Named("FlIoSink".into())),
             ("env::vars" | "env::vars_os" | "vars" | "vars_os", 0) if !self.g.funcs.contains_key(name) => {
                 // the environment, as an iterator object of (name, value)
                 let tt = Ty::Tuple(vec![Ty::String, Ty::String]);
@@ -2160,13 +2182,13 @@ impl<'a> Fx<'a> {
                 let path = self.str_arg(Some(&args[0]))?;
                 let rt = Ty::Res(Box::new(Ty::Named("File".into())), Box::new(Ty::Named("IoError".into())));
                 self.use_ty(&rt);
-                (format!("({{ FILE* __fp = fopen({}, \"r\"); __fp ? ({1}){{ .tag = 0, .u.ok = {{ .m_f = (uint64_t)(uintptr_t)__fp }} }} : ({1}){{ .tag = 1, .u.err = {{ 1 }} }}; }})", path, cty(&rt)), rt)
+                (format!("({{ FILE* __fp = fopen({}, \"r\"); __fp ? ({1}){{ .tag = 0, .u.ok = {{ .m_f = (uint64_t)(uintptr_t)__fp }} }} : ({1}){{ .tag = 1, .u.err = {{ errno }} }}; }})", path, cty(&rt)), rt)
             }
             ("File::create" | "fs::File::create", 1) => {
                 let path = self.str_arg(Some(&args[0]))?;
                 let rt = Ty::Res(Box::new(Ty::Named("File".into())), Box::new(Ty::Named("IoError".into())));
                 self.use_ty(&rt);
-                (format!("({{ FILE* __fp = fopen({}, \"w\"); __fp ? ({1}){{ .tag = 0, .u.ok = {{ .m_f = (uint64_t)(uintptr_t)__fp }} }} : ({1}){{ .tag = 1, .u.err = {{ 1 }} }}; }})", path, cty(&rt)), rt)
+                (format!("({{ FILE* __fp = fopen({}, \"w\"); __fp ? ({1}){{ .tag = 0, .u.ok = {{ .m_f = (uint64_t)(uintptr_t)__fp }} }} : ({1}){{ .tag = 1, .u.err = {{ errno }} }}; }})", path, cty(&rt)), rt)
             }
             // io::BufWriter / LineWriter: flint writes through C's own buffered FILE*, so the wrapper is its writer
             ("BufWriter::new" | "io::BufWriter::new" | "LineWriter::new" | "io::LineWriter::new", 1) => self.expr(&args[0], None)?,
@@ -2212,6 +2234,37 @@ impl<'a> Fx<'a> {
                 self.use_ty(&vt);
                 self.use_ty(&rt);
                 (format!("({{ fl_string __s; int __e = fl_read_file({}, &__s); {2} __v = {{ 0 }}; if (!__e) {{ __v.p = (uint8_t*)__s.p; __v.len = __s.len; __v.cap = __s.cap; }} __e ? ({1}){{ .tag = 1, .u.err = {{ __e }} }} : ({1}){{ .tag = 0, .u.ok = __v }}; }})", path, cty(&rt), cty(&vt)), rt)
+            }
+            ("fs::symlink_metadata", 1) => {
+                let path = self.str_arg(Some(&args[0]))?;
+                let mt = Ty::Named("FlMetadata".into());
+                let rt = Ty::Res(Box::new(mt.clone()), Box::new(Ty::Named("IoError".into())));
+                self.use_ty(&mt);
+                self.use_ty(&rt);
+                (format!("({{ {2} __m = {{ 0 }}; int __e = fl_metadata2({}, 0, &__m.m_len, &__m.m_mtime, &__m.m_kind); __e ? ({1}){{ .tag = 1, .u.err = {{ __e }} }} : ({1}){{ .tag = 0, .u.ok = __m }}; }})", path, cty(&rt), cty(&mt)), rt)
+            }
+            // fs::read_dir and the fs prelude's directory intrinsics
+            ("fs::read_dir", 1) if self.g.funcs.contains_key("__fl_read_dir") => {
+                let path = self.flstr_arg(Some(&args[0]))?;
+                self.scopes.push(vec![("__fl_rdp".into(), Ty::Str, "__rdp".into())]);
+                let r = self.call("__fl_read_dir", &[], &[Expr::Var("__fl_rdp".into())], None);
+                self.scopes.pop();
+                let (c, t) = r?;
+                (format!("({{ fl_str __rdp = {}; {}; }})", path, c), t)
+            }
+            ("__fl_dir_open", 1) => {
+                let p = self.flstr_arg(Some(&args[0]))?;
+                (format!("fl_dir_open({})", p), Ty::Int("u64"))
+            }
+            ("__fl_dir_next", 3) => {
+                let (h, _) = self.expr_coerce(&args[0], &Ty::Int("u64"))?;
+                let (nm, _) = self.expr(&args[1], None)?;
+                let (k, _) = self.expr(&args[2], None)?;
+                (format!("fl_dir_next({}, {}, {})", h, nm, k), Ty::Bool)
+            }
+            ("__fl_dir_close", 1) => {
+                let (h, _) = self.expr_coerce(&args[0], &Ty::Int("u64"))?;
+                (format!("fl_dir_close({})", h), Ty::Unit)
             }
             ("fs::metadata", 1) => {
                 let path = self.str_arg(Some(&args[0]))?;
@@ -4048,6 +4101,10 @@ impl<'a> Fx<'a> {
 
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        // `thread::current().id()`: the calling thread's id
+        if m == "id" && args.is_empty() && matches!(recv, Expr::Call(n, _, a) if a.is_empty() && matches!(n.as_str(), "thread::current" | "std::thread::current" | "current")) {
+            return self.call("__fl_thread_id", &[], &[], expect);
+        }
         // unchecked forms whose precondition the caller guarantees: the checked form gives the same value
         if m == "unwrap_unchecked" && args.is_empty() && !self.own_method(recv, m) {
             return self.method(recv, "unwrap", targs, args, expect);
@@ -4071,6 +4128,16 @@ impl<'a> Fx<'a> {
                     }
                     _ => break,
                 }
+            }
+            // a builder held in a value (`self.builder.spawn(f)`): its stack size, or the default
+            if !ok && matches!(self.peek_ty(recv).map(|t| { let t = self.deref_code("", &t).1; self.deep(&t) }), Some(Ty::Named(ref n)) if n == "FlThreadBuilder") {
+                let (bc, bt) = self.expr(recv, None)?;
+                let (bc, _) = self.deref_code(&bc, &bt);
+                let f = args[0].clone();
+                let (c, t) = self.spawn_with(&f, Some(format!("({{ uint64_t __st = ({}).m_stack; __st ? __st : (uint64_t)8388608; }})", bc)))?;
+                let rt = Ty::Res(Box::new(t), Box::new(Ty::Named("IoError".into())));
+                self.use_ty(&rt);
+                return Ok((format!("(({}){{ .tag = 0, .u.ok = {} }})", cty(&rt), c), rt));
             }
             if ok {
                 let stack_code = match stack {
@@ -6720,6 +6787,15 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 (format!("({{ uint64_t __a = {}, __b = {}; __a >= __b ? ({2}){{ .tag = 0, .u.ok = __a - __b }} : ({2}){{ .tag = 1 }}; }})", a, b, cty(&rt)), rt)
             }
             ("FlMetadata", "len", 0) => (format!("({}).m_len", c), Ty::Int("u64")),
+            ("FlMetadata", "is_symlink", 0) => (format!("(({}).m_kind == 3)", c), Ty::Bool),
+            ("FlMetadata", "file_type", 0) if self.g.funcs.contains_key("__fl_file_type") => {
+                let tmp = self.fresh("mk");
+                self.scopes.push(vec![("__fl_mk".into(), Ty::Int("u32"), tmp.clone())]);
+                let r = self.call("__fl_file_type", &[], &[Expr::Var("__fl_mk".into())], None);
+                self.scopes.pop();
+                let (fc, ft) = r?;
+                (format!("({{ uint32_t {} = ({}).m_kind; {}; }})", tmp, c, fc), ft)
+            }
             ("FlMetadata", "is_dir", 0) => (format!("(({}).m_kind == 1)", c), Ty::Bool),
             ("FlMetadata", "is_file", 0) => (format!("(({}).m_kind == 2)", c), Ty::Bool),
             ("FlMetadata", "modified", 0) => {
@@ -6728,12 +6804,56 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let rt = io(self, st.clone());
                 (format!("(({}){{ .tag = 0, .u.ok = ({}){{ .m_us = ({}).m_mtime }} }})", cty(&rt), cty(&st), c), rt)
             }
+            (_, "notify_one" | "notify_all", 0) if n == "FlCondvar" || inner == "FlCondvar" => {
+                let p = if lv { format!("(&{})", c) } else { c.to_string() };
+                let p = if matches!(t, Ty::Ref(..)) { c.to_string() } else { p };
+                (format!("((void)__atomic_fetch_add(&({})->m_seq, 1, __ATOMIC_RELEASE))", p), Ty::Unit)
+            }
+            (_, "wait" | "wait_timeout", _) if (n == "FlCondvar" || inner == "FlCondvar") && !args.is_empty() => {
+                let p = if matches!(t, Ty::Ref(..)) { c.to_string() } else { format!("(&{})", c) };
+                let (gc, gt) = self.expr(&args[0], None)?;
+                let el = match self.deep(&gt) { Ty::Ref(i, _) => *i, o => return Err(format!("Condvar::wait needs a MutexGuard, found {}", show(&o))) };
+                let mt = Ty::App("Mutex".into(), vec![el.clone()]);
+                self.use_ty(&mt);
+                let gty = Ty::Ref(Box::new(el.clone()), true);
+                // release the exclusive lock of the Mutex that holds the guarded value, wait, take it again
+                let core = |cv: &str, extra: &str| format!("{0}* __cv = {1}; {2}* __gv = {3}; {4}* __mx = ({4}*)((char*)__gv - offsetof({4}, m_val)); uint32_t __s = __atomic_load_n(&__cv->m_seq, __ATOMIC_ACQUIRE); __atomic_store_n(&__mx->m_lk, 0, __ATOMIC_RELEASE); {5} while (__atomic_load_n(&__cv->m_seq, __ATOMIC_ACQUIRE) == __s{6}) {{ struct timespec __ts = {{ 0, 50000 }}; nanosleep(&__ts, 0); }} uint32_t __ex; do {{ __ex = 0; }} while (!__atomic_compare_exchange_n(&__mx->m_lk, &__ex, 0x80000000U, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) && (sched_yield(), 1));", cty(&Ty::Named("FlCondvar".into())), cv, fty(&el), gc, cty(&mt), extra, if extra.is_empty() { "" } else { " && fl_now_us(1) < __dl" });
+                if m == "wait" {
+                    let rt = Ty::Res(Box::new(gty.clone()), Box::new(Ty::Unit));
+                    self.use_ty(&rt);
+                    (format!("({{ {} ({}){{ .tag = 0, .u.ok = __gv }}; }})", core(&p, ""), cty(&rt)), rt)
+                } else {
+                    let (dc, _) = self.expr_coerce(&args[1], &Ty::Int("u64"))?;
+                    let wt = Ty::Named("FlWaitTimeout".into());
+                    let tt = Ty::Tuple(vec![gty.clone(), wt.clone()]);
+                    let rt = Ty::Res(Box::new(tt.clone()), Box::new(Ty::Unit));
+                    self.use_ty(&wt);
+                    self.use_ty(&tt);
+                    self.use_ty(&rt);
+                    (format!("({{ uint64_t __dl = fl_now_us(1) + (uint64_t)({}); {} ({}){{ .tag = 0, .u.ok = ({}){{ .m_0 = __gv, .m_1 = ({}){{ .m_to = fl_now_us(1) >= __dl }} }} }}; }})", dc, core(&p, " "), cty(&rt), cty(&tt), cty(&wt)), rt)
+                }
+            }
+            (_, "stack_size" | "name", 1) if n == "FlThreadBuilder" || inner == "FlThreadBuilder" => {
+                let t2 = Ty::Named("FlThreadBuilder".into());
+                let b = if inner == "FlThreadBuilder" { format!("(*{})", c) } else { c.to_string() };
+                if m == "stack_size" {
+                    let (k, _) = self.expr_coerce(&args[0], &Ty::Int("usize"))?;
+                    (format!("({{ {} __tb = {}; __tb.m_stack = {}; __tb; }})", cty(&t2), b, k), t2)
+                } else {
+                    let _ = self.expr(&args[0], None)?;
+                    (b, t2)
+                }
+            }
+            (_, "timed_out", 0) if n == "FlWaitTimeout" || inner == "FlWaitTimeout" => (format!("(({}).m_to)", if inner == "FlWaitTimeout" { format!("*{}", c) } else { c.to_string() }), Ty::Bool),
+            (_, "status", 0) if n == "FlBacktrace" || inner == "FlBacktrace" => ("((int32_t)1)".into(), Ty::Int("i32")),
             ("IoError", "raw_os_error", 0) => {
                 let ot = Ty::Opt(Box::new(Ty::Int("i32")));
                 self.use_ty(&ot);
                 let otc = cty(&ot);
-                (format!("({{ int32_t __k = ({}).m_code; {}; }})", c, opt_some(&otc, "__k")), ot)
+                (format!("({{ int32_t __k = ({}).m_code; __k > 0 ? {} : {}; }})", c, opt_some(&otc, "__k"), opt_none(&otc)), ot)
             }
+            // the ErrorKind (as the small integers ErrorKind's variants are): stored for a custom error, from errno
+            ("IoError", "kind", 0) => (format!("({{ int32_t __k = ({}).m_code; __k < 0 ? -__k : __k == ENOENT ? 1 : (__k == EACCES || __k == EPERM) ? 2 : __k == ECONNREFUSED ? 3 : __k == ECONNRESET ? 4 : __k == ECONNABORTED ? 5 : __k == ENOTCONN ? 6 : __k == EADDRINUSE ? 7 : __k == EADDRNOTAVAIL ? 8 : __k == EPIPE ? 9 : __k == EEXIST ? 10 : (__k == EAGAIN || __k == EWOULDBLOCK) ? 11 : __k == EINVAL ? 12 : __k == ETIMEDOUT ? 14 : __k == EINTR ? 16 : (__k == ENOSYS || __k == ENOTSUP) ? 17 : __k == ENOMEM ? 19 : 20; }})", c), Ty::Int("i32")),
             ("FlExitStatus", "success", 0) => (format!("(({}).m_code == 0)", c), Ty::Bool),
             ("FlExitStatus", "code", 0) => {
                 let ot = Ty::Opt(Box::new(Ty::Int("i32")));
@@ -8658,6 +8778,7 @@ pub fn std_stream(n: &str) -> Option<&'static str> {
         "Stdin" | "StdinLock" => Some("stdin"),
         "Stdout" | "StdoutLock" => Some("stdout"),
         "Stderr" | "StderrLock" => Some("stderr"),
+        "FlIoSink" => Some("fl_devnull()"),
         _ => None,
     }
 }
