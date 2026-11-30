@@ -382,6 +382,8 @@ pub fn globals(p: &Program) -> R<Globals> {
         ("FlCondvar", vec![("seq", Ty::Int("u32"))]),
         // a std::thread::Builder kept in a value: the stack size to spawn with (0 = the default)
         ("FlThreadBuilder", vec![("stack", Ty::Int("u64"))]),
+        // core::arch::x86_64::CpuidResult
+        ("CpuidResult", vec![("eax", Ty::Int("u32")), ("ebx", Ty::Int("u32")), ("ecx", Ty::Int("u32")), ("edx", Ty::Int("u32"))]),
         // std::backtrace::Backtrace: never captured (as std behaves without RUST_BACKTRACE)
         ("FlBacktrace", vec![("st", Ty::Int("i32"))]),
         ("FlWaitTimeout", vec![("to", Ty::Bool)]),
@@ -395,7 +397,7 @@ pub fn globals(p: &Program) -> R<Globals> {
         // formatter's FILE*, fields written so far, and the kind (0 struct, 1 tuple, 2 list, 3 set)
         ("FlDbgB", vec![("f", Ty::Int("u64")), ("n", Ty::Int("u64")), ("k", Ty::Int("u64"))]),
     ] {
-        let copy = matches!(n, "FlInstant" | "FlSystemTime" | "FlMetadata" | "FlExitStatus" | "Utf8Error" | "FlWaitTimeout" | "FlThreadBuilder" | "FlBacktrace");
+        let copy = matches!(n, "FlInstant" | "FlSystemTime" | "FlMetadata" | "FlExitStatus" | "Utf8Error" | "FlWaitTimeout" | "FlThreadBuilder" | "FlBacktrace" | "CpuidResult");
         structs.entry(n.to_string()).or_insert(StructDef { union: false, copy, generics: vec![], fields: fs.into_iter().map(|(a, b)| (a.to_string(), b)).collect(), tuple: false });
     }
     structs.entry("OnceLock".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Opt(Box::new(Ty::Param("T".into()))))], tuple: false });
@@ -4128,6 +4130,17 @@ impl<'a> Fx<'a> {
                             return Some(format!("(({}){{ (struct {}*)({}), {} }})", cty(&self.deep(&to)), store, code, n));
                         }
                     }
+                }
+            }
+        }
+        // &[T] -> [T; N] where the array is wanted (a slice whose try_into target was decided later): copied,
+        // length checked
+        if let (Ty::Ref(a, _), Ty::Array(e2, n)) = (&from, &to) {
+            if let Ty::Slice(e1) = self.resolve(a) {
+                if self.fits(&e1, e2) {
+                    let _ = self.unify(&e1, e2, "slice to array");
+                    self.use_ty(&to);
+                    return Some(format!("({{ __auto_type __s = {}; if (__s.len != {}) fl_panic(\"could not convert slice to array\"); {} __a; memcpy(__a.a, __s.p, sizeof __a.a); __a; }})", code, n, cty(&self.deep(&to))));
                 }
             }
         }
