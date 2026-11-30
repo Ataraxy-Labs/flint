@@ -437,6 +437,12 @@ pub fn globals(p: &Program) -> R<Globals> {
                 }
                 continue;
             }
+            // the same inherent method on impls that differ only in what flint does not model (`impl Box<dyn Any>`
+            // and `impl Box<dyn Any + Send>`, marker traits and lifetimes): one function, the first one
+            let prev = &funcs[&f.name];
+            if f.trait_name.is_none() && prev.trait_name.is_none() && f.self_ty == prev.self_ty && f.self_kind == prev.self_kind && f.ret == prev.ret && f.params.iter().map(|p| &p.1).eq(prev.params.iter().map(|p| &p.1)) {
+                continue;
+            }
             return Err(format!("function {} defined twice", f.name));
         }
         funcs.insert(f.name.clone(), f.clone());
