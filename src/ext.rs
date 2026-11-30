@@ -158,6 +158,28 @@ pub enum Callable {
     Path(String),
 }
 
+// `(*PTR)` whose PTR is computed by a call: PTR, to be evaluated once
+fn once_ptr(c: &str) -> Option<&str> {
+    let inner = c.strip_prefix("(*")?.strip_suffix(')')?;
+    if !inner.contains("f_") {
+        return None;
+    }
+    let mut depth = 0i32;
+    for ch in inner.chars() {
+        match ch {
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth == 0 { Some(inner) } else { None }
+}
+
 impl<'a> Fx<'a> {
     // the declared type of a plain variable expression (keeps Rc), else unknown
     pub fn expr_type_raw(&self, e: &Expr) -> Ty {
@@ -519,8 +541,8 @@ impl<'a> Fx<'a> {
                     let glue = self.drop_glue(&tmp, &drt)?;
                     if let Some(v) = self.defer_temps.as_mut() {
                         // a block's tail expression: the temporary lives until after the block's locals drop
-                        v.push((format!("{} {};", cty(&drt), tmp), glue));
-                        temp_drop = Some((format!("{} = {}; ", tmp, rc), String::new()));
+                        v.push((format!("{} {}; uint8_t {}_f = 0;", cty(&drt), tmp, tmp), format!("if ({}_f) {{ {}}} ", tmp, glue)));
+                        temp_drop = Some((format!("{0} = {1}; {0}_f = 1; ", tmp, rc), String::new()));
                     } else {
                         temp_drop = Some((format!("{} {} = {}; ", cty(&drt), tmp, rc), glue));
                     }
@@ -794,8 +816,11 @@ impl<'a> Fx<'a> {
             if id >= GLOBAL_CLOSURE {
                 let mut vals = Vec::new();
                 for a in args {
-                    vals.push(self.expr(a, None)?);
+                    let v = self.expr(a, None)?;
+                    self.consume(a, &v.1);
+                    vals.push(v);
                 }
+                self.closure_args_owned = true;
                 return self.apply_global(id - GLOBAL_CLOSURE, &env, vals);
             }
         }
@@ -803,8 +828,11 @@ impl<'a> Fx<'a> {
         if let Some((Ty::Closure(id), _)) = looked {
             let mut vals = Vec::new();
             for a in args {
-                vals.push(self.expr(a, None)?);
+                let v = self.expr(a, None)?;
+                self.consume(a, &v.1);
+                vals.push(v);
             }
+            self.closure_args_owned = true;
             return self.apply_closure(id, vals);
         }
         let ctor = match name {
@@ -1903,6 +1931,33 @@ impl<'a> Fx<'a> {
                 let t = self.src_ty(&targs[0]);
                 self.use_ty(&t);
                 let Expr::Str(path) = &args[0] else { return Err("offset_of! needs a field path".into()) };
+                // the offset rustc gives the field (its own field order), where that layout is modelled
+                let mut cur = self.deep(&t);
+                let mut total = Some(0u64);
+                for f in path.split('.') {
+                    let idx = match &cur {
+                        Ty::Tuple(_) => f.parse::<usize>().ok(),
+                        _ => crate::emit::struct_fields(self.g, &cur).and_then(|(fs, _)| fs.iter().position(|x| x.0 == f)),
+                    };
+                    let next = match (&cur, idx) {
+                        (Ty::Tuple(ts), Some(i)) => ts.get(i).cloned(),
+                        (_, Some(i)) => crate::emit::struct_fields(self.g, &cur).and_then(|(fs, _)| fs.get(i).map(|x| x.1.clone())),
+                        _ => None,
+                    };
+                    match (crate::emit::rust_offsets(&cur, self.g), idx, next) {
+                        (Some(offs), Some(i), Some(nt)) if i < offs.len() => {
+                            total = total.map(|x| x + offs[i]);
+                            cur = self.deep(&nt);
+                        }
+                        _ => {
+                            total = None;
+                            break;
+                        }
+                    }
+                }
+                if let Some(off) = total {
+                    return Ok(Some((format!("((uint64_t){}ULL)", off), Ty::Int("usize"))));
+                }
                 let fields: Vec<String> = path.split('.').map(|f| format!("m_{}", f)).collect();
                 // an unsized struct's storage holds its sized prefix
                 let ct = if crate::emit::unsized_app(&self.deep(&t)) { format!("struct {}", crate::emit::unsized_store(&self.deep(&t))) } else { cty(&t) };
@@ -2813,7 +2868,12 @@ impl<'a> Fx<'a> {
         if ps.len() != args.len() {
             return Err(format!("closure takes {} arguments, given {}", ps.len(), args.len()));
         }
+        // called directly (`f(a, b)`): the arguments were moved in, so the parameters end with the body
+        let owned = std::mem::take(&mut self.closure_args_owned);
         self.scopes.push(self.closure_scope(id).unwrap_or_default());
+        if owned {
+            self.scopes.push(vec![]);
+        }
         let mut pre = String::new();
         for ((p, ann), (code, t)) in ps.iter().zip(args) {
             if let Some(a) = ann {
@@ -2823,6 +2883,9 @@ impl<'a> Fx<'a> {
             let tmp = self.fresh("cp");
             pre.push_str(&format!("{} {} = {}; ", cty(&t), tmp, code));
             let (_, binds) = self.pat_test(p, &tmp, &t, false, true)?;
+            if owned && !matches!(p, Pat::Bind(_)) {
+                pre.push_str(&self.pat_remainder("__carg", &tmp, &t, &binds)?);
+            }
             for (n, bt, bc) in binds {
                 let cn = self.fresh(&n);
                 pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &bc)));
@@ -2843,9 +2906,28 @@ impl<'a> Fx<'a> {
         } else {
             self.expr(&body, None)
         };
+        let mut drops = String::new();
+        if owned {
+            if let Ok((_, t)) = &r {
+                if self.resolve(t) != Ty::Never {
+                    // `|x| x` hands the parameter back
+                    let t = t.clone();
+                    self.consume(&body, &t);
+                    let scope = self.scopes.last().cloned().unwrap_or_default();
+                    drops = self.drop_calls(&scope)?;
+                }
+            }
+            self.scopes.pop();
+        }
         self.scopes.pop();
         let (c, t) = r?;
-        Ok((format!("({{ {}{}; }})", pre, c), t))
+        if drops.is_empty() {
+            return Ok((format!("({{ {}{}; }})", pre, c), t));
+        }
+        if matches!(self.resolve(&t), Ty::Unit) {
+            return Ok((format!("({{ {}{}; {}}})", pre, c, drops), t));
+        }
+        Ok((format!("({{ {}{} __cr = {}; {}__cr; }})", pre, self.cty_late(&t), c, drops), t))
     }
 
     // ---- indexing and slicing
@@ -2901,6 +2983,8 @@ impl<'a> Fx<'a> {
         let (code, el) = match self.resolve(&t) {
             Ty::Map(..) => return Err("internal: map index".into()),
             Ty::Array(el, n) => (format!("{}.a[fl_idx({}, {})]", c, ic, n), *el),
+            // a base reached through a call (`*x.deref()`) is evaluated once
+            Ty::Vec(el) if once_ptr(&c).is_some() => (format!("(*({{ __auto_type __ib = {}; &__ib->p[fl_idx({}, __ib->len)]; }}))", once_ptr(&c).unwrap(), ic), *el),
             Ty::Vec(el) => (format!("{0}.p[fl_idx({1}, {0}.len)]", c, ic), *el),
             Ty::Ref(s, _) if matches!(*s, Ty::Slice(_)) => {
                 let Ty::Slice(el) = *s else { unreachable!() };
@@ -2916,6 +3000,18 @@ impl<'a> Fx<'a> {
         } else {
             Ok((format!("({{ {}{}; }})", pre, code), el))
         }
+    }
+
+    // does the method `m` on a value of type `target` need it mutably (so a user Deref goes through deref_mut)?
+    pub fn method_mutates(&mut self, target: &Ty, m: &str) -> bool {
+        let t = self.resolve(target);
+        if let Ok(Some((name, _))) = self.resolve_method(&t, m) {
+            return self.g.funcs.get(&name).map_or(false, |f| f.self_kind == Some(SelfKind::RefMut));
+        }
+        if matches!(t, Ty::Named(_) | Ty::App(..)) {
+            return false;
+        }
+        matches!(m, "push" | "pop" | "insert" | "remove" | "clear" | "extend" | "extend_from_slice" | "append" | "truncate" | "sort" | "sort_by" | "sort_by_key" | "sort_unstable" | "sort_unstable_by" | "sort_unstable_by_key" | "dedup" | "dedup_by_key" | "reverse" | "swap" | "push_str" | "retain" | "drain" | "iter_mut" | "as_mut" | "as_mut_slice" | "as_mut_ptr" | "as_mut_str" | "get_mut" | "entry" | "resize" | "fill" | "last_mut" | "first_mut" | "split_at_mut" | "chunks_mut" | "swap_remove" | "reserve" | "shrink_to_fit" | "take" | "replace" | "get_or_insert" | "get_or_insert_with" | "push_back" | "push_front" | "pop_back" | "pop_front" | "make_ascii_uppercase" | "make_ascii_lowercase" | "values_mut" | "rotate_left" | "rotate_right" | "copy_from_slice" | "clone_from_slice" | "split_off" | "insert_str" | "remove_entry" | "or_insert" | "set_len")
     }
 
     pub fn slice(&mut self, base: &Expr, r: &Expr, m: bool) -> R<(String, Ty)> {
@@ -3000,7 +3096,37 @@ impl<'a> Fx<'a> {
 
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
-        let r = self.method_inner(recv, m, targs, args, expect)?;
+        // a temporary Option / Result with a destructor that is only looked at (`f().is_ok()`, `f().as_ref()`):
+        // it lives until the enclosing statement ends
+        if self.defer_temps.is_some() && matches!(m, "is_ok" | "is_err" | "is_some" | "is_none" | "as_ref" | "as_mut" | "as_deref" | "as_deref_mut") && args.is_empty() && matches!(recv, Expr::Call(..) | Expr::MCall(..) | Expr::CallE(..)) {
+            let rt = self.peek_ty(recv).map(|t| self.deep(&t));
+            if let Some(d) = rt {
+                if matches!(d, Ty::Opt(_) | Ty::Res(..)) && !has_var(&d) && crate::emit::needs_drop_glue(self.g, &d, 0) {
+                    let (rc, rt) = self.expr(recv, None)?;
+                    let tmp = self.fresh("btmp");
+                    let glue = self.drop_glue(&tmp, &d)?;
+                    self.defer_temps.as_mut().unwrap().push((format!("{} {}; uint8_t {}_f = 0;", cty(&d), tmp, tmp), format!("if ({}_f) {{ {}}} ", tmp, glue)));
+                    let name = format!("__recv_{}", tmp);
+                    self.scopes.last_mut().unwrap().push((name.clone(), rt, tmp.clone()));
+                    let r = self.method(&Expr::Var(name.clone()), m, targs, args, expect);
+                    for sc in self.scopes.iter_mut() {
+                        sc.retain(|x| x.0 != name);
+                    }
+                    let (c, t) = r?;
+                    return Ok((format!("({{ {0} = {1}; {0}_f = 1; {2}; }})", tmp, rc, c), t));
+                }
+            }
+        }
+        let r = match self.method_inner(recv, m, targs, args, expect) {
+            // `o.as_deref()` is `o.as_ref().map(|x| x.deref())` (and the same mutably)
+            Err(e) if matches!(m, "as_deref" | "as_deref_mut") && args.is_empty() && e.starts_with("no method") => {
+                let (r, d) = if m == "as_deref" { ("as_ref", "deref") } else { ("as_mut", "deref_mut") };
+                let inner = Expr::MCall(Box::new(recv.clone()), r.into(), vec![], vec![]);
+                let f = Expr::Closure(vec![(Pat::Bind("__d".into()), None)], Box::new(Expr::MCall(Box::new(Expr::Var("__d".into())), d.into(), vec![], vec![])));
+                self.method_inner(&inner, "map", &[], &[f], expect).map_err(|_| e)?
+            }
+            r => r?,
+        };
         // a variable passed by value to a method is moved into it
         for a in args {
             if let Expr::Var(n) = a {
@@ -3061,7 +3187,22 @@ impl<'a> Fx<'a> {
             (Expr::MCall(r2, pm, pt, pa), Some(h)) if pm == "parse" && pt.is_empty() && pa.is_empty() => self.parse_call(r2, Some(h.clone()))?,
             // `Trait::f(..).unwrap()` with a known result: the call may need it to pick Self (`NumCast::from(1).unwrap()`)
             (Expr::Call(cn, _, _), Some(h)) if m != "unwrap_or" && cn.contains("::") && !matches!(self.resolve(h), Ty::Var(_)) && self.g.trait_sigs.contains_key(cn.rsplit_once("::").unwrap().0.rsplit("::").next().unwrap_or("")) => self.expr(recv, Some(&Ty::Opt(Box::new(h.clone()))))?,
-            _ => self.expr(recv, None)?,
+            _ => {
+                // `(*x).m()` where x has a user Deref and m needs the target mutably: the place comes from deref_mut
+                if let Expr::Deref(inner) = recv {
+                    let user = matches!(self.peek_ty(inner).map(|t| t.deref_all().clone()), Some(Ty::Named(n) | Ty::App(n, _)) if self.g.impls.contains(&(n.clone(), "DerefMut".into())));
+                    if user {
+                        if let Some(tt) = self.peek_ty(recv) {
+                            if self.method_mutates(&tt, m) {
+                                self.want_mut = true;
+                            }
+                        }
+                    }
+                }
+                let r = self.expr(recv, None);
+                self.want_mut = false;
+                r?
+            }
         };
         // an unsized [T] value (a slice tail of an unsized struct) is its fat pointer: methods see a &[T]
         // `r.clone()` on a reference to a type that is not Clone copies the reference (`&T: Clone`)
@@ -3353,7 +3494,12 @@ impl<'a> Fx<'a> {
                         _ => name0,
                     }
                 };
-                let name = if self.g.overloads.contains_key(&name0) {
+                // inherent methods of the same name on different instances (impl Foo<usize> / impl Foo<isize>):
+                // the receiver's own type picks
+                let by_self = if self.g.overloads.get(&name0).map_or(false, |l| l.iter().all(|c| self.g.funcs[c].trait_name.is_none())) { self.overload_by_self(&name0, vec![], &bt).0 } else { name0.clone() };
+                let name = if by_self != name0 || self.g.overloads.get(&name0).map_or(false, |l| l.iter().all(|c| self.g.funcs[c].trait_name.is_none())) {
+                    by_self
+                } else if self.g.overloads.contains_key(&name0) {
                     if args.is_empty() {
                         // no arguments to go by: choose by the type the caller expects back
                         let list = self.g.overloads[&name0].clone();
@@ -3474,7 +3620,13 @@ impl<'a> Fx<'a> {
             if m != "deref" && self.g.impls.contains(&(n.clone(), "Deref".into())) && self.resolve_method(&bt, "deref")?.is_some() {
                 let d = Expr::MCall(Box::new(recv.clone()), "deref".into(), vec![], vec![]);
                 let target = self.peek_ty(&d).map(|t| self.deref_code("", &t).1);
-                if target.map_or(false, |t| self.resolve(&t) != bt) {
+                if target.as_ref().map_or(false, |t| self.resolve(t) != bt) {
+                    // a method that needs the target mutably reaches it through DerefMut
+                    let tt = target.unwrap();
+                    if m != "deref_mut" && self.method_mutates(&tt, m) && self.resolve_method(&bt, "deref_mut")?.is_some() {
+                        let dm = Expr::MCall(Box::new(recv.clone()), "deref_mut".into(), vec![], vec![]);
+                        return self.method(&dm, m, &targs, args, expect);
+                    }
                     return self.method(&d, m, &targs, args, expect);
                 }
             }
@@ -4722,9 +4874,11 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             }
         };
         Ok(match (m, nargs) {
-            ("len", 0) => (if is_string { format!("({}).len", c) } else { format!("((uint64_t)strlen({}))", s) }, Ty::Int("usize")),
+            ("len" | "count_bytes", 0) => (if is_string { format!("({}).len", c) } else { format!("((uint64_t)strlen({}))", s) }, Ty::Int("usize")),
             ("is_empty", 0) => (format!("({}[0] == 0)", s), Ty::Bool),
-            ("as_str" | "as_ref" | "trim_matches_none" | "to_string_lossy", 0) => (s, Ty::Str),
+            ("as_str" | "as_ref" | "trim_matches_none" | "to_string_lossy" | "deref" | "borrow", 0) => (s, Ty::Str),
+            // `&str: Clone` copies the reference
+            ("clone", 0) if !is_string => (s, Ty::Str),
             ("as_ptr", 0) => (format!("((uint8_t*)({}))", s), Ty::Ptr(Box::new(Ty::Int("u8")), false)),
             ("to_str", 0) => {
                 let rt = Ty::Res(Box::new(Ty::Str), Box::new(Ty::Unit));
@@ -5126,10 +5280,18 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             }
             ("iter" | "iter_mut" | "into_iter", 0) => return Err(format!("store or return of an iterator is not supported yet; consume it with a for loop or .collect()")),
             ("as_ptr" | "as_mut_ptr", 0) => (wrap(format!("{};", p)), Ty::Ptr(Box::new(el.clone()), m == "as_mut_ptr")),
-            ("as_slice" | "as_mut_slice" | "to_bytes_with_nul", 0) => {
-                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice");
+            ("as_slice" | "as_mut_slice" | "to_bytes_with_nul" | "deref" | "deref_mut", 0) => {
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice" || m == "deref_mut");
                 self.use_ty(&st);
                 (wrap(format!("({}){{ {}, {} }};", cty(&st), p, len)), st)
+            }
+            ("copy_from_slice" | "clone_from_slice", 1) => {
+                // element-wise copy from a slice of the same length
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), false);
+                self.use_ty(&st);
+                let (o, _) = self.expr_coerce(&args[0], &st)?;
+                let cl = self.clone_code("__o.p[__k]", &el)?;
+                (wrap(format!("{} __o = {}; if (__o.len != {}) fl_panic(\"source slice length does not match destination slice length\"); for (uint64_t __k = 0; __k < __o.len; __k++) {}[__k] = {};", cty(&st), o, len, p, cl)), Ty::Unit)
             }
             ("starts_with" | "ends_with", 1) => {
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), false);
@@ -5539,6 +5701,18 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 Ok(Source { setup: setup + &setup2, head, init, elem: i, elem_ty: t })
             }
             Expr::MCall(r, m, _, a) => {
+                // `x.iter()` on a user type that only derefs to a collection iterates the target
+                if matches!(m.as_str(), "iter" | "iter_mut") && a.is_empty() && !matches!(&**r, Expr::MCall(_, d, _, _) if d == "deref" || d == "deref_mut") {
+                    if let Some(Ty::Named(n) | Ty::App(n, _)) = self.peek_ty(r).map(|t| t.deref_all().clone()) {
+                        let own = Ty::Named(n.clone());
+                        if self.g.impls.contains(&(n.clone(), "Deref".into())) && !self.g.impls.contains(&(n.clone(), "Iterator".into())) && !self.g.funcs.contains_key(&format!("{}::{}", n, m)) {
+                            let _ = own;
+                            let d = if m == "iter_mut" && self.g.impls.contains(&(n.clone(), "DerefMut".into())) { "deref_mut" } else { "deref" };
+                            let through = Expr::MCall(Box::new(Expr::MCall(r.clone(), d.into(), vec![], vec![])), m.clone(), vec![], vec![]);
+                            return self.source(&through, rev, _rest);
+                        }
+                    }
+                }
                 let (bc, bt) = self.expr(r, None)?;
                 let lv = is_lvalue(r);
                 let mut mode = match m.as_str() {
@@ -5670,7 +5844,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     ("into_iter" | "iter", Ty::Opt(inner)) => {
                         let ety = if mode == 0 { (**inner).clone() } else { Ty::Ref(inner.clone(), mode == 2) };
                         let v = self.fresh("ov");
-                        let otc = cty(&self.deep(&Ty::Opt(inner.clone()))); let ecode = if mode == 0 { opt_val(&otc, &base) } else { format!("(&{})", opt_val(&otc, &base)) };
+                        let otc = cty(&self.deep_open_with(&Ty::Opt(inner.clone()), true)); let ecode = if mode == 0 { opt_val(&otc, &base) } else { format!("(&{})", opt_val(&otc, &base)) };
                         Ok(Source { setup: format!("{}; ", vdecl(&bt, &base, &bc)), head: format!("for (int {k} = {}; {k}; {k} = 0)", opt_is(&otc, &base)), init: format!("{} {} = {}; ", cty(&ety), v, ecode), elem: v, elem_ty: ety })
                     }
                     ("iter" | "iter_mut" | "into_iter" | "keys" | "values" | "values_mut" | "drain", Ty::Map(kt, vt, _)) => {
@@ -5962,7 +6136,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                                 let (pre, per, after) = match &err {
                                     None => (
                                         format!("{} {} = {{ 0 }}; bool {}_f = 0; ", cty(&vt), acc, acc),
-                                        format!("if (!{0}) {{ {1}_f = 1; goto {2}; }} {3}", opt_is(&cty(&self.deep(&item)), elem), acc, brk, push(&opt_val(&cty(&self.deep(&item)), elem))),
+                                        format!("if (!{0}) {{ {1}_f = 1; goto {2}; }} {3}", opt_is(&cty(&self.deep_open_with(&item, true)), elem), acc, brk, push(&opt_val(&cty(&self.deep_open_with(&item, true)), elem))),
                                         format!("({1}_f ? {0} : {2});", opt_none(&cty(&rt)), acc, opt_some(&cty(&rt), &acc)),
                                     ),
                                     Some(e) => (
@@ -6192,7 +6366,7 @@ pub fn pat_names(p: &Pat) -> Vec<String> {
     match p {
         Pat::Bind(n) | Pat::RefBind(n, _) => vec![n.clone()],
         Pat::Rest(Some(n)) => vec![n.trim_start_matches('&').to_string()],
-        Pat::At(n, q) => std::iter::once(n.clone()).chain(pat_names(q)).collect(),
+        Pat::At(n, q) => std::iter::once(n.trim_start_matches("&mut ").trim_start_matches('&').to_string()).chain(pat_names(q)).collect(),
         Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().flat_map(pat_names).collect(),
         Pat::Struct(_, fs, _) => fs.iter().flat_map(|(_, p)| pat_names(p)).collect(),
         Pat::Ref(p) => pat_names(p),

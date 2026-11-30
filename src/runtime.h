@@ -233,7 +233,7 @@ static void fl_range_check(uint64_t a, uint64_t b, uint64_t n) {
 typedef struct fl_dyn { void* d; const void** vt; } fl_dyn;
 static inline uint64_t fl_mix(uint64_t h) { h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33; h *= 0xc4ceb9fe1a85ec53ULL; h ^= h >> 33; return h; }
 static inline uint64_t fl_hash_bytes(const void* p, uint64_t n) { const unsigned char* s = p; uint64_t h = 1469598103934665603ULL; for (uint64_t i = 0; i < n; i++) { h ^= s[i]; h *= 1099511628211ULL; } return fl_mix(h); }
-extern int fl_argc; extern char** fl_argv;
+extern int fl_argc; extern char** fl_argv; extern __thread void* fl_caller_loc;
 static fl_string fl_read_all(FILE* f) { fl_string r = fl_str_from("", 0); char b[65536]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) fl_str_push_str(&r, b, n); return r; }
 static int64_t fl_read_line(fl_string* s) { int64_t n = 0; int c; while ((c = fgetc(stdin)) != EOF) { char ch = (char)c; fl_str_push_str(s, &ch, 1); n++; if (c == '\n') break; } return n; }
 static int fl_read_file(const char* path, fl_string* out) { FILE* f = fopen(path, "rb"); if (!f) return errno ? errno : 2; *out = fl_read_all(f); fclose(f); return 0; }

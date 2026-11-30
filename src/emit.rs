@@ -328,7 +328,9 @@ pub fn globals(p: &Program) -> R<Globals> {
     for f in &p.funcs {
         if funcs.contains_key(&f.name) {
             // a second impl providing the same method (impl Mul<f64> for V / impl Mul<V> for V): an overload
-            if f.trait_name.is_some() && funcs[&f.name].trait_name.is_some() {
+            // (or inherent methods of the same name on different instances: impl Foo<usize> / impl Foo<isize>)
+            let inherent_pair = f.trait_name.is_none() && funcs[&f.name].trait_name.is_none() && f.self_ty.is_some() && funcs[&f.name].self_ty.is_some() && f.self_ty != funcs[&f.name].self_ty;
+            if (f.trait_name.is_some() && funcs[&f.name].trait_name.is_some()) || inherent_pair {
                 let list = overloads.entry(f.name.clone()).or_insert_with(|| vec![f.name.clone()]);
                 let alt = format!("{}__ov{}", f.name, list.len());
                 list.push(alt.clone());
@@ -1127,6 +1129,131 @@ pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
     })
 }
 
+// where rustc puts each field of a tuple or struct (in declaration order): fields are grouped by alignment
+// (arrays count by their size), larger groups first, and within a group the field with the largest niche goes to
+// the front, or to the back when that brings the niche nearer an edge of the type. A tuple's last field stays
+// last (it may be unsized), and `repr(C)` keeps declaration order. None for types whose layout is not modelled.
+pub fn rust_offsets(t: &Ty, g: &Globals) -> Option<Vec<u64>> {
+    rust_fields(t, g).map(|x| x.0)
+}
+
+// the largest niche of a type: (how many values it can hold, its offset, its size)
+fn rust_niche(t: &Ty, g: &Globals) -> Option<(u128, u64, u64)> {
+    let (_, _, count) = rust_layout(t, g)?;
+    if count == 0 {
+        return None;
+    }
+    match t {
+        Ty::Bool => Some((count, 0, 1)),
+        Ty::Char => Some((count, 0, 4)),
+        Ty::Array(i, k) if *k > 0 => rust_niche(i, g),
+        Ty::Tuple(_) => rust_fields(t, g)?.2,
+        Ty::Named(n) | Ty::App(n, _) if g.structs.contains_key(n) => rust_fields(t, g)?.2,
+        Ty::Named(_) | Ty::App(..) | Ty::Opt(_) | Ty::Res(..) => Some((count, 0, 1)),
+        _ => Some((count, 0, 8)),
+    }
+}
+
+// (field offsets in declaration order, size before tail padding, largest niche)
+fn rust_fields(t: &Ty, g: &Globals) -> Option<(Vec<u64>, u64, Option<(u128, u64, u64)>)> {
+    let (tys, last_fixed, reorder, pack): (Vec<Ty>, bool, bool, Option<u64>) = match t {
+        Ty::Tuple(ts) => (ts.clone(), true, true, None),
+        Ty::Named(n) | Ty::App(n, _) => {
+            let (fs, _) = struct_fields(g, t)?;
+            if g.structs.get(n).map_or(true, |d| d.union) {
+                return None;
+            }
+            let reprs = reprs_of(n);
+            let pack = reprs.iter().find_map(|r| if r == "packed" { Some(1) } else { r.strip_prefix("packed(").and_then(|x| x.trim_end_matches(')').parse().ok()) });
+            (fs.into_iter().map(|f| f.1).collect(), UNSIZED_TAIL.lock().unwrap().contains_key(n), !reprs.iter().any(|r| r == "C"), pack)
+        }
+        _ => return None,
+    };
+    let n = tys.len();
+    // an unsized tail comes last whatever it is
+    let unsized_last = last_fixed && tys.last().map_or(false, |x| matches!(x, Ty::Slice(_) | Ty::Str | Ty::Dyn(_)) || unsized_app(x));
+    let mut fl = Vec::new();
+    let mut niches = Vec::new();
+    for (k, x) in tys.iter().enumerate() {
+        if unsized_last && k + 1 == n {
+            fl.push((0, 1, 0));
+            niches.push(None);
+        } else {
+            fl.push(rust_layout(x, g)?);
+            niches.push(rust_niche(x, g));
+        }
+    }
+    let end = if last_fixed { n.saturating_sub(1) } else { n };
+    let max_align = fl[..end].iter().map(|f| f.1).max().unwrap_or(1);
+    let largest = niches[..end].iter().map(|x| x.map_or(0, |v| v.0)).max().unwrap_or(0);
+    let place = |start: bool| -> (Vec<u64>, u64, Option<(u128, u64, u64)>) {
+        let mut order: Vec<usize> = (0..n).collect();
+        if reorder && n > 1 {
+            let nsize = |i: usize| niches[i].map_or(0, |v| v.0);
+            let group = |i: usize| -> u64 {
+                let f = &fl[i];
+                match pack {
+                    Some(p) => f.1.min(p),
+                    None => {
+                        let by_size = f.1.max(f.0).trailing_zeros() as u64;
+                        if largest == 0 {
+                            by_size
+                        } else if start {
+                            by_size.min(max_align.trailing_zeros() as u64)
+                        } else if nsize(i) == largest {
+                            f.1.trailing_zeros() as u64
+                        } else {
+                            by_size
+                        }
+                    }
+                }
+            };
+            order[..end].sort_by_key(|&i| {
+                let inner = match niches[i] {
+                    Some((_, off, len)) => if start { off as i128 } else { -((fl[i].0 - len - off) as i128) - 1 },
+                    None => if start { 0 } else { -1 },
+                };
+                (std::cmp::Reverse(group(i)), if start { -(nsize(i).min(i128::MAX as u128) as i128) } else { nsize(i).min(i128::MAX as u128) as i128 }, inner)
+            });
+        }
+        let mut offs = vec![0u64; n];
+        let mut off = 0u64;
+        let mut niche: Option<(u128, u64, u64)> = None;
+        for i in order {
+            let a = pack.map_or(fl[i].1, |p| fl[i].1.min(p)).max(1);
+            off = (off + a - 1) / a * a;
+            offs[i] = off;
+            if let Some((c, o, l)) = niches[i] {
+                let better = match niche {
+                    None => true,
+                    Some((best, _, _)) => if start { c > best } else { c >= best },
+                };
+                if better {
+                    niche = Some((c, off + o, l));
+                }
+            }
+            off += fl[i].0;
+        }
+        (offs, off, niche)
+    };
+    let first = place(true);
+    if let (Some((_, head, len)), true, false) = (first.2, n > 1, last_fixed) {
+        let al = fl.iter().map(|f| pack.map_or(f.1, |p| f.1.min(p))).max().unwrap_or(1).max(1);
+        let size = (first.1 + al - 1) / al * al;
+        let tail = size.saturating_sub(head + len);
+        if head != 0 && tail > 0 {
+            // the niche sits inside: try it at the far end, and keep that if it lands nearer an edge
+            let alt = place(false);
+            if let Some((_, alt_head, _)) = alt.2 {
+                if alt_head > head && alt_head > tail {
+                    return Some(alt);
+                }
+            }
+        }
+    }
+    Some(first)
+}
+
 fn fwd_def(t: &Ty, out: &mut Vec<String>, seen: &mut HashSet<String>) {
     if let Ty::Ref(i, _) | Ty::Ptr(i, _) = t {
         if let Ty::Slice(e) = &**i {
@@ -1617,6 +1744,20 @@ pub fn inline_consts_of(p: &Program) -> HashMap<String, (Ty, Expr, Vec<String>, 
             m.insert(n.clone(), (t.clone(), e.clone(), ig.clone(), target.clone()));
         }
     }
+    // a const holding a trait object: its vtable names functions, which only exist where the const is used
+    fn has_dyn(t: &Ty) -> bool {
+        match t {
+            Ty::Dyn(_) => true,
+            Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Opt(i) | Ty::Array(i, _) | Ty::Slice(i) => has_dyn(i),
+            Ty::Tuple(v) => v.iter().any(has_dyn),
+            _ => false,
+        }
+    }
+    for (n, t, e) in &p.consts {
+        if has_dyn(t) && !m.contains_key(n) {
+            m.insert(n.clone(), (t.clone(), e.clone(), vec![], Ty::Unit));
+        }
+    }
     for (tr, target, ig) in &p.impls {
         let Some(tr) = tr else { continue };
         if let Some(t) = p.traits.iter().find(|t| &t.name == tr) {
@@ -1784,10 +1925,15 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
                 _ => false,
             }
         }
-        if !matches!(p, Pat::Wild) && only_borrows(p) && !has_var(&x.deep(&t)) && needs_drop_glue(g, &x.deep(&t), 0) {
-            x.scopes[0].push((format!("__arg{}", i), t.clone(), format!("a{}", i)));
-        }
+        let _ = only_borrows;
         let (_, binds) = x.pat_test(p, &format!("a{}", i), &t, false, true)?;
+        // what a pattern leaves in the argument (all of it for `_` and `ref`) drops when the function ends
+        if !matches!(p, Pat::Bind(_)) {
+            let flag = x.pat_remainder(&format!("__arg{}", i), &format!("a{}", i), &t, &binds)?;
+            if !flag.is_empty() {
+                body.push_str(&format!("  {}\n", flag));
+            }
+        }
         for (n, bt, code) in binds {
             let c = x.fresh(&n);
             body.push_str(&format!("  {};\n", vdecl(&x.resolve(&bt), &c, &code)));
@@ -2012,6 +2158,25 @@ fn diverges_block(b: &Block) -> bool {
     b.stmts.iter().any(|s| matches!(s, Stmt::Expr(Expr::Return(_))) || matches!(s, Stmt::Expr(Expr::Macro(m, _)) if m != "__move") || matches!(s, Stmt::Expr(Expr::Loop(None, lb)) if !crate::ext::loop_breaks(lb)) || matches!(s, Stmt::Expr(e) | Stmt::Let(_, _, Some(e)) if always_diverges(e)))
 }
 
+// may evaluating e jump out of the expression it is part of (break, continue, return, `?`)?
+pub fn may_jump(e: &Expr) -> bool {
+    let mut found = false;
+    walk(e, &mut |x| {
+        if matches!(x, Expr::Break(..) | Expr::Continue(_) | Expr::Return(_) | Expr::Try(_)) {
+            found = true;
+        }
+    });
+    found
+}
+
+// does the expression read a place through a dereference or name a variable (so evaluation order against
+// another expression's moves and effects can matter)?
+pub fn may_move(e: &Expr) -> bool {
+    let mut found = false;
+    walk(e, &mut |x| found |= matches!(x, Expr::Var(_) | Expr::Deref(_)));
+    found
+}
+
 // does evaluating e always leave the function (a `return` / panic in a part that is always evaluated)?
 fn always_diverges(e: &Expr) -> bool {
     match e {
@@ -2034,7 +2199,20 @@ pub fn pat_has_ref(p: &Pat) -> bool {
         Pat::RefBind(..) => true,
         Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().any(pat_has_ref),
         Pat::Struct(_, fs, _) => fs.iter().any(|(_, q)| pat_has_ref(q)),
+        Pat::At(n, _) if n.starts_with('&') => true,
         Pat::Ref(q) | Pat::At(_, q) => pat_has_ref(q),
+        _ => false,
+    }
+}
+
+// does the pattern bind anything by `ref mut` (the matched place is then borrowed mutably)?
+pub fn pat_has_ref_mut(p: &Pat) -> bool {
+    match p {
+        Pat::RefBind(_, m) => *m,
+        Pat::Tuple(ps) | Pat::Or(ps) | Pat::Variant(_, ps) | Pat::Slice(ps) => ps.iter().any(pat_has_ref_mut),
+        Pat::Struct(_, fs, _) => fs.iter().any(|(_, q)| pat_has_ref_mut(q)),
+        Pat::At(n, _) if n.starts_with("&mut ") => true,
+        Pat::Ref(q) | Pat::At(_, q) => pat_has_ref_mut(q),
         _ => false,
     }
 }
@@ -2049,10 +2227,70 @@ pub fn is_addressable(e: &Expr) -> bool {
     }
 }
 
+// how a pattern-matching construct owns its scrutinee (see Fx::pat_owns)
+pub enum PatOwn {
+    No,
+    Temp,
+    Flag(String, String), // the local's C name, the name the patterns address it by
+}
+
+// is the C place `x` the place `m` or a part of it (including through Option payload `OV_...(p)`)?
+pub fn place_within(x: &str, m: &str) -> bool {
+    if x == m || (x.len() > m.len() && x.starts_with(m) && matches!(x.as_bytes()[m.len()], b'.' | b'[')) {
+        return true;
+    }
+    if x.starts_with("OV_") {
+        if let Some(open) = x.find('(') {
+            let mut d = 0usize;
+            for (i, b) in x.as_bytes()[open..].iter().enumerate() {
+                match b {
+                    b'(' => d += 1,
+                    b')' => {
+                        d -= 1;
+                        if d == 0 {
+                            let inner = &x[open + 1..open + i];
+                            let tail = &x[open + i + 1..];
+                            return (tail.is_empty() || matches!(tail.as_bytes()[0], b'.' | b'[')) && place_within(inner, m);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    false
+}
+
+fn place_retarget(x: &str, m: &str, c: &str) -> String {
+    if x == m || (x.len() > m.len() && x.starts_with(m) && matches!(x.as_bytes()[m.len()], b'.' | b'[')) {
+        return format!("{}{}", c, &x[m.len()..]);
+    }
+    if x.starts_with("OV_") {
+        if let Some(open) = x.find('(') {
+            let mut d = 0usize;
+            for (i, b) in x.as_bytes()[open..].iter().enumerate() {
+                match b {
+                    b'(' => d += 1,
+                    b')' => {
+                        d -= 1;
+                        if d == 0 {
+                            let inner = &x[open + 1..open + i];
+                            return format!("{}{}{}", &x[..open + 1], place_retarget(inner, m, c), &x[open + i..]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    x.to_string()
+}
+
 pub fn is_lvalue(e: &Expr) -> bool {
     match e {
         Expr::Var(_) | Expr::Deref(_) | Expr::Index(..) => true,
         Expr::Field(b, _) => is_lvalue(b),
+        Expr::Macro(m, a) if m == "__track" => is_lvalue(&a[0]),
         _ => false,
     }
 }
@@ -2225,9 +2463,14 @@ pub struct Fx<'a> {
     pub ret_base: usize,           // scopes below this belong to an enclosing function (closure bodies)
     pub moved_fields: HashMap<String, Vec<Vec<String>>>, // per local: field paths moved out of it
     pub flags: HashSet<String>,        // locals with a runtime drop flag `df_<cname>` (dropped only while it is 1)
+    pub ext_temps: Option<(usize, Vec<String>)>, // in a `let`: (its scope, declarations of the borrowed temporaries it extends to that scope's end)
+    pub closure_args_owned: bool, // the next apply_closure is a direct call: its arguments are moved in
+    pub cleanups: Vec<(usize, String)>, // (scope index, code): what leaving that scope early (break, continue, return) must also end
+    pub partials: HashMap<String, Vec<String>>, // per flagged local: what still drops when its flag is 2 + index (a pattern moved the rest out)
     pub pending_clears: Vec<String>,   // flag clears for moves in the expression being emitted
     pub promote: bool, // const/static initializer: borrowed temporaries live forever (rvalue static promotion)
-    pub defer_temps: Option<Vec<(String, String)>>, // temporaries of a block's tail call chain: (declaration, drop)
+    pub defer_temps: Option<Vec<(String, String)>>, // temporaries kept until the enclosing statement (or block tail, scrutinee) ends: (declaration, drop)
+    pub defer_refs: bool, // `&temporary` operands are kept the same way (not in a `let`, whose borrowed temporaries may be extended)
     pub cast_defaults: Vec<(Ty, Ty)>, // `p as *const _` left open for later uses; the operand's type if none decides
     pub pending_defaults: Vec<(String, Ty)>, // `Default::default()` before its type is known: placeholder, type
     pub pending_statics: Vec<(String, Ty, String)>, // `Trait::f()` before Self is known: placeholder, Self, f
@@ -2271,10 +2514,14 @@ impl<'a> Fx<'a> {
             scope_unlocks: HashMap::new(),
             freeable: HashSet::new(),
             promote: false,
-            defer_temps: None, cast_defaults: vec![], pending_defaults: vec![], pending_statics: vec![], pending_overloads: vec![], iter_hint: None, pending_eqs: vec![], pending_dbgs: vec![],
+            defer_temps: None, defer_refs: false, cast_defaults: vec![], pending_defaults: vec![], pending_statics: vec![], pending_overloads: vec![], iter_hint: None, pending_eqs: vec![], pending_dbgs: vec![],
             flags: HashSet::new(),
             moved_fields: HashMap::new(),
             pending_clears: vec![],
+            partials: HashMap::new(),
+            cleanups: vec![],
+            closure_args_owned: false,
+            ext_temps: None,
             pending_free: None, rc_fresh: false, rc_owned: HashSet::new(), rc_made: HashSet::new(),
             ret_label: None,
             ret_base: 0,
@@ -3313,6 +3560,25 @@ impl<'a> Fx<'a> {
     }
 
     pub fn stmt(&mut self, s: &Stmt) -> R<String> {
+        // the statement's temporaries (receivers of method calls, borrowed operands) live until it ends
+        let outer = (self.defer_temps.replace(vec![]), std::mem::replace(&mut self.defer_refs, matches!(s, Stmt::Expr(_))));
+        // a `let` extends the temporaries its initializer borrows in place (`S { r: &f() }`, a block's `&f()` tail)
+        let outer_ext = std::mem::replace(&mut self.ext_temps, if matches!(s, Stmt::Let(..)) { Some((self.scopes.len() - 1, vec![])) } else { None });
+        let r = self.stmt_outer(s);
+        let deferred = std::mem::replace(&mut self.defer_temps, outer.0).unwrap_or_default();
+        self.defer_refs = outer.1;
+        let ext = std::mem::replace(&mut self.ext_temps, outer_ext).map(|x| x.1).unwrap_or_default();
+        let code = r?;
+        let code = if ext.is_empty() { code } else { format!("{} {}", ext.join(" "), code) };
+        if deferred.is_empty() {
+            return Ok(code);
+        }
+        let decls: String = deferred.iter().map(|d| format!("{} ", d.0)).collect();
+        let drops: String = deferred.iter().rev().map(|d| d.1.clone()).collect();
+        Ok(format!("{}{} {}", decls, code, drops))
+    }
+
+    fn stmt_outer(&mut self, s: &Stmt) -> R<String> {
         let before = self.pending_unlocks.len();
         let clears_before = self.pending_clears.len();
         let code = self.stmt_inner(s)?;
@@ -3448,6 +3714,12 @@ impl<'a> Fx<'a> {
                                 path.push(cur.clone());
                                 cur = nb;
                             }
+                            // `&[a, b][..]`: the array literal is the borrowed temporary
+                            Expr::Index(ref b, ref ix) if matches!(**b, Expr::Array(_)) && matches!(**ix, Expr::Range(..) | Expr::Int(_)) => {
+                                let nb = (**b).clone();
+                                path.push(cur.clone());
+                                cur = nb;
+                            }
                             _ => break,
                         }
                     }
@@ -3468,6 +3740,7 @@ impl<'a> Fx<'a> {
                                 rebuilt = match outer {
                                     Expr::Ref(m, _) => Expr::Ref(m, Box::new(rebuilt)),
                                     Expr::Field(_, f) => Expr::Field(Box::new(rebuilt), f),
+                                    Expr::Index(_, ix) => Expr::Index(Box::new(rebuilt), ix),
                                     _ => unreachable!(),
                                 };
                             }
@@ -3489,11 +3762,15 @@ impl<'a> Fx<'a> {
                 let hint = if t.is_none() { self.pat_type_hint(p) } else { None };
                 let holes = t.as_ref().map_or(false, |t| has_var(&self.deep_open(t)));
                 self.rc_fresh = false;
-                let (c, ty) = match &t {
-                    Some(t) => self.expr_coerce(e, t)?,
-                    None if hint.is_some() => self.expr(e, hint.as_ref())?,
-                    None => self.expr(e, None)?,
+                // a `ref mut` binding borrows the place mutably (a user Deref goes through deref_mut)
+                self.want_mut = pat_has_ref_mut(p) && matches!(e, Expr::Deref(_));
+                let r = match &t {
+                    Some(t) => self.expr_coerce(e, t),
+                    None if hint.is_some() => self.expr(e, hint.as_ref()),
+                    None => self.expr(e, None),
                 };
+                self.want_mut = false;
+                let (c, ty) = r?;
                 let rc_made = std::mem::take(&mut self.rc_fresh) && Self::rc_producer(e);
                 // a partial annotation (`HashMap<_, _>`): the value's type fills in its holes, and names the variable
                 if let Some(t0) = &t {
@@ -3575,8 +3852,20 @@ impl<'a> Fx<'a> {
                 let addr = pat_has_ref(p) && is_addressable(e);
                 let tmp = if addr { format!("(*{})", tmp0) } else { tmp0.clone() };
                 let (_, binds) = self.pat_test(p, &tmp, &ty, false, true)?;
+                // a local with a drop flag: the flag records which parts this pattern moved out
+                let mut flag_line = self.ensure_flag(e);
+                let flagged = match e {
+                    Expr::Var(n) => self.lookup(n).map_or(false, |(_, c)| self.flags.contains(&c)),
+                    _ => false,
+                };
+                if flagged {
+                    let own = self.pat_owns(e, &ty, &tmp, &[p])?;
+                    if let PatOwn::Flag(..) = own {
+                        flag_line.push_str(&self.pat_arm3(&own, &tmp, &ty, &binds)?.0);
+                    }
+                }
                 // a destructuring `let` moves what it binds by value out of a local: those parts no longer drop there
-                if matches!(e, Expr::Var(_)) && !pat_has_ref(p) {
+                if matches!(e, Expr::Var(_)) && !pat_has_ref(p) && !flagged {
                     let binds_any = |q: &Pat| !matches!(q, Pat::Wild | Pat::Rest(None));
                     match (p, self.resolve(&ty)) {
                         (Pat::Tuple(ps), Ty::Tuple(ts)) if ps.len() == ts.len() => {
@@ -3610,6 +3899,13 @@ impl<'a> Fx<'a> {
                 // the pattern may have settled the type (`let [a, b] = arr` fixes an inferred length)
                 let ct = cty(&self.norm_ty(&ty));
                 let mut line = if addr { format!("{}* {} = &({});", ct, tmp0, c) } else { format!("{} {} = {};", ct, tmp0, c) };
+                line.push_str(&format!(" {}", flag_line));
+                let moves = self.pat_moves(&binds);
+                if !addr && pat_has_ref(p) && matches!(e, Expr::Call(..) | Expr::MCall(..) | Expr::CallE(..) | Expr::Tuple(_) | Expr::StructLit(..) | Expr::Array(_)) {
+                    // `ref` bindings keep the temporary alive to the end of the scope: there the parts not moved out drop
+                    let flag = self.pat_remainder("__let", &tmp0, &ty, &binds)?;
+                    line.push_str(&format!(" {}", flag));
+                }
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
                     line.push_str(&format!(" {};", vdecl(&self.resolve(&bt), &cn, &code)));
@@ -3617,15 +3913,10 @@ impl<'a> Fx<'a> {
                 }
                 // destructuring a temporary: the parts the pattern does not bind (`_`, `..`) drop at the end of the `let`
                 if !is_lvalue(e) && !addr && !pat_has_ref(p) && !has_var(&self.deep(&ty)) && needs_drop_glue(self.g, &self.deep(&ty), 0) {
-                    let bound = |q: &Pat| !matches!(q, Pat::Wild | Pat::Rest(None));
-                    let paths: Option<Vec<Vec<String>>> = match p {
-                        Pat::Tuple(ps) => Some(ps.iter().enumerate().filter(|(_, q)| bound(q)).map(|(k, _)| vec![k.to_string()]).collect()),
-                        Pat::Struct(_, fs, _) => Some(fs.iter().filter(|(_, q)| bound(q)).map(|(f, _)| vec![f.clone()]).collect()),
-                        _ => None,
-                    };
-                    if let Some(paths) = paths {
-                        let rt = self.deep(&ty);
-                        line.push_str(&format!(" {}", self.drop_glue_except(&tmp0, &rt, &paths)?));
+                    if moves.iter().all(|x| place_within(x, &tmp0)) {
+                        if let Some(rest) = self.drop_glue_skipping(&tmp0, &ty, &moves)? {
+                            line.push_str(&format!(" {}", rest));
+                        }
                     }
                 }
                 Ok(line)
@@ -3641,22 +3932,312 @@ impl<'a> Fx<'a> {
                     None => self.expr(e, None)?,
                 };
                 self.use_ty(&ty);
-                let tmp = self.fresh("le");
+                let tmp0 = self.fresh("le");
+                // `ref` bindings borrow the matched place itself
+                let alias = is_addressable(e) && pat_has_ref(p) && !matches!(self.resolve(&ty), Ty::Never | Ty::Unit | Ty::Slice(_) | Ty::Str | Ty::Dyn(_)) && !unsized_app(&self.deep(&ty));
+                let tmp = if alias { format!("(*{})", tmp0) } else { tmp0.clone() };
+                let own = if pat_has_ref(p) { PatOwn::No } else { self.pat_owns(e, &ty, &tmp, &[p])? };
                 let (conds, binds) = self.pat_test(p, &tmp, &ty, false, false)?;
+                // no match: a temporary is dropped whole before the else block runs
+                let miss = if matches!(own, PatOwn::Temp) { self.drop_glue(&tmp, &ty)? } else { String::new() };
                 let (ec, et) = self.block(els, None)?;
                 if self.resolve(&et) != Ty::Never {
                     return Err("the `else` of a let-else must diverge (return, break, continue or panic)".into());
                 }
                 let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
-                let mut line = format!("{} {} = {}; if (!({})) {{ {}; }}", cty(&ty), tmp, c, cond, ec);
+                let decl = if alias { format!("{}* {} = &({});", cty(&self.resolve(&ty)), tmp0, c) } else { format!("{} {} = {};", cty(&ty), tmp0, c) };
+                let mut line = format!("{} if (!({})) {{ {}{}; }}", decl, cond, miss, ec);
+                // the bindings live on in this scope; what the pattern left in a temporary drops as the `let` ends
+                let (enter, _, rest) = self.pat_arm3(&own, &tmp, &ty, &binds)?;
                 for (n, bt, code) in binds {
                     let cn = self.fresh(&n);
                     line.push_str(&format!(" {};", vdecl(&self.resolve(&bt), &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
+                line.push_str(&format!(" {}{}", enter, rest));
                 Ok(line)
             }
         }
+    }
+
+    // what `code` (a value of type `t`) still owns once the places in `skip` were moved out of it: its drop glue
+    // without those parts. None when a moved place cannot be told apart (the caller then leaves the rest alone).
+    pub fn drop_glue_skipping(&mut self, code: &str, t: &Ty, skip: &[String]) -> R<Option<String>> {
+        if skip.iter().any(|s| s == code) {
+            return Ok(Some(String::new()));
+        }
+        let inside = |s: &String| s != code && place_within(s, code);
+        if !skip.iter().any(inside) {
+            return Ok(Some(self.drop_glue(code, t)?));
+        }
+        let otc = cty(&self.deep_open_with(t, true));
+        let t = self.deep(t);
+        let mut s = String::new();
+        match &t {
+            Ty::Tuple(ts) => {
+                for (k, x) in ts.iter().enumerate() {
+                    match self.drop_glue_skipping(&format!("{}.m_{}", code, k), x, skip)? {
+                        Some(c) => s.push_str(&c),
+                        None => return Ok(None),
+                    }
+                }
+            }
+            Ty::Opt(i) => match self.drop_glue_skipping(&opt_val(&otc, code), i, skip)? {
+                Some(c) if c.is_empty() => {}
+                Some(c) => s = format!("if ({}) {{ {}}} ", opt_is(&otc, code), c),
+                None => return Ok(None),
+            },
+            Ty::Res(a, b) => {
+                let x = self.drop_glue_skipping(&format!("{}.u.ok", code), a, skip)?;
+                let y = self.drop_glue_skipping(&format!("{}.u.err", code), b, skip)?;
+                match (x, y) {
+                    (Some(x), Some(y)) => s = format!("if ({}.tag) {{ {}}} else {{ {}}} ", code, y, x),
+                    _ => return Ok(None),
+                }
+            }
+            Ty::Named(_) | Ty::App(..) => {
+                if let Some(vs) = enum_variants(self.g, &t) {
+                    // the variant the moved places sit in keeps its other fields; any other variant is whole
+                    let mut chain = String::new();
+                    for (k, (vn, fs, _)) in vs.iter().enumerate() {
+                        let vplace = format!("{}.u.v_{}", code, vn);
+                        if !skip.iter().any(|x| place_within(x, &vplace)) {
+                            continue;
+                        }
+                        let mut inner = String::new();
+                        for (f, ft) in fs {
+                            match self.drop_glue_skipping(&format!("{}.u.v_{}.m_{}", code, vn, f), ft, skip)? {
+                                Some(c) => inner.push_str(&c),
+                                None => return Ok(None),
+                            }
+                        }
+                        chain.push_str(&format!("if ({}.tag == {}) {{ {}}} else ", code, k, inner));
+                    }
+                    if chain.is_empty() {
+                        return Ok(None);
+                    }
+                    s = format!("{}{{ {}}} ", chain, self.drop_glue(code, &t)?);
+                } else if let Some((fs, _)) = struct_fields(self.g, &t) {
+                    for (f, ft) in fs {
+                        match self.drop_glue_skipping(&format!("{}.m_{}", code, f), &ft, skip)? {
+                            Some(c) => s.push_str(&c),
+                            None => return Ok(None),
+                        }
+                    }
+                } else {
+                    return Ok(None);
+                }
+            }
+            Ty::Array(e, n) if *n <= 64 => {
+                for k in 0..*n {
+                    match self.drop_glue_skipping(&format!("{}.a[{}]", code, k), e, skip)? {
+                        Some(c) => s.push_str(&c),
+                        None => return Ok(None),
+                    }
+                }
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(s))
+    }
+
+    // the places a pattern's bindings move out of the matched value (bindings by value of types with destructors)
+    pub fn pat_moves(&self, binds: &[(String, Ty, String)]) -> Vec<String> {
+        binds.iter().filter(|(_, t, c)| {
+            let d = self.deep(t);
+            !matches!(d, Ty::Ref(..) | Ty::Ptr(..)) && !c.starts_with("(&") && !has_var(&d) && needs_drop_glue(self.g, &d, 0)
+        }).map(|(_, _, c)| c.clone()).collect()
+    }
+
+    // does a pattern-matching construct own its scrutinee `scrut` (held in `m`)? A temporary is owned outright
+    // (Temp). A local is partly moved when a pattern binds some of it by value: with a drop flag the flag records
+    // at run time which pattern took its parts (Flag), so the rest still drops where the local's scope ends;
+    // without one the whole value moves into the construct (Temp again).
+    pub fn pat_owns(&mut self, scrut: &Expr, st: &Ty, m: &str, pats: &[&Pat]) -> R<PatOwn> {
+        let dst = self.deep(st);
+        if matches!(dst, Ty::Ref(..) | Ty::Ptr(..) | Ty::Unit | Ty::Never) || has_var(&dst) || !needs_drop_glue(self.g, &dst, 0) || matches!(self.raw(st), Ty::Rc(_)) {
+            return Ok(PatOwn::No);
+        }
+        if !is_lvalue(scrut) {
+            // a field of a temporary, a parenthesised place: not a value this construct made
+            let made = matches!(scrut, Expr::Call(..) | Expr::MCall(..) | Expr::CallE(..) | Expr::Tuple(_) | Expr::StructLit(..) | Expr::Array(_) | Expr::Block(_) | Expr::If(..) | Expr::IfLet(..) | Expr::Match(..));
+            return Ok(if made { PatOwn::Temp } else { PatOwn::No });
+        }
+        let mut root = scrut;
+        while let Expr::Field(b, _) = root {
+            root = b;
+        }
+        let Expr::Var(n) = root else { return Ok(PatOwn::No) };
+        let Some((vt, c)) = self.lookup(n) else { return Ok(PatOwn::No) };
+        if matches!(self.raw(&vt), Ty::Ref(..) | Ty::Boxed(_) | Ty::Rc(_) | Ty::Ptr(..)) || matches!(self.resolve(&vt), Ty::Ref(..) | Ty::Boxed(_) | Ty::Ptr(..)) {
+            return Ok(PatOwn::No);
+        }
+        if self.moved.contains_key(&c) || self.moved_fields.contains_key(&c) {
+            return Ok(PatOwn::No);
+        }
+        let flagged = matches!(scrut, Expr::Var(_)) && self.flags.contains(&c);
+        // a move inside a loop of a variable from outside it is only known at run time
+        if !flagged && self.decl_depth.get(&c).copied().unwrap_or(0) < self.loop_depth {
+            return Ok(PatOwn::No);
+        }
+        let mut any = false;
+        for p in pats {
+            let saved = self.n;
+            let moves = match self.pat_test(p, m, st, false, false) {
+                Ok((_, binds)) => self.pat_moves(&binds),
+                Err(_) => vec![],
+            };
+            self.n = saved;
+            if !moves.is_empty() {
+                // every moved place must be one drop_glue_skipping can leave out
+                if moves.iter().any(|x| !place_within(x, m)) {
+                    return Ok(PatOwn::No);
+                }
+                any = true;
+            }
+        }
+        if !any {
+            return Ok(PatOwn::No);
+        }
+        if flagged {
+            return Ok(PatOwn::Flag(c, m.to_string()));
+        }
+        self.consume(scrut, st);
+        Ok(PatOwn::Temp)
+    }
+
+    // a pattern of an owning construct was taken (its bindings exist, its guard passed): the code to run before
+    // its body and the code that ends its scope (the bindings drop newest first, then what the pattern did not
+    // move out of a temporary scrutinee)
+    pub fn pat_arm(&mut self, own: &PatOwn, m: &str, st: &Ty, binds: &[(String, Ty, String)]) -> R<(String, String)> {
+        let (enter, scope, rest) = self.pat_arm3(own, m, st, binds)?;
+        Ok((enter, scope + &rest))
+    }
+
+    // the same, with the scope's drops and the scrutinee's remainder apart
+    pub fn pat_arm3(&mut self, own: &PatOwn, m: &str, st: &Ty, binds: &[(String, Ty, String)]) -> R<(String, String, String)> {
+        match own {
+            PatOwn::No => Ok((String::new(), String::new(), String::new())),
+            PatOwn::Temp => {
+                let scope = self.scopes.last().cloned().unwrap_or_default();
+                let s = self.drop_calls(&scope)?;
+                let mut left = String::new();
+                let moves = self.pat_moves(binds);
+                if moves.iter().all(|x| place_within(x, m)) {
+                    if let Some(rest) = self.drop_glue_skipping(m, st, &moves)? {
+                        left = rest;
+                    }
+                }
+                Ok((String::new(), s, left))
+            }
+            PatOwn::Flag(c, m) => {
+                let moves = self.pat_moves(binds);
+                if moves.is_empty() {
+                    return Ok((String::new(), String::new(), String::new()));
+                }
+                // what stays in the local, addressed through the local itself: it drops where the local's scope ends
+                let in_local: Vec<String> = moves.iter().map(|x| place_retarget(x, m, c)).collect();
+                let rest = self.drop_glue_skipping(c, st, &in_local)?.unwrap_or_default();
+                let k = if rest.is_empty() {
+                    0
+                } else {
+                    let v = self.partials.entry(c.clone()).or_default();
+                    match v.iter().position(|x| *x == rest) {
+                        Some(k) => k + 2,
+                        None => {
+                            v.push(rest);
+                            v.len() + 1
+                        }
+                    }
+                };
+                if k > 250 {
+                    return Err("too many patterns move parts out of one variable".into());
+                }
+                let scope = self.scopes.last().cloned().unwrap_or_default();
+                Ok((format!("df_{} = {}; ", c, k), self.drop_calls(&scope)?, String::new()))
+            }
+        }
+    }
+
+    // the condition of an `if` / `while`: its temporaries end once it is known
+    pub fn condition(&mut self, c: &Expr) -> R<(String, Ty)> {
+        let outer = (self.defer_temps.replace(vec![]), std::mem::replace(&mut self.defer_refs, true));
+        let r = self.expr(c, Some(&Ty::Bool));
+        let deferred = std::mem::replace(&mut self.defer_temps, outer.0).unwrap_or_default();
+        self.defer_refs = outer.1;
+        let (cc, ct) = r?;
+        if deferred.is_empty() || self.resolve(&ct) != Ty::Bool {
+            return Ok((cc, ct));
+        }
+        let decls: String = deferred.iter().map(|d| format!("{} ", d.0)).collect();
+        let drops: String = deferred.iter().rev().map(|d| d.1.clone()).collect();
+        Ok((format!("({{ {}bool __cv = {}; {}__cv; }})", decls, cc, drops), ct))
+    }
+
+    // evaluate the scrutinee of a match / if let / while let: its temporaries live until the construct ends.
+    // Returns the value, its type, the temporaries' declarations and their drops (newest first).
+    pub fn scrutinee(&mut self, scrut: &Expr) -> R<(String, Ty, String, String)> {
+        let outer = (self.defer_temps.replace(vec![]), std::mem::replace(&mut self.defer_refs, true));
+        let r = self.expr(scrut, None);
+        let deferred = std::mem::replace(&mut self.defer_temps, outer.0).unwrap_or_default();
+        self.defer_refs = outer.1;
+        let (c, t) = r?;
+        let decls: String = deferred.iter().map(|d| format!("{} ", d.0)).collect();
+        let drops: String = deferred.iter().rev().map(|d| d.1.clone()).collect();
+        Ok((c, t, decls, drops))
+    }
+
+    // a value destructured where it stays alive (a parameter, a temporary with `ref` bindings into it): the parts
+    // the pattern did not move still drop when the scope ends. Enters the value into the scope (before the
+    // bindings, so it ends after them) and returns the declaration of the flag that says so.
+    pub fn pat_remainder(&mut self, name: &str, c: &str, t: &Ty, binds: &[(String, Ty, String)]) -> R<String> {
+        let d = self.deep(t);
+        if has_var(&d) || matches!(d, Ty::Ref(..) | Ty::Ptr(..) | Ty::Unit | Ty::Never) || !needs_drop_glue(self.g, &d, 0) || matches!(self.raw(t), Ty::Rc(_)) {
+            return Ok(String::new());
+        }
+        let moves = self.pat_moves(binds);
+        if !moves.iter().all(|x| place_within(x, c)) {
+            return Ok(String::new());
+        }
+        let rest = self.drop_glue_skipping(c, t, &moves)?.unwrap_or_default();
+        if rest.is_empty() {
+            return Ok(String::new());
+        }
+        self.flags.insert(c.to_string());
+        self.partials.insert(c.to_string(), vec![rest]);
+        self.scopes.last_mut().unwrap().push((name.to_string(), t.clone(), c.to_string()));
+        Ok(format!("uint8_t df_{} = 2; ", c))
+    }
+
+    // give a local of the innermost scope a drop flag if it has none (a parameter, a pattern binding), so a
+    // later pattern can move parts out of it; returns the flag's declaration
+    pub fn ensure_flag(&mut self, e: &Expr) -> String {
+        let Expr::Var(n) = e else { return String::new() };
+        let Some((vt, c)) = self.lookup(n) else { return String::new() };
+        let d = self.deep(&vt);
+        if self.flags.contains(&c) || self.moved.contains_key(&c) || self.moved_fields.contains_key(&c) || has_var(&d) || !needs_drop_glue(self.g, &d, 0) {
+            return String::new();
+        }
+        if matches!(self.raw(&vt), Ty::Ref(..) | Ty::Boxed(_) | Ty::Rc(_) | Ty::Ptr(..)) || !c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+            return String::new();
+        }
+        if !self.scopes.last().map_or(false, |sc| sc.iter().any(|x| x.2 == c)) || self.decl_depth.get(&c).copied().unwrap_or(self.loop_depth) != self.loop_depth {
+            return String::new();
+        }
+        self.flags.insert(c.clone());
+        format!("uint8_t df_{} = 1; ", c)
+    }
+
+    // a flagged local's destructor: whole while the flag is 1, the remaining parts after a pattern moved some out
+    pub fn flag_drop(&self, c: &str, glue: &str) -> String {
+        let mut s = String::new();
+        if !glue.is_empty() {
+            s.push_str(&format!("if (df_{} == 1) {{ {}}} ", c, glue));
+        }
+        for (k, rest) in self.partials.get(c).map(|v| v.as_slice()).unwrap_or(&[]).iter().enumerate() {
+            s.push_str(&format!("{}if (df_{} == {}) {{ {}}} ", if s.is_empty() { "" } else { "else " }, c, k + 2, rest));
+        }
+        s
     }
 
     // `drop` calls for this scope's variables whose types implement Drop and that were not moved, newest first
@@ -3676,9 +4257,7 @@ impl<'a> Fx<'a> {
             }
             if self.flags.contains(c) {
                 let glue = self.drop_glue(c, t)?;
-                if !glue.is_empty() {
-                    s.push_str(&format!("if (df_{}) {{ {}}} ", c, glue));
-                }
+                s.push_str(&self.flag_drop(c, &glue));
                 continue;
             }
             if self.moved.contains_key(c) {
@@ -3694,8 +4273,9 @@ impl<'a> Fx<'a> {
     // destructors of the live variables in scopes from `depth` up, newest first (break / continue / return)
     pub fn exit_drops(&mut self, depth: usize) -> R<String> {
         let mut s = String::new();
-        for d in (depth..self.scopes.len()).rev() {
-            let scope = self.scopes[d].clone();
+        // (a cleanup one past the innermost scope: values of the expression being built, which end first)
+        for d in (depth..=self.scopes.len()).rev() {
+            let scope = self.scopes.get(d).cloned().unwrap_or_default();
             for (_, t, c) in scope.iter().rev() {
                 if self.rc_owned.contains(c) {
                     s.push_str(&self.rc_drop_code(c, t)?);
@@ -3705,11 +4285,15 @@ impl<'a> Fx<'a> {
                     }
                 } else if self.flags.contains(c) {
                     let glue = self.drop_glue(c, t)?;
-                    if !glue.is_empty() {
-                        s.push_str(&format!("if (df_{}) {{ {}}} ", c, glue));
-                    }
+                    s.push_str(&self.flag_drop(c, &glue));
                 } else if !self.moved.contains_key(c) && c != "0" {
                     s.push_str(&self.drop_glue(c, t)?);
+                }
+            }
+            // then what the construct owning this scope ends with (the rest of its scrutinee, its temporaries)
+            for (cd, code) in self.cleanups.iter().rev() {
+                if *cd == d {
+                    s.push_str(code);
                 }
             }
         }
@@ -3837,6 +4421,8 @@ impl<'a> Fx<'a> {
     pub fn drop_temp(&mut self, e: &Expr, c: String, t: &Ty) -> R<String> {
         let temp = match e {
             Expr::StructLit(..) | Expr::Call(..) | Expr::MCall(..) | Expr::Tuple(_) | Expr::Array(_) | Expr::VecLit(_) => true,
+            // `{ x };`: the block's value is a temporary too
+            Expr::Block(b) if b.tail.is_some() => true,
             Expr::Var(n) => match self.lookup(n) {
                 None => true,
                 // `x;` moves x into a temporary that dies at once
@@ -4219,6 +4805,26 @@ impl<'a> Fx<'a> {
     }
 
     pub fn expr(&mut self, e: &Expr, expect: Option<&Ty>) -> R<(String, Ty)> {
+        // temporaries are kept for the enclosing statement by code that runs at most once in it (each has a
+        // flag saying it was made): a loop or closure body, a block and the branches of a conditional end their own
+        if self.defer_temps.is_some() && matches!(e, Expr::If(..) | Expr::IfLet(..) | Expr::Match(..) | Expr::While(..) | Expr::WhileLet(..) | Expr::For(..) | Expr::Loop(..) | Expr::Closure(..) | Expr::Block(_)) {
+            let saved = (self.defer_temps.take(), std::mem::replace(&mut self.defer_refs, false));
+            let r = self.expr(e, expect);
+            self.defer_temps = saved.0;
+            self.defer_refs = saved.1;
+            return r;
+        }
+        // the arguments of a call are not extended by a `let`: temporaries borrowed there end with the statement
+        if self.defer_temps.is_some() && !self.defer_refs && match e {
+            Expr::Call(n, _, _) => !n.rsplit("::").next().unwrap_or("").starts_with(|c: char| c.is_uppercase()),
+            Expr::MCall(..) => true,
+            _ => false,
+        } {
+            self.defer_refs = true;
+            let r = self.expr(e, expect);
+            self.defer_refs = false;
+            return r;
+        }
         let r = self.expr_inner(e, expect)?;
         let t = r.1.clone();
         self.use_ty(&t);
@@ -4275,8 +4881,12 @@ impl<'a> Fx<'a> {
                 if let Ty::Closure(id) = self.resolve(&t) {
                     let mut vals = Vec::new();
                     for a in args {
-                        vals.push(self.expr(a, None)?);
+                        let v = self.expr(a, None)?;
+                        self.consume(a, &v.1);
+                        vals.push(v);
                     }
+                    // a direct call moves its arguments in: the parameters end with the body
+                    self.closure_args_owned = true;
                     if id >= GLOBAL_CLOSURE {
                         return self.apply_global(id - GLOBAL_CLOSURE, &c, vals);
                     }
@@ -4344,18 +4954,45 @@ impl<'a> Fx<'a> {
                 };
                 let mut parts = Vec::new();
                 let mut tys = Vec::new();
+                // a later part may leave (`break`, `return`, `?`): the parts made so far are dropped on the way out
+                let guarded = xs.len() > 1 && xs[1..].iter().any(may_jump);
+                let marks = self.cleanups.len();
+                let depth = self.scopes.len();
+                let mut pre = String::new();
                 for (k, (x, h)) in xs.iter().zip(hints).enumerate() {
-                    let (c, t) = match &h {
-                        Some(h) => self.expr_coerce(x, h)?,
-                        None => self.expr(x, None)?,
+                    let r = match &h {
+                        Some(h) => self.expr_coerce(x, h),
+                        None => self.expr(x, None),
                     };
+                    if r.is_err() {
+                        self.cleanups.truncate(marks);
+                    }
+                    let (c, t) = r?;
                     self.consume(x, &t); // a tuple literal owns its parts
-                    let c = self.slot(c, &t);
-                    parts.push(format!(".m_{} = {}", k, c));
+                    let dt = self.deep(&t);
+                    if guarded && self.resolve(&t) == Ty::Never {
+                        pre.push_str(&format!("{}; ", c));
+                        parts.push(format!(".m_{} = 0", k));
+                    } else if guarded && !has_var(&dt) && !matches!(dt, Ty::Unit) {
+                        let e = self.fresh("el");
+                        pre.push_str(&format!("{} {} = {}; ", cty(&dt), e, c));
+                        if needs_drop_glue(self.g, &dt, 0) {
+                            let glue = self.drop_glue(&e, &dt)?;
+                            self.cleanups.push((depth, glue));
+                        }
+                        parts.push(format!(".m_{} = {}", k, e));
+                    } else {
+                        let c = self.slot(c, &t);
+                        parts.push(format!(".m_{} = {}", k, c));
+                    }
                     tys.push(t);
                 }
+                self.cleanups.truncate(marks);
                 let t = self.norm_ty(&Ty::Tuple(tys));
                 self.use_ty(&t);
+                if !pre.is_empty() {
+                    return Ok((format!("({{ {}(({}){{ {} }}); }})", pre, cty(&t), parts.join(", ")), t));
+                }
                 (format!("(({}){{ {} }})", cty(&t), parts.join(", ")), t)
             }
             Expr::Array(xs) => {
@@ -4379,6 +5016,42 @@ impl<'a> Fx<'a> {
                 };
                 // an array literal owns its elements
                 self.consume(&xs[0], &t0);
+                let d0 = self.deep(&t0);
+                if xs[1..].iter().any(may_jump) && !has_var(&d0) && needs_drop_glue(self.g, &d0, 0) {
+                    // a later element may leave (`break`, `return`, `?`): the elements made so far are dropped on the way out
+                    let marks = self.cleanups.len();
+                    let depth = self.scopes.len();
+                    let mut pre = String::new();
+                    let mut names = Vec::new();
+                    let mut cur = Some((c0, t0.clone()));
+                    for k in 0..xs.len() {
+                        let (c, ct) = match cur.take() {
+                            Some(x) => x,
+                            None => {
+                                let r = self.expr_coerce(&xs[k], &t0);
+                                if r.is_err() {
+                                    self.cleanups.truncate(marks);
+                                }
+                                let r = r?;
+                                self.consume(&xs[k], &t0);
+                                r
+                            }
+                        };
+                        let e = self.fresh("el");
+                        if self.resolve(&ct) == Ty::Never {
+                            pre.push_str(&format!("{} {}; {}; ", cty(&d0), e, c));
+                        } else {
+                            pre.push_str(&format!("{} {} = {}; ", cty(&d0), e, c));
+                            let glue = self.drop_glue(&e, &d0)?;
+                            self.cleanups.push((depth, glue));
+                        }
+                        names.push(e);
+                    }
+                    self.cleanups.truncate(marks);
+                    let t = Ty::Array(Box::new(t0), xs.len());
+                    self.use_ty(&t);
+                    return Ok((format!("({{ {}(({}){{ .a = {{ {} }} }}); }})", pre, cty(&t), names.join(", ")), t));
+                }
                 let mut t0 = t0;
                 let mut raw = vec![c0];
                 for x in &xs[1..] {
@@ -4501,6 +5174,25 @@ impl<'a> Fx<'a> {
                         }
                     }
                 }
+                // `place = value` evaluates the value first: when working out the place has effects of its own
+                // (a block, a call), the value is computed (and its moves checked) before them
+                let mut busy = false;
+                walk(l, &mut |x| busy |= matches!(x, Expr::Block(_) | Expr::Call(..) | Expr::MCall(..) | Expr::CallE(..) | Expr::Macro(..)));
+                if *op == "=" && busy && may_move(r) {
+                    if let Some(lt) = self.peek_ty(l) {
+                        let pt = self.deep(&lt);
+                        if !has_var(&pt) && !matches!(pt, Ty::Unit | Ty::Never) {
+                            let (rc, rt) = self.expr_coerce(r, &lt)?;
+                            self.consume(r, &rt);
+                            self.want_mut = true;
+                            let lr = self.expr(l, None);
+                            self.want_mut = false;
+                            let (lc, _) = lr?;
+                            let glue = if holds_value && needs_drop_glue(self.g, &pt, 0) { self.drop_glue("(*__pp)", &pt)? } else { String::new() };
+                            return Ok((format!("({{ {0} __nv = {1}; {0}* __pp = &({2}); {3} *__pp = __nv; }})", fty(&pt), rc, lc, glue), Ty::Unit));
+                        }
+                    }
+                }
                 self.want_mut = true;
                 let lr = self.expr(l, None);
                 self.want_mut = false;
@@ -4568,27 +5260,51 @@ impl<'a> Fx<'a> {
                 }
             }
             Expr::If(c, t, el) => {
-                let (cc, ct) = self.expr(c, Some(&Ty::Bool))?;
+                let (cc, ct) = self.condition(c)?;
                 // a diverging condition (`if return {}`) still needs a C scalar
                 let cc = if self.resolve(&ct) == Ty::Never { format!("({{ {}; 0; }})", cc) } else { cc };
                 self.unify(&Ty::Bool, &ct, "if condition")?;
                 self.if_tail(cc, t, el.as_deref(), expect)?
             }
             Expr::IfLet(p, scrut, t, el) => {
-                let (sc, st) = self.expr(scrut, None)?;
+                self.want_mut = pat_has_ref_mut(p);
+                let r = self.scrutinee(scrut);
+                self.want_mut = false;
+                let (sc, st, tmp_decls, tmp_drops) = r?;
+                // `ref` bindings borrow the matched place itself: the pattern then sees it through a pointer
+                let alias = is_addressable(scrut) && pat_has_ref(p) && !matches!(self.resolve(&st), Ty::Never | Ty::Unit | Ty::Slice(_) | Ty::Str | Ty::Dyn(_)) && !unsized_app(&self.deep(&st));
                 // a diverging or unit scrutinee: evaluate it, then match a char placeholder
                 let (sc, st) = if matches!(self.resolve(&st), Ty::Never | Ty::Unit) { (format!("({{ {}; (char)0; }})", sc), Ty::Unit) } else { (sc, st) };
-                let tmp = self.fresh("iflet");
+                let tmp0 = self.fresh("iflet");
+                let tmp = if alias { format!("(*{})", tmp0) } else { tmp0.clone() };
+                let tmp_decl = if alias { format!("{}* {} = &({});", cty(&self.resolve(&st)), tmp0, sc) } else { format!("{} {} = {};", fty(&st), tmp0, sc) };
+                let own = self.pat_owns(scrut, &st, &tmp, &[p])?;
                 self.scopes.push(vec![]);
                 let (conds, binds) = self.pat_test(p, &tmp, &st, false, false)?;
                 let mut pre = String::new();
-                for (n, bt, code) in binds {
+                for (n, bt, code) in binds.iter().cloned() {
                     let cn = self.fresh(&n);
                     pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
-                let (tc, tt) = self.block(t, expect)?;
+                let rest = self.pat_arm3(&own, &tmp, &st, &binds)?.2;
+                self.cleanups.push((self.scopes.len() - 1, format!("{}{}", rest, tmp_drops)));
+                let before_moved = self.moved.clone();
+                let r = self.block(t, expect);
+                self.cleanups.pop();
+                let (tc, tt) = r?;
+                // the bindings drop where the block ends, then what the pattern left in a temporary scrutinee
+                let (enter, exit) = self.pat_arm(&own, &tmp, &st, &binds)?;
                 self.scopes.pop();
+                // what the block moved is still there in the else branch
+                let after_then = std::mem::replace(&mut self.moved, before_moved);
+                pre.push_str(&enter);
+                // the pattern did not match: a temporary scrutinee is dropped whole (from the 2024 edition before
+                // the else block runs, earlier after it), and so are the scrutinee's temporaries
+                let mut miss = if matches!(own, PatOwn::Temp) { self.drop_glue(&tmp, &st)? } else { String::new() };
+                miss.push_str(&tmp_drops);
+                let exit = format!("{}{}", exit, tmp_drops);
+                let late = !crate::syntax::edition_2024() && el.is_some();
                 let (ec, et) = match el {
                     Some(x) => {
                         let hint = if self.resolve(&tt) == Ty::Never { expect.cloned() } else { Some(tt.clone()) };
@@ -4596,20 +5312,24 @@ impl<'a> Fx<'a> {
                     }
                     None => ("({ })".into(), Ty::Unit),
                 };
+                self.moved.extend(after_then);
                 let ty = self.join(&tt, &et, "if let branches")?;
                 let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
+                let (miss_before, miss_after) = if late { (String::new(), miss) } else { (miss, String::new()) };
                 if matches!(self.resolve(&ty), Ty::Unit | Ty::Never) {
-                    (format!("({{ {} {} = {}; if ({}) {{ {}{}; }} else {{ {}; }} }})", fty(&st), tmp, sc, cond, pre, tc, ec), ty)
+                    let exit = if self.resolve(&tt) == Ty::Never { String::new() } else { exit };
+                    let miss_after = if self.resolve(&et) == Ty::Never { String::new() } else { miss_after };
+                    (format!("({{ {}{} if ({}) {{ {}{}; {}}} else {{ {}{}; {}}} }})", tmp_decls, tmp_decl, cond, pre, tc, exit, miss_before, ec, miss_after), ty)
                 } else {
                     let v = self.fresh("r");
-                    let set = |x: &Self, c: &str, t: &Ty| if x.resolve(t) == Ty::Never { format!("{};", c) } else { format!("{} = {};", v, c) };
-                    let (s1, s2) = (set(self, &tc, &tt), set(self, &ec, &et));
-                    (format!("({{ {} {} = {}; {} {}; if ({}) {{ {}{} }} else {{ {} }} {}; }})", fty(&st), tmp, sc, cty(&ty), v, cond, pre, s1, s2, v), ty)
+                    let set = |x: &Self, c: &str, t: &Ty, after: &str| if x.resolve(t) == Ty::Never { format!("{};", c) } else { format!("{} = {}; {}", v, c, after) };
+                    let (s1, s2) = (set(self, &tc, &tt, &exit), set(self, &ec, &et, &miss_after));
+                    (format!("({{ {}{} {} {}; if ({}) {{ {}{} }} else {{ {}{} }} {}; }})", tmp_decls, tmp_decl, cty(&ty), v, cond, pre, s1, miss_before, s2, v), ty)
                 }
             }
             Expr::While(label, c, b) => {
                 let k = self.push_loop(label.clone(), false);
-                let (cc, ct) = self.expr(c, Some(&Ty::Bool))?;
+                let (cc, ct) = self.condition(c)?;
                 self.unify(&Ty::Bool, &ct, "while condition")?;
                 let (bc, _) = self.block(b, None)?;
                 let ctx = self.pop_loop(k);
@@ -4617,21 +5337,40 @@ impl<'a> Fx<'a> {
             }
             Expr::WhileLet(label, p, scrut, b) => {
                 let k = self.push_loop(label.clone(), false);
-                let tmp = self.fresh("wl");
-                let (sc, st) = self.expr(scrut, None)?;
+                let tmp0 = self.fresh("wl");
+                self.want_mut = pat_has_ref_mut(p);
+                let r = self.scrutinee(scrut);
+                self.want_mut = false;
+                let (sc, st, tmp_decls, tmp_drops) = r?;
+                // `ref` bindings borrow the matched place itself
+                let alias = is_addressable(scrut) && pat_has_ref(p) && !matches!(self.resolve(&st), Ty::Never | Ty::Unit | Ty::Slice(_) | Ty::Str | Ty::Dyn(_)) && !unsized_app(&self.deep(&st));
+                let tmp = if alias { format!("(*{})", tmp0) } else { tmp0.clone() };
+                let tmp_decl = if alias { format!("{}* {} = &({});", cty(&self.resolve(&st)), tmp0, sc) } else { format!("{} {} = {};", cty(&st), tmp0, sc) };
+                let own = self.pat_owns(scrut, &st, &tmp, &[p])?;
+                // a local the loop keeps matching is not consumed by one iteration
+                let own = if matches!(own, PatOwn::Temp) && is_lvalue(scrut) || matches!(own, PatOwn::Flag(..)) { PatOwn::No } else { own };
                 self.scopes.push(vec![]);
                 let (conds, binds) = self.pat_test(p, &tmp, &st, false, false)?;
                 let mut pre = String::new();
-                for (n, bt, code) in binds {
+                for (n, bt, code) in binds.iter().cloned() {
                     let cn = self.fresh(&n);
                     pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &code)));
                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                 }
-                let (bc, _) = self.block(b, None)?;
+                let rest = self.pat_arm3(&own, &tmp, &st, &binds)?.2;
+                self.cleanups.push((self.scopes.len() - 1, format!("{}{}", rest, tmp_drops)));
+                let r = self.block(b, None);
+                self.cleanups.pop();
+                let (bc, bt) = r?;
+                // each turn ends its bindings, then what the pattern left in a temporary scrutinee and its temporaries
+                // (`continue` and `break` do the same on their way out)
+                let (_, at_end, rest) = self.pat_arm3(&own, &tmp, &st, &binds)?;
+                let at_end = if self.resolve(&bt) == Ty::Never { String::new() } else { format!("{}{}{}", at_end, rest, tmp_drops) };
                 self.scopes.pop();
+                let miss = if matches!(own, PatOwn::Temp) { self.drop_glue(&tmp, &st)? } else { String::new() };
                 let ctx = self.pop_loop(k);
                 let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
-                (format!("({{ for (;;) {{ {} {} = {}; if (!({})) break; {}{}; {}: ; }} {}: ; }})", cty(&st), tmp, sc, cond, pre, bc, ctx.cont, ctx.brk), Ty::Unit)
+                (format!("({{ for (;;) {{ {}{} if (!({})) {{ {}{}break; }} {}{}; {}{}: ; }} {}: ; }})", tmp_decls, tmp_decl, cond, miss, tmp_drops, pre, bc, at_end, ctx.cont, ctx.brk), Ty::Unit)
             }
             Expr::For(label, p, it, b) => self.for_loop(label.clone(), p, it, b)?,
             Expr::Loop(label, b) => {
@@ -4811,8 +5550,24 @@ impl<'a> Fx<'a> {
                         _ => true,
                     }
                 };
+                let dt = self.deep(&t);
                 let code = if place || (is_lvalue(x) && !fn_item && !self.promote) {
                     format!("(&{})", c)
+                } else if self.defer_refs && self.defer_temps.is_some() && !self.promote && !has_var(&dt) && !matches!(dt, Ty::Unit | Ty::Never) && needs_drop_glue(self.g, &dt, 0) && matches!(&**x, Expr::Call(..) | Expr::MCall(..) | Expr::StructLit(..) | Expr::Tuple(_)) {
+                    // a borrowed temporary with a destructor: it is dropped when the enclosing statement ends
+                    let tmp = self.fresh("btmp");
+                    let glue = self.drop_glue(&tmp, &dt)?;
+                    self.defer_temps.as_mut().unwrap().push((format!("{} {}; uint8_t {}_f = 0;", cty(&dt), tmp, tmp), format!("if ({}_f) {{ {}}} ", tmp, glue)));
+                    format!("({{ {0} = {1}; {0}_f = 1; &{0}; }})", tmp, c)
+                } else if self.ext_temps.is_some() && !self.promote && !has_var(&dt) && !matches!(dt, Ty::Unit | Ty::Never) && needs_drop_glue(self.g, &dt, 0) && matches!(&**x, Expr::Call(..) | Expr::MCall(..) | Expr::StructLit(..) | Expr::Tuple(_)) {
+                    // borrowed where a `let` extends it: the temporary becomes a hidden local of the let's scope
+                    let tmp = self.fresh("xtmp");
+                    let (idx, decls) = self.ext_temps.as_mut().unwrap();
+                    decls.push(format!("{} {}; uint8_t df_{} = 0;", cty(&dt), tmp, tmp));
+                    let idx = (*idx).min(self.scopes.len() - 1);
+                    self.flags.insert(tmp.clone());
+                    self.scopes[idx].push(("__ext".into(), dt.clone(), tmp.clone()));
+                    format!("({{ {0} = {1}; df_{0} = 1; &{0}; }})", tmp, c)
                 } else if self.promote {
                     format!("({{ {0}* __pr = malloc(sizeof({0})); *__pr = {1}; __pr; }})", cty(&t), c)
                 } else {
@@ -5124,6 +5879,9 @@ impl<'a> Fx<'a> {
                         (c, t.clone())
                     }
                     (Ty::FnPtr(..), Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
+                    // `&string as &str` (deref coercion written as a cast)
+                    (Ty::String, Ty::Str) => (format!("((const char*)({}).p)", c), Ty::Str),
+                    (Ty::Ref(i, _), Ty::Str) if matches!(self.resolve(i), Ty::String) => (format!("((const char*)({})->p)", c), Ty::Str),
                     _ => match self.coerce(&c, &from, &t) {
                         Some(cc) => (cc, t.clone()),
                         None => return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t))),
@@ -5131,6 +5889,40 @@ impl<'a> Fx<'a> {
                 }
             }
             Expr::Print(kind, fmt, args) => self.print(*kind, fmt, args)?,
+            Expr::Macro(name, args) if name == "__track" => {
+                // calling a #[track_caller] function: leave the location for it, put the previous one back after
+                if let Expr::Index(base, _) = &args[0] {
+                    // `a[i]`: tracked when it is a user Index impl (the place it yields stays a place)
+                    let user = match self.peek_ty(base).map(|t| t.deref_all().clone()) {
+                        Some(Ty::Named(n) | Ty::App(n, _)) => self.g.impls.contains(&(n.clone(), "Index".into())),
+                        _ => false,
+                    };
+                    if !user {
+                        return self.expr(&args[0], expect);
+                    }
+                    let (lc, _) = self.expr(&args[1], None)?;
+                    let wm = self.want_mut;
+                    let (c, t) = self.expr(&args[0], expect)?;
+                    self.want_mut = wm;
+                    if matches!(self.resolve(&t), Ty::Unit) {
+                        return Ok((format!("({{ void* __sv = fl_caller_loc; fl_caller_loc = (void*){}; {}; fl_caller_loc = __sv; }})", lc, c), t));
+                    }
+                    if matches!(self.resolve(&t), Ty::Slice(_) | Ty::Str | Ty::Dyn(_)) || !c.starts_with("(*") {
+                        return Ok((c, t));
+                    }
+                    let tmp = self.fresh("tr");
+                    return Ok((format!("(*({{ void* __sv = fl_caller_loc; fl_caller_loc = (void*){}; {}* {} = &{}; fl_caller_loc = __sv; {}; }}))", lc, self.cty_late(&t), tmp, c, tmp), t));
+                }
+                let (lc, _) = self.expr(&args[1], None)?;
+                let (c, t) = self.expr(&args[0], expect)?;
+                let rt = self.resolve(&t);
+                if matches!(rt, Ty::Unit | Ty::Never) {
+                    (format!("({{ void* __sv = fl_caller_loc; fl_caller_loc = (void*){}; {}; fl_caller_loc = __sv; }})", lc, c), t)
+                } else {
+                    let tmp = self.fresh("tr");
+                    (format!("({{ void* __sv = fl_caller_loc; fl_caller_loc = (void*){}; {} {} = {}; fl_caller_loc = __sv; {}; }})", lc, self.cty_late(&t), tmp, c, tmp), t)
+                }
+            }
             Expr::Macro(name, args) => self.mac(name, args)?,
             Expr::VecLit(xs) => self.vec_lit(xs, expect)?,
             Expr::VecRep(x, n) => self.vec_rep(x, n, expect)?,
@@ -5224,16 +6016,26 @@ impl<'a> Fx<'a> {
         let k = self.find_loop(label)?;
         self.loops[k].broke = true;
         let target = self.loops[k].brk.clone();
-        let drops = self.exit_drops(self.loops[k].depth)?;
         match val {
-            None => Ok((format!("({{ {}goto {}; }})", drops, target), Ty::Never)),
+            None => {
+                let drops = self.exit_drops(self.loops[k].depth)?;
+                Ok((format!("({{ {}goto {}; }})", drops, target), Ty::Never))
+            }
             Some(v) => {
                 let Some((rv, rt)) = self.loops[k].result.clone() else {
                     return Err("`break` with a value only works in `loop`".into());
                 };
-                self.loops[k].valued = true;
                 let (c, t) = self.expr(v, Some(&rt))?;
+                if self.resolve(&t) == Ty::Never {
+                    // `break 'a { return x }`: the value never arrives, so it says nothing about the block's type
+                    let drops = self.exit_drops(self.loops[k].depth)?;
+                    return Ok((format!("({{ {}; {}goto {}; }})", c, drops, target), Ty::Never));
+                }
+                self.loops[k].valued = true;
                 self.unify(&rt, &t, "break value")?;
+                // the value is made (and a local it names moved out) before the scopes it leaves end
+                self.consume(v, &t);
+                let drops = self.exit_drops(self.loops[k].depth)?;
                 if matches!(self.resolve(&t), Ty::Unit | Ty::Never) {
                     // `break 'a ()`: nothing to store
                     return Ok((format!("({{ {}; {}goto {}; }})", c, drops, target), Ty::Never));
@@ -6291,7 +7093,27 @@ impl<'a> Fx<'a> {
         }
         self.use_ty(&ty);
         if let Some((tmp, bc)) = base_tmp {
-            return Ok((format!("({{ {}{} {} = {}; ({}){{ {} }}; }})", pre, cty(&ty), tmp, bc, cty(&ty), parts.join(", ")), ty));
+            let b = base.as_ref().unwrap();
+            let mut drops = String::new();
+            if is_lvalue(b) {
+                // the fields taken from a place move out of it; the rest stay there
+                for (f, ft) in &fields {
+                    if !fs.iter().any(|(x, _)| x == f) {
+                        self.consume(&Expr::Field(Box::new(b.clone()), f.clone()), &ft.clone());
+                    }
+                }
+            } else if matches!(b, Expr::Call(..) | Expr::MCall(..) | Expr::StructLit(..) | Expr::CallE(..)) {
+                // a temporary base: the fields the literal wrote itself are dropped with it
+                for (f, ft) in &fields {
+                    if fs.iter().any(|(x, _)| x == f) {
+                        drops.push_str(&self.drop_glue(&format!("{}.m_{}", tmp, f), ft)?);
+                    }
+                }
+            }
+            if drops.is_empty() {
+                return Ok((format!("({{ {}{} {} = {}; ({}){{ {} }}; }})", pre, cty(&ty), tmp, bc, cty(&ty), parts.join(", ")), ty));
+            }
+            return Ok((format!("({{ {}{} {} = {}; {} __fru = ({}){{ {} }}; {}__fru; }})", pre, cty(&ty), tmp, bc, cty(&ty), cty(&ty), parts.join(", "), drops), ty));
         }
         if !pre.is_empty() {
             return Ok((format!("({{ {}({}){{ {} }}; }})", pre, cty(&ty), parts.join(", ")), ty));
@@ -6498,6 +7320,35 @@ impl<'a> Fx<'a> {
                 let (b, bt) = self.expr(hi, Some(&ty))?;
                 self.unify(&ty, &at, "range pattern")?;
                 self.unify(&ty, &bt, "range pattern")?;
+                // a range covering every value of the type always matches
+                let lit = |e: &Expr| -> Option<i128> {
+                    match e {
+                        Expr::Int(s) => crate::syntax::int_lit(s),
+                        Expr::Un("-", x) => match &**x { Expr::Int(s) => crate::syntax::int_lit(s).map(|v| -v), _ => None },
+                        Expr::Char(c) => Some(*c as i128),
+                        _ => None,
+                    }
+                };
+                let bounds = match self.resolve(&ty) {
+                    Ty::Char => Some((0i128, 0x10FFFF)),
+                    Ty::Int(k) => match k {
+                        "u8" => Some((0, u8::MAX as i128)),
+                        "u16" => Some((0, u16::MAX as i128)),
+                        "u32" => Some((0, u32::MAX as i128)),
+                        "u64" | "usize" => Some((0, u64::MAX as i128)),
+                        "i8" => Some((i8::MIN as i128, i8::MAX as i128)),
+                        "i16" => Some((i16::MIN as i128, i16::MAX as i128)),
+                        "i64" | "isize" => Some((i64::MIN as i128, i64::MAX as i128)),
+                        "u128" | "i128" => None,
+                        _ => Some((i32::MIN as i128, i32::MAX as i128)),
+                    },
+                    _ => None,
+                };
+                if let (Some((min, max)), Some(l), Some(h), true) = (bounds, lit(lo), lit(hi), *incl) {
+                    if l <= min && h >= max {
+                        return Ok((conds, binds));
+                    }
+                }
                 conds.push(format!("({} >= {} && {} {} {})", code, a, code, if *incl { "<=" } else { "<" }, b));
             }
             Pat::Or(ps) => {
@@ -6523,6 +7374,15 @@ impl<'a> Fx<'a> {
                         binds.push((n.clone(), t.clone(), code_n));
                     }
                 }
+            }
+            Pat::At(n, q) if n.starts_with('&') => {
+                // `ref [mut] x @ P`: x borrows the matched place
+                let (c, b) = self.pat_test(q, code, &ty, by_ref, irrefutable)?;
+                conds.extend(c);
+                binds.extend(b);
+                let m = n.starts_with("&mut ");
+                let name = n.trim_start_matches("&mut ").trim_start_matches('&').to_string();
+                binds.push((name, Ty::Ref(Box::new(ty.clone()), m), format!("(&{})", code)));
             }
             Pat::At(n, q) => {
                 let (c, b) = self.pat_test(q, code, &ty, by_ref, irrefutable)?;
@@ -6582,7 +7442,11 @@ impl<'a> Fx<'a> {
                         continue;
                     }
                     let idx = match rest {
-                        Some(r) if k > r => format!("({} - {})", len, ps.len() - k),
+                        // (a known array length gives the plain index: the place is then recognisable as that element)
+                        Some(r) if k > r => match len.parse::<usize>() {
+                            Ok(n) if n >= ps.len() - k => (n - (ps.len() - k)).to_string(),
+                            _ => format!("({} - {})", len, ps.len() - k),
+                        },
                         _ => k.to_string(),
                     };
                     let (c, b) = self.pat_test(q, &format!("{}[{}]", ptr, idx), &el, by_ref_el, false)?;
@@ -6620,11 +7484,11 @@ impl<'a> Fx<'a> {
                 match &ty {
                     Ty::Opt(i) if matches!(last, "Some" | "None") => {
                         if last == "None" {
-                            conds.push(format!("(!{})", opt_is(&cty(&self.deep(&ty)), code)));
+                            conds.push(format!("(!{})", opt_is(&cty(&self.deep_open_with(&ty, true)), code)));
                         } else {
-                            conds.push(format!("({})", opt_is(&cty(&self.deep(&ty)), code)));
+                            conds.push(format!("({})", opt_is(&cty(&self.deep_open_with(&ty, true)), code)));
                             let q = ps.first().ok_or("Some(..) pattern needs one part")?;
-                            let (c, b) = self.pat_test(q, &opt_val(&cty(&self.deep(&ty)), code), i, by_ref, false)?;
+                            let (c, b) = self.pat_test(q, &opt_val(&cty(&self.deep_open_with(&ty, true)), code), i, by_ref, false)?;
                             conds.extend(c);
                             binds.extend(b);
                         }
@@ -6856,7 +7720,19 @@ impl<'a> Fx<'a> {
 
     // do these or-pattern alternatives (variants with plain-binding parts) cover every variant of the type?
     fn or_covers(&self, ps: &[Pat], ty: &Ty) -> bool {
-        let trivial = |q: &Pat| matches!(q, Pat::Bind(_) | Pat::Wild | Pat::RefBind(..) | Pat::Rest(None));
+        // a part that always matches: a binding, or a struct / tuple pattern made of such parts
+        fn always(g: &Globals, q: &Pat) -> bool {
+            match q {
+                Pat::Bind(_) | Pat::Wild | Pat::RefBind(..) | Pat::Rest(None) => true,
+                Pat::Tuple(ps) => ps.iter().all(|x| always(g, x)),
+                Pat::At(_, x) => always(g, x),
+                Pat::Struct(n, fs, _) => g.structs.contains_key(n.rsplit("::").next().unwrap_or("")) && fs.iter().all(|(_, x)| always(g, x)),
+                Pat::Variant(n, ps) => !ps.is_empty() && g.structs.contains_key(n.rsplit("::").next().unwrap_or("")) && ps.iter().all(|x| always(g, x)),
+                _ => false,
+            }
+        }
+        let g = self.g;
+        let trivial = |q: &Pat| always(g, q);
         let mut names = Vec::new();
         for q in ps {
             match q {
@@ -6893,7 +7769,11 @@ impl<'a> Fx<'a> {
             }
             return self.match_expr(scrut, &out, expect);
         }
-        let (sc, st) = self.expr(scrut, None)?;
+        // a `ref mut` binding borrows the scrutinee place mutably (a user Deref goes through deref_mut)
+        self.want_mut = arms.iter().any(|a| pat_has_ref_mut(&a.0));
+        let r = self.scrutinee(scrut);
+        self.want_mut = false;
+        let (sc, st, tmp_decls, tmp_drops) = r?;
         let st = self.resolve(&st);
         let m = self.fresh("m");
         let alias = is_addressable(scrut) && arms.iter().any(|a| pat_has_ref(&a.0));
@@ -6943,46 +7823,76 @@ impl<'a> Fx<'a> {
                 }
             }
         }
+        let own = {
+            let pats: Vec<&Pat> = arms.iter().map(|a| &a.0).collect();
+            self.pat_owns(scrut, &st, &m, &pats)?
+        };
         let before = self.moved.clone();
         let mut all_moved = before.clone();
         for (p, guard, body) in arms {
             self.moved = before.clone();
             self.scopes.push(vec![]);
             let (conds, binds) = self.pat_test(p, &m, &st, false, false)?;
+            let arm_binds = binds.clone();
             let mut pre = String::new();
             for (n, bt, code) in binds {
                 let cn = self.fresh(&n);
                 pre.push_str(&format!("{}; ", vdecl(&self.resolve(&bt), &cn, &code)));
                 self.scopes.last_mut().unwrap().push((n, bt, cn));
             }
+            // leaving the arm early also ends the scrutinee (what this pattern left of it, its temporaries)
+            let cleanups_before = self.cleanups.len();
+            {
+                let rest = self.pat_arm3(&own, &m, &st, &arm_binds)?.2;
+                self.cleanups.push((self.scopes.len() - 1, format!("{}{}", rest, tmp_drops)));
+            }
             let mut close = String::new();
+            // the `let`s of an if-let guard: (ownership, scrutinee, its type, bindings, its temporaries' drops)
+            let mut guard_lets: Vec<(PatOwn, String, Ty, Vec<(String, Ty, String)>, String)> = Vec::new();
             let g = match guard {
                 Some(gx) if guard_has_let(gx) => {
                     // an if-let guard: evaluate each element in order, binding pattern variables for the body
                     let mut items = Vec::new();
                     flatten_and(gx, &mut items);
+                    let mut closes: Vec<String> = Vec::new();
                     for it in items {
                         match it {
                             Expr::IfLet(q, e, _, None) => {
-                                let (ec, et) = self.expr(e, None)?;
+                                let (ec, et, tmp_decls, tmp_drops) = self.scrutinee(e)?;
                                 let tmp = self.fresh("gl");
+                                let gown = self.pat_owns(e, &et, &tmp, &[q])?;
                                 let (qc, qb) = self.pat_test(q, &tmp, &et, false, false)?;
-                                pre.push_str(&format!("{{ {} {} = {}; if ({}) {{ ", cty(&et), tmp, ec, if qc.is_empty() { "1".to_string() } else { qc.join(" && ") }));
-                                for (n, bt, code) in qb {
+                                pre.push_str(&format!("{{ {}{} {} = {}; if ({}) {{ ", tmp_decls, cty(&et), tmp, ec, if qc.is_empty() { "1".to_string() } else { qc.join(" && ") }));
+                                self.scopes.push(vec![]);
+                                for (n, bt, code) in qb.iter().cloned() {
                                     let cn = self.fresh(&n);
                                     pre.push_str(&format!("{} {} = {}; ", cty(&bt), cn, code));
                                     self.scopes.last_mut().unwrap().push((n, bt, cn));
                                 }
-                                close.push_str("} } ");
+                                // a later part of the guard fails: this `let` ends (its bindings, the rest of a
+                                // temporary scrutinee, its temporaries); it did not match: the temporary drops whole
+                                let (mut hit, mut miss) = (String::new(), String::new());
+                                if matches!(gown, PatOwn::Temp) {
+                                    let (_, sc, rest) = self.pat_arm3(&gown, &tmp, &et, &qb)?;
+                                    self.cleanups.push((self.scopes.len() - 1, format!("{}{}", rest, tmp_drops)));
+                                    hit = sc + &rest;
+                                    miss = self.drop_glue(&tmp, &et)?;
+                                } else {
+                                    self.cleanups.push((self.scopes.len() - 1, tmp_drops.clone()));
+                                }
+                                closes.push(format!("{}}} else {{ {}}} {}}} ", hit, miss, tmp_drops));
+                                guard_lets.push((gown, tmp, et, qb, tmp_drops));
                             }
                             c => {
-                                let (gc, gt) = self.expr(c, Some(&Ty::Bool))?;
+                                let (gc, gt) = self.condition(c)?;
                                 self.unify(&Ty::Bool, &gt, "match guard")?;
                                 pre.push_str(&format!("if ({}) {{ ", gc));
-                                close.push_str("} ");
+                                closes.push("} ".into());
                             }
                         }
                     }
+                    closes.reverse();
+                    close = closes.concat();
                     "1".into()
                 }
                 Some(gx) => {
@@ -7000,6 +7910,7 @@ impl<'a> Fx<'a> {
             let clears_before = self.pending_clears.len();
             // `x => ..` binding the whole scrutinee by value moves it into the arm: it drops when the arm ends
             let whole_move = matches!(p, Pat::Bind(_)) && matches!(scrut, Expr::Var(_)) && !self.is_copy(&st) && !has_var(&self.deep(&st)) && needs_drop_glue(self.g, &self.deep(&st), 0);
+            let whole_move = whole_move && matches!(own, PatOwn::No);
             if whole_move {
                 self.consume(scrut, &st);
             }
@@ -7012,6 +7923,26 @@ impl<'a> Fx<'a> {
                 },
                 _ => self.expr(body, hint.as_ref())?,
             };
+            self.cleanups.truncate(cleanups_before);
+            // the arm ran: the guard's `let`s end after its body, newest first
+            let bc = if guard_lets.is_empty() {
+                bc
+            } else {
+                let (mut g_enter, mut g_exit) = (String::new(), String::new());
+                for (gown, tmp, et, qb, tmp_drops) in guard_lets.iter().rev() {
+                    let (en, sc, rest) = self.pat_arm3(gown, tmp, et, qb)?;
+                    g_enter.push_str(&en);
+                    g_exit.push_str(&format!("{}{}{}", sc, rest, tmp_drops));
+                    self.scopes.pop();
+                }
+                if self.resolve(&bt) == Ty::Never || g_exit.is_empty() {
+                    if g_enter.is_empty() { bc } else { format!("({{ {}{}; }})", g_enter, bc) }
+                } else if matches!(self.resolve(&bt), Ty::Unit) {
+                    format!("({{ {}{}; {} }})", g_enter, bc, g_exit)
+                } else {
+                    format!("({{ {}{} __ga = {}; {} __ga; }})", g_enter, fty(&self.resolve(&bt)), bc, g_exit)
+                }
+            };
             let bc = if whole_move {
                 let scope = self.scopes.last().cloned().unwrap_or_default();
                 let drops = self.drop_calls(&scope)?;
@@ -7023,7 +7954,15 @@ impl<'a> Fx<'a> {
                     format!("({{ {} __ar = {}; {} __ar; }})", fty(&self.resolve(&bt)), bc, drops)
                 }
             } else {
-                bc
+                // the bindings drop where the arm ends, then what the pattern left in a temporary scrutinee
+                let (enter, exit) = self.pat_arm(&own, &m, &st, &arm_binds)?;
+                if self.resolve(&bt) == Ty::Never || exit.is_empty() {
+                    if enter.is_empty() { bc } else { format!("({{ {}{}; }})", enter, bc) }
+                } else if matches!(self.resolve(&bt), Ty::Unit) {
+                    format!("({{ {}{}; {} }})", enter, bc, exit)
+                } else {
+                    format!("({{ {}{} __ar = {}; {} __ar; }})", enter, fty(&self.resolve(&bt)), bc, exit)
+                }
             };
             // moves in this arm clear their drop flags only when the arm runs
             let bc = if self.pending_clears.len() > clears_before {
@@ -7065,7 +8004,7 @@ impl<'a> Fx<'a> {
         }
         self.moved = all_moved;
         let valued = !matches!(self.resolve(&ty), Ty::Unit | Ty::Never);
-        let mut s = format!("({{ {} ", m_decl);
+        let mut s = format!("({{ {}{} ", tmp_decls, m_decl);
         if valued {
             s.push_str(&format!("{} {}; ", cty(&ty), r));
         }
@@ -7073,7 +8012,7 @@ impl<'a> Fx<'a> {
             let set = if valued && self.resolve(&bt) != Ty::Never { format!("{} = {};", r, bc) } else { format!("{};", bc) };
             s.push_str(&format!("if ({}) {{ {}if ({}) {{ {} goto {}; }} {}}} ", cond, pre, g, set, end, close));
         }
-        s.push_str(&format!("fl_panic(\"internal error: entered unreachable code: no match arm matched\"); {}: ; ", end));
+        s.push_str(&format!("fl_panic(\"internal error: entered unreachable code: no match arm matched\"); {}: ; {}", end, tmp_drops));
         if valued {
             s.push_str(&format!("{}; ", r));
         }
@@ -7083,6 +8022,11 @@ impl<'a> Fx<'a> {
 
     pub fn display_code(&mut self, c: &str, t: &Ty, sp: &Spec, stream: &str) -> R<String> {
         let t = self.deep(t);
+        // a fn pointer prints its address too
+        if let Ty::FnPtr(..) = &t {
+            let (w, al, fill) = (sp.width.map_or("0".to_string(), |w| w.to_string()), if sp.align == '\0' { "0".to_string() } else { format!("'{}'", sp.align) }, format!("'{}'", sp.fill));
+            return Ok(format!("{{ char __b[48]; snprintf(__b, sizeof __b, \"%p\", (void*)({})); fl_out({}, __b, {}, {}, {}, 1); }}", c, stream, w, al, fill));
+        }
         // a raw pointer prints its address (Debug and {:p})
         if let Ty::Ptr(i, _) = &t {
             let a = match self.resolve(i) {
@@ -7390,6 +8334,17 @@ impl<'a> Fx<'a> {
     fn mac(&mut self, name: &str, args: &[Expr]) -> R<(String, Ty)> {
         Ok(match name {
             "__move" => ("((void)0)".into(), Ty::Unit),
+            "__location" => {
+                // a source position: one static Location per site
+                let (c, t) = self.expr(&args[0], None)?;
+                let ct = cty(&self.resolve(&t));
+                (format!("({{ static {0} __sl; static char __si; if (!__si) {{ __sl = {1}; __si = 1; }} &__sl; }})", ct, c), Ty::Ref(Box::new(t), false))
+            }
+            "__caller" => {
+                // entering a #[track_caller] function: take the location the call site left (else the definition's)
+                let (c, t) = self.expr(&args[0], None)?;
+                (format!("({{ void* __cl = fl_caller_loc; fl_caller_loc = 0; __cl ? __cl : (void*){}; }})", c), t)
+            }
             "panic" => (format!("({{ {} }})", self.panic_with(args, "explicit panic")?), Ty::Never),
             "unreachable" => (format!("({{ {} }})", self.panic_with(args, "internal error: entered unreachable code")?), Ty::Never),
             "todo" => (format!("({{ {} }})", self.panic_with(args, "not yet implemented")?), Ty::Never),
@@ -8074,7 +9029,7 @@ pub fn pat_names_of(p: &Pat) -> Vec<String> {
         match p {
             Pat::Bind(n) => v.push(n.clone()),
             Pat::At(n, q) => {
-                v.push(n.clone());
+                v.push(n.trim_start_matches("&mut ").trim_start_matches('&').to_string());
                 go(q, v);
             }
             Pat::Rest(Some(n)) => v.push(n.clone()),
