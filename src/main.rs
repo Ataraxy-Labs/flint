@@ -374,6 +374,7 @@ fn real_main() {
     syntax::add_process_prelude(&mut prog, spawns);
     let lists_dirs = src.contains("read_dir") || src.contains("FileType") || src.contains("DirEntry");
     syntax::add_fs_prelude(&mut prog, lists_dirs);
+    syntax::add_wrapping_prelude(&mut prog, src.contains("Wrapping"));
     syntax::add_manually_drop_prelude(&mut prog, &src);
     syntax::add_simd_prelude(&mut prog, &src);
     if prog.funcs.iter().any(|f| f.name == "main" && matches!(f.ret, syntax::Ty::Int("u8"))) {
