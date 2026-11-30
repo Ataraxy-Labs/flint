@@ -3236,6 +3236,13 @@ impl<'a> Parser<'a> {
                 let a = self.type_args()?;
                 Ty::App("FlIter".into(), vec![a.last().cloned().unwrap_or(Ty::Unit)])
             }
+            // fmt::Arguments<'a>: what format_args! makes; flint formats it right away, so it is the formatted String
+            "Arguments" if !self.struct_names.contains(&short) && (n.contains("fmt::") || !self.t.iter().any(|t| matches!(t, Tok::Ident(x) if x == "Arguments")) || self.t.windows(2).any(|w| matches!(w, [Tok::Ident(a), Tok::P("::")] if a == "fmt"))) => {
+                if self.is("<") {
+                    self.type_args()?;
+                }
+                Ty::String
+            }
             // str::CharIndices<'a>: what char_indices() returns, an iterator object over (byte index, char)
             "CharIndices" if !self.struct_names.contains(&short) => {
                 if self.is("<") {
