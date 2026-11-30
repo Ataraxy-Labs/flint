@@ -9004,9 +9004,8 @@ pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
             }
         };
         add_if("Poll", POLL_PRELUDE);
-        if src.contains("RawWaker") || src.contains("Waker") {
-            add_if("RawWaker", RAW_WAKER_PRELUDE);
-        }
+        // Waker::from_raw names RawWaker, so the two come together
+        add_if("RawWaker", RAW_WAKER_PRELUDE);
         add_if("Waker", WAKER_PRELUDE);
         add_if("Context", CONTEXT_PRELUDE);
         add_if("Pin", PIN_PRELUDE);
