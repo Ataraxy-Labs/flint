@@ -2,7 +2,47 @@
 
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, PartialEq)]
+// a fast 64-bit hasher for the compiler's own cache keys (std's SipHash is built to resist attackers, which a
+// build cache does not need, and was a large share of front-end time): 8 bytes per step, 128-bit multiply mixing
+pub struct FastHasher(u64);
+impl Default for FastHasher {
+    fn default() -> Self {
+        FastHasher(0x243f_6a88_85a3_08d3)
+    }
+}
+#[inline]
+fn fh_mix(a: u64, b: u64) -> u64 {
+    let r = (a as u128).wrapping_mul(b as u128);
+    (r as u64) ^ ((r >> 64) as u64)
+}
+impl std::hash::Hasher for FastHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        let mut it = bytes.chunks_exact(8);
+        for c in &mut it {
+            h = fh_mix(h ^ u64::from_le_bytes(c.try_into().unwrap()), 0x9e37_79b9_7f4a_7c15);
+        }
+        let r = it.remainder();
+        let mut t = [0u8; 8];
+        t[..r.len()].copy_from_slice(r);
+        h = fh_mix(h ^ u64::from_le_bytes(t) ^ ((r.len() as u64) << 56), 0xbf58_476d_1ce4_e5b9);
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u64(&mut self, x: u64) {
+        self.0 = fh_mix(self.0 ^ x, 0x9e37_79b9_7f4a_7c15);
+    }
+    #[inline]
+    fn write_usize(&mut self, x: usize) {
+        self.write_u64(x as u64);
+    }
+    fn finish(&self) -> u64 {
+        fh_mix(self.0, 0x94d0_49bb_1331_11eb)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub enum Tok {
     Ident(String),
     Int(String),
@@ -4396,8 +4436,8 @@ impl<'a> Parser<'a> {
         self.gparams = saved;
         let src_hash = {
             use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            format!("{:?}", &self.t[tok_start..self.i]).hash(&mut h);
+            let mut h = FastHasher::default();
+            self.t[tok_start..self.i].hash(&mut h);
             h.finish()
         };
         Ok((Func { name, self_kind, owner, params, ret, body, generics, self_ty, trait_name: None, trait_args: vec![], fn_bounds, assoc_bounds, src_hash }, has_body))
