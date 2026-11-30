@@ -516,9 +516,31 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                         return Err(e);
                     }
                 };
+                // the type implements the trait several times (impl Bar<i32> / impl Bar<bool>): this slot is the method
+                // of the impl with the arguments of the specialisation it belongs to
+                let origin = f.trait_name.clone().filter(|n| n.contains("__dyn")).unwrap_or_else(|| tr.to_string());
+                let (fname_, gargs) = match (crate::syntax::dyn_args(&origin), self.g.overloads.get(&fname_).cloned()) {
+                    (Some((base, sargs)), Some(list)) => {
+                        let by_args = list.iter().find(|c| self.g.funcs.get(*c).map_or(false, |g| g.trait_name.as_deref() == Some(base.as_str()) && g.trait_args == sargs));
+                        let by_sig = || list.iter().find(|c| self.g.funcs.get(*c).map_or(false, |g| g.trait_name.as_deref() == Some(base.as_str()) && g.params.len() == f.params.len() && g.params.iter().zip(&f.params).all(|(a, b)| a.1 == b.1)));
+                        match by_args.or_else(by_sig).cloned() {
+                            Some(c) if c != fname_ => {
+                                let g = &self.g.funcs[&c];
+                                let mut map: HashMap<String, Ty> = HashMap::new();
+                                if let Some(st) = &g.self_ty {
+                                    crate::ext::match_ty(st, &concrete, &mut map);
+                                }
+                                let ga: Vec<Ty> = g.generics.iter().map(|x| map.get(x).cloned().unwrap_or_else(|| self.new_var())).collect();
+                                (c, ga)
+                            }
+                            _ => (fname_, gargs),
+                        }
+                    }
+                    _ => (fname_, gargs),
+                };
                 // `dyn Getter<(i32,), (i32,)>` over `impl<X> Getter<X, X> for Identity`: the object's trait
                 // arguments bind the impl's generics
-                if let Some((base, sargs)) = crate::syntax::dyn_args(tr) {
+                if let Some((base, sargs)) = crate::syntax::dyn_args(&origin) {
                     let mut map: HashMap<String, Ty> = HashMap::new();
                     for (itr, target, ig, itargs) in &self.g.trait_impls {
                         if *itr != base || itargs.len() != sargs.len() {
@@ -585,6 +607,14 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
     pub fn dyn_call(&mut self, c: &str, tr: &str, m: &str, args: &[Expr]) -> R<(String, Ty)> {
         let sigs = self.sigs_of(tr).ok_or_else(|| format!("unknown trait {}", tr))?;
         let k = sigs.iter().position(|f| f.name.rsplit("::").next() == Some(m)).ok_or_else(|| format!("trait {} has no method {}", tr, m))?;
+        // the method comes from several supertraits (CompareTo<i64> + CompareTo<u64>): the one the arguments fit
+        let same: Vec<usize> = sigs.iter().enumerate().filter(|(_, f)| f.name.rsplit("::").next() == Some(m) && f.params.len() == args.len()).map(|(i, _)| i).collect();
+        let k = if same.len() > 1 {
+            let ats: Vec<Option<Ty>> = args.iter().map(|a| self.peek_ty(a)).collect();
+            same.iter().copied().find(|&i| sigs[i].params.iter().zip(&ats).all(|((_, pt), at)| at.as_ref().map_or(true, |at| !matches!(self.resolve(at), Ty::Int(n) if n.starts_with('?')) && self.fits(&self.src_ty(pt), at))))
+                .or_else(|| same.iter().copied().find(|&i| sigs[i].params.iter().zip(&ats).all(|((_, pt), at)| at.as_ref().map_or(true, |at| self.fits(&self.src_ty(pt), at)))))
+                .unwrap_or(k)
+        } else { k };
         let f = &sigs[k];
         if f.self_kind.is_none() {
             return Err(format!("{}::{} cannot be called on a trait object", tr, m));
