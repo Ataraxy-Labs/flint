@@ -7200,6 +7200,17 @@ impl<'a> Fx<'a> {
         }
         let normed = self.norm(n);
         let n = normed.as_str();
+        // `c_int::MIN`, `std::ffi::c_long::MAX`: the constant of the primitive the C alias is
+        if self.lookup(n).is_none() {
+            let segs: Vec<&str> = n.split("::").collect();
+            if segs.len() >= 2 {
+                if let Some(p) = crate::syntax::c_alias_prim(segs[segs.len() - 2]) {
+                    if !self.g.structs.contains_key(segs[segs.len() - 2]) {
+                        return self.var(&format!("{}::{}", p, segs[segs.len() - 1]), expect);
+                    }
+                }
+            }
+        }
         // std::fmt::Error as a value: the unit error a Display impl returns (`Err(fmt::Error)`)
         if matches!(n, "fmt::Error" | "std::fmt::Error" | "core::fmt::Error") && self.lookup(n).is_none() {
             let t = Ty::Named("FmtError".into());
