@@ -60,6 +60,8 @@ const PUNCT: &[&str] = &[
     "<<=", ">>=", "...", "..=", "::", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=",
     "&=", "|=", "^=", "<<", ">>", "..", "+", "-", "*", "/", "%", "=", "<", ">", "!", "&", "|", "^", "(", ")", "{",
     "}", "[", "]", ",", ";", ":", ".", "#", "?", "@", "'", "$",
+    // `~` is a Rust token (no expression uses it; macro patterns such as syn's `Token![~]` match it)
+    "~",
 ];
 
 // #[target_feature(enable = "avx2,..")] of each fn by name: its C definition is compiled for those features
