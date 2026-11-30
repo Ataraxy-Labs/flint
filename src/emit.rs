@@ -2683,6 +2683,10 @@ pub fn esc_c(s: &str) -> String {
             _ => o.push_str(&format!("\\{:03o}", b)),
         }
     }
+    // the text of a literal must not read as one of the unit's type placeholders (settle rewrites those)
+    if o.contains("__FLEX") || o.contains("__TV") {
+        o = o.replace("__FLEX", "__FL\\105X").replace("__TV", "__T\\126");
+    }
     o
 }
 
@@ -3047,6 +3051,9 @@ impl<'a> Fx<'a> {
                 // a move inside a loop of a variable from outside it is not tracked (it may be the last iteration)
                 if self.decl_depth.get(&c).copied().unwrap_or(0) < self.loop_depth {
                     return;
+                }
+                if std::env::var_os("FLINT_DEBUG_STMT").is_some() {
+                    MOVED_AT.with(|m| m.borrow_mut().insert(c.clone(), CUR_STMT.with(|s| s.borrow().clone())));
                 }
                 self.moved.insert(c, n.clone());
             }
@@ -4097,6 +4104,9 @@ impl<'a> Fx<'a> {
         let outer = (self.defer_temps.replace(vec![]), std::mem::replace(&mut self.defer_refs, matches!(s, Stmt::Expr(_))));
         // a `let` extends the temporaries its initializer borrows in place (`S { r: &f() }`, a block's `&f()` tail)
         let outer_ext = std::mem::replace(&mut self.ext_temps, if matches!(s, Stmt::Let(..)) { Some((self.scopes.len() - 1, vec![])) } else { None });
+        if std::env::var_os("FLINT_DEBUG_STMT").is_some() {
+            CUR_STMT.with(|c| *c.borrow_mut() = format!("{:?}", s).chars().take(300).collect());
+        }
         let r = self.stmt_outer(s);
         let deferred = std::mem::replace(&mut self.defer_temps, outer.0).unwrap_or_default();
         self.defer_refs = outer.1;
@@ -6855,7 +6865,7 @@ impl<'a> Fx<'a> {
         if el.is_none() && !matches!(self.resolve(&tt), Ty::Unit | Ty::Never) {
             return Err(format!("`if` without `else` must have type (), found {}", show(&self.deep(&tt))));
         }
-        if el.is_some() && self.resolve(&et) == Ty::Never {
+        if el.is_some() && (self.resolve(&et) == Ty::Never || el.map_or(false, always_diverges)) {
             self.moved = moved_before_else;
         }
         let ty = self.join(&tt, &et, "if/else branches")?;
@@ -7002,6 +7012,9 @@ impl<'a> Fx<'a> {
         }
         if let Some((t, c)) = self.lookup(n) {
             if self.moved.contains_key(&c) {
+                if std::env::var_os("FLINT_DEBUG_STMT").is_some() {
+                    return Err(format!("use of moved value: `{}` (moved in {})", n, MOVED_AT.with(|m| m.borrow().get(&c).cloned().unwrap_or_default())));
+                }
                 return Err(format!("use of moved value: `{}` (it was moved earlier; clone it or borrow it instead)", n));
             }
             return Ok((c, t));
@@ -8878,7 +8891,8 @@ impl<'a> Fx<'a> {
                 hint_from_arm = true;
             }
             let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
-            let arm_ends = self.resolve(&bt) != Ty::Never;
+            // (a diverging arm coerced to the match's type still never finishes)
+            let arm_ends = self.resolve(&bt) != Ty::Never && !always_diverges(body);
             parts.push((cond, pre, g, bc, bt, close));
             let arm_moved = std::mem::take(&mut self.moved);
             if arm_ends {
@@ -9324,6 +9338,12 @@ impl<'a> Fx<'a> {
 }
 
 // does dropping a value of this type run any Drop impl?
+thread_local! {
+    // FLINT_DEBUG_STMT: the statement being lowered, and where each moved local was moved
+    static CUR_STMT: RefCell<String> = const { RefCell::new(String::new()) };
+    static MOVED_AT: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+}
+
 thread_local! {
     // types already explored by the needs_drop_glue query in progress, and finished answers per program
     static NDG_SEEN: RefCell<Option<HashSet<String>>> = const { RefCell::new(None) };
@@ -9862,9 +9882,12 @@ pub fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
                 Stmt::LetElse(_, _, x, eb) => {
                     walk(x, f);
                     for st2 in &eb.stmts {
-                        if let Stmt::Expr(y) = st2 {
+                        if let Stmt::Expr(y) | Stmt::Let(_, _, Some(y)) = st2 {
                             walk(y, f);
                         }
+                    }
+                    if let Some(t) = &eb.tail {
+                        walk(t, f);
                     }
                 }
                 _ => {}

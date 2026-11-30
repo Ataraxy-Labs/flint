@@ -8109,6 +8109,23 @@ impl<T> MaybeUninit<T> {
 "#;
 
 // std::panic::Location: where a #[track_caller] function was called from
+// slice.chunks_exact(n): an iterator object (it keeps its place, and knows its remainder)
+const CHUNKS_EXACT_PRELUDE: &str = r#"
+struct FlChunksExact<'a, T> { v: &'a [T], n: usize }
+impl<'a, T> Iterator for FlChunksExact<'a, T> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        if self.v.len() < self.n { return None; }
+        let (a, b) = self.v.split_at(self.n);
+        self.v = b;
+        Some(a)
+    }
+}
+impl<'a, T> FlChunksExact<'a, T> {
+    fn remainder(&self) -> &'a [T] { &self.v[self.v.len() - self.v.len() % self.n..] }
+}
+"#;
+
 const LOCATION_PRELUDE: &str = r#"
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct FlCStr { s: &'static str }
@@ -8263,6 +8280,17 @@ pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
         }
         TRACKED_NAMES.with(|t| *t.borrow_mut() = tracked);
         *TRACKED_DECLS.lock().unwrap() = decls;
+    }
+    if src.contains("chunks_exact") && !prog.structs.iter().any(|s| s.name == "FlChunksExact") {
+        if let Ok(lx) = lex(CHUNKS_EXACT_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
     }
     let need_async = src.contains("Poll") || src.contains("Waker") || src.contains("Context") || src.contains("Pin") || src.contains("pin!") || src.contains("Box::pin");
     if need_async {
