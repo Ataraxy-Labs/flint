@@ -1075,7 +1075,16 @@ impl<'a> Fx<'a> {
             let owner = name.trim_end_matches("::from").to_string();
             let (c, t) = self.expr(&args[0], None)?;
             let to = if let Some(d) = self.g.structs.get(&owner).map(|d| d.generics.len()).or_else(|| self.g.enums.get(&owner).map(|d| d.generics.len())) {
-                if d == 0 { Ty::Named(owner.clone()) } else { return Err("From for generic types is not supported yet".into()) }
+                if d == 0 {
+                    Ty::Named(owner.clone())
+                } else if let Some(a) = owner_args.clone() {
+                    Ty::App(owner.clone(), a)
+                } else if let Some(e) = expect.map(|e| self.resolve(e)).filter(|e| matches!(e, Ty::App(n, _) if *n == owner)) {
+                    e
+                } else {
+                    // `Wrapper::from(x)`: the impl that takes x's type decides the arguments
+                    Ty::App(owner.clone(), (0..d).map(|_| self.new_var()).collect())
+                }
             } else {
                 return Err(format!("unknown function `{}`", name));
             };
@@ -2027,6 +2036,7 @@ impl<'a> Fx<'a> {
             }
             ("io::stdin" | "stdin", 0) => ("((S_Stdin){ 0 })".into(), Ty::Named("Stdin".into())),
             ("io::stdout" | "stdout", 0) => ("((S_Stdout){ 0 })".into(), Ty::Named("Stdout".into())),
+            ("io::stderr" | "stderr", 0) => ("((S_Stderr){ 0 })".into(), Ty::Named("Stderr".into())),
             ("env::vars" | "env::vars_os" | "vars" | "vars_os", 0) if !self.g.funcs.contains_key(name) => {
                 // the environment, as an iterator object of (name, value)
                 let tt = Ty::Tuple(vec![Ty::String, Ty::String]);
@@ -4149,7 +4159,7 @@ impl<'a> Fx<'a> {
         if matches!(m, "add" | "offset" | "sub" | "wrapping_add" | "wrapping_sub" | "wrapping_offset" | "is_null" | "read" | "write" | "cast" | "offset_from") && !matches!(recv, Expr::Ref(..)) {
             if let Ty::Ref(inner, _) = self.resolve(&rt) {
                 let inner_r = self.resolve(&inner);
-                let real_writer = matches!(&inner_r, Ty::Dyn(_) | Ty::Vec(_)) || matches!(&inner_r, Ty::Named(n) if n == "Stdout") || matches!(&inner_r, Ty::App(n, _) if n == "Mutex");
+                let real_writer = matches!(&inner_r, Ty::Dyn(_) | Ty::Vec(_)) || matches!(&inner_r, Ty::Named(n) if std_stream(n).is_some()) || matches!(&inner_r, Ty::App(n, _) if n == "Mutex");
                 if !real_writer && (self.resolve_method(&inner_r, m)?.is_none() || m == "is_null" || m == "read") {
                     return Ok(match (m, args.len()) {
                         ("is_null", 0) => (format!("((void*)({}) == 0)", rc), Ty::Bool),
@@ -5622,7 +5632,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             }
             // T: Into<T>: a value already of the wanted type
             ("into", 0) if expect.map_or(false, |e| !matches!(self.resolve(e), Ty::Var(_)) && self.deep(e) == self.deep(&t)) => return Ok((c.to_string(), t.clone())),
-            ("into", 0) if expect.map_or(false, |e| matches!(self.resolve(e), Ty::Named(_)) ) => {
+            ("into", 0) if expect.map_or(false, |e| matches!(self.resolve(e), Ty::Named(_)) || matches!(self.resolve(e), Ty::App(ref n, _) if self.g.structs.contains_key(n) || self.g.enums.contains_key(n))) => {
                 let to = self.resolve(expect.unwrap());
                 if let Some(conv) = self.convert_into(c, &t, &to)? {
                     return Ok((conv, to));
@@ -5677,7 +5687,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             ("borrow" | "borrow_mut" | "get_mut", 0) if lv => {
                 return Ok((format!("(&{})", c), Ty::Ref(Box::new(t.clone()), m != "borrow")));
             }
-            ("lock" | "write" | "read", 0) if lv && !matches!(&t, Ty::Named(n) if n == "Stdin" || n == "Stdout") => {
+            ("lock" | "write" | "read", 0) if lv && !matches!(&t, Ty::Named(n) if std_stream(n).is_some()) => {
                 let rt = Ty::Res(Box::new(Ty::Ref(Box::new(t.clone()), true)), Box::new(Ty::Unit));
                 self.use_ty(&rt);
                 return Ok((format!("(({}){{ .tag = 0, .u.ok = &{} }})", cty(&rt), c), rt));
@@ -6346,13 +6356,20 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     }
                 }
             }
-            (Ty::Named(n), _, _) if n == "Stdin" || n == "Stdout" || n == "File" => {
+            (Ty::Named(n), _, _) if std_stream(n).is_some() || n == "File" => {
+                // the C stream behind a std handle or its lock; a File has its own FILE*
+                let fp_of = |c: &str| if n == "File" { format!("(FILE*)(uintptr_t)({}).m_f", c) } else { std_stream(n).unwrap().to_string() };
                 let rt_io = |x: &mut Self, ok: Ty| -> Ty {
                     let rt = Ty::Res(Box::new(ok), Box::new(Ty::Named("IoError".into())));
                     x.use_ty(&rt);
                     rt
                 };
                 match (m, nargs) {
+                    // a lock is the same stream (flint's writes are whole calls into stdio, which locks itself)
+                    ("lock", 0) if !n.ends_with("Lock") && n != "File" => {
+                        let lt = Ty::Named(format!("{}Lock", n));
+                        (format!("((S_{}Lock){{ 0 }})", n), lt)
+                    }
                     ("lock", 0) => (c.to_string(), t.clone()),
                     ("read_line", 1) => {
                         let (s, _) = self.expr_coerce(&args[0], &Ty::Ref(Box::new(Ty::String), true))?;
@@ -6362,12 +6379,12 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     ("read_to_string", 1) => {
                         let (s, _) = self.expr_coerce(&args[0], &Ty::Ref(Box::new(Ty::String), true))?;
                         let rt = rt_io(self, Ty::Int("usize"));
-                        let fp = if n == "File" { format!("(FILE*)(uintptr_t)({}).m_f", c) } else { "stdin".into() };
+                        let fp = fp_of(c);
                         (format!("({{ fl_string* __s = {}; fl_string __a = fl_read_all({}); fl_str_push_str(__s, __a.p, __a.len); ({}){{ .tag = 0, .u.ok = __a.len }}; }})", s, fp, cty(&rt)), rt)
                     }
                     ("flush", 0) => {
                         let rt = rt_io(self, Ty::Unit);
-                        let fp = if n == "File" { format!("(FILE*)(uintptr_t)({}).m_f", c) } else { "stdout".into() };
+                        let fp = fp_of(c);
                         (format!("({{ fflush({}); ({}){{ .tag = 0 }}; }})", fp, cty(&rt)), rt)
                     }
                     ("write" | "write_all", 1) => {
@@ -6377,7 +6394,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                         let rt = rt_io(self, if m == "write" { Ty::Int("usize") } else { Ty::Unit });
                         let val = if m == "write" { ".u.ok = __b.len" } else { ".tag = 0" };
                         // a File writes to its own FILE*, stdout / Stdout to stdout
-                        let fp = if n == "File" { format!("(FILE*)(uintptr_t)({}).m_f", c) } else { "stdout".into() };
+                        let fp = fp_of(c);
                         (format!("({{ {} __b = {}; fwrite(__b.p, 1, __b.len, {}); ({}){{ {} }}; }})", cty(&st), b, fp, cty(&rt), val), rt)
                     }
                     _ => return Err(format!("no method `{}` on {}", m, n)),
@@ -8412,4 +8429,14 @@ pub fn addr_expr(c: &str) -> bool {
 thread_local! {
     // the debug builder chain being finished ends in finish_non_exhaustive()
     static DEBUG_NON_EXHAUSTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// the C stream behind std's handles and their locks (`io::stderr().lock()` writes to stderr)
+pub fn std_stream(n: &str) -> Option<&'static str> {
+    match n {
+        "Stdin" | "StdinLock" => Some("stdin"),
+        "Stdout" | "StdoutLock" => Some("stdout"),
+        "Stderr" | "StderrLock" => Some("stderr"),
+        _ => None,
+    }
 }
