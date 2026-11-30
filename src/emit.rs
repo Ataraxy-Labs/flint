@@ -7155,6 +7155,12 @@ impl<'a> Fx<'a> {
         }
         let normed = self.norm(n);
         let n = normed.as_str();
+        // std::fmt::Error as a value: the unit error a Display impl returns (`Err(fmt::Error)`)
+        if matches!(n, "fmt::Error" | "std::fmt::Error" | "core::fmt::Error") && self.lookup(n).is_none() {
+            let t = Ty::Named("FmtError".into());
+            self.use_ty(&t);
+            return Ok((format!("(({}){{ 0 }})", cty(&t)), t));
+        }
         if let Some(r) = self.inline_const(n, None) {
             return r;
         }
@@ -9214,6 +9220,10 @@ impl<'a> Fx<'a> {
                 }
                 if n == "ParseIntError" || n == "ParseFloatError" {
                     return Ok(lit(&format!("{} {{ kind: InvalidDigit }}", n)));
+                }
+                // std::fmt::Error's Debug is its own name, `Error`
+                if n == "FmtError" && !self.g.enums.contains_key("FmtError") {
+                    return Ok(lit("Error"));
                 }
                 if let Some((fs, tuple)) = struct_fields(self.g, &t) {
                     self.debug_fields(n, &format!("{}.", c), &fs, tuple, stream)?

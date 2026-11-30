@@ -2217,6 +2217,10 @@ impl<'a> Fx<'a> {
                     "AtomicI64" => Ty::Int("i64"),
                     "AtomicU32" => Ty::Int("u32"),
                     "AtomicI32" => Ty::Int("i32"),
+                    "AtomicU16" => Ty::Int("u16"),
+                    "AtomicI16" => Ty::Int("i16"),
+                    "AtomicU8" => Ty::Int("u8"),
+                    "AtomicI8" => Ty::Int("i8"),
                     _ => Ty::Int("usize"),
                 };
                 return Ok(Some(self.expr_coerce(&args[0], &t)?));
@@ -4766,7 +4770,10 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
         self.use_ty(&it);
         self.use_ty(&ot);
         self.n += 1;
-        let id = format!("{}_{}", kind, self.n);
+        // helper names are per function (n counts within one function), and functions share chunks: the function
+        // is part of the name, or two functions' nodes would collide in one C file
+        let fh = { let mut h: u64 = 0xcbf2_9ce4_8422_2325; for b in self.cur_fn.bytes() { h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3); } h };
+        let id = format!("{}_{:x}_{}", kind, fh & 0xffff_ffff, self.n);
         let st = format!("struct fl_lz_{}", id);
         let decls: String = fields.iter().map(|(t, n, _)| format!(" {} {};", t, n)).collect();
         let inits: Vec<String> = fields.iter().map(|(_, n, v)| format!(".{} = {}", n, v)).collect();
@@ -5790,6 +5797,11 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 }
             }
             (Ty::Float(_), "is_nan", 0) => (format!("isnan({})", c), Ty::Bool),
+            // f32/f64::classify: the FpCategory prelude's classifier (on f64; an f32 widens exactly)
+            (Ty::Float(_), "classify", 0) if self.g.funcs.contains_key("__fl_classify") => {
+                let e = Expr::Call("__fl_classify".into(), vec![], vec![Expr::Cast(Box::new(recv.clone()), Ty::Float("f64"))]);
+                self.expr(&e, None)?
+            }
             (Ty::Float(_), "is_infinite", 0) => (format!("isinf({})", c), Ty::Bool),
             (Ty::Float(_), "is_sign_negative", 0) => (format!("(signbit({}) != 0)", c), Ty::Bool),
             (Ty::Float(_), "is_sign_positive", 0) => (format!("(signbit({}) == 0)", c), Ty::Bool),
