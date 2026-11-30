@@ -2123,6 +2123,10 @@ impl<'a> Fx<'a> {
                     "AtomicI64" => Ty::Int("i64"),
                     "AtomicU32" => Ty::Int("u32"),
                     "AtomicI32" => Ty::Int("i32"),
+                    "AtomicU16" => Ty::Int("u16"),
+                    "AtomicI16" => Ty::Int("i16"),
+                    "AtomicU8" => Ty::Int("u8"),
+                    "AtomicI8" => Ty::Int("i8"),
                     _ => Ty::Int("usize"),
                 };
                 return Ok(Some(self.expr_coerce(&args[0], &t)?));
@@ -3695,6 +3699,18 @@ impl<'a> Fx<'a> {
 
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        // slice::get_unchecked(_mut)(i or range): the element / subslice without the bounds check (in-bounds is the
+        // caller's promise, so the checked index computes the same value)
+        if matches!(m, "get_unchecked" | "get_unchecked_mut") && args.len() == 1 {
+            let mut rt = self.peek_ty(recv).map(|t| self.deep(&t));
+            while let Some(Ty::Ref(i, _)) = rt {
+                rt = Some(*i);
+            }
+            if matches!(rt, Some(Ty::Array(..) | Ty::Slice(_) | Ty::Vec(_) | Ty::Str | Ty::String)) {
+                let ix = Expr::Index(Box::new(Expr::Deref(Box::new(Expr::Ref(m.ends_with("_mut"), Box::new(recv.clone()))))), Box::new(args[0].clone()));
+                return self.expr(&Expr::Ref(m.ends_with("_mut"), Box::new(ix)), expect);
+            }
+        }
         // a temporary Option / Result with a destructor that is only looked at (`f().is_ok()`, `f().as_ref()`):
         // it lives until the enclosing statement ends
         if self.defer_temps.is_some() && matches!(m, "is_ok" | "is_err" | "is_some" | "is_none" | "as_ref" | "as_mut" | "as_deref" | "as_deref_mut") && args.is_empty() && matches!(recv, Expr::Call(..) | Expr::MCall(..) | Expr::CallE(..)) {
@@ -5599,6 +5615,11 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 }
             }
             (Ty::Float(_), "is_nan", 0) => (format!("isnan({})", c), Ty::Bool),
+            // f32/f64::classify: the FpCategory prelude's classifier (on f64; an f32 widens exactly)
+            (Ty::Float(_), "classify", 0) if self.g.funcs.contains_key("__fl_classify") => {
+                let e = Expr::Call("__fl_classify".into(), vec![], vec![Expr::Cast(Box::new(recv.clone()), Ty::Float("f64"))]);
+                self.expr(&e, None)?
+            }
             (Ty::Float(_), "is_infinite", 0) => (format!("isinf({})", c), Ty::Bool),
             (Ty::Float(_), "is_sign_negative", 0) => (format!("(signbit({}) != 0)", c), Ty::Bool),
             (Ty::Float(_), "is_sign_positive", 0) => (format!("(signbit({}) == 0)", c), Ty::Bool),
