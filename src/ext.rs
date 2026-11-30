@@ -4815,7 +4815,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
         match e {
             Expr::Range(_, hi, _) => matches!(&**hi, Expr::Var(v) if v == ".."),
             Expr::Call(n, _, _) if matches!(n.trim_start_matches("std::").trim_start_matches("iter::"), "repeat" | "repeat_with" | "from_fn" | "successors") => true,
-            Expr::MCall(r, m, _, _) => matches!(m.as_str(), "map" | "filter" | "filter_map" | "inspect" | "take_while" | "skip_while" | "map_while" | "cycle" | "scan") || self.needs_lazy(r) || (!is_chain(e) && self.iter_obj(e)),
+            // (a closure adapter only on an iterator: Option::map / Option::filter are not lazy)
+            Expr::MCall(r, m, _, _) => (matches!(m.as_str(), "map" | "filter" | "filter_map" | "inspect" | "take_while" | "skip_while" | "map_while" | "cycle" | "scan") && (is_chain(r) || self.iter_obj(r) || self.user_iter(r) || self.needs_lazy(r))) || self.needs_lazy(r) || (!is_chain(e) && self.iter_obj(e)),
             _ => self.iter_obj(e) || self.user_iter(e),
         }
     }
@@ -5199,6 +5200,13 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             let want = match expect.map(|e| self.resolve(e)) {
                 Some(e @ Ty::Int(_)) if !is_flex(&e) => e,
                 Some(Ty::Boxed(i) | Ty::Opt(i)) if m == "into" && matches!(self.resolve(&i), Ty::Int(_)) && !is_flex(&self.resolve(&i)) => self.resolve(&i),
+                // `lit.max(x)`: an argument of the receiver's own type fixes the literal's type
+                _ if nargs == 1 && matches!(m, "min" | "max" | "wrapping_add" | "wrapping_sub" | "wrapping_mul" | "checked_add" | "checked_sub" | "checked_mul" | "checked_div" | "saturating_add" | "saturating_sub" | "saturating_mul" | "abs_diff" | "overflowing_add" | "overflowing_sub" | "rem_euclid" | "div_euclid" | "cmp" | "partial_cmp") => {
+                    match self.peek_ty(&args[0]).map(|x| self.deref_code("", &x).1).map(|x| self.resolve(&x)) {
+                        Some(a @ Ty::Int(_)) if !is_flex(&a) => a,
+                        _ => Ty::Int("i32"),
+                    }
+                }
                 _ => Ty::Int("i32"),
             };
             self.unify(&want, &t, m)?;
@@ -5330,7 +5338,9 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let (v, _) = self.expr_coerce(&args[0], &t)?;
                 return Ok((format!("({} = {})", c, v), Ty::Unit));
             }
-            ("replace", 1) if lv && !matches!(t, Ty::Str | Ty::String) => {
+            // Cell/RefCell::replace (the whole value), unless the receiver is an Option given a bare item:
+            // that is Option::replace
+            ("replace", 1) if lv && !matches!(t, Ty::Str | Ty::String) && !(matches!(t, Ty::Opt(_)) && !matches!(self.peek_ty(&args[0]).map(|x| self.resolve(&x)), Some(Ty::Opt(_)) | None)) => {
                 let (v, _) = self.expr_coerce(&args[0], &t)?;
                 return Ok((format!("({{ {0}* __p = &{1}; {0} __o = *__p; *__p = {2}; __o; }})", cty(&t), c, v), t.clone()));
             }
@@ -6489,6 +6499,12 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                         let Ty::Slice(e2) = *s else { unreachable!() };
                         self.unify(&el, &e2, m)?;
                         ("__o.p".to_string(), "__o.len".to_string(), true)
+                    }
+                    Ty::Opt(_) | Ty::Map(..) | Ty::Set(..) | Ty::App(..) if m == "extend" => {
+                        // any other IntoIterator (an Option, a map, an iterator object): push its items
+                        let items = Expr::MCall(Box::new(args[0].clone()), "into_iter".into(), vec![], vec![]);
+                        let (code, _) = self.pipeline(&items, Terminal::Extend(c.to_string(), el.clone()), None)?;
+                        return Ok((code, Ty::Unit));
                     }
                     other => return Err(format!(".{}() with {} is not supported yet", m, show(&self.deep(&other)))),
                 };

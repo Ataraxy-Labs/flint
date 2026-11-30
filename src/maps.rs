@@ -392,6 +392,21 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
         let p = self.map_helpers(t)?;
         let (code, st) = self.expr(src, None)?;
         let (code, st) = self.deref_code(&code, &st);
+        // any other source of items (a map, an iterator object, an Option): its items collected first
+        let (code, st) = if matches!(self.resolve(&st), Ty::Vec(_)) {
+            (code, st)
+        } else {
+            let item = match self.resolve(t) {
+                Ty::Map(k, v, _) => Ty::Tuple(vec![*k, *v]),
+                Ty::Set(k, _) => *k,
+                _ => self.new_var(),
+            };
+            let want = Ty::Vec(Box::new(item));
+            let is_iter = crate::ext::is_chain(src) || matches!(self.resolve(&st), Ty::App(ref n, _) if n == "FlIter");
+            let items = if is_iter { src.clone() } else { Expr::MCall(Box::new(src.clone()), "into_iter".into(), vec![], vec![]) };
+            let e = Expr::MCall(Box::new(items), "collect".into(), vec![want.clone()], vec![]);
+            self.expr_coerce(&e, &want)?
+        };
         let ct = cty(t);
         match (self.resolve(t), self.resolve(&st)) {
             (Ty::Map(k, v, _), Ty::Vec(e)) => {
