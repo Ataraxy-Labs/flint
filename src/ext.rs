@@ -2048,7 +2048,7 @@ impl<'a> Fx<'a> {
                 self.use_ty(&mt);
                 (format!("(({}){{ .m_lk = 0, .m_val = {} }})", cty(&mt), c), mt)
             }
-            ("AtomicUsize::new" | "AtomicIsize::new" | "AtomicU64::new" | "AtomicI64::new" | "AtomicU32::new" | "AtomicI32::new" | "AtomicBool::new" | "sync::atomic::AtomicUsize::new", 1) => {
+            ("AtomicUsize::new" | "AtomicIsize::new" | "AtomicU64::new" | "AtomicI64::new" | "AtomicU32::new" | "AtomicI32::new" | "AtomicU16::new" | "AtomicI16::new" | "AtomicU8::new" | "AtomicI8::new" | "AtomicBool::new" | "sync::atomic::AtomicUsize::new", 1) => {
                 let t = match n.rsplit("::").nth(1).unwrap_or("") {
                     "AtomicBool" => Ty::Bool,
                     "AtomicIsize" => Ty::Int("isize"),
@@ -2056,6 +2056,10 @@ impl<'a> Fx<'a> {
                     "AtomicI64" => Ty::Int("i64"),
                     "AtomicU32" => Ty::Int("u32"),
                     "AtomicI32" => Ty::Int("i32"),
+                    "AtomicU16" => Ty::Int("u16"),
+                    "AtomicI16" => Ty::Int("i16"),
+                    "AtomicU8" => Ty::Int("u8"),
+                    "AtomicI8" => Ty::Int("i8"),
                     _ => Ty::Int("usize"),
                 };
                 return Ok(Some(self.expr_coerce(&args[0], &t)?));
@@ -5488,6 +5492,11 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 }
             }
             (Ty::Float(_), "is_nan", 0) => (format!("isnan({})", c), Ty::Bool),
+            // f32/f64::classify: the FpCategory prelude's classifier (on f64; an f32 widens exactly)
+            (Ty::Float(_), "classify", 0) if self.g.funcs.contains_key("__fl_classify") => {
+                let e = Expr::Call("__fl_classify".into(), vec![], vec![Expr::Cast(Box::new(recv.clone()), Ty::Float("f64"))]);
+                self.expr(&e, None)?
+            }
             (Ty::Float(_), "is_infinite", 0) => (format!("isinf({})", c), Ty::Bool),
             (Ty::Float(_), "is_sign_negative", 0) => (format!("(signbit({}) != 0)", c), Ty::Bool),
             (Ty::Float(_), "is_sign_positive", 0) => (format!("(signbit({}) == 0)", c), Ty::Bool),
