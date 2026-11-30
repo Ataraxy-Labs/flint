@@ -12,7 +12,6 @@ mod link;
 mod maps;
 mod syntax;
 
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
@@ -20,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 fn h64<T: Hash + ?Sized>(x: &T) -> u64 {
-    let mut h = DefaultHasher::new();
+    let mut h = syntax::FastHasher::default();
     x.hash(&mut h);
     h.finish()
 }
@@ -66,6 +65,7 @@ fn parse_args() -> Opts {
             exit(2)
         });
         let mut name = "main".to_string();
+        let mut version = "0.0.0".to_string();
         let mut section = String::new();
         for line in toml.lines() {
             let l = line.trim();
@@ -73,9 +73,22 @@ fn parse_args() -> Opts {
                 section = l.to_string();
             } else if section == "[package]" && l.starts_with("name") {
                 name = l.split('=').nth(1).unwrap_or("").trim().trim_matches('"').to_string();
+            } else if section == "[package]" && l.starts_with("version") {
+                // what cargo hands the compiler: env!("CARGO_PKG_VERSION") and friends
+                version = l.split('=').nth(1).unwrap_or("").trim().trim_matches('"').to_string();
             } else if section == "[dependencies]" && !l.is_empty() && !l.starts_with('#') {
                 eprintln!("flint: crates.io dependencies are not supported yet ({})", l);
                 exit(2);
+            }
+        }
+        let mut vp = version.split(|c: char| c == '.' || c == '-');
+        let (major, minor, patch) = (vp.next().unwrap_or("0").to_string(), vp.next().unwrap_or("0").to_string(), vp.next().unwrap_or("0").to_string());
+        let manifest = std::fs::canonicalize(&dir).unwrap_or(dir.clone());
+        for (k, v) in [("CARGO_PKG_NAME", name.clone()), ("CARGO_CRATE_NAME", name.replace('-', "_")), ("CARGO_PKG_VERSION", version.clone()),
+            ("CARGO_PKG_VERSION_MAJOR", major), ("CARGO_PKG_VERSION_MINOR", minor), ("CARGO_PKG_VERSION_PATCH", patch),
+            ("CARGO_MANIFEST_DIR", manifest.display().to_string())] {
+            if std::env::var(k).is_err() {
+                unsafe { std::env::set_var(k, v) };
             }
         }
         input = dir.join("src/main.rs");
@@ -138,6 +151,48 @@ fn parse_args() -> Opts {
         i += 1;
     }
     o
+}
+
+// the C toolchain, found once and remembered: on macOS `cc` is a shim that looks clang up through xcrun on every
+// call (~10 ms per compile, ~15 ms per link), and `cc -dumpmachine` cost ~40 ms per build before any work started
+struct Toolchain {
+    cc: String,
+    args: Vec<String>,
+    target: String,
+    clang: bool, // precompiled headers are clang's format
+}
+fn toolchain() -> Toolchain {
+    let key = h64(&(std::env::var("PATH").ok(), std::env::var("DEVELOPER_DIR").ok(), std::env::var("SDKROOT").ok(), std::env::consts::ARCH, std::env::var("FLINT_CC").ok()));
+    let file = dirs_cache().join(format!("toolchain-{:016x}", key));
+    if let Ok(t) = std::fs::read_to_string(&file) {
+        let l: Vec<&str> = t.lines().collect();
+        if l.len() == 4 && Path::new(l[0]).exists() {
+            return Toolchain { cc: l[0].into(), args: l[1].split('\t').filter(|a| !a.is_empty()).map(String::from).collect(), target: l[2].into(), clang: l[3] == "clang" };
+        }
+    }
+    let run = |c: &str, a: &[&str]| Command::new(c).args(a).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    let (cc, args) = match std::env::var("FLINT_CC") {
+        Ok(c) => (c, vec![]),
+        Err(_) if cfg!(target_os = "macos") => match (run("xcrun", &["-f", "clang"]), run("xcrun", &["--show-sdk-path"])) {
+            (Some(c), Some(sdk)) if Path::new(&c).exists() => (c, vec!["-isysroot".to_string(), sdk]),
+            _ => ("cc".to_string(), vec![]),
+        },
+        // elsewhere: the real compiler behind `cc` (often clang under another name), found through PATH once
+        Err(_) => {
+            let found = std::env::var("PATH").unwrap_or_default().split(':').map(|d| Path::new(d).join("cc")).find(|p| p.exists());
+            match found.and_then(|p| std::fs::canonicalize(p).ok()) {
+                Some(p) => (p.display().to_string(), vec![]),
+                None => ("cc".to_string(), vec![]),
+            }
+        }
+    };
+    let target = run(&cc, &["-dumpmachine"]).unwrap_or_default();
+    let clang = run(&cc, &["--version"]).map_or(false, |v| v.contains("clang"));
+    if cc != "cc" {
+        std::fs::create_dir_all(dirs_cache()).ok();
+        let _ = std::fs::write(&file, format!("{}\n{}\n{}\n{}\n", cc, args.join("\t"), target, if clang { "clang" } else { "other" }));
+    }
+    Toolchain { cc, args, target, clang }
 }
 
 fn dirs_cache() -> PathBuf {
@@ -516,11 +571,54 @@ fn real_main() {
     };
     // (name, C text, fingerprint, prototypes it needs). The fingerprint covers the body and the signatures it
     // uses, so changing one function's signature only dirties its callers.
+    // the header's one-line type definitions (`struct S_X { .. };`), keyed by name: a unit's object depends only on
+    // the definitions it reaches (and on the rest of the header), so editing one struct recompiles only its users
+    let (tdefs, rest_hash) = {
+        let mut defs: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut rest = String::new();
+        for line in header.lines() {
+            let mut w = line.split_whitespace();
+            let (k, n) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
+            if (k == "struct" || k == "union") && line.contains('{') && line.ends_with(';') && !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                defs.insert(n.to_string(), line.to_string());
+            } else {
+                rest.push_str(line);
+                rest.push('\n');
+            }
+        }
+        (defs, h64(&(&rest, &o.opt)))
+    };
+    let type_deps = |texts: &[&str]| -> Vec<String> {
+        let mut seen: std::collections::BTreeSet<String> = Default::default();
+        let mut stack: Vec<String> = Vec::new();
+        let mut scan = |t: &str, stack: &mut Vec<String>| {
+            for w in t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                if tdefs.contains_key(w) {
+                    stack.push(w.to_string());
+                }
+            }
+        };
+        for t in texts {
+            scan(t, &mut stack);
+        }
+        while let Some(n) = stack.pop() {
+            if seen.insert(n.clone()) {
+                scan(&tdefs[&n], &mut stack);
+            }
+        }
+        seen.into_iter().map(|n| tdefs[&n].clone()).collect()
+    };
     let mut units: Vec<(String, String, u64, Vec<String>)> = Vec::new();
+    let mut dep_keys: Vec<u64> = Vec::new();
     for u in &emitted {
         let need: Vec<String> = callees(&u.text).into_iter().filter(|n| *n != u.cname).collect();
         let sigs: Vec<&String> = need.iter().map(|n| &protos[n]).collect();
-        let fp = h64(&(hh, &u.text, &sigs));
+        let mut texts: Vec<&str> = vec![u.text.as_str()];
+        texts.extend(sigs.iter().map(|s| s.as_str()));
+        let deps = type_deps(&texts);
+        // which types a function touches decides its chunk group, so editing one type dirties only its users' chunks
+        dep_keys.push(h64(&deps.iter().map(|d| d.split_whitespace().nth(1).unwrap_or("").to_string()).collect::<Vec<_>>()));
+        let fp = h64(&(rest_hash, &u.text, &sigs, deps));
         units.push((u.cname.clone(), u.text.clone(), fp, need));
     }
     let entry = "int fl_argc; char** fl_argv; __thread void* fl_caller_loc; int fl_chan_lk; int fl_threads_running;\nint main(int argc, char** argv) { fl_argc = argc; fl_argv = argv; f_main(); return 0; }\n".to_string();
@@ -531,15 +629,38 @@ fn real_main() {
 
     let init_names: Vec<String> = callees(&header);
     // stable chunks: a function always lands in the same chunk, so one edit dirties one chunk
-    let k = (units.len() / 24).max(1);
-    let mut chunks: Vec<Vec<usize>> = vec![Vec::new(); k];
+    // within a group of functions touching the same types, a function always lands in the same chunk (by name)
+    dep_keys.push(0); // <entry>
+    let mut groups: std::collections::BTreeMap<u64, Vec<usize>> = Default::default();
+    for (i, u) in units.iter().enumerate() {
+        if u.1.len() <= 64 * 1024 {
+            groups.entry(dep_keys[i]).or_default().push(i);
+        }
+    }
+    let mut chunks: Vec<Vec<usize>> = Vec::new();
+    // groups smaller than a chunk share chunks by name (a small program stays one chunk: one clang run)
+    let small: Vec<usize> = groups.values().filter(|m| m.len() < 24).flatten().copied().collect();
+    groups.retain(|_, m| m.len() >= 24);
+    if !small.is_empty() {
+        let k = (small.len() / 24).max(1);
+        chunks.extend(std::iter::repeat(Vec::new()).take(k));
+        for &i in &small {
+            chunks[(h64(&units[i].0) % k as u64) as usize].push(i);
+        }
+    }
+    for (_, members) in &groups {
+        let k = (members.len() / 24).max(1);
+        let base = chunks.len();
+        chunks.extend(std::iter::repeat(Vec::new()).take(k));
+        for &i in members {
+            chunks[base + (h64(&units[i].0) % k as u64) as usize].push(i);
+        }
+    }
     for (i, u) in units.iter().enumerate() {
         // a very large function gets a chunk of its own: compiled next to small ones, the C compiler inlines
         // them into it at every call site (a 20,000-line main with 23 neighbours took 103 s at -O1, alone 0.1 s)
         if u.1.len() > 64 * 1024 {
             chunks.push(vec![i]);
-        } else {
-            chunks[(h64(&u.0) % k as u64) as usize].push(i);
         }
     }
     chunks.retain(|c| !c.is_empty());
@@ -563,7 +684,8 @@ fn real_main() {
 
     // what `cc` builds for is part of every object's identity: a cc started from a translated (x86_64) process on an
     // arm64 Mac targets x86_64, and an object cached for one architecture must never be linked into the other
-    let cc_target = Command::new("cc").arg("-dumpmachine").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let tc = toolchain();
+    let cc_target = tc.target.clone();
     let jobs: Vec<(PathBuf, String, String)> = chunks
         .iter()
         .map(|c| {
@@ -589,6 +711,40 @@ fn real_main() {
         })
         .collect();
     let todo: Vec<&(PathBuf, String, String)> = jobs.iter().filter(|(obj, _, _)| !obj.exists()).collect();
+    // the C runtime is the same text for every program: precompile it once per toolchain and flags (shared by all
+    // builds), and have each chunk read the program's own part of the header after it
+    let extra_flags: Vec<String> = std::env::var("FLINT_CFLAGS").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_default();
+    let mut pchs: std::collections::HashMap<String, Option<PathBuf>> = std::collections::HashMap::new();
+    if !todo.is_empty() && header.starts_with(emit::RUNTIME) && std::env::var_os("FLINT_NO_PCH").is_none() && tc.clang {
+        let rest_path = cache.join(format!("h-{:016x}-rest.h", hh));
+        if !rest_path.exists() {
+            std::fs::write(&rest_path, &header[emit::RUNTIME.len()..]).unwrap();
+        }
+        for opt in todo.iter().map(|j| j.2.clone()).collect::<std::collections::BTreeSet<_>>() {
+            let key = h64(&(emit::RUNTIME, &opt, &extra_flags, &tc.cc, &tc.args, &tc.target));
+            let pch = dirs_cache().join(format!("rt-{:016x}.pch", key));
+            if !pch.exists() {
+                std::fs::create_dir_all(dirs_cache()).ok();
+                // the precompiled header records its source path (and checks it), so the source stays next to it
+                let src_h = dirs_cache().join(format!("rt-{:016x}.h", key));
+                if std::fs::read_to_string(&src_h).map_or(true, |t| t != emit::RUNTIME) {
+                    let tmp_h = dirs_cache().join(format!("rt-{:016x}.{}.h", key, std::process::id()));
+                    let _ = std::fs::write(&tmp_h, emit::RUNTIME);
+                    let _ = std::fs::rename(&tmp_h, &src_h);
+                }
+                let tmp = dirs_cache().join(format!("rt-{:016x}.{}.pch", key, std::process::id()));
+                let ok = Command::new(&tc.cc).args(&tc.args).args(&extra_flags).args(["-x", "c-header", opt.as_str(), "-fwrapv", "-fno-strict-aliasing", "-w", "-o"]).arg(&tmp).arg(&src_h).output().map_or(false, |r| r.status.success());
+                if ok {
+                    let _ = std::fs::rename(&tmp, &pch);
+                } else {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
+            pchs.insert(opt, if pch.exists() { Some(pch) } else { None });
+        }
+    }
+    let rest_inc = format!("#include \"{}\"\n", cache.join(format!("h-{:016x}-rest.h", hh)).display());
+    let full_inc = format!("#include \"{}\"\n", hpath.display());
     let compiled = AtomicUsize::new(0);
     let next = AtomicUsize::new(0);
     let errors = std::sync::Mutex::new(Vec::new());
@@ -602,10 +758,17 @@ fn real_main() {
                 let (obj, text, opt) = todo[i];
                 let tmp_c = obj.with_extension(format!("{}.c", std::process::id()));
                 let tmp_o = obj.with_extension(format!("{}.tmp.o", std::process::id()));
-                std::fs::write(&tmp_c, text).unwrap();
-                let extra: Vec<String> = std::env::var("FLINT_CFLAGS").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_default();
-                let out = Command::new("cc")
-                    .args(&extra)
+                let pch = pchs.get(opt).cloned().flatten();
+                match &pch {
+                    Some(_) => std::fs::write(&tmp_c, text.replacen(&full_inc, &rest_inc, 1)).unwrap(),
+                    None => std::fs::write(&tmp_c, text).unwrap(),
+                }
+                let extra = &extra_flags;
+                let pch_args: Vec<String> = pch.map(|p| vec!["-include-pch".to_string(), p.display().to_string()]).unwrap_or_default();
+                let out = Command::new(&tc.cc)
+                    .args(&tc.args)
+                    .args(extra)
+                    .args(&pch_args)
                     .args(["-c", opt.as_str(), "-fwrapv", "-fno-strict-aliasing", "-w", "-o"])
                     .arg(&tmp_o)
                     .arg(&tmp_c)
@@ -629,7 +792,8 @@ fn real_main() {
     }
     let t_cc = t0.elapsed();
 
-    let mut link = Command::new("cc");
+    let mut link = Command::new(&tc.cc);
+    link.args(&tc.args);
     if let Ok(v) = std::env::var("FLINT_CFLAGS") {
         link.args(v.split_whitespace());
     }
