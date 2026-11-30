@@ -178,8 +178,12 @@ fn toolchain() -> Toolchain {
             _ => ("cc".to_string(), vec![]),
         },
         // elsewhere: the real compiler behind `cc` (often clang under another name), found through PATH once
+        // clang when it is installed: on the same chunks gcc took 1.8x as long (45 s vs 25 s cold, 28,000 fns),
+        // and only clang reads the precompiled runtime header
         Err(_) => {
-            let found = std::env::var("PATH").unwrap_or_default().split(':').map(|d| Path::new(d).join("cc")).find(|p| p.exists());
+            let path = std::env::var("PATH").unwrap_or_default();
+            let find = |n: &str| path.split(':').map(|d| Path::new(d).join(n)).find(|p| p.exists());
+            let found = find("clang").or_else(|| find("cc"));
             match found.and_then(|p| std::fs::canonicalize(p).ok()) {
                 Some(p) => (p.display().to_string(), vec![]),
                 None => ("cc".to_string(), vec![]),
@@ -722,7 +726,9 @@ fn real_main() {
             (obj, text, opt)
         })
         .collect();
-    let todo: Vec<&(PathBuf, String, String)> = jobs.iter().filter(|(obj, _, _)| !obj.exists()).collect();
+    let mut todo: Vec<&(PathBuf, String, String)> = jobs.iter().filter(|(obj, _, _)| !obj.exists()).collect();
+    // biggest first: a long chunk started last would run alone while every other core sits idle
+    todo.sort_by_key(|j| std::cmp::Reverse(j.1.len()));
     // the C runtime is the same text for every program: precompile it once per toolchain and flags (shared by all
     // builds), and have each chunk read the program's own part of the header after it
     let extra_flags: Vec<String> = std::env::var("FLINT_CFLAGS").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_default();
