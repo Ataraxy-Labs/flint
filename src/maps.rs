@@ -114,6 +114,11 @@ impl<'a> Fx<'a> {
             return name.to_string();
         }
         let parts: Vec<&str> = name.split("::").collect();
+        // `std::ptr::read`: a std path names std, never a crate's free fn `read`; std is known by its last two
+        // segments (`ptr::read`)
+        if parts.len() >= 3 && matches!(parts[0], "std" | "core" | "alloc") {
+            return parts[parts.len() - 2..].join("::");
+        }
         if parts.len() == 3 {
             // Type::Trait::CONST without a trait-specific constant: Type::CONST
             let c = format!("{}::{}", parts[0], parts[2]);
