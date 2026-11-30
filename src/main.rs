@@ -433,11 +433,54 @@ fn main() {
     };
     // (name, C text, fingerprint, prototypes it needs). The fingerprint covers the body and the signatures it
     // uses, so changing one function's signature only dirties its callers.
+    // the header's one-line type definitions (`struct S_X { .. };`), keyed by name: a unit's object depends only on
+    // the definitions it reaches (and on the rest of the header), so editing one struct recompiles only its users
+    let (tdefs, rest_hash) = {
+        let mut defs: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut rest = String::new();
+        for line in header.lines() {
+            let mut w = line.split_whitespace();
+            let (k, n) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
+            if (k == "struct" || k == "union") && line.contains('{') && line.ends_with(';') && !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                defs.insert(n.to_string(), line.to_string());
+            } else {
+                rest.push_str(line);
+                rest.push('\n');
+            }
+        }
+        (defs, h64(&(&rest, &o.opt)))
+    };
+    let type_deps = |texts: &[&str]| -> Vec<String> {
+        let mut seen: std::collections::BTreeSet<String> = Default::default();
+        let mut stack: Vec<String> = Vec::new();
+        let mut scan = |t: &str, stack: &mut Vec<String>| {
+            for w in t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                if tdefs.contains_key(w) {
+                    stack.push(w.to_string());
+                }
+            }
+        };
+        for t in texts {
+            scan(t, &mut stack);
+        }
+        while let Some(n) = stack.pop() {
+            if seen.insert(n.clone()) {
+                scan(&tdefs[&n], &mut stack);
+            }
+        }
+        seen.into_iter().map(|n| tdefs[&n].clone()).collect()
+    };
     let mut units: Vec<(String, String, u64, Vec<String>)> = Vec::new();
+    let mut dep_keys: Vec<u64> = Vec::new();
     for u in &emitted {
         let need: Vec<String> = callees(&u.text).into_iter().filter(|n| *n != u.cname).collect();
         let sigs: Vec<&String> = need.iter().map(|n| &protos[n]).collect();
-        let fp = h64(&(hh, &u.text, &sigs));
+        let mut texts: Vec<&str> = vec![u.text.as_str()];
+        texts.extend(sigs.iter().map(|s| s.as_str()));
+        let deps = type_deps(&texts);
+        // which types a function touches decides its chunk group, so editing one type dirties only its users' chunks
+        dep_keys.push(h64(&deps.iter().map(|d| d.split_whitespace().nth(1).unwrap_or("").to_string()).collect::<Vec<_>>()));
+        let fp = h64(&(rest_hash, &u.text, &sigs, deps));
         units.push((u.cname.clone(), u.text.clone(), fp, need));
     }
     let entry = "int fl_argc; char** fl_argv; __thread void* fl_caller_loc; int fl_chan_lk; int fl_threads_running;\nint main(int argc, char** argv) { fl_argc = argc; fl_argv = argv; f_main(); return 0; }\n".to_string();
@@ -448,15 +491,28 @@ fn main() {
 
     let init_names: Vec<String> = callees(&header);
     // stable chunks: a function always lands in the same chunk, so one edit dirties one chunk
-    let k = (units.len() / 24).max(1);
-    let mut chunks: Vec<Vec<usize>> = vec![Vec::new(); k];
+    // within a group of functions touching the same types, a function always lands in the same chunk (by name)
+    dep_keys.push(0); // <entry>
+    let mut groups: std::collections::BTreeMap<u64, Vec<usize>> = Default::default();
+    for (i, u) in units.iter().enumerate() {
+        if u.1.len() <= 64 * 1024 {
+            groups.entry(dep_keys[i]).or_default().push(i);
+        }
+    }
+    let mut chunks: Vec<Vec<usize>> = Vec::new();
+    for (_, members) in &groups {
+        let k = (members.len() / 24).max(1);
+        let base = chunks.len();
+        chunks.extend(std::iter::repeat(Vec::new()).take(k));
+        for &i in members {
+            chunks[base + (h64(&units[i].0) % k as u64) as usize].push(i);
+        }
+    }
     for (i, u) in units.iter().enumerate() {
         // a very large function gets a chunk of its own: compiled next to small ones, the C compiler inlines
         // them into it at every call site (a 20,000-line main with 23 neighbours took 103 s at -O1, alone 0.1 s)
         if u.1.len() > 64 * 1024 {
             chunks.push(vec![i]);
-        } else {
-            chunks[(h64(&u.0) % k as u64) as usize].push(i);
         }
     }
     chunks.retain(|c| !c.is_empty());
