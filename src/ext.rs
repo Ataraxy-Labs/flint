@@ -4605,7 +4605,10 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
         self.use_ty(&it);
         self.use_ty(&ot);
         self.n += 1;
-        let id = format!("{}_{}", kind, self.n);
+        // helper names are per function (n counts within one function), and functions share chunks: the function
+        // is part of the name, or two functions' nodes would collide in one C file
+        let fh = { let mut h: u64 = 0xcbf2_9ce4_8422_2325; for b in self.cur_fn.bytes() { h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3); } h };
+        let id = format!("{}_{:x}_{}", kind, fh & 0xffff_ffff, self.n);
         let st = format!("struct fl_lz_{}", id);
         let decls: String = fields.iter().map(|(t, n, _)| format!(" {} {};", t, n)).collect();
         let inits: Vec<String> = fields.iter().map(|(_, n, v)| format!(".{} = {}", n, v)).collect();
