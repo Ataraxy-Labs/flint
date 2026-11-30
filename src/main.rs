@@ -505,10 +505,17 @@ fn real_main() {
             continue;
         }
         let closures_before = g.closure_defs.borrow().len();
+        if std::env::var_os("FLINT_TRACE").is_some() {
+            eprintln!("lowering {}", n);
+        }
         let res = emit::emit_unit(f, &g, &args);
         // a trait's default method nobody asked for whose where-clause this impl does not meet
         // (`fn clone_first(..) where Self::Item: Deref`): it is never callable, so it is not lowered
         if res.is_err() && args.is_empty() && syntax::COPIED_DEFAULTS.lock().unwrap().contains(&n) {
+            continue;
+        }
+        if let (Err(e), true) = (&res, std::env::var_os("FLINT_KEEP_GOING").is_some()) {
+            eprintln!("error: in fn {}: {}", n, e);
             continue;
         }
         if o.check {

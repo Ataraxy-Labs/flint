@@ -51,7 +51,8 @@ impl<'a> Fx<'a> {
                 for (local, full) in &self.g.uses {
                     if local == "*" {
                         let c = self.norm_plain(&format!("{}::{}", full, name));
-                        if exists(&c) {
+                        // a glob brings in only what the module lets this code see (its private items stay out)
+                        if exists(&c) && self.accessible(&c) {
                             return c;
                         }
                     }
@@ -332,6 +333,15 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
                     (format!("({{ {} {}{} __dv; memset(&__dv, 0, sizeof __dv); bool __dt = {}_del(__m, &{}, &__dv); {}; }})", bind, setup, fty(&v), p, key, crate::emit::opt_of(&cty(&ot), "__dt", "__dv")), ot)
                 }
             }
+            ("retain", 1) => {
+                // the entries the closure rejects, found first, then removed
+                let f = self.callable_pub(&args[0])?;
+                let kr = Ty::Ref(Box::new(k.clone()), false);
+                let fargs = if is_set { vec![("(&__m->k[__j])".to_string(), kr)] } else { vec![("(&__m->k[__j])".to_string(), kr), ("(&__m->v[__j])".to_string(), Ty::Ref(Box::new(v.clone()), true))] };
+                let (keep, _) = self.invoke_pub(&f, fargs)?;
+                let del = if is_set { format!("char __o; {}_del(__m, &__gone[__g], &__o);", p) } else { format!("{} __dv; {}_del(__m, &__gone[__g], &__dv);", fty(&v), p) };
+                (format!("({{ {bind} {kt}* __gone = malloc((__m->len ? __m->len : 1) * sizeof *__gone); uint64_t __ng = 0; for (uint64_t __j = 0; __j < __m->len; __j++) if (!({keep})) __gone[__ng++] = __m->k[__j]; for (uint64_t __g = 0; __g < __ng; __g++) {{ {del} }} free(__gone); }})", kt = fty(&k)), Ty::Unit)
+            }
             ("clone", 0) => (self.clone_code(c, &t)?, t.clone()),
             ("extend", 1) => {
                 let (code, _) = self.pipeline_extend_map(&args[0], c, &t)?;
@@ -391,6 +401,21 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
         let p = self.map_helpers(t)?;
         let (code, st) = self.expr(src, None)?;
         let (code, st) = self.deref_code(&code, &st);
+        // any other source of items (a map, an iterator object, an Option): its items collected first
+        let (code, st) = if matches!(self.resolve(&st), Ty::Vec(_)) {
+            (code, st)
+        } else {
+            let item = match self.resolve(t) {
+                Ty::Map(k, v, _) => Ty::Tuple(vec![*k, *v]),
+                Ty::Set(k, _) => *k,
+                _ => self.new_var(),
+            };
+            let want = Ty::Vec(Box::new(item));
+            let is_iter = crate::ext::is_chain(src) || matches!(self.resolve(&st), Ty::App(ref n, _) if n == "FlIter");
+            let items = if is_iter { src.clone() } else { Expr::MCall(Box::new(src.clone()), "into_iter".into(), vec![], vec![]) };
+            let e = Expr::MCall(Box::new(items), "collect".into(), vec![want.clone()], vec![]);
+            self.expr_coerce(&e, &want)?
+        };
         let ct = cty(t);
         match (self.resolve(t), self.resolve(&st)) {
             (Ty::Map(k, v, _), Ty::Vec(e)) => {

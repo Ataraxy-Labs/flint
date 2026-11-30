@@ -77,6 +77,9 @@ thread_local! {
 }
 
 // private fields ("Type.field") and private inherent methods ("Type::method") declared inside a module: that module's path
+thread_local! {
+    static TL_NAMES: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(Default::default());
+}
 pub static PRIVATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
 // the module each function inside a module was declared in
 pub static FN_MODS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
@@ -1746,6 +1749,19 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
+    // every thread_local! static, wherever declared (a block's items are hoisted and parsed after its body)
+    for (k, w) in lx.toks.windows(3).enumerate() {
+        if matches!(&w[0], Tok::Ident(t) if t == "thread_local") && w[1] == Tok::P("!") && matches!(w[2], Tok::P("(") | Tok::P("{")) {
+            let end = k + 2 + tree_len(&lx.toks, k + 2);
+            for j in k + 2..end.min(lx.toks.len()).saturating_sub(1) {
+                if let (Tok::Ident(st), Tok::Ident(n)) = (&lx.toks[j], &lx.toks[j + 1]) {
+                    if st == "static" {
+                        TL_NAMES.with(|t| t.borrow_mut().insert(n.clone()));
+                    }
+                }
+            }
+        }
+    }
     let life_arity_map = scan_life_arity(&lx.toks);
     LIFE_ARITY.lock().unwrap().extend(life_arity_map.iter().map(|(k, v)| (k.clone(), *v)));
     let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts: std::rc::Rc::new(consts), gt: false, mod_depth: 0, aliases: Default::default(), alias_params: Default::default(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: std::rc::Rc::new(lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect()), enum_names: std::rc::Rc::new(lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "enum" => Some(n.clone()), _ => None }).collect()), trait_names: std::rc::Rc::new(lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "trait" => Some(n.clone()), _ => None }).collect()), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: Default::default(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, var_scopes: vec![], var_seq: 0, fn_has_macro: false, in_hr: false, in_type_name: false, scope_path: vec![], life_arity: std::rc::Rc::new(life_arity_map) };
@@ -1761,6 +1777,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         if p.peek() == &Tok::Eof {
             break;
         }
+        let item_pub = p.is_kw("pub");
         p.vis();
         if std::mem::take(&mut p.cfg_off) {
             p.skip_item();
@@ -1793,6 +1810,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
             if !p.mod_names.is_empty() {
                 FN_MODS.lock().unwrap().insert(f.name.clone(), p.mod_names.join("::"));
+                // a private module function: out of reach of other modules' glob imports
+                if !item_pub && f.name.contains("::") {
+                    PRIVATE.lock().unwrap().insert(f.name.clone(), p.mod_names.join("::"));
+                }
             }
             p.seen_types.insert(f.name.clone());
             prog.funcs.push(f);
@@ -2310,6 +2331,8 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 if body[k] == Tok::Ident("static".into()) {
                     if let Some(Tok::Ident(n)) = body.get(k + 1) {
                         p.thread_locals.insert(n.clone());
+                        // (a block's thread_local! is parsed by a parser of its own: remembered for the enclosing one)
+                        TL_NAMES.with(|t| t.borrow_mut().insert(n.clone()));
                     }
                 }
                 if body[k] == Tok::P("=") && body.get(k + 1) == Some(&Tok::Ident("const".into())) && body.get(k + 2) == Some(&Tok::P("{")) {
@@ -3257,6 +3280,10 @@ impl<'a> Parser<'a> {
             // (no reference counts and no runtime borrow checks: memory is never freed yet)
             "Rc" | "Arc" => Ty::Rc(Box::new(self.type_args()?.remove(0))),
             "RefCell" => self.type_args()?.remove(0),
+            // a lazily initialized value is the value (statics initialized by LazyLock::new run their
+            // initializer on first use, see static_defs)
+            "LazyLock" | "LazyCell" => self.type_args()?.remove(0),
+            "OnceLock" | "OnceCell" => Ty::App("OnceLock".into(), vec![self.type_args()?.remove(0)]),
             "Mutex" | "RwLock" => Ty::App("Mutex".into(), vec![self.type_args()?.remove(0)]),
             "AtomicUsize" => Ty::Int("usize"),
             "AtomicIsize" => Ty::Int("isize"),
@@ -3265,6 +3292,8 @@ impl<'a> Parser<'a> {
             "AtomicU32" => Ty::Int("u32"),
             "AtomicI32" => Ty::Int("i32"),
             "AtomicBool" => Ty::Bool,
+            // io::BufWriter<W> / LineWriter<W>: the writer itself (C's FILE* is already buffered)
+            "BufWriter" | "LineWriter" if self.is("<") && !self.struct_names.contains(&short) => self.type_args()?.remove(0),
             "AtomicU8" => Ty::Int("u8"),
             "AtomicI8" => Ty::Int("i8"),
             "AtomicU16" => Ty::Int("u16"),
@@ -3273,6 +3302,9 @@ impl<'a> Parser<'a> {
             "Sender" | "Receiver" | "SyncSender" => Ty::Rc(Box::new(Ty::Vec(Box::new(self.type_args()?.remove(0))))),
             "JoinHandle" => Ty::Ref(Box::new(Ty::App("JoinHandle".into(), vec![self.type_args()?.remove(0)])), true),
             "Duration" => Ty::Int("u64"), // microseconds
+            "Instant" if !self.struct_names.contains(&short) => Ty::Named("FlInstant".into()),
+            "SystemTime" if !self.struct_names.contains(&short) => Ty::Named("FlSystemTime".into()),
+            "Command" if !self.struct_names.contains(&short) && n.contains("process") || (short == "Command" && !self.struct_names.contains(&short) && self.t.iter().any(|t| matches!(t, Tok::Ident(x) if x == "process"))) => Ty::Named("FlCommand".into()),
             "ExitCode" => Ty::Int("u8"),  // std::process::ExitCode: the exit status
             // VecDeque and LinkedList are Vecs (front operations shift)
             "VecDeque" | "LinkedList" if self.is("<") && !self.struct_names.contains(&short) => Ty::Vec(Box::new(self.type_args()?.remove(0))),
@@ -5197,6 +5229,33 @@ impl<'a> Parser<'a> {
                     Tok::P("}") => {
                         stack.pop();
                     }
+                    // a `let` binding of the same name: a local value shadows the item from there to the block's end
+                    // (also `let (a, n)`, `if let Some(n) =`, `while let`: a binding anywhere in the pattern)
+                    Tok::Ident(kw) if !stack.is_empty() && kw == "let" && {
+                        let mut j = k + 1;
+                        let mut d = 0i32;
+                        let mut bound = false;
+                        while j < close {
+                            match &self.t[j] {
+                                Tok::P("(") | Tok::P("[") | Tok::P("{") => d += 1,
+                                Tok::P(")") | Tok::P("]") | Tok::P("}") => d -= 1,
+                                Tok::P("=") | Tok::P(";") if d <= 0 => break,
+                                Tok::Ident(x) if *x == n && !matches!(self.t[j - 1], Tok::P("::") | Tok::P(".")) && !matches!(self.t.get(j + 1), Some(Tok::P("(") | Tok::P("::") | Tok::P("{") | Tok::P("!"))) => bound = true,
+                                _ => {}
+                            }
+                            if d < 0 {
+                                break;
+                            }
+                            j += 1;
+                        }
+                        bound
+                    } => {
+                        let b = *stack.last().unwrap();
+                        let e = b + tree_len(&self.t, b);
+                        for x in k..e.min(close) {
+                            shadow[x - open] = true;
+                        }
+                    }
                     Tok::Ident(kw) if !stack.is_empty() && matches!(kw.as_str(), "fn" | "static" | "const") && self.t.get(k + 1) == Some(&Tok::Ident(n.clone())) && !matches!(self.t[k - 1], Tok::P("$")) => {
                         let b = *stack.last().unwrap();
                         // only an item directly in that block (not inside parentheses or brackets of an expression)
@@ -5354,7 +5413,7 @@ impl<'a> Parser<'a> {
         if self.fn_has_macro {
             self.var_scopes.push(HashMap::new());
         }
-        let r = self.block_inner();
+        let r = self.block_inner().map(collect_target_from_later_let);
         if self.fn_has_macro {
             self.var_scopes.pop();
         }
@@ -5933,7 +5992,7 @@ impl<'a> Parser<'a> {
                     e = Expr::Macro("__await".into(), vec![e]);
                     continue;
                 }
-                if n == "with" && self.is("(") && matches!(&e, Expr::Var(v) if self.thread_locals.contains(v)) {
+                if n == "with" && self.is("(") && matches!(&e, Expr::Var(v) if self.thread_locals.contains(v) || TL_NAMES.with(|t| t.borrow().contains(v))) {
                     let a = self.args()?;
                     if a.len() == 1 {
                         e = Expr::CallE(Box::new(a.into_iter().next().unwrap()), vec![Expr::Ref(false, Box::new(e))]);
@@ -6877,7 +6936,7 @@ impl<'a> Parser<'a> {
             let rt = self.ty();
             let b = rt.and_then(|rt| {
                 let b = Expr::Block(self.block()?);
-                Ok(if matches!(rt, Ty::Var(_)) {
+                Ok(if matches!(rt, Ty::Var(_) | Ty::Never) {
                     b
                 } else {
                     Expr::Block(Block { stmts: vec![Stmt::Let(Pat::Bind("__cret".into()), Some(rt), Some(b))], tail: Some(Box::new(Expr::Var("__cret".into()))) })
@@ -8666,6 +8725,23 @@ impl<T> MaybeUninit<T> {
 "#;
 
 // std::panic::Location: where a #[track_caller] function was called from
+// slice.chunks_exact(n): an iterator object (it keeps its place, and knows its remainder)
+const CHUNKS_EXACT_PRELUDE: &str = r#"
+struct FlChunksExact<'a, T> { v: &'a [T], n: usize }
+impl<'a, T> Iterator for FlChunksExact<'a, T> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        if self.v.len() < self.n { return None; }
+        let (a, b) = self.v.split_at(self.n);
+        self.v = b;
+        Some(a)
+    }
+}
+impl<'a, T> FlChunksExact<'a, T> {
+    fn remainder(&self) -> &'a [T] { &self.v[self.v.len() - self.v.len() % self.n..] }
+}
+"#;
+
 const LOCATION_PRELUDE: &str = r#"
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct FlCStr { s: &'static str }
@@ -8861,6 +8937,17 @@ pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
         TRACKED_NAMES.with(|t| *t.borrow_mut() = tracked);
         *TRACKED_DECLS.lock().unwrap() = decls;
     }
+    if src.contains("chunks_exact") && !prog.structs.iter().any(|s| s.name == "FlChunksExact") {
+        if let Ok(lx) = lex(CHUNKS_EXACT_PRELUDE) {
+            if let Ok(p) = parse(&lx) {
+                prog.funcs.extend(p.funcs);
+                prog.structs.extend(p.structs);
+                prog.impls.extend(p.impls);
+                prog.impl_targs.extend(p.impl_targs);
+                prog.assoc.extend(p.assoc);
+            }
+        }
+    }
     let need_async = src.contains("Poll") || src.contains("Waker") || src.contains("Context") || src.contains("Pin") || src.contains("pin!") || src.contains("Box::pin");
     if need_async {
         let mut add_if = |name: &str, code: &str| {
@@ -8989,6 +9076,26 @@ pub fn add_range_prelude(prog: &mut Program) {
     prog.impls.extend(p.impls);
     prog.impl_targs.extend(p.impl_targs);
     prog.assoc.extend(p.assoc);
+}
+
+// `let x = it.collect();` whose type only a later `let y: T = x;` states: the collect is annotated with T
+fn collect_target_from_later_let(mut b: Block) -> Block {
+    for i in 0..b.stmts.len() {
+        let Stmt::Let(Pat::Bind(x), None, Some(Expr::MCall(_, cm, cta, ca))) = &b.stmts[i] else { continue };
+        if cm != "collect" || !cta.is_empty() || !ca.is_empty() {
+            continue;
+        }
+        let later = b.stmts[i + 1..].iter().find_map(|y| match y {
+            Stmt::Let(_, Some(t), Some(Expr::Var(v))) if v == x => Some(t.clone()),
+            _ => None,
+        });
+        if let Some(t) = later {
+            if let Stmt::Let(_, ann, _) = &mut b.stmts[i] {
+                *ann = Some(t);
+            }
+        }
+    }
+    b
 }
 
 // ---- core::arch vector types and intrinsics, compiled to the C compiler's own (<immintrin.h> / <arm_neon.h>):
