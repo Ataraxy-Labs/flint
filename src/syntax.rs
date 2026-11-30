@@ -4861,8 +4861,8 @@ impl<'a> Parser<'a> {
                     let a = self.args()?;
                     return Ok(Expr::Call("__qpath".into(), std::iter::once(t).chain(targs).collect(), std::iter::once(Expr::Var(m)).chain(a).collect()));
                 }
-                if self.is("(") && matches!(t, Ty::Assoc(..)) {
-                    // <T as Tr>::A::f(..): the function of the type the projection names, found once it is known
+                if self.is("(") && (matches!(t, Ty::Assoc(..)) || (m == "default" && !matches!(t, Ty::Named(_) | Ty::Param(_) | Ty::Var(_)))) {
+                    // <T as Tr>::A::f(..) or <CompoundType>::default(): keep the exact type
                     let a = self.args()?;
                     return Ok(Expr::Call("__qpath".into(), std::iter::once(t).chain(targs).collect(), std::iter::once(Expr::Var(m)).chain(a).collect()));
                 }
