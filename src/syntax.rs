@@ -172,6 +172,8 @@ pub static FN_ITEM_NAMES: std::sync::LazyLock<std::sync::Mutex<Vec<String>>> = s
 pub static LIFE_ARITY: std::sync::LazyLock<std::sync::Mutex<HashMap<String, usize>>> = std::sync::LazyLock::new(Default::default);
 // lexical item path for hoisted local items and impl methods (for std::any::type_name)
 pub static ITEM_TYPE_PATH: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+// `where P: Tr<Name = Pat>` bounds on trait impls, keyed by impl owner type_key (for resolving associated types)
+pub static IMPL_ASSOC_BOUNDS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<(String, String, Ty)>>>> = std::sync::LazyLock::new(Default::default);
 
 pub fn intern_hr(s: String) -> u32 {
     let mut v = HR_TAGS.lock().unwrap();
@@ -1557,6 +1559,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         } else if p.is_kw("impl") {
             p.i += 1;
             p.assoc_bound_pos.clear();
+            p.fn_bound_pos.clear();
             let ig = p.generics()?;
             p.gparams = ig.clone();
             let first_start = p.i;
@@ -1576,8 +1579,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             };
             p.where_clause()?;
             p.impl_assoc_bounds = std::mem::take(&mut p.assoc_bound_pos);
+            let impl_fn_bounds = std::mem::take(&mut p.fn_bound_pos);
             // `where Xs: Add<Ys, Output = Rec>` where `Rec` is not in the impl header: `Rec` is `<Xs as Add<Ys>>::Output`
             let mut impl_wmap: HashMap<String, Ty> = HashMap::new();
+            let mut impl_bound_pats: Vec<(String, String, Ty)> = Vec::new();
             let header_str = format!("{:?} {:?}", target, first_trait);
             for (bn, ba, bpos) in p.impl_assoc_bounds.clone() {
                 let save = p.i;
@@ -1585,64 +1590,83 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 let rhs = p.ty();
                 p.gt = false;
                 p.i = save;
-                if let Ok(Ty::Param(rec)) = rhs {
-                    if !header_str.contains(&format!("Param({:?})", rec)) {
-                        let mut k = bpos.saturating_sub(2);
-                        let mut d = 0i32;
-                        let mut open = None;
-                        while k > 0 {
-                            k -= 1;
-                            match &p.t[k] {
-                                Tok::P(">") => d += 1,
-                                Tok::P(">>") => d += 2,
-                                Tok::P("<") => {
-                                    if d == 0 {
-                                        open = Some(k);
-                                        break;
+                if let Ok(bt) = rhs {
+                    if let Ty::Param(rec) = bt {
+                        if !header_str.contains(&format!("Param({:?})", rec)) {
+                            let mut k = bpos.saturating_sub(2);
+                            let mut d = 0i32;
+                            let mut open = None;
+                            while k > 0 {
+                                k -= 1;
+                                match &p.t[k] {
+                                    Tok::P(">") => d += 1,
+                                    Tok::P(">>") => d += 2,
+                                    Tok::P("<") => {
+                                        if d == 0 {
+                                            open = Some(k);
+                                            break;
+                                        }
+                                        d -= 1;
                                     }
-                                    d -= 1;
-                                }
-                                Tok::P("{") | Tok::P(";") => break,
-                                _ => {}
-                            }
-                        }
-                        let mut targs = Vec::new();
-                        if let Some(op) = open {
-                            let mut d2 = 0i32;
-                            let mut toks = Vec::new();
-                            for tk in p.t.iter().skip(op) {
-                                match tk {
-                                    Tok::P("<") => d2 += 1,
-                                    Tok::P(">") => d2 -= 1,
-                                    Tok::P(">>") if d2 == 1 => {
-                                        toks.push(Tok::P(">"));
-                                        d2 = 0;
-                                        break;
-                                    }
-                                    Tok::P(">>") => d2 -= 2,
-                                    Tok::P("{") | Tok::P(";") | Tok::Eof => break,
+                                    Tok::P("{") | Tok::P(";") => break,
                                     _ => {}
                                 }
-                                toks.push(tk.clone());
-                                if d2 == 0 {
-                                    break;
+                            }
+                            let mut targs = Vec::new();
+                            if let Some(op) = open {
+                                let mut d2 = 0i32;
+                                let mut toks = Vec::new();
+                                for tk in p.t.iter().skip(op) {
+                                    match tk {
+                                        Tok::P("<") => d2 += 1,
+                                        Tok::P(">") => d2 -= 1,
+                                        Tok::P(">>") if d2 == 1 => {
+                                            toks.push(Tok::P(">"));
+                                            d2 = 0;
+                                            break;
+                                        }
+                                        Tok::P(">>") => d2 -= 2,
+                                        Tok::P("{") | Tok::P(";") | Tok::Eof => break,
+                                        _ => {}
+                                    }
+                                    toks.push(tk.clone());
+                                    if d2 == 0 {
+                                        break;
+                                    }
+                                }
+                                if d2 == 0 && toks.first() == Some(&Tok::P("<")) {
+                                    let mut sp = p.sub_parser(&toks);
+                                    if let Ok(a) = sp.type_args() {
+                                        targs = a;
+                                    }
                                 }
                             }
-                            if d2 == 0 && toks.first() == Some(&Tok::P("<")) {
-                                let mut sp = p.sub_parser(&toks);
-                                if let Ok(a) = sp.type_args() {
-                                    targs = a;
-                                }
-                            }
+                            let base = if targs.is_empty() {
+                                Ty::Param(bn)
+                            } else {
+                                Ty::App("__tr".into(), std::iter::once(Ty::Param(bn)).chain(targs).collect())
+                            };
+                            impl_wmap.insert(rec, Ty::Assoc(Box::new(base), ba));
                         }
-                        let base = if targs.is_empty() {
-                            Ty::Param(bn)
-                        } else {
-                            Ty::App("__tr".into(), std::iter::once(Ty::Param(bn)).chain(targs).collect())
-                        };
-                        impl_wmap.insert(rec, Ty::Assoc(Box::new(base), ba));
+                    } else if has_param(&bt) {
+                        impl_bound_pats.push((bn, ba, bt));
                     }
                 }
+            }
+            for (pn, pos) in impl_fn_bounds {
+                let save = p.i;
+                p.i = pos;
+                if !p.iter_bound_here() {
+                    if let Ok(Ty::FnBox(_, ret, _)) = p.fn_sig_ty(true) {
+                        if let Ty::Param(u) = *ret {
+                            if !header_str.contains(&format!("Param({:?})", u)) {
+                                impl_wmap.entry(u).or_insert_with(|| Ty::Assoc(Box::new(Ty::Param(pn)), "Output".into()));
+                            }
+                        }
+                    }
+                }
+                p.gt = false;
+                p.i = save;
             }
             // `impl Tr for <i32 as Int>::T`: the projection of an impl seen earlier
             let target = match &target {
@@ -1650,6 +1674,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 _ => target,
             };
             let owner = type_key(&target);
+            if !impl_bound_pats.is_empty() {
+                IMPL_ASSOC_BOUNDS.lock().unwrap().entry(owner.clone()).or_default().extend(impl_bound_pats);
+            }
             p.expect("{")?;
             prog.impls.push((trait_name.clone(), target.clone(), ig.clone()));
             // the impl's own bounds (`impl<T: Foo> Quux for T`), so a blanket impl applies only to types that meet them
@@ -2401,7 +2428,11 @@ impl<'a> Parser<'a> {
                     t => Ty::Ref(Box::new(t), m),
                 }
             } else {
-                Ty::Ref(Box::new(self.ty()?), m)
+                match self.ty()? {
+                    // `&(dyn Fn(..) + Sync)`: a parenthesised dyn Fn is the same closure object as `&dyn Fn(..)`
+                    t @ Ty::FnBox(..) => t,
+                    t => Ty::Ref(Box::new(t), m),
+                }
             };
             return Ok(if double { Ty::Ref(Box::new(inner), false) } else { inner });
         }
@@ -2526,8 +2557,9 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 return Ok(Ty::Str);
             }
+            let is_dyn = self.is_kw("dyn");
             return Ok(match self.ty()? {
-                t @ Ty::FnBox(..) => t,
+                t @ Ty::FnBox(..) if is_dyn => t,
                 t => Ty::Ptr(Box::new(t), m),
             });
         }
@@ -2769,7 +2801,12 @@ impl<'a> Parser<'a> {
             // std iterator types are iterator objects
             "IntoIter" | "Iter" | "IterMut" | "Drain" if self.is("<") && !self.struct_names.contains(&short) => {
                 let a = self.type_args()?;
-                let el = a.last().cloned().ok_or_else(|| self.err("iterator type needs an item type"))?;
+                // `array::IntoIter<T, N>` ends with const-generic `#N`; `btree_map::IntoIter<K, V>` has two types
+                let el = match a.last() {
+                    Some(Ty::Named(k)) if k.starts_with('#') && a.len() >= 2 => a[0].clone(),
+                    Some(t) => t.clone(),
+                    None => return Err(self.err("iterator type needs an item type")),
+                };
                 let el = match short.as_str() {
                     "Iter" => Ty::Ref(Box::new(el), false),
                     "IterMut" => Ty::Ref(Box::new(el), true),
