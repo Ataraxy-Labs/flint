@@ -358,7 +358,7 @@ pub fn globals(p: &Program) -> R<Globals> {
             }
         }
     }
-    for b in ["FmtError", "ParseIntError", "ParseFloatError", "Stdin", "Stdout", "VarError", "TryFromIntError", "TypeId"] {
+    for b in ["FmtError", "ParseIntError", "ParseFloatError", "Stdin", "Stdout", "Stderr", "StdinLock", "StdoutLock", "StderrLock", "VarError", "TryFromIntError", "TypeId"] {
         if p.enums.iter().any(|e| e.name == b) {
             continue; // a user type of the same name
         }
@@ -6863,8 +6863,8 @@ impl<'a> Fx<'a> {
                         let parts = self.format(&f, args, "__wf")?;
                         (format!("({{ FILE* __wf = {}; {} ({}){{ .tag = 0 }}; }})", tc, parts.join(" "), cty(&rt)), rt)
                     }
-                    Ty::Named(n) if n == "Stdout" => {
-                        let parts = self.format(&f, args, "stdout")?;
+                    Ty::Named(n) if crate::ext::std_stream(&n).is_some() => {
+                        let parts = self.format(&f, args, crate::ext::std_stream(&n).unwrap())?;
                         (format!("({{ {} ({}){{ .tag = 0 }}; }})", parts.join(" "), cty(&rt)), rt)
                     }
                     Ty::String if is_lvalue(target) => {
@@ -7112,8 +7112,26 @@ impl<'a> Fx<'a> {
                     "&" => a & b,
                     "|" => a | b,
                     "^" => a ^ b,
+                    "==" => (a == b) as i128,
+                    "!=" => (a != b) as i128,
+                    "<" => (a < b) as i128,
+                    "<=" => (a <= b) as i128,
+                    ">" => (a > b) as i128,
+                    ">=" => (a >= b) as i128,
+                    "&&" => (a != 0 && b != 0) as i128,
+                    "||" => (a != 0 || b != 0) as i128,
                     _ => return None,
                 })
+            }
+            Expr::Un("!", x) => Some((ev(x)? == 0) as i128),
+            Expr::Un("-", x) => ev(x)?.checked_neg(),
+            // `if Self::COMPRESS { 0 } else { N * 2 }` in an array length
+            Expr::If(c, then, els) => {
+                if ev(c)? != 0 {
+                    if then.stmts.is_empty() { ev(then.tail.as_ref()?) } else { None }
+                } else {
+                    ev(els.as_ref()?)
+                }
             }
             // size_of / align_of in an array length: the type's Rust layout
             Expr::Call(n, targs, args) if args.is_empty() && targs.len() == 1 && (n.ends_with("size_of") || n.ends_with("align_of")) => {
@@ -7146,6 +7164,8 @@ impl<'a> Fx<'a> {
                     if self.g.structs.contains_key(o) || self.g.enums.contains_key(o) {
                         return self.assoc_const_int(&Ty::Named(o.to_string()), m, d);
                     }
+                    // a trait's const implemented for a primitive (`f64::EXP_MASK`)
+                    return self.assoc_const_int(&Ty::Named(o.to_string()), m, d);
                 }
                 None
             }
@@ -7727,10 +7747,23 @@ impl<'a> Fx<'a> {
         let mut cands: Vec<String> = self.g.funcs.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
         cands.sort();
         for name in cands {
-            let pt = self.g.funcs[&name].params[0].1.clone();
-            if self.fits(&pt, &from) {
+            let f = &self.g.funcs[&name];
+            let (gens, pt0, ret0, self_ty) = (f.generics.clone(), f.params[0].1.clone(), f.ret.clone(), f.self_ty.clone());
+            // `impl<T> From<Vec<T>> for W<Vec<T>>`: the impl's generics are fresh unknowns, settled by the argument
+            let mut m: HashMap<String, Ty> = HashMap::new();
+            for g in &gens {
+                let v = self.new_var();
+                m.insert(g.clone(), v);
+            }
+            m.insert("Self".into(), self_ty.map(|t| subst(&t, &m)).unwrap_or_else(|| to.clone()));
+            let (pt, ret) = (subst(&pt0, &m), subst(&ret0, &m));
+            if self.fits(&pt, &from) && (gens.is_empty() || self.fits(&ret, &to)) {
                 self.unify(&pt, &from, "From")?;
-                let cname = self.request(&name, &[]);
+                if !gens.is_empty() {
+                    self.unify(&ret, &to, "From")?;
+                }
+                let targs: Vec<Ty> = gens.iter().map(|g| self.deep(&m[g])).collect();
+                let cname = self.request(&name, &targs);
                 return Ok(Some(format!("{}({})", cname, c)));
             }
         }

@@ -2945,7 +2945,7 @@ impl<'a> Parser<'a> {
             let len = len?;
             let n = match self.const_eval(&len) {
                 Some(n) if n >= 0 => n as usize,
-                _ if self.is("]") && (matches!(len, Expr::Call(ref c, ..) if c == "__assoc_const" || c.ends_with("size_of") || c.ends_with("align_of")) || matches!(len, Expr::Bin(..) | Expr::Cast(..)) || matches!(len, Expr::Var(ref v) if v.contains("::"))) => {
+                _ if self.is("]") && (matches!(len, Expr::Call(ref c, ..) if c == "__assoc_const" || c.ends_with("size_of") || c.ends_with("align_of")) || matches!(len, Expr::Bin(..) | Expr::Cast(..) | Expr::If(..) | Expr::Un(..)) || matches!(len, Expr::Var(ref v) if v.contains("::"))) => {
                     // evaluated at the use, once the generics are known
                     self.i += 1;
                     let mut ce = CONST_EXPRS.lock().unwrap();
@@ -3976,10 +3976,14 @@ impl<'a> Parser<'a> {
         }
         // `Self` in a field type is the type being declared
         let self_was = self.self_ty.clone();
+        let self_name_was = self.self_name.clone();
         if self_was.is_none() {
             self.self_ty = Some(if generics.is_empty() { Ty::Named(name.clone()) } else { Ty::App(name.clone(), generics.iter().map(|g| Ty::Param(g.clone())).collect()) });
+            // and `Self::CONST` in an array length names the type's own associated const
+            self.self_name = Some(name.clone());
         }
         let r = self.strukt_body(name, generics);
+        self.self_name = self_name_was;
         // `C: Factory<Self>` on the struct: `C::Out` in a field is the associated type of that impl, `<C as Factory<Self>>::Out`
         let r = r.map(|mut st| {
             let saved_gp = std::mem::replace(&mut self.gparams, st.generics.clone());
@@ -4269,10 +4273,14 @@ impl<'a> Parser<'a> {
         }
         // `Self` in a field type is the type being declared
         let self_was = self.self_ty.clone();
+        let self_name_was = self.self_name.clone();
         if self_was.is_none() {
             self.self_ty = Some(if generics.is_empty() { Ty::Named(name.clone()) } else { Ty::App(name.clone(), generics.iter().map(|g| Ty::Param(g.clone())).collect()) });
+            // and `Self::CONST` in an array length names the type's own associated const
+            self.self_name = Some(name.clone());
         }
         let r = self.enm_body(name, generics);
+        self.self_name = self_name_was;
         self.self_ty = self_was;
         r
     }
@@ -4689,6 +4697,22 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         let mut self_kind = None;
         while !self.eat(")") {
+            // `#[allow(unused_variables)] d: &Data`: attributes on a parameter change nothing flint does
+            while self.is("#") && matches!(self.peek_at(1), Tok::P("[")) {
+                self.i += 2;
+                let mut depth = 1;
+                while depth > 0 && self.i < self.t.len() {
+                    match self.peek() {
+                        Tok::P("[") => depth += 1,
+                        Tok::P("]") => depth -= 1,
+                        _ => {}
+                    }
+                    self.i += 1;
+                }
+            }
+            if self.is(")") {
+                continue;
+            }
             if self.is("&") && matches!(self.peek_at(1), Tok::Lifetime(_)) {
                 self.i += 1;
                 self.i += 1;
