@@ -8,6 +8,7 @@
 
 mod emit;
 mod ext;
+mod link;
 mod maps;
 mod syntax;
 
@@ -33,12 +34,26 @@ struct Opts {
     stats: bool,
     emit_c: bool,
     run: Option<Vec<String>>, // `flint run`: arguments for the program
+    check: bool,              // `flint check`: front end + lowering only, no C compile; a library needs no main
+    link_args: Vec<String>,   // `--link-arg X`: passed to the linker (native libraries a crate's build script built)
+    reachable: bool,          // `--reachable`: lower only the functions main reaches
 }
 
 fn parse_args() -> Opts {
     let a: Vec<String> = std::env::args().collect();
-    if a.len() < 3 || (a[1] != "build" && a[1] != "run") {
-        eprintln!("usage: flint build|run FILE.rs|PROJECT_DIR [-o OUT] [-O0|-O1|-O2] [-j N] [--cache DIR] [--stats] [--emit-c] [--edition N] [-- ARGS]");
+    if a.len() >= 2 && a[1] == "cargo" {
+        // `flint cargo build ..`: the cargo driver (cargo/flint_cargo.py in flint's source tree)
+        let exe = std::env::current_exe().unwrap_or_default();
+        let script = std::env::var("FLINT_CARGO").map(PathBuf::from).unwrap_or_else(|_| exe.ancestors().nth(3).unwrap_or(Path::new(".")).join("cargo/flint_cargo.py"));
+        let st = Command::new("python3").arg(&script).args(&a[2..]).env("FLINT", &exe).status();
+        exit(st.ok().and_then(|s| s.code()).unwrap_or(1));
+    }
+    if a.len() >= 2 && a[1] == "link" {
+        link::main(&a[2..]);
+        exit(0);
+    }
+    if a.len() < 3 || (a[1] != "build" && a[1] != "run" && a[1] != "check") {
+        eprintln!("usage: flint build|run|check FILE.rs|PROJECT_DIR [-o OUT] [-O0|-O1|-O2] [-j N] [--cache DIR] [--stats] [--emit-c] [--edition N] [-- ARGS]");
         exit(2);
     }
     // a Cargo project: build src/main.rs into target/flint/<name>
@@ -76,6 +91,9 @@ fn parse_args() -> Opts {
         cache: dirs_cache(),
         stats: false,
         emit_c: false,
+        check: a[1] == "check",
+        link_args: vec![],
+        reachable: std::env::var_os("FLINT_REACHABLE").is_some(),
     };
     let mut i = 3;
     while i < a.len() {
@@ -93,6 +111,15 @@ fn parse_args() -> Opts {
                 o.cache = PathBuf::from(&a[i]);
             }
             "--stats" => o.stats = true,
+            "--reachable" => o.reachable = true,
+            "--link-arg" => {
+                i += 1;
+                o.link_args.push(a[i].clone());
+            }
+            "--crate-name" => {
+                i += 1;
+                let _ = emit::CRATE_NAME.set(a[i].replace('-', "_"));
+            }
             "--" => {
                 o.run = Some(a[i + 1..].to_vec());
                 break;
@@ -255,6 +282,15 @@ fn line_col(src: &str, msg: &str) -> String {
 }
 
 fn main() {
+    // deeply nested real-world code (long method chains, big match trees in generated code) recurses deeper
+    // than the main thread's 8 MiB stack allows: run on a thread with room to spare (untouched stack costs nothing)
+    let h = std::thread::Builder::new().stack_size(1 << 30).spawn(real_main).expect("cannot start the compiler thread");
+    if h.join().is_err() {
+        exit(101);
+    }
+}
+
+fn real_main() {
     let o = parse_args();
     let t0 = Instant::now();
     let src = std::fs::read_to_string(&o.input).unwrap_or_else(|e| {
@@ -312,8 +348,22 @@ fn main() {
         let p2 = syntax::parse(&lx2).unwrap_or_else(|e| fail(e));
         prog.funcs.extend(p2.funcs);
     }
+    if o.check {
+        emit::LIB_MODE.store(true, Ordering::Relaxed);
+        eprintln!("flint-check: parsed");
+    }
     let g = emit::globals(&prog).unwrap_or_else(|e| fail(e));
-    let header = emit::header(&prog, &g).unwrap_or_else(|e| fail(e));
+    let header = match emit::header(&prog, &g) {
+        Ok(h) => h,
+        Err(e) if o.check => {
+            eprintln!("flint-check: error: header: {}", e);
+            String::new()
+        }
+        Err(e) => fail(e),
+    };
+    if o.check {
+        eprintln!("flint-check: globals");
+    }
     let t_front = t0.elapsed();
 
     // lower every concrete function, then every generic instance they ask for, until no new ones appear
@@ -335,14 +385,18 @@ fn main() {
     let pack: std::collections::HashMap<u64, String> = read_pack(&pack_path);
     let mut new_pack: Vec<(u64, String)> = Vec::new();
     let mut lowered_cached = 0usize;
+    let mut check_errs: Vec<String> = Vec::new();
     let mut emitted: Vec<emit::Unit> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut work: Vec<(String, Vec<syntax::Ty>)> = Vec::new();
     let mut fnames: Vec<&String> = g.funcs.keys().collect();
     fnames.sort();
+    // --reachable (whole-program builds of many crates): lower only what main reaches, not every function of
+    // every library; a function nobody calls is never type-checked, the way an unused generic never is
+    let reachable = o.reachable && !o.check && g.funcs.contains_key("main");
     for n in fnames {
-        if g.funcs[n].generics.is_empty() {
+        if g.funcs[n].generics.is_empty() && (!reachable || n == "main") {
             work.push((n.clone(), vec![]));
         }
     }
@@ -375,6 +429,13 @@ fn main() {
         if res.is_err() && args.is_empty() && syntax::COPIED_DEFAULTS.lock().unwrap().contains(&n) {
             continue;
         }
+        if o.check {
+            if let Err(e) = &res {
+                // a library check keeps going: every function that does not lower is reported
+                check_errs.push(format!("in fn {}: {}", n, e));
+                continue;
+            }
+        }
         let u = res.unwrap_or_else(|e| {
             let shown: Vec<String> = args.iter().map(emit::show).collect();
             if shown.is_empty() {
@@ -395,6 +456,13 @@ fn main() {
         emitted.push(u);
     }
     write_pack(&pack_path, &new_pack);
+    if o.check {
+        for e in &check_errs {
+            eprintln!("flint-check: error: {}", e);
+        }
+        eprintln!("flint-check: lowered {} fns, {} failed", emitted.len(), check_errs.len());
+        return;
+    }
     let protos: std::collections::HashMap<String, String> = emitted.iter().map(|u| (u.cname.clone(), u.proto.clone())).collect();
     // the C functions a piece of C text calls: `f_name(`
     let callees = |c: &str| -> Vec<String> {
@@ -541,6 +609,7 @@ fn main() {
         link.arg(obj);
     }
     link.arg("-lm");
+    link.args(&o.link_args);
     let r = link.output().unwrap_or_else(|e| fail(format!("cannot run linker: {}", e)));
     if !r.status.success() {
         fail(format!("link failed: {}", String::from_utf8_lossy(&r.stderr)));

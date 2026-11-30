@@ -1631,6 +1631,11 @@ impl<'a> Fx<'a> {
                 let v = if let Ty::Opt(_) = self.deep(&t) { format!("(uint64_t){}", opt_is(&cty(&self.deep(&t)), &tmp)) } else if has_tag { format!("(uint64_t){}.tag", tmp) } else { "(uint64_t)0".into() };
                 (format!("({{ {} {} = {}; {}; }})", cty(&self.deep(&t)), tmp, c, v), Ty::Int("u64"))
             }
+            ("intrinsics::discriminant_value", 1) if !self.g.funcs.contains_key(name) => {
+                // what #[derive(PartialEq, PartialOrd, Hash, ..)] compares enums by: the discriminant, as an isize
+                let (c, _) = self.std_call("mem::discriminant", &[], args, None)?.ok_or("discriminant_value")?;
+                (format!("((int64_t){})", c), Ty::Int("isize"))
+            }
             ("mem::needs_drop" | "needs_drop", 0) if !self.g.funcs.contains_key(name) => {
                 let t = targs.first().cloned().ok_or("needs_drop needs a type: needs_drop::<T>()")?;
                 let b = self.needs_drop_ty(&t, 0);
@@ -3681,6 +3686,18 @@ impl<'a> Fx<'a> {
         // an iterator chain used as a value (stored, passed, returned): materialise it
         if (ADAPTERS.contains(&m) || matches!(m, "cycle" | "chain" | "map_while" | "fuse" | "peekable" | "scan")) && (is_chain(recv) || self.needs_lazy(recv)) && !self.own_method(recv, m) {
             return self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec()));
+        }
+        // `f.write_str(s)` on a Formatter writes s as it is: `write!(f, "{}", s)`
+        if m == "write_str" && args.len() == 1 && !self.own_method(recv, m) {
+            let (_, rt) = self.expr(recv, None)?;
+            let fmt_recv = match self.deep(&rt) {
+                Ty::Formatter => true,
+                Ty::Ref(i, _) => matches!(*i, Ty::Formatter) || matches!(&*i, Ty::Ref(j, _) if matches!(**j, Ty::Formatter)),
+                _ => false,
+            };
+            if fmt_recv {
+                return self.expr(&Expr::Write(Box::new(recv.clone()), false, "{}".into(), args.to_vec()), expect);
+            }
         }
         // f.debug_struct("Name").field("a", &a).finish() and friends
         if m == "finish" && args.is_empty() {

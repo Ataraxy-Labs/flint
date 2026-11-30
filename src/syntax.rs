@@ -1112,6 +1112,152 @@ pub enum Expr {
     Write(Box<Expr>, bool, String, Vec<Expr>), // write!/writeln!(f, ...)
 }
 
+// the std functions the standard macros expand to (`-Zunpretty=expanded` output), mapped back to the macro forms
+// flint implements: println! is `::std::io::_print(format_args!(..))`, format! is `::alloc::fmt::format(..)`, ..
+fn expanded_std_call(name: &str, mut a: Vec<Expr>) -> Result<Expr, Vec<Expr>> {
+    let n = name.strip_prefix("core::").or_else(|| name.strip_prefix("alloc::")).or_else(|| name.strip_prefix("std::"));
+    let Some(n) = n else { return Err(a) };
+    let fmt_arg = |a: &mut Vec<Expr>| -> Option<(String, Vec<Expr>)> {
+        match a.as_slice() {
+            [Expr::Format(..)] => match a.pop() {
+                Some(Expr::Format(f, x)) => Some((f, x)),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    let esc = |m: &str| m.replace('{', "{{").replace('}', "}}");
+    match n {
+        "io::_print" | "io::_eprint" => match fmt_arg(&mut a) {
+            Some((f, x)) => Ok(Expr::Print(if n == "io::_print" { 0 } else { 2 }, f, x)),
+            None => Err(a),
+        },
+        "fmt::format" => match fmt_arg(&mut a) {
+            Some((f, x)) => Ok(Expr::Format(f, x)),
+            None => Err(a),
+        },
+        "__export::must_use" if a.len() == 1 => Ok(a.pop().unwrap()),
+        // vec![a, b]: `box_assume_init_into_vec_unsafe(write_box_via_move(Box::new_uninit(), [a, b]))`
+        "boxed::box_assume_init_into_vec_unsafe" if a.len() == 1 => match a.pop().unwrap() {
+            Expr::Call(w, _, mut wa) if w.ends_with("intrinsics::write_box_via_move") && wa.len() == 2 => match wa.pop().unwrap() {
+                Expr::Array(xs) => Ok(Expr::VecLit(xs)),
+                x => {
+                    wa.push(x);
+                    Err(vec![Expr::Call(w, vec![], wa)])
+                }
+            },
+            x => Err(vec![x]),
+        },
+        // vec![x; n]
+        "vec::from_elem" if a.len() == 2 => {
+            let n = a.pop().unwrap();
+            let x = a.pop().unwrap();
+            Ok(Expr::VecRep(Box::new(x), Box::new(n)))
+        }
+        // assert_eq!/assert_ne!: `assert_failed(kind, &*left, &*right, None | Some(format_args!(..)))`
+        "panicking::assert_failed" if a.len() == 4 => {
+            let msg = a.pop().unwrap();
+            let r = a.pop().unwrap();
+            let l = a.pop().unwrap();
+            let kind = a.pop().unwrap();
+            let mut args = vec![kind, l, r];
+            let fmt = match msg {
+                Expr::Call(n, _, mut m) if (n == "Some" || n.ends_with("Option::Some")) && m.len() == 1 => {
+                    args.insert(1, m.pop().unwrap());
+                    "assertion `left {} right` failed: {}\n  left: {:?}\n right: {:?}"
+                }
+                _ => "assertion `left {} right` failed\n  left: {:?}\n right: {:?}",
+            };
+            Ok(Expr::Macro("panic".into(), std::iter::once(Expr::Str(fmt.into())).chain(args).collect()))
+        }
+        // #[derive(Debug)]: `Formatter::debug_struct_field2_finish(f, "S", "a", &x, "b", &y)` is
+        // `f.debug_struct("S").field("a", &x).field("b", &y).finish()`
+        _ if a.len() >= 2 && !n.contains("_fields_finish") && (n.starts_with("fmt::Formatter::debug_struct_field") || n.starts_with("fmt::Formatter::debug_tuple_field")) && n.ends_with("_finish") => {
+            let st = n.contains("debug_struct");
+            let mut it = a.into_iter();
+            let f = it.next().unwrap();
+            let nm = it.next().unwrap();
+            let mut e = Expr::MCall(Box::new(f), if st { "debug_struct" } else { "debug_tuple" }.into(), vec![], vec![nm]);
+            let rest: Vec<Expr> = it.collect();
+            for c in rest.chunks(if st { 2 } else { 1 }) {
+                e = Expr::MCall(Box::new(e), "field".into(), vec![], c.to_vec());
+            }
+            Ok(Expr::MCall(Box::new(e), "finish".into(), vec![], vec![]))
+        }
+        "fmt::Formatter::write_str" | "fmt::Formatter::write_fmt" if a.len() == 2 => {
+            let x = a.pop().unwrap();
+            let f = a.pop().unwrap();
+            if let Expr::Format(fs, fa) = x {
+                return Ok(Expr::Write(Box::new(f), false, fs, fa));
+            }
+            Ok(Expr::Write(Box::new(f), false, "{}".into(), vec![x]))
+        }
+        "panicking::panic_fmt" => match fmt_arg(&mut a) {
+            Some((f, x)) => Ok(Expr::Macro("panic".into(), std::iter::once(Expr::Str(f)).chain(x).collect())),
+            None => Err(a),
+        },
+        "panicking::panic" | "panicking::panic_str_2015" => match a.as_slice() {
+            [Expr::Str(m)] => Ok(Expr::Macro("panic".into(), vec![Expr::Str(esc(m))])),
+            _ => Err(a),
+        },
+        "panicking::panic_display" | "panicking::panic_str" if a.len() == 1 => Ok(Expr::Macro("panic".into(), vec![Expr::Str("{}".into()), a.pop().unwrap()])),
+        "panicking::unreachable_display" if a.len() == 1 => Ok(Expr::Macro("panic".into(), vec![Expr::Str("internal error: entered unreachable code: {}".into()), a.pop().unwrap()])),
+        _ => Err(a),
+    }
+}
+
+// #[derive(Debug)] on a struct with more than five fields:
+//   let names: &'static _ = &["a", ..]; let values: &[&dyn Debug] = &[&self.a, ..];
+//   Formatter::debug_struct_fields_finish(f, "S", names, values)
+// is `f.debug_struct("S").field("a", &self.a)...finish()`
+fn debug_fields_block(b: &mut Block) {
+    let Some(Expr::Call(n, _, a)) = b.tail.as_deref() else { return };
+    let (n, a) = (n.clone(), a.clone());
+    if !n.ends_with("fmt::Formatter::debug_struct_fields_finish") && !n.ends_with("fmt::Formatter::debug_tuple_fields_finish") {
+        return;
+    }
+    let st = n.ends_with("debug_struct_fields_finish");
+    let arr = |b: &Block, v: &Expr| -> Option<Vec<Expr>> {
+        let Expr::Var(v) = v else { return None };
+        b.stmts.iter().find_map(|s| match s {
+            Stmt::Let(Pat::Bind(x), _, Some(Expr::Ref(_, e))) if x == v => match &**e {
+                Expr::Array(xs) => Some(xs.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    let (names, values) = if st {
+        if a.len() != 4 {
+            return;
+        }
+        match (arr(b, &a[2]), arr(b, &a[3])) {
+            (Some(n), Some(v)) if n.len() == v.len() => (n, v),
+            _ => return,
+        }
+    } else {
+        if a.len() != 3 {
+            return;
+        }
+        match arr(b, &a[2]) {
+            Some(v) => (vec![], v),
+            None => return,
+        }
+    };
+    let mut e = Expr::MCall(Box::new(a[0].clone()), if st { "debug_struct" } else { "debug_tuple" }.into(), vec![], vec![a[1].clone()]);
+    for (k, v) in values.into_iter().enumerate() {
+        let mut fa = vec![];
+        if st {
+            fa.push(names[k].clone());
+        }
+        fa.push(v);
+        e = Expr::MCall(Box::new(e), "field".into(), vec![], fa);
+    }
+    b.tail = Some(Box::new(Expr::MCall(Box::new(e), "finish".into(), vec![], vec![])));
+    let used: Vec<String> = a[2..].iter().filter_map(|x| if let Expr::Var(v) = x { Some(v.clone()) } else { None }).collect();
+    b.stmts.retain(|s| !matches!(s, Stmt::Let(Pat::Bind(x), _, _) if used.contains(x)));
+}
+
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let(Pat, Option<Ty>, Option<Expr>),
@@ -1467,8 +1613,63 @@ fn desugar_unsized_structs(lx: &Lexed) -> Lexed {
     Lexed { toks, pos }
 }
 
+// `::core::x` / `::alloc::x` / `::std::x` (absolute paths, as macro expansions write them) and `core::x` /
+// `alloc::x` where no local module of that name exists name the same std items: rewritten to `std::x`
+fn normalize_std_paths(lx: &Lexed) -> Lexed {
+    let t = &lx.toks;
+    let has_mod = |n: &str| t.windows(2).any(|w| matches!(w, [Tok::Ident(k), Tok::Ident(m)] if k == "mod" && m == n));
+    let (local_core, local_alloc) = (has_mod("core"), has_mod("alloc"));
+    let mut out = Lexed { toks: Vec::with_capacity(t.len()), pos: Vec::with_capacity(t.len()) };
+    let mut i = 0;
+    while i < t.len() {
+        let prev_joins = i > 0 && matches!(&t[i - 1], Tok::Ident(_) | Tok::P(">") | Tok::P(">>") | Tok::P(")") | Tok::P("."));
+        if t[i] == Tok::P("::") && !prev_joins && matches!(t.get(i + 1), Some(Tok::Ident(n)) if n == "core" || n == "alloc" || n == "std") && t.get(i + 2) == Some(&Tok::P("::")) {
+            out.toks.push(Tok::Ident("std".into()));
+            out.pos.push(lx.pos[i + 1]);
+            i += 2;
+            continue;
+        }
+        if let Tok::Ident(n) = &t[i] {
+            let before = i > 0 && matches!(&t[i - 1], Tok::P("::") | Tok::P("."));
+            if !before && t.get(i + 1) == Some(&Tok::P("::")) && ((n == "core" && !local_core) || (n == "alloc" && !local_alloc)) {
+                out.toks.push(Tok::Ident("std".into()));
+                out.pos.push(lx.pos[i]);
+                i += 1;
+                continue;
+            }
+        }
+        out.toks.push(t[i].clone());
+        out.pos.push(lx.pos[i]);
+        i += 1;
+    }
+    // `std::option::Option::Some` / `std::result::Result::Ok` (derive output) are the prelude's Some / Ok
+    let (lx, t) = (&out, &out.toks);
+    let mut out = Lexed { toks: Vec::with_capacity(t.len()), pos: Vec::with_capacity(t.len()) };
+    let mut i = 0;
+    while i < t.len() {
+        if t[i] == Tok::Ident("std".into()) {
+            let seg = |k: usize| match t.get(i + 2 * k) {
+                Some(Tok::Ident(n)) => n.as_str(),
+                _ => "",
+            };
+            let colons = (0..3).all(|k| t.get(i + 2 * k + 1) == Some(&Tok::P("::")));
+            if colons && ((seg(1) == "option" && seg(2) == "Option" && matches!(seg(3), "Some" | "None")) || (seg(1) == "result" && seg(2) == "Result" && matches!(seg(3), "Ok" | "Err"))) && !matches!(t.get(i + 7), Some(Tok::P("::"))) {
+                out.toks.push(t[i + 6].clone());
+                out.pos.push(lx.pos[i]);
+                i += 7;
+                continue;
+            }
+        }
+        out.toks.push(t[i].clone());
+        out.pos.push(lx.pos[i]);
+        i += 1;
+    }
+    out
+}
+
 pub fn parse(lx: &Lexed) -> R<Program> {
-    let desugared = desugar_unsized_structs(lx);
+    let normalized = normalize_std_paths(lx);
+    let desugared = desugar_unsized_structs(&normalized);
     let lx = &desugared;
     // pre-scan `const NAME: T = INT;` so array lengths can name them
     let mut consts = HashMap::new();
@@ -1919,6 +2120,15 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.self_name = None;
             p.gparams.clear();
             prog.traits.push(tr);
+        } else if p.is_kw("extern") && matches!(p.peek_at(1), Tok::Ident(k) if k == "crate") {
+            // `extern crate name [as alias];`: std/core/alloc are built in; another crate's alias is a `use`
+            p.i += 2;
+            let n = p.ident()?;
+            let alias = if p.eat_kw("as") { p.ident()? } else { n.clone() };
+            p.expect(";")?;
+            if alias != n && alias != "_" {
+                prog.uses.push((alias, n));
+            }
         } else if p.is_kw("use") {
             p.i += 1;
             let mut out = Vec::new();
@@ -2684,6 +2894,12 @@ impl<'a> Parser<'a> {
         while self.is("::") && matches!(self.peek_at(1), Tok::Ident(_)) {
             self.i += 1;
             n = format!("{}::{}", n, self.ident()?);
+        }
+        // core:: and alloc:: are the same items as std:: (macro-expanded code names them that way)
+        for pre in ["core::", "alloc::"] {
+            if let Some(r) = n.strip_prefix(pre) {
+                n = format!("std::{}", r);
+            }
         }
         // std paths: keep the last segment for the types we model
         let last = n.rsplit("::").next().unwrap().to_string();
@@ -5050,7 +5266,9 @@ impl<'a> Parser<'a> {
             }
         }
         self.no_struct = saved;
-        Ok(Block { stmts, tail })
+        let mut b = Block { stmts, tail };
+        debug_fields_block(&mut b);
+        Ok(b)
     }
 
     pub fn expr(&mut self) -> R<Expr> {
@@ -5490,6 +5708,12 @@ impl<'a> Parser<'a> {
                 }
                 if self.is("(") {
                     let a = self.args()?;
+                    if n == "write_fmt" && a.len() == 1 && matches!(a[0], Expr::Format(..)) {
+                        // `f.write_fmt(format_args!(..))` is what write! expands to
+                        let Some(Expr::Format(f, fa)) = a.into_iter().next() else { unreachable!() };
+                        e = Expr::Write(Box::new(e), false, f, fa);
+                        continue;
+                    }
                     e = Expr::MCall(Box::new(e), n.clone(), targs, a);
                     e = track_call(e, &n, name_pos);
                 } else {
@@ -5594,6 +5818,12 @@ impl<'a> Parser<'a> {
     }
 
     fn primary(&mut self) -> R<Expr> {
+        if self.is("#") && self.peek_at(1) == &Tok::P("[") {
+            // an attribute on an expression (`#[allow(..)] match ..`): no effect on its meaning
+            self.i += 1;
+            self.group()?;
+            return self.primary();
+        }
         match self.peek().clone() {
             Tok::Int(s) => {
                 self.i += 1;
@@ -6113,7 +6343,7 @@ impl<'a> Parser<'a> {
                     self.i += 1;
                     let (fmt, a) = self.macro_args()?;
                     return Ok(match s.as_str() {
-                        "format" => Expr::Format(fmt.unwrap_or_default(), a),
+                        "format" | "format_args" => Expr::Format(fmt.unwrap_or_default(), a),
                         "println" => Expr::Print(1, fmt.unwrap_or_default(), a),
                         "print" => Expr::Print(0, fmt.unwrap_or_default(), a),
                         "eprint" => Expr::Print(2, fmt.unwrap_or_default(), a),
@@ -6168,6 +6398,13 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
+                match name.as_str() {
+                    // the comparison an assert_eq!/assert_ne! expansion reports
+                    "std::panicking::AssertKind::Eq" => return Ok(Expr::Str("==".into())),
+                    "std::panicking::AssertKind::Ne" => return Ok(Expr::Str("!=".into())),
+                    "std::panicking::AssertKind::Match" => return Ok(Expr::Str("matches".into())),
+                    _ => {}
+                }
                 if !self.struct_names.contains("ExitCode") {
                     match name.as_str() {
                         "ExitCode::SUCCESS" | "process::ExitCode::SUCCESS" | "std::process::ExitCode::SUCCESS" => return Ok(Expr::Int("0u8".into())),
@@ -6183,6 +6420,10 @@ impl<'a> Parser<'a> {
                 }
                 if self.is("(") {
                     let a = self.args()?;
+                    let a = match expanded_std_call(&name, a) {
+                        Ok(e) => return Ok(e),
+                        Err(a) => a,
+                    };
                     let name = if self.fn_has_macro && !name.contains("::") && targs.is_empty() {
                         self.lookup_var_scope(&name).unwrap_or(name)
                     } else {

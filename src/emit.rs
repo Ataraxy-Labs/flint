@@ -24,6 +24,8 @@ pub struct EnumDef {
 
 // the crate's name (the source file's stem), for std::any::type_name
 pub static CRATE_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+// a library crate (`flint check`): no `fn main` is required
+pub static LIB_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 // a type written the way std::any::type_name spells it
 pub fn rust_type_name(g: &Globals, t: &Ty) -> String {
@@ -511,6 +513,7 @@ pub fn globals(p: &Program) -> R<Globals> {
         }
     }
     match funcs.get("main") {
+        None if LIB_MODE.load(std::sync::atomic::Ordering::Relaxed) => {}
         None => return Err("no fn main".into()),
         Some(f) if f.ret != Ty::Unit && !matches!(f.ret, Ty::Res(..)) => return Err("fn main must return () or a Result".into()),
         Some(f) if !f.generics.is_empty() => return Err("fn main cannot be generic".into()),
