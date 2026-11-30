@@ -2428,9 +2428,11 @@ impl<'a> Parser<'a> {
                     t => Ty::Ref(Box::new(t), m),
                 }
             } else {
+                // `&(dyn Fn(..) + Sync)`: a parenthesised dyn Fn is the same closure object as `&dyn Fn(..)`
+                // (only the parenthesised form: `&&dyn Fn(..)` stays a reference to the closure object)
+                let paren = self.is("(");
                 match self.ty()? {
-                    // `&(dyn Fn(..) + Sync)`: a parenthesised dyn Fn is the same closure object as `&dyn Fn(..)`
-                    t @ Ty::FnBox(..) => t,
+                    t @ Ty::FnBox(..) if paren => t,
                     t => Ty::Ref(Box::new(t), m),
                 }
             };
