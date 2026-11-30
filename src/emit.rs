@@ -358,7 +358,7 @@ pub fn globals(p: &Program) -> R<Globals> {
             }
         }
     }
-    for b in ["FmtError", "ParseIntError", "ParseFloatError", "Stdin", "Stdout", "Stderr", "StdinLock", "StdoutLock", "StderrLock", "VarError", "TryFromIntError", "TypeId"] {
+    for b in ["FmtError", "ParseIntError", "ParseFloatError", "Stdin", "Stdout", "Stderr", "StdinLock", "StdoutLock", "StderrLock", "FlIoSink", "VarError", "TryFromIntError", "TypeId"] {
         if p.enums.iter().any(|e| e.name == b) {
             continue; // a user type of the same name
         }
@@ -378,6 +378,13 @@ pub fn globals(p: &Program) -> R<Globals> {
     let vec_u8 = Ty::Vec(Box::new(Ty::Int("u8")));
     for (n, fs) in [
         ("FlInstant", vec![("us", u64t.clone())]),
+        // std::sync::Condvar: a sequence number notify bumps; wait releases the guard's Mutex until it moves
+        ("FlCondvar", vec![("seq", Ty::Int("u32"))]),
+        // a std::thread::Builder kept in a value: the stack size to spawn with (0 = the default)
+        ("FlThreadBuilder", vec![("stack", Ty::Int("u64"))]),
+        // std::backtrace::Backtrace: never captured (as std behaves without RUST_BACKTRACE)
+        ("FlBacktrace", vec![("st", Ty::Int("i32"))]),
+        ("FlWaitTimeout", vec![("to", Ty::Bool)]),
         ("FlSystemTime", vec![("us", u64t.clone())]),
         ("FlMetadata", vec![("len", u64t.clone()), ("mtime", u64t.clone()), ("kind", Ty::Int("u32"))]),
         ("FlExitStatus", vec![("code", Ty::Int("i32"))]),
@@ -388,7 +395,7 @@ pub fn globals(p: &Program) -> R<Globals> {
         // formatter's FILE*, fields written so far, and the kind (0 struct, 1 tuple, 2 list, 3 set)
         ("FlDbgB", vec![("f", Ty::Int("u64")), ("n", Ty::Int("u64")), ("k", Ty::Int("u64"))]),
     ] {
-        let copy = matches!(n, "FlInstant" | "FlSystemTime" | "FlMetadata" | "FlExitStatus" | "Utf8Error");
+        let copy = matches!(n, "FlInstant" | "FlSystemTime" | "FlMetadata" | "FlExitStatus" | "Utf8Error" | "FlWaitTimeout" | "FlThreadBuilder" | "FlBacktrace");
         structs.entry(n.to_string()).or_insert(StructDef { union: false, copy, generics: vec![], fields: fs.into_iter().map(|(a, b)| (a.to_string(), b)).collect(), tuple: false });
     }
     structs.entry("OnceLock".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Opt(Box::new(Ty::Param("T".into()))))], tuple: false });
@@ -1941,13 +1948,41 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
     let mut done: HashSet<String> = HashSet::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = String::new();
+    // does generic `base` hold its parameter `k` by value in some field (not only behind a pointer, a Box, a Vec
+    // or PhantomData)? `Atomic<T> { data: AtomicUsize, _marker: PhantomData<*mut T> }` does not
+    fn holds_by_value(t: &Ty, p: &str) -> bool {
+        match t {
+            Ty::Param(x) => x == p,
+            Ty::Tuple(ts) => ts.iter().any(|x| holds_by_value(x, p)),
+            Ty::Array(i, _) | Ty::Opt(i) => holds_by_value(i, p),
+            Ty::Res(a, b) => holds_by_value(a, p) || holds_by_value(b, p),
+            Ty::App(n, a) if n == "PhantomData" => { let _ = a; false }
+            Ty::App(_, a) => a.iter().any(|x| holds_by_value(x, p)),
+            _ => false,
+        }
+    }
+    thread_local! { static NAMED_G: std::cell::RefCell<Vec<(String, Vec<String>, Vec<Ty>)>> = Default::default(); }
+    NAMED_G.with(|c| *c.borrow_mut() = g.structs.iter().filter(|(_, d)| !d.generics.is_empty()).map(|(n, d)| (n.clone(), d.generics.clone(), d.fields.iter().map(|f| f.1.clone()).collect())).collect());
     fn named_in(t: &Ty, v: &mut Vec<String>) {
         match t {
             Ty::Named(n) if n.starts_with('#') => {} // a const generic argument, not a type
             Ty::Named(n) => v.push(n.clone()),
             Ty::Tuple(ts) => ts.iter().for_each(|x| named_in(x, v)),
             Ty::Array(i, _) | Ty::Opt(i) => named_in(i, v),
-            Ty::App(_, a) => a.iter().for_each(|x| named_in(x, v)),
+            Ty::App(n, _) if n == "PhantomData" => {}
+            Ty::App(n, a) => {
+                // only the arguments the generic holds by value make this type contain them
+                let def = NAMED_G.with(|c| c.borrow().iter().find(|d| &d.0 == n).cloned());
+                for (k, x) in a.iter().enumerate() {
+                    let by_value = match &def {
+                        Some((_, gens, fields)) => gens.get(k).map_or(true, |p| fields.iter().any(|f| holds_by_value(f, p))),
+                        None => true,
+                    };
+                    if by_value {
+                        named_in(x, v);
+                    }
+                }
+            }
             Ty::Res(a, b) => {
                 named_in(a, v);
                 named_in(b, v);
@@ -8795,6 +8830,11 @@ impl<'a> Fx<'a> {
                     _ if ps.is_empty() && !name.contains("::") => {
                         binds.push((name.clone(), ty.clone(), code.to_string()));
                     }
+                    // a std constant as a pattern (`io::ErrorKind::NotFound`, `ExitCode::SUCCESS`)
+                    Ty::Int(_) if ps.is_empty() && crate::ext::std_const(name).is_some() => {
+                        let (c, _) = crate::ext::std_const(name).unwrap();
+                        conds.push(format!("({} == {})", code, c));
+                    }
                     _ => return Err(format!("pattern {} does not match type {}", name, show(&self.deep(&ty)))),
                 }
             }
@@ -9352,6 +9392,7 @@ impl<'a> Fx<'a> {
                     format!("fprintf({0}, \"%s (os error %d)\", strerror(({1}).m_code), ({1}).m_code);", stream, c)
                 }
             }
+            Ty::Named(n) if n == "FlBacktrace" => format!("((void)({}), fputs(\"{}\", {}));", c, if sp.debug { "<disabled>" } else { "disabled backtrace" }, stream),
             Ty::Named(n) if n == "BoxError" => format!("fputs(({}).m_{}.p, {});", c, if sp.debug { "dbg" } else { "msg" }, stream),
             Ty::Named(n) if n == "VarError" => format!("fputs(\"{}\", {});", if sp.debug { "NotPresent" } else { "environment variable not found" }, stream),
             Ty::Named(n) | Ty::App(n, _) if !sp.debug && self.g.impls.contains(&(n.clone(), "Display".into())) => {

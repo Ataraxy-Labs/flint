@@ -1855,6 +1855,61 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         if p.is_kw("unsafe") && matches!(p.peek_at(1), Tok::Ident(k) if k == "extern") && (matches!(p.peek_at(2), Tok::P("{")) || matches!(p.peek_at(3), Tok::P("{"))) {
             p.i += 1; // unsafe extern "C" { .. }
         }
+        if p.std_local_key_item() {
+            // rustc's expansion of thread_local! (`const KEY: ::std::thread::LocalKey<T> = { .. init_fn .. };` and
+            // its `static __RUST_STD_INTERNAL_VAL..: LazyStorage<..>`): flint runs thread-locals as globals, so the
+            // key is `static KEY: T = init_fn();` and std's storage statics go away
+            let start = p.i;
+            let is_static = p.is_kw("static");
+            let name = match p.peek_at(1) { Tok::Ident(n) => n.clone(), _ => String::new() };
+            // the item's end: `;` at depth 0
+            let mut k = p.i;
+            let mut d = 0i32;
+            while k < p.t.len() {
+                match &p.t[k] {
+                    Tok::P("{") | Tok::P("(") | Tok::P("[") => d += 1,
+                    Tok::P("}") | Tok::P(")") | Tok::P("]") => d -= 1,
+                    Tok::P(";") if d == 0 => break,
+                    Tok::Eof => break,
+                    _ => {}
+                }
+                k += 1;
+            }
+            let end = (k + 1).min(p.t.len());
+            let mut out: Vec<Tok> = Vec::new();
+            if !is_static {
+                // T: between `LocalKey <` and its `>`
+                let lk = (start..end).find(|&j| matches!(&p.t[j], Tok::Ident(w) if w == "LocalKey")).unwrap_or(start);
+                let mut j = lk + 2;
+                let mut a = 1i32;
+                let tstart = j;
+                while j < end {
+                    match &p.t[j] {
+                        Tok::P("<") => a += 1,
+                        Tok::P(">") => { a -= 1; if a == 0 { break; } }
+                        Tok::P(">>") => { a -= 2; if a <= 0 { break; } }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                let ty: Vec<Tok> = p.t[tstart..j].to_vec();
+                let init = (start..end).find_map(|q| match &p.t[q] { Tok::Ident(w) if w.starts_with("__rust_std_internal_init_fn") => Some(w.clone()), _ => None });
+                if let Some(init) = init {
+                    out.push(Tok::Ident("static".into()));
+                    out.push(Tok::Ident(name.clone()));
+                    out.push(Tok::P(":"));
+                    out.extend(ty);
+                    out.extend([Tok::P("="), Tok::Ident(init), Tok::P("("), Tok::P(")"), Tok::P(";")]);
+                    p.thread_locals.insert(name.clone());
+                    TL_NAMES.with(|t| t.borrow_mut().insert(name.clone()));
+                }
+            }
+            let at = p.pos[start];
+            let n = out.len();
+            p.t.splice(start..end, out);
+            p.pos.splice(start..end, std::iter::repeat(at).take(n));
+            continue;
+        }
         if p.fn_qualifiers_then_fn() {
             let mut f = p.func(None, vec![], None)?;
             if !p.mod_names.is_empty() && !f.name.contains("::") && (p.seen_types.contains(&f.name) || p.dup_items.contains(&f.name)) {
@@ -2541,6 +2596,21 @@ impl<'a> Parser<'a> {
             k += 1;
         }
         false
+    }
+    // `const K: ::std::thread::LocalKey<..>` or `static __RUST_STD_INTERNAL_VAL..: ::std::thread::local_impl::..`
+    fn std_local_key_item(&self) -> bool {
+        if !(self.is_kw("const") || self.is_kw("static")) || !matches!(self.peek_at(1), Tok::Ident(_)) || !matches!(self.peek_at(2), Tok::P(":")) {
+            return false;
+        }
+        let mut k = self.i + 3;
+        if matches!(self.t.get(k), Some(Tok::P("::"))) {
+            k += 1;
+        }
+        let seg = |j: usize| match self.t.get(j) { Some(Tok::Ident(w)) => w.as_str(), _ => "" };
+        if seg(k) != "std" || !matches!(self.t.get(k + 1), Some(Tok::P("::"))) || seg(k + 2) != "thread" || !matches!(self.t.get(k + 3), Some(Tok::P("::"))) {
+            return false;
+        }
+        if self.is_kw("const") { seg(k + 4) == "LocalKey" } else { seg(k + 4) == "local_impl" }
     }
     fn split_tok(&mut self, a: &'static str, b: &'static str) {
         self.t[self.i] = Tok::P(a);
@@ -3352,6 +3422,10 @@ impl<'a> Parser<'a> {
                 }
             }
             "PathBuf" | "OsString" if !self.struct_names.contains(&short) => Ty::String,
+            // an unsized OsStr / Path by itself (`Cow<'_, OsStr>`): the string slice, as &OsStr is
+            "OsStr" | "Path" if !self.struct_names.contains(&short) => Ty::Str,
+            "Backtrace" if !self.struct_names.contains(&short) => Ty::Named("FlBacktrace".into()),
+            "BacktraceStatus" if !self.struct_names.contains(&short) && !self.enum_names.contains(&short) => Ty::Int("i32"),
             // std iterator types are iterator objects
             "IntoIter" | "Iter" | "IterMut" | "Drain" if self.is("<") && !self.struct_names.contains(&short) => {
                 let a = self.type_args()?;
@@ -3483,6 +3557,16 @@ impl<'a> Parser<'a> {
             "Command" if !self.struct_names.contains(&short) && n.contains("process") || (short == "Command" && !self.struct_names.contains(&short) && self.t.iter().any(|t| matches!(t, Tok::Ident(x) if x == "process"))) => Ty::Named("FlCommand".into()),
             "ExitCode" => Ty::Int("u8"),  // std::process::ExitCode: the exit status
             "ExitStatus" if !self.struct_names.contains(&short) => Ty::Named("FlExitStatus".into()),
+            "Metadata" if !self.struct_names.contains(&short) => Ty::Named("FlMetadata".into()),
+            "Condvar" if !self.struct_names.contains(&short) => Ty::Named("FlCondvar".into()),
+            // std::thread::ThreadId: the thread's pthread id, compared and hashed as a number
+            "ThreadId" if !self.struct_names.contains(&short) => Ty::Int("u64"),
+            "Sink" if n.contains("io::Sink") => Ty::Named("FlIoSink".into()),
+            // io::ErrorKind: its variants are small integers (as io::Error::kind() returns them)
+            "ErrorKind" if !self.struct_names.contains(&short) && !self.enum_names.contains(&short) => Ty::Int("i32"),
+            "Builder" if !self.struct_names.contains(&short) && n.contains("thread") => Ty::Named("FlThreadBuilder".into()),
+            "RawFd" | "c_int" if !self.struct_names.contains(&short) && !self.alias_src.contains_key(&short) => Ty::Int("i32"),
+            "WaitTimeoutResult" if !self.struct_names.contains(&short) => Ty::Named("FlWaitTimeout".into()),
             "Output" if !self.struct_names.contains(&short) && n.contains("process") => Ty::Named("FlOutput".into()),
             // VecDeque and LinkedList are Vecs (front operations shift)
             "VecDeque" | "LinkedList" if self.is("<") && !self.struct_names.contains(&short) => Ty::Vec(Box::new(self.type_args()?.remove(0))),
@@ -9582,6 +9666,61 @@ fn __fl_child_new(err: i32, pid: i32, i: i32, o: i32, e: i32) -> std::io::Result
     })
 }
 "#;
+
+// std::fs's directory types, in Rust over the runtime's opendir / readdir / lstat
+const FS_PRELUDE: &str = r#"
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FileType { __k: u32 }
+impl FileType {
+    pub fn is_dir(&self) -> bool { self.__k == 1 }
+    pub fn is_file(&self) -> bool { self.__k == 2 }
+    pub fn is_symlink(&self) -> bool { self.__k == 3 }
+}
+fn __fl_file_type(k: u32) -> FileType { FileType { __k: k } }
+pub struct DirEntry { __dir: String, __name: String, __k: u32 }
+impl DirEntry {
+    pub fn path(&self) -> String { std::path::Path::new(&self.__dir).join(&self.__name) }
+    pub fn file_name(&self) -> String { self.__name.clone() }
+    pub fn file_type(&self) -> std::io::Result<FileType> {
+        if self.__k != 0 { return Ok(FileType { __k: self.__k }); }
+        let m = std::fs::symlink_metadata(self.path())?;
+        Ok(m.file_type())
+    }
+    pub fn metadata(&self) -> std::io::Result<std::fs::Metadata> { std::fs::symlink_metadata(self.path()) }
+}
+pub struct ReadDir { __h: u64, __dir: String }
+impl Iterator for ReadDir {
+    type Item = std::io::Result<DirEntry>;
+    fn next(&mut self) -> Option<std::io::Result<DirEntry>> {
+        let mut name = String::new();
+        let mut k: u32 = 0;
+        loop {
+            if !__fl_dir_next(self.__h, &mut name, &mut k) { return None; }
+            if name != "." && name != ".." { return Some(Ok(DirEntry { __dir: self.__dir.clone(), __name: name, __k: k })); }
+        }
+    }
+}
+impl Drop for ReadDir { fn drop(&mut self) { __fl_dir_close(self.__h); } }
+fn __fl_read_dir(p: &str) -> std::io::Result<ReadDir> {
+    let h = __fl_dir_open(p);
+    if h == 0 { return Err(std::io::Error::last_os_error()); }
+    Ok(ReadDir { __h: h, __dir: p.to_string() })
+}
+"#;
+
+pub fn add_fs_prelude(prog: &mut Program, uses: bool) {
+    let names = ["FileType", "DirEntry", "ReadDir"];
+    if !uses || prog.structs.iter().any(|s| names.contains(&s.name.as_str())) {
+        return;
+    }
+    let Ok(lx) = lex(FS_PRELUDE) else { return };
+    let Ok(p) = parse(&lx) else { return };
+    prog.funcs.extend(p.funcs);
+    prog.structs.extend(p.structs);
+    prog.impls.extend(p.impls);
+    prog.impl_targs.extend(p.impl_targs);
+    prog.assoc.extend(p.assoc);
+}
 
 // add the process types when the program spawns children with pipes and does not define them itself
 pub fn add_process_prelude(prog: &mut Program, uses: bool) {
