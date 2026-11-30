@@ -5470,6 +5470,8 @@ impl<'a> Parser<'a> {
                     _ => self.ident()?,
                 };
                 if n == "await" {
+                    // `fut.await`: an async block's future runs here (other values are already complete)
+                    e = Expr::Macro("__await".into(), vec![e]);
                     continue;
                 }
                 if n == "with" && self.is("(") && matches!(&e, Expr::Var(v) if self.thread_locals.contains(v)) {
@@ -5878,8 +5880,13 @@ impl<'a> Parser<'a> {
                     }
                     "loop" => return Ok(Expr::Loop(None, self.block()?)),
                     "move" if self.is("|") || self.is("||") => return self.closure(),
-                    // `async || ..` / `async move |x| ..`: async runs synchronously, so a plain closure
-                    "async" if self.is("|") || self.is("||") || (self.is_kw("move") && matches!(self.peek_at(1), Tok::P("|") | Tok::P("||"))) => return self.closure(),
+                    // `async || ..` / `async move |x| ..`: a closure whose body is an async block (calling it makes a future)
+                    "async" if self.is("|") || self.is("||") || (self.is_kw("move") && matches!(self.peek_at(1), Tok::P("|") | Tok::P("||"))) => {
+                        return match self.closure()? {
+                            Expr::Closure(ps, body) => Ok(Expr::Closure(ps, Box::new(Expr::Macro("__async_cl".into(), vec![Expr::Closure(vec![], body)])))),
+                            e => Ok(e),
+                        };
+                    }
                     "match" => {
                         let mut scrut = self.cond()?;
                         self.expect("{")?;
@@ -5945,8 +5952,14 @@ impl<'a> Parser<'a> {
                         }
                         return Ok(Expr::Return(Some(Box::new(self.expr()?))));
                     }
-                    "unsafe" | "async" | "const" if self.is("{") || ((s == "async") && self.is_kw("move")) => {
-                        self.eat_kw("move");
+                    "async" if self.is("{") || self.is_kw("move") => {
+                        // `async { .. }`: a future, a closure-like value whose body runs when it is awaited or polled
+                        let mv = self.eat_kw("move");
+                        let b = Expr::Block(self.block()?);
+                        let body = if mv { Expr::Block(Block { stmts: vec![Stmt::Expr(Expr::Macro("__move".into(), vec![]))], tail: Some(Box::new(b)) }) } else { b };
+                        return Ok(Expr::Macro("__async".into(), vec![Expr::Closure(vec![], Box::new(body))]));
+                    }
+                    "unsafe" | "const" if self.is("{") => {
                         return Ok(Expr::Block(self.block()?));
                     }
                     _ => {}

@@ -6,6 +6,9 @@ use crate::emit::*;
 use crate::syntax::*;
 use std::collections::HashMap;
 
+// async blocks already given a global closure number this build, by block, place and captures (see make_future)
+static FUTURE_DEFS: std::sync::Mutex<Option<HashMap<String, usize>>> = std::sync::Mutex::new(None);
+
 pub fn loop_breaks(b: &Block) -> bool {
     fn e(x: &Expr, depth: usize) -> bool {
         match x {
@@ -571,7 +574,13 @@ impl<'a> Fx<'a> {
             if k > 0 && matches!(self.resolve(p), Ty::Var(_)) {
                 self.infer_by_bound_args(name, &map);
             }
-            let typed = bound.clone().and_then(|bt| self.closure_against_bound(a, &bt));
+            // `F: FnOnce(..)`: the callee calls it through FnOnce::call_once (a closure written right here is
+            // inferred to be an FnOnce closure itself, so that is its plain call)
+            let once = !matches!(a, Expr::Closure(..)) && match &f.params[k].1 {
+                Ty::Param(pn) => self.g.bounds.get(name).map_or(false, |bs| bs.iter().any(|(q, t)| q == pn && t == "FnOnce")),
+                _ => false,
+            };
+            let typed = bound.clone().and_then(|bt| self.closure_against_bound(a, &bt, once));
             let a = typed.as_ref().unwrap_or(a);
             // a float literal for a parameter bounded by user traits takes the float type implementing them
             if let (Expr::Float(lit), Ty::Param(pn), Ty::Var(_)) = (a, &f.params[k].1, self.resolve(p)) {
@@ -586,6 +595,9 @@ impl<'a> Fx<'a> {
             let (c, ct) = self.expr_coerce(a, p)?;
             if let (Some(Ty::FnPtr(_, br, _) | Ty::FnBox(_, br, _)), Ty::Closure(id)) = (bound.as_ref().map(|b| self.resolve(b)), self.resolve(&ct)) {
                 if id >= GLOBAL_CLOSURE {
+                    if once {
+                        self.g.closure_defs.borrow_mut()[id - GLOBAL_CLOSURE].once = true;
+                    }
                     let rt = self.deep(&br);
                     if !has_var(&rt) {
                         self.g.closure_defs.borrow_mut()[id - GLOBAL_CLOSURE].ret = Some(rt);
@@ -1640,10 +1652,13 @@ impl<'a> Fx<'a> {
                     Ty::Ref(i, _) => *i,
                     t => t,
                 };
-                let tn = if matches!(t, Ty::Closure(_)) {
-                    let cr = crate::emit::CRATE_NAME.get().map(|s| s.as_str()).unwrap_or("main");
-                    let fn_path = crate::syntax::ITEM_TYPE_PATH.lock().unwrap().get(&self.cur_fn).cloned().unwrap_or_else(|| self.cur_fn.clone());
-                    format!("{}::{}::{{{{closure}}}}", cr, fn_path)
+                let tn = if let Ty::Closure(id) = t {
+                    if id >= GLOBAL_CLOSURE {
+                        let n = self.g.closure_defs.borrow()[id - GLOBAL_CLOSURE].name.clone();
+                        if n.is_empty() { format!("{}::{{{{closure}}}}", self.fn_type_path()) } else { n }
+                    } else {
+                        self.closure_name(id)
+                    }
                 } else {
                     crate::emit::rust_type_name(self.g, &t)
                 };
@@ -2531,6 +2546,7 @@ impl<'a> Fx<'a> {
         match e {
             Expr::Closure(ps, body) => {
                 self.closures.push((ps.clone(), (**body).clone()));
+                self.name_new_closure(self.closures.len() - 1);
                 Ok(Callable::Closure(self.closures.len() - 1))
             }
             Expr::Var(n) => match self.lookup(n) {
@@ -2666,7 +2682,7 @@ impl<'a> Fx<'a> {
         }
         let k = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None });
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None, name: String::new(), future: false, once: false });
             defs.len() - 1
         };
         let env_t = format!("struct fl_cenv_{}", k);
@@ -2731,7 +2747,7 @@ impl<'a> Fx<'a> {
         let (pts, rt) = (pts.clone(), (**rt).clone());
         let k = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None });
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None, name: String::new(), future: false, once: false });
             defs.len() - 1
         };
         let env_t = format!("T_env_{}", gid);
@@ -2778,6 +2794,142 @@ impl<'a> Fx<'a> {
         Ok(format!("(({}){{ .env = (void*)({}), .f = {} }})", cty(want), code, name))
     }
 
+    // the type path of the function being lowered: `krate::main`, `krate::S::f`
+    pub fn fn_type_path(&self) -> String {
+        let cr = crate::emit::CRATE_NAME.get().map(|s| s.as_str()).unwrap_or("main");
+        let fn_path = crate::syntax::ITEM_TYPE_PATH.lock().unwrap().get(&self.cur_fn).cloned().unwrap_or_else(|| self.cur_fn.clone());
+        format!("{}::{}", cr, fn_path)
+    }
+
+    // a closure (or async block) is named after what encloses it: one `{{closure}}` per level of nesting
+    pub fn name_new_closure(&mut self, id: usize) {
+        let parent = self.clo_stack.last().map(|c| c.0.clone()).unwrap_or_else(|| self.fn_type_path());
+        self.closure_names.insert(id, format!("{}::{{{{closure}}}}", parent));
+    }
+
+    pub fn closure_name(&self, id: usize) -> String {
+        self.closure_names.get(&id).cloned().unwrap_or_else(|| format!("{}::{{{{closure}}}}", self.fn_type_path()))
+    }
+
+    // a variable and the index of the scope that holds it
+    fn lookup_depth(&self, n: &str) -> Option<(usize, Ty, String)> {
+        for (d, s) in self.scopes.iter().enumerate().rev() {
+            for (k, t, c) in s.iter().rev() {
+                if k == n {
+                    return Some((d, t.clone(), c.clone()));
+                }
+            }
+        }
+        self.lookup(n).map(|(t, c)| (0, t, c))
+    }
+
+    // `async { .. }`: a future, a value holding what the block captures; awaiting or polling it runs the body.
+    // It captures the variables of the enclosing function by reference (by value if `move`), and the parameters and
+    // locals of a closure body being expanded by value (they end before the future runs). `cl`: the body of an async
+    // closure, which called through FnOnce makes its by-move future (`{{call_once}}`)
+    pub fn make_future(&mut self, ps: &[(Pat, Option<Ty>)], body: &Expr, cl: bool) -> R<(String, Ty)> {
+        let (parent, once) = match self.clo_stack.last() {
+            Some((n, o, _)) => (n.clone(), *o),
+            None => (self.fn_type_path(), false),
+        };
+        let mut name = format!("{}::{{{{closure}}}}", parent);
+        if cl && once {
+            name.push_str("::{{call_once}}");
+        }
+        let mv = crate::emit::is_move_body(body);
+        let base = self.clo_stack.first().map_or(usize::MAX, |c| c.2);
+        let mut names = Vec::new();
+        free_vars(body, &mut names);
+        let bound: Vec<String> = ps.iter().flat_map(|(p, _)| pat_names(p)).collect();
+        let mut caps: Vec<(String, Ty)> = Vec::new();
+        let mut flags = Vec::new();
+        let mut inits = Vec::new();
+        for n in names {
+            if bound.contains(&n) || caps.iter().any(|(c, _)| *c == n) {
+                continue;
+            }
+            let Some((depth, t, code)) = self.lookup_depth(&n) else { continue };
+            let t = self.deep(&t);
+            if t == Ty::Unit {
+                continue;
+            }
+            let (t, code, owned) = match t {
+                Ty::Closure(cid) if cid < GLOBAL_CLOSURE => {
+                    let (ec, et) = self.export_closure(cid)?;
+                    (et, ec, true)
+                }
+                t => (t, code, false),
+            };
+            let by_val = mv || owned || depth >= base;
+            if by_val {
+                self.use_ty(&t);
+                inits.push(format!(".m_{} = ({{ {1}* __p = malloc(sizeof *__p); *__p = {2}; __p; }})", n, fty(&t), code));
+                if !owned {
+                    self.consume(&Expr::Var(n.clone()), &t);
+                }
+            } else {
+                inits.push(format!(".m_{} = &{}", n, code));
+            }
+            flags.push(by_val);
+            caps.push((n, t));
+        }
+        // the same block in the same place is the same type wherever it is lowered (a generic callee returning it
+        // and its caller agree on it)
+        // (the generic parameters the body names: a generic function's instances make different futures, while a
+        // callee expanding a caller's closure does not change what the caller's block is)
+        let text = format!("{:?}", body);
+        let names_param = |k: &str| text.match_indices(k).any(|(i, _)| {
+            let ok = |c: Option<char>| !c.map_or(false, |c| c.is_alphanumeric() || c == '_');
+            ok(text[..i].chars().last()) && ok(text[i + k.len()..].chars().next())
+        });
+        let mut sub: Vec<(String, Ty)> = self.sub.iter().filter(|(k, _)| names_param(k)).map(|(k, v)| (k.clone(), self.deep(v))).collect();
+        sub.sort_by(|a, b| a.0.cmp(&b.0));
+        let key = format!("{}|{:?}|{:?}|{:?}|{:?}|{:?}", name, ps, body, caps, flags, sub);
+        let gid = {
+            let mut defs = self.g.closure_defs.borrow_mut();
+            let mut seen = FUTURE_DEFS.lock().unwrap();
+            let seen = seen.get_or_insert_with(HashMap::new);
+            match seen.get(&key) {
+                Some(&k) if k < defs.len() && defs[k].future && defs[k].name == name => k,
+                _ => {
+                    defs.push(ClosureDef { params: ps.to_vec(), body: body.clone(), caps, ret: None, name, future: true, once: false });
+                    seen.insert(key, defs.len() - 1);
+                    defs.len() - 1
+                }
+            }
+        };
+        let t = Ty::Closure(GLOBAL_CLOSURE + gid);
+        self.use_ty(&t);
+        if self.g.closure_defs.borrow()[gid].ret.is_none() {
+            // its Output (`F::Output` of a generic executor): the type of the body, from a dry run of an await
+            let n = format!("__fut{}", gid);
+            self.scopes.push(vec![(n.clone(), t.clone(), "__fdry".into())]);
+            let rt = self.peek_ty(&Expr::Macro("__await".into(), vec![Expr::Var(n)]));
+            self.scopes.pop();
+            if let Some(rt) = rt.map(|rt| self.deep(&rt)).filter(|rt| !has_var(rt)) {
+                self.g.closure_defs.borrow_mut()[gid].ret = Some(rt);
+            }
+        }
+        if inits.is_empty() {
+            inits.push("._u = 0".into());
+        }
+        Ok((format!("({{ T_env_{0}* __fe = malloc(sizeof *__fe); *__fe = (T_env_{0}){{ {1} }}; __fe; }})", gid, inits.join(", ")), t))
+    }
+
+    // `x.await`: a future made by an async block runs its body here; any other value is already complete
+    pub fn await_value(&mut self, e: &Expr) -> R<(String, Ty)> {
+        let (c, t) = self.expr(e, None)?;
+        if let Ty::Closure(id) = self.resolve(&t) {
+            if id >= GLOBAL_CLOSURE && self.g.closure_defs.borrow()[id - GLOBAL_CLOSURE].future {
+                self.consume(e, &t);
+                let tmp = self.fresh("fut");
+                let (r, rt) = self.apply_global(id - GLOBAL_CLOSURE, &tmp, vec![])?;
+                return Ok((format!("({{ T_env_{}* {} = {}; {}; }})", id - GLOBAL_CLOSURE, tmp, c, r), rt));
+            }
+        }
+        Ok((c, t))
+    }
+
     // turn a local closure into one a generic callee can expand: capture the variables it uses by pointer
     pub fn export_closure(&mut self, id: usize) -> R<(String, Ty)> {
         let cs = self.closure_scope(id);
@@ -2790,6 +2942,7 @@ impl<'a> Fx<'a> {
 
     fn export_closure_in(&mut self, id: usize, mv: bool) -> R<(String, Ty)> {
         let (ps, body) = self.closures[id].clone();
+        let name = self.closure_name(id);
         let mut names = Vec::new();
         free_vars(&body, &mut names);
         let bound: Vec<String> = ps.iter().flat_map(|(p, _)| pat_names(p)).collect();
@@ -2829,7 +2982,7 @@ impl<'a> Fx<'a> {
         }
         let gid = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: ps, body, caps, ret: None });
+            defs.push(ClosureDef { params: ps, body, caps, ret: None, name, future: false, once: false });
             defs.len() - 1
         };
         let t = Ty::Closure(GLOBAL_CLOSURE + gid);
@@ -2846,6 +2999,8 @@ impl<'a> Fx<'a> {
         self.scopes.push(def.caps.iter().map(|(n, t)| (n.clone(), t.clone(), format!("(*{}->m_{})", env, n))).collect());
         self.closures.push((def.params.clone(), def.body.clone()));
         let id = self.closures.len() - 1;
+        self.closure_names.insert(id, def.name.clone());
+        self.async_once = def.once;
         let r = self.apply_closure(id, args);
         self.scopes.pop();
         r
@@ -2885,7 +3040,7 @@ impl<'a> Fx<'a> {
         // a dummy closure entry keeps units that spawn threads out of the lowering cache (names are per build)
         let k = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None });
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None, name: String::new(), future: false, once: false });
             defs.len() - 1
         };
         let env_t = format!("struct fl_tenv_{}", k);
@@ -2928,7 +3083,7 @@ impl<'a> Fx<'a> {
 
     // type a closure's body with the parameter types of a `Fn(A..) -> R` bound (a dry run: the code is dropped),
     // unify its result with R and write the now-known parameter types into the closure as annotations
-    pub fn closure_against_bound(&mut self, a: &Expr, bt: &Ty) -> Option<Expr> {
+    pub fn closure_against_bound(&mut self, a: &Expr, bt: &Ty, once: bool) -> Option<Expr> {
         let Ty::FnBox(pts, rt, _) = self.resolve(bt) else { return None };
         let (ps, body, var_id) = match a {
             Expr::Closure(ps, b) => (ps.clone(), (**b).clone(), None),
@@ -2946,6 +3101,14 @@ impl<'a> Fx<'a> {
         }
         self.closures.push((ps.clone(), body.clone()));
         let id = self.closures.len() - 1;
+        match var_id {
+            Some(v) => {
+                let nm = self.closure_name(v);
+                self.closure_names.insert(id, nm);
+            }
+            None => self.name_new_closure(id),
+        }
+        self.async_once = once;
         let saved_moved = self.moved.clone();
         let saved_unlocks = self.pending_unlocks.len();
         let args: Vec<(String, Ty)> = pts.iter().map(|t| ("0".to_string(), t.clone())).collect();
@@ -3220,6 +3383,15 @@ impl<'a> Fx<'a> {
         }
         // called directly (`f(a, b)`): the arguments were moved in, so the parameters end with the body
         let owned = std::mem::take(&mut self.closure_args_owned);
+        let once = std::mem::take(&mut self.async_once);
+        let nm = self.closure_name(id);
+        self.clo_stack.push((nm, once, self.scopes.len()));
+        let r = self.apply_closure_in(id, ps, body, args, owned, want);
+        self.clo_stack.pop();
+        r
+    }
+
+    fn apply_closure_in(&mut self, id: usize, ps: Vec<(Pat, Option<Ty>)>, body: Expr, args: Vec<(String, Ty)>, owned: bool, want: Option<Ty>) -> R<(String, Ty)> {
         self.scopes.push(self.closure_scope(id).unwrap_or_default());
         if owned {
             self.scopes.push(vec![]);
@@ -3951,6 +4123,17 @@ impl<'a> Fx<'a> {
                         ("poll", 1) => {
                             let (cxc, _) = self.expr(&args[0], None)?;
                             let t = self.deep(&t);
+                            // an async block's future: polling runs it to completion
+                            if let Ty::Closure(id) = t {
+                                if id >= GLOBAL_CLOSURE && self.g.closure_defs.borrow()[id - GLOBAL_CLOSURE].future {
+                                    let tmp = self.fresh("fut");
+                                    let (r, rt) = self.apply_global(id - GLOBAL_CLOSURE, &tmp, vec![])?;
+                                    let poll_t = Ty::App("Poll".into(), vec![rt.clone()]);
+                                    self.use_ty(&poll_t);
+                                    let v = if matches!(self.resolve(&rt), Ty::Unit | Ty::Never) { format!("{}; ({}){{ .tag = 0 }}", r, cty(&poll_t)) } else { format!("({}){{ .tag = 0, .u.v_Ready.m_0 = {} }}", cty(&poll_t), r) };
+                                    return Ok((format!("({{ (void)({}); T_env_{}* {} = *({}).m_pointer; {}; }})", cxc, id - GLOBAL_CLOSURE, tmp, bc, v), poll_t));
+                                }
+                            }
                             if self.resolve_method(&t, "poll")?.is_none() {
                                 let poll_t = Ty::App("Poll".into(), vec![t.clone()]);
                                 self.use_ty(&t);

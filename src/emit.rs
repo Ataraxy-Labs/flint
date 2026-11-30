@@ -38,6 +38,7 @@ pub fn rust_type_name(g: &Globals, t: &Ty) -> String {
             Ty::Str => if rb.next() == Some(true) { "&'_ str".into() } else { "&str".into() },
             Ty::Unit => "()".into(),
             Ty::Never => "!".into(),
+            Ty::Closure(id) if *id >= GLOBAL_CLOSURE && !g.closure_defs.borrow()[*id - GLOBAL_CLOSURE].name.is_empty() => g.closure_defs.borrow()[*id - GLOBAL_CLOSURE].name.clone(),
             Ty::String => "alloc::string::String".into(),
             Ty::Vec(i) => format!("alloc::vec::Vec<{}>", go(g, i, rb)),
             Ty::Opt(i) => format!("core::option::Option<{}>", go(g, i, rb)),
@@ -161,6 +162,9 @@ pub struct ClosureDef {
     pub body: Expr,
     pub caps: Vec<(String, Ty)>,
     pub ret: Option<Ty>,
+    pub name: String,  // its type name (`krate::main::{{closure}}`), "" if never asked
+    pub future: bool,  // an async block's future: awaiting or polling it runs the body
+    pub once: bool,    // handed to an `F: FnOnce` parameter (an async closure called so makes its by-move future)
 }
 
 pub const GLOBAL_CLOSURE: usize = 1 << 20;
@@ -2775,6 +2779,9 @@ pub struct Fx<'a> {
     pub sub: HashMap<String, Ty>,
     pub const_depth: usize,
     pub closures: Vec<(Vec<(Pat, Option<Ty>)>, Expr)>,
+    pub closure_names: HashMap<usize, String>, // local closure id -> type name
+    pub clo_stack: Vec<(String, bool, usize)>,  // closure bodies being expanded: (type name, called as FnOnce, scope depth)
+    pub async_once: bool,                       // the next closure expansion is an FnOnce call
     pub loops: Vec<LoopCtx>,
     pub reqs: Vec<(String, Vec<Ty>)>,
     pub helper_protos: Vec<String>,
@@ -2840,6 +2847,9 @@ impl<'a> Fx<'a> {
             sub,
             const_depth: 0,
             closures: vec![],
+            closure_names: HashMap::new(),
+            clo_stack: vec![],
+            async_once: false,
             loops: vec![],
             reqs: vec![],
             helper_protos: vec![],
@@ -4180,6 +4190,8 @@ impl<'a> Fx<'a> {
                                 let entry = self.closures[id].clone();
                                 self.closures.push(entry);
                                 let nid = self.closures.len() - 1;
+                                let nm = self.closure_name(id);
+                                self.closure_names.insert(nid, nm);
                                 let mut line = String::new();
                                 let mut ncaps = Vec::new();
                                 for (cn, ct, cc) in caps {
@@ -4255,6 +4267,7 @@ impl<'a> Fx<'a> {
                 if let (Expr::Closure(ps, body), Pat::Bind(n)) = (e, p) {
                     self.closures.push((ps.clone(), (**body).clone()));
                     let id = self.closures.len() - 1;
+                    self.name_new_closure(id);
                     let line = self.move_captures(id)?;
                     self.scopes.last_mut().unwrap().push((n.clone(), Ty::Closure(id), "0".into()));
                     return Ok(line);
@@ -4296,7 +4309,7 @@ impl<'a> Fx<'a> {
                     }
                     return Ok(format!("{};", c));
                 }
-                if let Ty::Closure(_) = rty {
+                if matches!(rty, Ty::Closure(id) if id < GLOBAL_CLOSURE) {
                     if let Pat::Bind(n) = p {
                         self.scopes.last_mut().unwrap().push((n.clone(), rty, "0".into()));
                     }
@@ -5425,6 +5438,7 @@ impl<'a> Fx<'a> {
             Expr::MCall(recv, m, targs, args) => self.method(recv, m, targs, args, expect)?,
             Expr::Closure(ps, body) => {
                 self.closures.push((ps.clone(), (**body).clone()));
+                self.name_new_closure(self.closures.len() - 1);
                 ("0".into(), Ty::Closure(self.closures.len() - 1))
             }
             Expr::Field(x, f) => {
@@ -9117,6 +9131,11 @@ impl<'a> Fx<'a> {
     fn mac(&mut self, name: &str, args: &[Expr]) -> R<(String, Ty)> {
         Ok(match name {
             "__move" => ("((void)0)".into(), Ty::Unit),
+            "__async" | "__async_cl" => match &args[0] {
+                Expr::Closure(ps, body) => self.make_future(ps, body, name == "__async_cl")?,
+                _ => return Err("an async block needs a body".into()),
+            },
+            "__await" => self.await_value(&args[0])?,
             "__location" => {
                 // a source position: one static Location per site
                 let (c, t) = self.expr(&args[0], None)?;
