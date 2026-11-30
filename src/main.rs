@@ -51,6 +51,7 @@ fn parse_args() -> Opts {
             exit(2)
         });
         let mut name = "main".to_string();
+        let mut version = "0.0.0".to_string();
         let mut section = String::new();
         for line in toml.lines() {
             let l = line.trim();
@@ -58,9 +59,22 @@ fn parse_args() -> Opts {
                 section = l.to_string();
             } else if section == "[package]" && l.starts_with("name") {
                 name = l.split('=').nth(1).unwrap_or("").trim().trim_matches('"').to_string();
+            } else if section == "[package]" && l.starts_with("version") {
+                // what cargo hands the compiler: env!("CARGO_PKG_VERSION") and friends
+                version = l.split('=').nth(1).unwrap_or("").trim().trim_matches('"').to_string();
             } else if section == "[dependencies]" && !l.is_empty() && !l.starts_with('#') {
                 eprintln!("flint: crates.io dependencies are not supported yet ({})", l);
                 exit(2);
+            }
+        }
+        let mut vp = version.split(|c: char| c == '.' || c == '-');
+        let (major, minor, patch) = (vp.next().unwrap_or("0").to_string(), vp.next().unwrap_or("0").to_string(), vp.next().unwrap_or("0").to_string());
+        let manifest = std::fs::canonicalize(&dir).unwrap_or(dir.clone());
+        for (k, v) in [("CARGO_PKG_NAME", name.clone()), ("CARGO_CRATE_NAME", name.replace('-', "_")), ("CARGO_PKG_VERSION", version.clone()),
+            ("CARGO_PKG_VERSION_MAJOR", major), ("CARGO_PKG_VERSION_MINOR", minor), ("CARGO_PKG_VERSION_PATCH", patch),
+            ("CARGO_MANIFEST_DIR", manifest.display().to_string())] {
+            if std::env::var(k).is_err() {
+                unsafe { std::env::set_var(k, v) };
             }
         }
         input = dir.join("src/main.rs");

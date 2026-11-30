@@ -4771,8 +4771,39 @@ impl<'a> Parser<'a> {
         }
         for n in names {
             let new = format!("{}::{}", path, n);
+            // a block inside the module that declares its own item `n` shadows the module's `n` in all of that block
+            let mut shadow = vec![false; close - open];
+            let mut stack: Vec<usize> = Vec::new();
+            for k in open + 1..close {
+                match &self.t[k] {
+                    Tok::P("{") => stack.push(k),
+                    Tok::P("}") => {
+                        stack.pop();
+                    }
+                    Tok::Ident(kw) if !stack.is_empty() && matches!(kw.as_str(), "fn" | "static" | "const") && self.t.get(k + 1) == Some(&Tok::Ident(n.clone())) && !matches!(self.t[k - 1], Tok::P("$")) => {
+                        let b = *stack.last().unwrap();
+                        // only an item directly in that block (not inside parentheses or brackets of an expression)
+                        let mut d = 0i32;
+                        let direct = (b + 1..k).all(|x| {
+                            match &self.t[x] {
+                                Tok::P("{") | Tok::P("(") | Tok::P("[") => d += 1,
+                                Tok::P("}") | Tok::P(")") | Tok::P("]") => d -= 1,
+                                _ => {}
+                            }
+                            true
+                        }) && d == 0;
+                        if direct {
+                            let e = b + tree_len(&self.t, b);
+                            for x in b..e.min(close) {
+                                shadow[x - open] = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             for k in open..close {
-                if skip[k - open] {
+                if skip[k - open] || shadow[k - open] {
                     continue;
                 }
                 if self.t[k] == Tok::Ident(n.clone()) {
@@ -4832,7 +4863,7 @@ impl<'a> Parser<'a> {
             }
             k += 1;
         }
-        for n in names {
+                for n in names {
             self.renames += 1;
             let new = format!("{}__in{}", n, self.renames);
             for k in open..close {
