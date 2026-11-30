@@ -916,13 +916,13 @@ pub fn cty(t: &Ty) -> String {
         Ty::Float(n) => if *n == "f32" { "float" } else { "double" }.into(),
         Ty::Bool => "bool".into(),
         Ty::Char => "uint32_t".into(),
-        Ty::Str => "const char*".into(),
+        Ty::Str => "fl_str".into(),
         Ty::Unit | Ty::Never => "void".into(),
         Ty::Named(n) => format!("S_{}", n),
         Ty::Ref(i, _) | Ty::Boxed(i) if unsized_app(i) => format!("T_dst_{}", mangle(i)),
         Ty::App(..) if unsized_app(t) => format!("T_dst_{}", mangle(t)),
         Ty::Ref(i, _) => match &**i {
-            Ty::Named(n) if n == "str" => "const char*".into(),
+            Ty::Named(n) if n == "str" => "fl_str".into(),
             Ty::Slice(e) => format!("T_sl_{}", mangle(e)),
             Ty::Formatter => "FILE*".into(),
             Ty::Dyn(_) => "fl_dyn".into(),
@@ -2639,6 +2639,10 @@ pub fn esc_c(s: &str) -> String {
     o
 }
 
+pub fn fl_str_lit(s: &str) -> String {
+    format!("((fl_str){{ \"{}\", {}ULL }})", esc_c(s), s.len())
+}
+
 #[derive(Default)]
 pub struct Spec {
     pub kind: char,                 // x X o b e E, or '\0'
@@ -3804,11 +3808,11 @@ impl<'a> Fx<'a> {
             }
         }
         match (&from, &to) {
-            (Ty::Str, Ty::Ref(i, _)) if matches!(self.resolve(i), Ty::Int("i8") | Ty::Int("u8")) => return Some(format!("(({})({}))", cty(&to), code)),
+            (Ty::Str, Ty::Ref(i, _)) if matches!(self.resolve(i), Ty::Int("i8") | Ty::Int("u8")) => return Some(format!("(({})(({}).p))", cty(&to), code)),
             (Ty::Ref(..), Ty::Str) => {
                 let (c, t) = self.deref_code(code, &from);
                 match self.resolve(&t) {
-                    Ty::String => Some(format!("({}).p", c)),
+                    Ty::String => Some(format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", c)),
                     Ty::Str => Some(c), // &&str -> &str
                     _ => None,
                 }
@@ -5370,7 +5374,7 @@ impl<'a> Fx<'a> {
             }
             Expr::Bool(b) => ((if *b { "true" } else { "false" }).into(), Ty::Bool),
             Expr::Char(c) => (format!("((uint32_t){})", c), Ty::Char),
-            Expr::Str(s) => (format!("\"{}\"", esc_c(s)), Ty::Str),
+            Expr::Str(s) => (fl_str_lit(s), Ty::Str),
             Expr::Var(n) => self.var(n, expect)?,
             Expr::Bin(op, l, r) => self.binop(op, l, r, expect)?,
             Expr::Un(op, x) => {
@@ -5780,8 +5784,8 @@ impl<'a> Fx<'a> {
                     (format!("({} = {})", lc, rc), Ty::Unit)
                 } else if *op == "+=" && matches!(self.resolve(&lt), Ty::String) {
                     let (rc, rt) = self.expr(r, Some(&Ty::Str))?;
-                    let rc = self.as_cstr(&rc, &rt)?;
-                    (format!("({{ const char* __t = {}; fl_str_push_str(&{}, __t, strlen(__t)); }})", rc, lc), Ty::Unit)
+                    let rc = self.as_flstr(&rc, &rt)?;
+                    (format!("({{ fl_str __t = {}; fl_str_push_str(&{}, __t.p, __t.len); }})", rc, lc), Ty::Unit)
                 } else {
                     let (lc2, lt2) = self.deref_code(&lc, &lt);
                     let (rc, rt) = self.expr(r, Some(&lt2))?;
@@ -6039,7 +6043,7 @@ impl<'a> Fx<'a> {
                         }
                     }
                     return Ok(match self.resolve(&t) {
-                        Ty::String => (format!("({}).p", c), Ty::Str),
+                        Ty::String => (format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", c), Ty::Str),
                         Ty::Str => (c, Ty::Str),
                         Ty::Vec(e) => {
                             let st = Ty::Ref(Box::new(Ty::Slice(e.clone())), *m);
@@ -6103,7 +6107,7 @@ impl<'a> Fx<'a> {
                 }
                 if self.resolve(&t) == Ty::Str && !m {
                     // &"lit" and &&str: keep a &&str
-                    let code = if is_lvalue(x) && !c.starts_with("({") { format!("(&{})", c) } else { format!("(&((const char*[1]){{ {} }})[0])", c) };
+                    let code = if is_lvalue(x) && !c.starts_with("({") { format!("(&{})", c) } else { format!("(&((fl_str[1]){{ {} }})[0])", c) };
                     return Ok((code, Ty::Ref(Box::new(Ty::Str), false)));
                 }
                 if matches!(self.resolve(&t), Ty::Unit) {
@@ -6213,7 +6217,7 @@ impl<'a> Fx<'a> {
                     Ty::Ptr(i, _) | Ty::Rc(i) if matches!(self.resolve(&i), Ty::Dyn(_)) => (c, *i),
                     Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) | Ty::Ptr(i, _) if unsized_app(&self.deep(&i)) => (c, *i),
                     Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) | Ty::Ptr(i, _) => (format!("(*{})", c), *i),
-                    Ty::String => (format!("({}).p", c), Ty::Str), // *String: str
+                    Ty::String => (format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", c), Ty::Str), // *String: str
                     Ty::Vec(e) => {
                         // *Vec / *Box<[T]>: the [T] value (its fat pointer)
                         let st = Ty::Ref(Box::new(Ty::Slice(e.clone())), true);
@@ -6329,7 +6333,11 @@ impl<'a> Fx<'a> {
                 };
                 // a slice pointer cast to another slice pointer type reinterprets it (handled below), it is not a coercion
                 let slice_to_slice = matches!(self.resolve(&t), Ty::Ref(ref i, _) if matches!(self.resolve(i), Ty::Slice(_)))
-                    && matches!(self.peek_ty(x).map(|f| self.resolve(&f)), Some(Ty::Ref(ref i, _) | Ty::Ptr(ref i, _)) if matches!(self.resolve(i), Ty::Slice(_)));
+                    && match self.peek_ty(x).map(|f| self.resolve(&f)) {
+                        Some(Ty::Str) => true,
+                        Some(Ty::Ref(ref i, _) | Ty::Ptr(ref i, _)) => matches!(self.resolve(i), Ty::Slice(_)),
+                        _ => false,
+                    };
                 let unsize = unsize && !slice_to_slice;
                 // a raw pointer operand: unsizing (*const [T; N] as *const [T], *const T as *const dyn Tr) where that
                 // coercion exists, the pointer cast rules below otherwise
@@ -6458,6 +6466,15 @@ impl<'a> Fx<'a> {
                         (c2, t.clone())
                     }
                     (Ty::Str, Ty::Str) => (c, t.clone()),
+                    // slice pointer <-> str pointer keeps both address and length metadata
+                    (Ty::Ref(fi, _), Ty::Str) if matches!(self.resolve(fi), Ty::Slice(_)) => {
+                        (format!("({{ __typeof__({0}) __sc = {0}; (fl_str){{ (const char*)__sc.p, __sc.len }}; }})", c), Ty::Str)
+                    }
+                    (Ty::Str, Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_)) => {
+                        let Ty::Slice(te) = self.resolve(ti) else { unreachable!() };
+                        self.use_ty(&t);
+                        (format!("({{ fl_str __sc = {0}; ({1}){{ ({2}*)__sc.p, __sc.len }}; }})", c, cty(&t), cty(&te)), t.clone())
+                    }
                     (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) && self.deep(fi) == self.deep(ti) => (c, t.clone()),
                     // a slice pointer to another element type keeps the address and the length
                     (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!((self.resolve(fi), self.resolve(ti)), (Ty::Slice(_), Ty::Slice(_))) => {
@@ -6492,10 +6509,17 @@ impl<'a> Fx<'a> {
                     (Ty::Ref(fi, _), Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) && std::mem::discriminant(&self.resolve(fi)) != std::mem::discriminant(&self.resolve(ti)) => {
                         return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t)));
                     }
-                    (Ty::Str | Ty::Int(_), Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) => {
+                    (Ty::Int(_), Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Slice(_) | Ty::Dyn(_)) => {
                         return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t)));
                     }
-                    (Ty::Ref(..) | Ty::Str | Ty::Int(_), Ty::Ref(..)) => {
+                    (Ty::Str, Ty::Ref(ti, _)) if matches!(self.resolve(ti), Ty::Dyn(_)) => {
+                        return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t)));
+                    }
+                    (Ty::Str, Ty::Ref(..)) => {
+                        let t = self.resolve(&t);
+                        (format!("(({})(({}).p))", cty(&t), c), t)
+                    }
+                    (Ty::Ref(..) | Ty::Int(_), Ty::Ref(..)) => {
                         // `as *const _`: the pointee comes from the source pointer
                         if let (Ty::Ref(fi, _), Ty::Ref(ti, _)) = (&from, &t) {
                             if matches!(self.resolve(ti), Ty::Var(_)) {
@@ -6505,7 +6529,8 @@ impl<'a> Fx<'a> {
                         let t = self.resolve(&t);
                         (format!("(({})({}))", cty(&t), c), t)
                     }
-                    (Ty::Ref(..) | Ty::Str, Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
+                    (Ty::Str, Ty::Int(_)) => (format!("(({})(uintptr_t)(({}).p))", cty(&t), c), t.clone()),
+                    (Ty::Ref(..), Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
                     (Ty::Named(n), Ty::Int(_)) if self.g.enums.get(n).map_or(false, |v| v.variants.iter().all(|x| x.1.is_empty())) => {
                         let d = &self.g.enums[n].discrs;
                         if enum_int_tag(self.g, n).is_some() || d.iter().enumerate().all(|(k, v)| *v == k as i64) {
@@ -6521,8 +6546,8 @@ impl<'a> Fx<'a> {
                     }
                     (Ty::FnPtr(..), Ty::Int(_)) => (format!("(({})(uintptr_t)({}))", cty(&t), c), t.clone()),
                     // `&string as &str` (deref coercion written as a cast)
-                    (Ty::String, Ty::Str) => (format!("((const char*)({}).p)", c), Ty::Str),
-                    (Ty::Ref(i, _), Ty::Str) if matches!(self.resolve(i), Ty::String) => (format!("((const char*)({})->p)", c), Ty::Str),
+                    (Ty::String, Ty::Str) => (format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", c), Ty::Str),
+                    (Ty::Ref(i, _), Ty::Str) if matches!(self.resolve(i), Ty::String) => (format!("({{ fl_string* __fs = {}; (fl_str){{ __fs->p, __fs->len }}; }})", c), Ty::Str),
                     _ => match self.coerce(&c, &from, &t) {
                         Some(cc) => (cc, t.clone()),
                         None => return Err(format!("cannot cast {} as {}", show(&self.deep(&from)), show(&t))),
@@ -6613,7 +6638,7 @@ impl<'a> Fx<'a> {
                         let ret = self.src_ty(&ret);
                         self.use_ty(&ret);
                         let parts = self.format(&f, args, "__ms")?;
-                        (format!("({{ __auto_type __wt = {0}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {1} fclose(__ms); {3} __wr = {2}(__wt, __mb); __wr; }})", tc, parts.join(" "), cname, cty(&ret)), ret)
+                        (format!("({{ __auto_type __wt = {0}; char* __mb = 0; size_t __ml = 0; FILE* __ms = open_memstream(&__mb, &__ml); {1} fclose(__ms); {3} __wr = {2}(__wt, (fl_str){{ __mb, __ml }}); __wr; }})", tc, parts.join(" "), cname, cty(&ret)), ret)
                     }
                     // io::Write for Vec<u8>: the formatted bytes are appended
                     Ty::Ref(i, true) if matches!(self.resolve(&i), Ty::Vec(ref e) if matches!(self.resolve(e), Ty::Int("u8") | Ty::Var(_))) => {
@@ -7291,12 +7316,12 @@ impl<'a> Fx<'a> {
             let as_str = |x: &Self, c: &str, t: &Ty| -> Option<String> {
                 match x.resolve(t) {
                     Ty::Str => Some(c.to_string()),
-                    Ty::String => Some(format!("({}).p", c)),
+                    Ty::String => Some(format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", c)),
                     _ => None,
                 }
             };
             if let (Some(a), Some(b)) = (as_str(self, &lc, &lt), as_str(self, &rc, &rt)) {
-                return Ok((format!("(strcmp({}, {}) {} 0)", a, b, op), Ty::Bool));
+                return Ok((format!("(fl_str_cmp({}, {}) {} 0)", a, b, op), Ty::Bool));
             }
             if matches!(op, "==" | "!=") {
                 let (a, b) = (self.fresh("ea"), self.fresh("eb"));
@@ -7344,8 +7369,8 @@ impl<'a> Fx<'a> {
             return Ok(r);
         }
         if op == "+" && matches!(self.resolve(&lt), Ty::String) {
-            let rcs = self.as_cstr(&rc, &rt)?;
-            return Ok((format!("({{ fl_string __s = {}; const char* __t = {}; fl_str_push_str(&__s, __t, strlen(__t)); __s; }})", lc, rcs), Ty::String));
+            let rcs = self.as_flstr(&rc, &rt)?;
+            return Ok((format!("({{ fl_string __s = {}; fl_str __t = {}; fl_str_push_str(&__s, __t.p, __t.len); __s; }})", lc, rcs), Ty::String));
         }
         let code = self.arith(op, &lc, &lt, &rc, &rt)?;
         Ok((code, lt))
@@ -7366,7 +7391,7 @@ impl<'a> Fx<'a> {
             }
         }
         if let (Ty::Str, Ty::String) = (&from, &to) {
-            return Ok(Some(format!("({{ const char* __t = {}; fl_str_from(__t, strlen(__t)); }})", c)));
+            return Ok(Some(format!("({{ fl_str __t = {}; fl_str_from(__t.p, __t.len); }})", c)));
         }
         let owner = match &to {
             Ty::Named(n) | Ty::App(n, _) => n.clone(),
@@ -7386,10 +7411,19 @@ impl<'a> Fx<'a> {
         Ok(None)
     }
 
-    pub fn as_cstr(&self, c: &str, t: &Ty) -> R<String> {
+    pub fn as_flstr(&self, c: &str, t: &Ty) -> R<String> {
         let (c, t) = self.deref_code(c, t);
         match self.resolve(&t) {
             Ty::Str => Ok(c),
+            Ty::String => Ok(format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", c)),
+            t => Err(format!("expected a string, found {}", show(&self.deep(&t)))),
+        }
+    }
+
+    pub fn as_cstr(&self, c: &str, t: &Ty) -> R<String> {
+        let (c, t) = self.deref_code(c, t);
+        match self.resolve(&t) {
+            Ty::Str => Ok(format!("fl_str_nul({})", c)),
             Ty::String => Ok(format!("({}).p", c)),
             t => Err(format!("expected a string, found {}", show(&self.deep(&t)))),
         }
@@ -7399,8 +7433,8 @@ impl<'a> Fx<'a> {
         let t = self.deep(t);
         Ok(match &t {
             Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool | Ty::FnPtr(..) => format!("({} == {})", a, b),
-            Ty::Str => format!("(strcmp({}, {}) == 0)", a, b),
-            Ty::String => format!("({0}.len == {1}.len && memcmp({0}.p, {1}.p, {0}.len) == 0)", a, b),
+            Ty::Str => format!("fl_str_eq({}, {})", a, b),
+            Ty::String => format!("({0}.len == {1}.len && ({0}.len == 0 || memcmp({0}.p, {1}.p, {0}.len) == 0))", a, b),
             Ty::Unit => "1".into(),
             Ty::Never => "1".into(), // never evaluated: the operand diverged
             Ty::Ref(i, _) | Ty::Rc(i) if matches!(**i, Ty::Slice(_)) => {
@@ -7521,8 +7555,8 @@ impl<'a> Fx<'a> {
             // floats: 99 when unordered (NaN), which partial comparisons treat as "none of < = >"
             Ty::Float(_) => format!("(({0} > {1}) - ({0} < {1}) + 99 * ({0} != {0} || {1} != {1}))", a, b),
             Ty::Int(_) | Ty::Char | Ty::Bool => format!("(({0} > {1}) - ({0} < {1}))", a, b),
-            Ty::Str => format!("fl_sgn(strcmp({}, {}))", a, b),
-            Ty::String => format!("fl_sgn(strcmp({}.p, {}.p))", a, b),
+            Ty::Str => format!("fl_str_cmp({}, {})", a, b),
+            Ty::String => format!("fl_str_cmp((fl_str){{ {0}.p, {0}.len }}, (fl_str){{ {1}.p, {1}.len }})", a, b),
             Ty::Unit => "0".into(),
             Ty::Ref(i, _) | Ty::Rc(i) if matches!(**i, Ty::Slice(_)) => {
                 let Ty::Slice(e) = &**i else { unreachable!() };
@@ -7794,6 +7828,12 @@ impl<'a> Fx<'a> {
         self.as_cstr(&c, &t)
     }
 
+    pub fn flstr_arg(&mut self, a: Option<&Expr>) -> R<String> {
+        let a = a.ok_or("expected a string")?;
+        let (c, t) = self.expr(a, Some(&Ty::Str))?;
+        self.as_flstr(&c, &t)
+    }
+
     pub fn receiver(&mut self, recv: &Expr, sk: SelfKind, owner_ty: &Ty) -> R<String> {
         let (mut c, t) = self.expr(recv, None)?;
         let mut t = self.resolve(&t);
@@ -7956,7 +7996,7 @@ impl<'a> Fx<'a> {
             Pat::Lit(e) => {
                 let (c, t) = self.expr(e, Some(&ty))?;
                 if let (Ty::String, Ty::Str) = (&ty, self.resolve(&t)) {
-                    conds.push(format!("(strcmp({}.p, {}) == 0)", code, c));
+                    conds.push(format!("fl_str_eq((fl_str){{ {0}.p, {0}.len }}, {1})", code, c));
                 } else {
                     let rt = self.resolve(&ty);
                     let lt = self.resolve(&t);
@@ -7973,7 +8013,7 @@ impl<'a> Fx<'a> {
                         conds.push(format!("({{ {0} {1} = {2}; {0} {3} = {4}; {5}; }})", cty(&st), a, sc, b, c, eq));
                     } else {
                         self.unify(&ty, &t, "pattern")?;
-                        conds.push(if rt == Ty::Str { format!("(strcmp({}, {}) == 0)", code, c) } else if matches!(rt, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool) { format!("({} == {})", code, c) } else {
+                        conds.push(if rt == Ty::Str { format!("fl_str_eq({}, {})", code, c) } else if matches!(rt, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool) { format!("({} == {})", code, c) } else {
                             let (a, b) = (self.fresh("la"), self.fresh("lb"));
                             let eq = self.eq_code(&a, &b, &rt)?;
                             format!("({{ {0} {1} = {2}; {0} {3} = {4}; {5}; }})", cty(&rt), a, code, b, c, eq)
@@ -8265,7 +8305,7 @@ impl<'a> Fx<'a> {
                         };
                         self.unify(&ty, &t, "pattern")?;
                         let rt = self.resolve(&ty);
-                        conds.push(if rt == Ty::Str { format!("(strcmp({}, {}) == 0)", code, c) } else if matches!(rt, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool) { format!("({} == {})", code, c) } else {
+                        conds.push(if rt == Ty::Str { format!("fl_str_eq({}, {})", code, c) } else if matches!(rt, Ty::Int(_) | Ty::Float(_) | Ty::Char | Ty::Bool) { format!("({} == {})", code, c) } else {
                             // a constant of a compound type compares by PartialEq
                             let (a, b) = (self.fresh("la"), self.fresh("lb"));
                             let eq = self.eq_code(&a, &b, &rt)?;
@@ -8811,13 +8851,11 @@ impl<'a> Fx<'a> {
             Ty::Bool => format!("fl_out({}, ({}) ? \"true\" : \"false\", {}, {}, {}, 0);", stream, c, w, al, fill),
             Ty::Char if sp.debug => format!("fl_dbg_char({}, {});", stream, c),
             Ty::Char => format!("{{ char __b[8]; fl_utf8(__b, {}); fl_out({}, __b, {}, {}, {}, 0); }}", c, stream, w, al, fill),
-            Ty::Str | Ty::String if sp.debug => format!("fl_dbg_str({}, {});", stream, if t == Ty::String { format!("({}).p", c) } else { c.to_string() }),
+            Ty::Str | Ty::String if sp.debug => format!("fl_dbg_str({}, {});", stream, if t == Ty::String { format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", c) } else { c.to_string() }),
             Ty::Str | Ty::String => {
-                let s = if t == Ty::String { format!("({}).p", c) } else { c.to_string() };
-                match sp.prec {
-                    Some(p) => format!("{{ char __b[{0}]; snprintf(__b, sizeof __b, \"%s\", {1}); fl_out({2}, __b, {3}, {4}, {5}, 0); }}", p * 4 + 1, s, stream, w, al, fill),
-                    None => format!("fl_out({}, {}, {}, {}, {}, 0);", stream, s, w, al, fill),
-                }
+                let s = if t == Ty::String { format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", c) } else { c.to_string() };
+                let prec = sp.prec.map(|p| p as i64).unwrap_or(-1);
+                format!("fl_out_str({}, {}, {}, {}, {}, {});", stream, s, w, al, fill, prec)
             }
             Ty::Ref(i, _) | Ty::Rc(i) if !matches!(**i, Ty::Slice(_)) => self.display_code(&format!("(*{})", c), i, sp, stream)?,
             Ty::Boxed(i) => self.display_code(&format!("(*{})", c), i, sp, stream)?,
@@ -9133,8 +9171,8 @@ impl<'a> Fx<'a> {
                 let (a, at) = self.deref_code(&a, &at);
                 let (b, bt) = self.deref_code(&b, &bt);
                 let (a, at, b, bt) = match (self.resolve(&at), self.resolve(&bt)) {
-                    (Ty::String, Ty::Str) => (format!("({}).p", a), Ty::Str, b, bt),
-                    (Ty::Str, Ty::String) => (a, at, format!("({}).p", b), Ty::Str),
+                    (Ty::String, Ty::Str) => (format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", a), Ty::Str, b, bt),
+                    (Ty::Str, Ty::String) => (a, at, format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", b), Ty::Str),
                     _ => (a, at, b, bt),
                 };
                 let (x, y) = (self.fresh("l"), self.fresh("r"));

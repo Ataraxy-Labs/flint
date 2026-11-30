@@ -137,7 +137,7 @@ impl<'a> Fx<'a> {
         let t = self.deep(t);
         Ok(match &t {
             Ty::Int(_) | Ty::Char | Ty::Bool => format!("fl_mix((uint64_t)({}))", c),
-            Ty::Str => format!("({{ const char* __hs = {}; fl_hash_bytes(__hs, strlen(__hs)); }})", c),
+            Ty::Str => format!("({{ fl_str __hs = {}; fl_hash_bytes(__hs.p, __hs.len); }})", c),
             Ty::String => format!("fl_hash_bytes(({0}).p, ({0}).len)", c),
             Ty::Unit => "0".into(),
             Ty::Ptr(..) => format!("((uint64_t)(uintptr_t)({}))", c),
@@ -249,7 +249,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
         let tmp = self.fresh("key");
         let k = self.resolve(k);
         if k == Ty::String && self.resolve(&t) == Ty::Str {
-            return Ok((format!("fl_string {} = fl_str_from({1}, strlen({1})); ", tmp, c), tmp));
+            return Ok((format!("fl_str {0}__s = {1}; fl_string {0} = fl_str_from({0}__s.p, {0}__s.len); ", tmp, c), tmp));
         }
         self.unify(&k, &t, "map key")?;
         Ok((format!("{} {} = {}; ", fty(&k), tmp, c), tmp))

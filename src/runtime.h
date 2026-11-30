@@ -126,22 +126,81 @@ static uint32_t fl_utf8_next(const char** p) {
   else if (c >= 0xC0) { c = ((c & 31) << 6) | (s[1] & 63); n = 2; }
   *p += n; return c;
 }
-static size_t fl_chars(const char* s) { size_t n = 0; for (; *s; s++) if ((*s & 0xC0) != 0x80) n++; return n; }
-static void fl_out(FILE* f, const char* s, int width, char align, char fill, int numeric) {
-  int len = (int)fl_chars(s); int pad = width > len ? width - len : 0;
-  if (fill == '0' && numeric) { if (*s == '-' || *s == '+') { fputc(*s, f); s++; } for (int i = 0; i < pad; i++) fputc('0', f); fputs(s, f); return; }
+typedef struct fl_str { const char* p; uint64_t len; } fl_str;
+static inline fl_str fl_str_cstr(const char* s) { fl_str r = { s ? s : "", s ? strlen(s) : 0 }; return r; }
+static inline char* fl_str_nul(fl_str s) { char* r = malloc(s.len + 1); if (s.len) memcpy(r, s.p, s.len); r[s.len] = 0; return r; }
+static inline int fl_str_eq(fl_str a, fl_str b) { return a.len == b.len && (a.len == 0 || memcmp(a.p, b.p, a.len) == 0); }
+static inline int fl_sgn(int x) { return (x > 0) - (x < 0); }
+static inline int fl_str_cmp(fl_str a, fl_str b) {
+  uint64_t n = a.len < b.len ? a.len : b.len;
+  int c = n ? memcmp(a.p, b.p, n) : 0;
+  return c ? fl_sgn(c) : (a.len > b.len) - (a.len < b.len);
+}
+static inline const char* fl_memmem(const char* h, size_t hn, const char* n, size_t nn) {
+  if (nn == 0) return h;
+  if (nn > hn) return 0;
+  for (size_t i = 0; i <= hn - nn; i++) if (h[i] == n[0] && memcmp(h + i, n, nn) == 0) return h + i;
+  return 0;
+}
+static inline int64_t fl_str_find(fl_str s, fl_str pat) {
+  const char* f = fl_memmem(s.p, s.len, pat.p, pat.len);
+  return f ? (int64_t)(f - s.p) : -1;
+}
+static inline int64_t fl_str_rfind(fl_str s, fl_str pat) {
+  if (pat.len == 0) return (int64_t)s.len;
+  if (pat.len > s.len) return -1;
+  for (uint64_t i = s.len - pat.len + 1; i-- > 0; ) if (memcmp(s.p + i, pat.p, pat.len) == 0) return (int64_t)i;
+  return -1;
+}
+static inline int fl_str_starts_with(fl_str s, fl_str p) { return s.len >= p.len && (p.len == 0 || memcmp(s.p, p.p, p.len) == 0); }
+static inline int fl_str_ends_with(fl_str s, fl_str p) { return s.len >= p.len && (p.len == 0 || memcmp(s.p + s.len - p.len, p.p, p.len) == 0); }
+static inline int fl_str_eq_ascii_ci(fl_str a, fl_str b) {
+  if (a.len != b.len) return 0;
+  for (uint64_t i = 0; i < a.len; i++) {
+    unsigned char x = (unsigned char)a.p[i], y = (unsigned char)b.p[i];
+    if (x >= 'A' && x <= 'Z') x += 32;
+    if (y >= 'A' && y <= 'Z') y += 32;
+    if (x != y) return 0;
+  }
+  return 1;
+}
+static size_t fl_chars_n(const char* s, uint64_t n) { size_t c = 0; for (uint64_t i = 0; i < n; i++) if ((s[i] & 0xC0) != 0x80) c++; return c; }
+static void fl_out_n(FILE* f, const char* s, uint64_t n, int width, char align, char fill, int numeric) {
+  int len = (int)fl_chars_n(s, n); int pad = width > len ? width - len : 0;
+  if (fill == '0' && numeric) { if (n && (*s == '-' || *s == '+')) { fputc(*s, f); s++; n--; } for (int i = 0; i < pad; i++) fputc('0', f); if (n) fwrite(s, 1, n, f); return; }
   int left = 0, right = 0;
   if (align == '<' || (align == 0 && !numeric)) right = pad; else if (align == '^') { left = pad / 2; right = pad - left; } else left = pad;
-  for (int i = 0; i < left; i++) fputc(fill ? fill : ' ', f); fputs(s, f); for (int i = 0; i < right; i++) fputc(fill ? fill : ' ', f);
+  for (int i = 0; i < left; i++) fputc(fill ? fill : ' ', f); if (n) fwrite(s, 1, n, f); for (int i = 0; i < right; i++) fputc(fill ? fill : ' ', f);
 }
-static void fl_dbg_str(FILE* f, const char* s) { fputc('"', f); for (; *s; s++) { if (*s == '"' || *s == '\\') { fputc('\\', f); fputc(*s, f); } else if (*s == '\n') fputs("\\n", f); else if (*s == '\t') fputs("\\t", f); else fputc(*s, f); } fputc('"', f); }
-static void fl_dbg_char(FILE* f, uint32_t c) { char b[8]; fputc('\'', f); if (c == '\'') fputs("\\'", f); else if (c == '\n') fputs("\\n", f); else if (c == '\\') fputs("\\\\", f); else { fl_utf8(b, c); fputs(b, f); } fputc('\'', f); }
+static void fl_out(FILE* f, const char* s, int width, char align, char fill, int numeric) { fl_out_n(f, s, strlen(s), width, align, fill, numeric); }
+static void fl_out_str(FILE* f, fl_str s, int width, char align, char fill, int prec) {
+  uint64_t n = s.len;
+  if (prec >= 0) {
+    const char* p = s.p; const char* end = s.p + s.len; int k = 0;
+    while (p < end && k < prec) { fl_utf8_next(&p); k++; }
+    n = (uint64_t)(p - s.p);
+  }
+  fl_out_n(f, s.p, n, width, align, fill, 0);
+}
+static void fl_dbg_str(FILE* f, fl_str s) {
+  fputc('"', f);
+  for (uint64_t i = 0; i < s.len; i++) {
+    unsigned char ch = (unsigned char)s.p[i];
+    if (ch == '"' || ch == '\\') { fputc('\\', f); fputc(ch, f); }
+    else if (ch == '\n') fputs("\\n", f);
+    else if (ch == '\t') fputs("\\t", f);
+    else if (ch == '\r') fputs("\\r", f);
+    else if (ch == '\0') fputs("\\0", f);
+    else fputc(ch, f);
+  }
+  fputc('"', f);
+}
+static void fl_dbg_char(FILE* f, uint32_t c) { char b[8]; fputc('\'', f); if (c == '\'') fputs("\\'", f); else if (c == '\n') fputs("\\n", f); else if (c == '\t') fputs("\\t", f); else if (c == '\r') fputs("\\r", f); else if (c == '\0') fputs("\\0", f); else if (c == '\\') fputs("\\\\", f); else { fl_utf8(b, c); fputs(b, f); } fputc('\'', f); }
 #define FL_SAT(T, LO, HI, v) ({ double __v = (v); __v != __v ? (T)0 : __v <= (double)(LO) ? (T)(LO) : __v >= (double)(HI) ? (T)(HI) : (T)__v; })
 static char fl_unit;
 #define FL_MAXU(a, b) ((a) > (b) ? (a) : (b))
 #define FL_MINU(a, b) ((a) < (b) ? (a) : (b))
 #define FL_UNITV(x) ((void)(x), (char)0)
-static inline int fl_sgn(int x) { return (x > 0) - (x < 0); }
 typedef struct fl_string { char* p; uint64_t len, cap; } fl_string;
 static void fl_str_reserve(fl_string* s, uint64_t extra) {
   if (s->len + extra + 1 <= s->cap) return;
@@ -149,18 +208,19 @@ static void fl_str_reserve(fl_string* s, uint64_t extra) {
   if (s->cap) { s->p = realloc(s->p, c); s->cap = c; return; } /* an owned buffer grows in place */
   char* n = malloc(c); if (s->len) memcpy(n, s->p, s->len); n[s->len] = 0; s->p = n; s->cap = c; /* cap 0: static or borrowed text */
 }
-static fl_string fl_str_from(const char* t, uint64_t n) { fl_string r; r.cap = n + 1; r.p = malloc(r.cap); memcpy(r.p, t, n); r.p[n] = 0; r.len = n; return r; }
+static fl_string fl_str_from(const char* t, uint64_t n) { fl_string r; r.cap = n + 1; r.p = malloc(r.cap); if (n) memcpy(r.p, t, n); r.p[n] = 0; r.len = n; return r; }
 static fl_string fl_str_new(void) { fl_string r = { (char*)"", 0, 0 }; return r; }
-static void fl_str_push_str(fl_string* s, const char* t, uint64_t n) { fl_str_reserve(s, n); memcpy(s->p + s->len, t, n); s->len += n; s->p[s->len] = 0; }
+static void fl_str_push_str(fl_string* s, const char* t, uint64_t n) { fl_str_reserve(s, n); if (n) memcpy(s->p + s->len, t, n); s->len += n; s->p[s->len] = 0; }
 static void fl_str_push(fl_string* s, uint32_t c) { char b[8]; int n = fl_utf8(b, c); fl_str_push_str(s, b, n); }
-static const char* fl_substr(const char* s, uint64_t a, uint64_t b) {
-  uint64_t n = strlen(s); if (a > b || b > n) { char m[128]; snprintf(m, sizeof m, "byte index %llu is out of bounds of string of length %llu", (unsigned long long)(b > n ? b : a), (unsigned long long)n); fl_panic(m); }
-  char* r = malloc(b - a + 1); memcpy(r, s + a, b - a); r[b - a] = 0; return r;
+static fl_str fl_substr(fl_str s, uint64_t a, uint64_t b) {
+  if (a > b || b > s.len) { char m[128]; snprintf(m, sizeof m, "byte index %llu is out of bounds of string of length %llu", (unsigned long long)(b > s.len ? b : a), (unsigned long long)s.len); fl_panic(m); }
+  fl_str r = { s.p + a, b - a }; return r;
 }
-static const char* fl_trim(const char* s, int left, int right) {
-  const char* a = s; if (left) while (*a == ' ' || (*a >= 9 && *a <= 13)) a++;
-  const char* e = a + strlen(a); if (right) while (e > a && (e[-1] == ' ' || (e[-1] >= 9 && e[-1] <= 13))) e--;
-  char* r = malloc(e - a + 1); memcpy(r, a, e - a); r[e - a] = 0; return r;
+static fl_str fl_trim(fl_str s, int left, int right) {
+  const char* a = s.p; const char* e = s.p + s.len;
+  if (left) while (a < e && (*a == ' ' || (*a >= 9 && *a <= 13))) a++;
+  if (right) while (e > a && (e[-1] == ' ' || (e[-1] >= 9 && e[-1] <= 13))) e--;
+  fl_str r = { a, (uint64_t)(e - a) }; return r;
 }
 static uint32_t fl_case(uint32_t c, int upper) {
   if (upper) {
@@ -182,44 +242,65 @@ static uint32_t fl_case(uint32_t c, int upper) {
   }
   return c;
 }
-static fl_string fl_str_map(const char* s, int upper) { fl_string r = fl_str_from("", 0); for (const char* q = s; *q; ) fl_str_push(&r, fl_case(fl_utf8_next(&q), upper)); return r; }
-static fl_string fl_str_map_ascii(const char* s, int upper) { fl_string r = fl_str_from(s, strlen(s)); for (char* p = r.p; *p; p++) { if (upper && *p >= 'a' && *p <= 'z') *p -= 32; if (!upper && *p >= 'A' && *p <= 'Z') *p += 32; } return r; }
-static fl_string fl_str_replace(const char* s, const char* a, const char* b) {
-  fl_string r = fl_str_new(); size_t na = strlen(a), nb = strlen(b);
-  if (!na) { fl_str_push_str(&r, s, strlen(s)); return r; }
-  for (const char* p = s; *p; ) { if (strncmp(p, a, na) == 0) { fl_str_push_str(&r, b, nb); p += na; } else { fl_str_push_str(&r, p, 1); p++; } }
-  if (!r.cap) r = fl_str_from("", 0); return r;
+static fl_string fl_str_map(fl_str s, int upper) { fl_string r = fl_str_from("", 0); const char* q = s.p; const char* end = s.p + s.len; while (q < end) fl_str_push(&r, fl_case(fl_utf8_next(&q), upper)); return r; }
+static fl_string fl_str_map_ascii(fl_str s, int upper) { fl_string r = fl_str_from(s.p, s.len); for (uint64_t i = 0; i < r.len; i++) { char* p = r.p + i; if (upper && *p >= 'a' && *p <= 'z') *p -= 32; if (!upper && *p >= 'A' && *p <= 'Z') *p += 32; } return r; }
+static fl_string fl_str_replace(fl_str s, fl_str a, fl_str b) {
+  fl_string r = fl_str_new();
+  if (!a.len) { fl_str_push_str(&r, s.p, s.len); return r; }
+  const char* p = s.p; const char* end = s.p + s.len;
+  while (p < end) {
+    if ((size_t)(end - p) >= a.len && memcmp(p, a.p, a.len) == 0) { fl_str_push_str(&r, b.p, b.len); p += a.len; }
+    else { fl_str_push_str(&r, p, 1); p++; }
+  }
+  if (!r.cap) r = fl_str_from("", 0);
+  return r;
 }
-static fl_string fl_str_repeat(const char* s, uint64_t n) { fl_string r = fl_str_from("", 0); size_t k = strlen(s); for (uint64_t i = 0; i < n; i++) fl_str_push_str(&r, s, k); return r; }
+static fl_string fl_str_repeat(fl_str s, uint64_t n) { fl_string r = fl_str_from("", 0); for (uint64_t i = 0; i < n; i++) fl_str_push_str(&r, s.p, s.len); return r; }
 typedef struct fl_parsed { uint8_t ok; long long i; unsigned long long u; double f; } fl_parsed;
-static fl_parsed fl_parse_int(const char* s, long long lo, long long hi) {
-  fl_parsed r = {0}; const char* p = s; if (*p == '+' || *p == '-') p++; if (!*p) return r;
-  for (const char* q = p; *q; q++) if (*q < '0' || *q > '9') return r;
-  errno = 0; char* e; long long v = strtoll(s, &e, 10); if (errno || *e || v < lo || v > hi) return r; r.ok = 1; r.i = v; return r;
+static fl_parsed fl_parse_int(fl_str s, long long lo, long long hi) {
+  fl_parsed r = {0};
+  if (s.len == 0 || s.len >= 64) return r;
+  char buf[64]; memcpy(buf, s.p, s.len); buf[s.len] = 0;
+  const char* p = buf; if (*p == '+' || *p == '-') p++; if (p == buf + s.len) return r;
+  for (const char* q = p; q < buf + s.len; q++) if (*q < '0' || *q > '9') return r;
+  errno = 0; char* e; long long v = strtoll(buf, &e, 10); if (errno || e != buf + s.len || v < lo || v > hi) return r; r.ok = 1; r.i = v; return r;
 }
-static fl_parsed fl_parse_uint(const char* s, unsigned long long hi) {
-  fl_parsed r = {0}; const char* p = s; if (*p == '+') p++; if (!*p) return r;
-  for (const char* q = p; *q; q++) if (*q < '0' || *q > '9') return r;
-  errno = 0; char* e; unsigned long long v = strtoull(p, &e, 10); if (errno || *e || v > hi) return r; r.ok = 1; r.u = v; return r;
+static fl_parsed fl_parse_uint(fl_str s, unsigned long long hi) {
+  fl_parsed r = {0};
+  if (s.len == 0 || s.len >= 64) return r;
+  char buf[64]; memcpy(buf, s.p, s.len); buf[s.len] = 0;
+  const char* p = buf; if (*p == '+') p++; if (p == buf + s.len) return r;
+  for (const char* q = p; q < buf + s.len; q++) if (*q < '0' || *q > '9') return r;
+  errno = 0; char* e; unsigned long long v = strtoull(p, &e, 10); if (errno || e != buf + s.len || v > hi) return r; r.ok = 1; r.u = v; return r;
 }
-static fl_parsed fl_parse_float32(const char* s) { fl_parsed r = {0}; if (!*s || *s == ' ') return r; char* e; float v = strtof(s, &e); if (*e) return r; r.ok = 1; r.f = v; return r; }
-static fl_parsed fl_parse_float(const char* s) { fl_parsed r = {0}; if (!*s || *s == ' ') return r; char* e; double v = strtod(s, &e); if (*e) return r; r.ok = 1; r.f = v; return r; }
+static fl_parsed fl_parse_float32(fl_str s) {
+  fl_parsed r = {0};
+  if (!s.len || s.p[0] == ' ' || memchr(s.p, 0, s.len)) return r;
+  char* b = fl_str_nul(s); char* e; float v = strtof(b, &e); int ok = (e == b + s.len); free(b);
+  if (!ok) return r; r.ok = 1; r.f = v; return r;
+}
+static fl_parsed fl_parse_float(fl_str s) {
+  fl_parsed r = {0};
+  if (!s.len || s.p[0] == ' ' || memchr(s.p, 0, s.len)) return r;
+  char* b = fl_str_nul(s); char* e; double v = strtod(b, &e); int ok = (e == b + s.len); free(b);
+  if (!ok) return r; r.ok = 1; r.f = v; return r;
+}
 static void* fl_grow(void* p, uint64_t* cap, uint64_t need, size_t el) {
   if (need <= *cap) return p; uint64_t c = *cap ? *cap * 2 : 4; while (c < need) c *= 2; void* n = realloc(p, c * el); *cap = c; return n;
 }
-typedef struct fl_strs { const char** p; uint64_t len, cap; } fl_strs;
-static void fl_strs_push(fl_strs* v, const char* s, uint64_t n) { v->p = fl_grow(v->p, &v->cap, v->len + 1, sizeof *v->p); char* c = malloc(n + 1); memcpy(c, s, n); c[n] = 0; v->p[v->len++] = c; }
-static fl_strs fl_split(const char* s, const char* pat) {
-  fl_strs v = {0}; size_t k = strlen(pat);
-  if (!k) { fl_strs_push(&v, "", 0); for (const char* p = s; *p; ) { const char* q = p; fl_utf8_next(&q); fl_strs_push(&v, p, q - p); p = q; } fl_strs_push(&v, "", 0); return v; }
-  const char* p = s; const char* f;
-  while ((f = strstr(p, pat))) { fl_strs_push(&v, p, f - p); p = f + k; }
-  fl_strs_push(&v, p, strlen(p)); return v;
+typedef struct fl_strs { fl_str* p; uint64_t len, cap; } fl_strs;
+static void fl_strs_push(fl_strs* v, const char* s, uint64_t n) { v->p = fl_grow(v->p, &v->cap, v->len + 1, sizeof *v->p); v->p[v->len++] = (fl_str){ s, n }; }
+static fl_strs fl_split(fl_str s, fl_str pat) {
+  fl_strs v = {0}; const char* end = s.p + s.len;
+  if (!pat.len) { fl_strs_push(&v, "", 0); for (const char* p = s.p; p < end; ) { const char* q = p; fl_utf8_next(&q); fl_strs_push(&v, p, (uint64_t)(q - p)); p = q; } fl_strs_push(&v, "", 0); return v; }
+  const char* p = s.p; const char* f;
+  while ((f = fl_memmem(p, (size_t)(end - p), pat.p, pat.len))) { fl_strs_push(&v, p, (uint64_t)(f - p)); p = f + pat.len; }
+  fl_strs_push(&v, p, (uint64_t)(end - p)); return v;
 }
-static fl_strs fl_split_char(const char* s, uint32_t c) { char b[8]; fl_utf8(b, c); return fl_split(s, b); }
-static fl_strs fl_split_ws(const char* s) {
-  fl_strs v = {0}; const char* p = s;
-  for (;;) { while (*p == ' ' || (*p >= 9 && *p <= 13)) p++; if (!*p) break; const char* q = p; while (*q && !(*q == ' ' || (*q >= 9 && *q <= 13))) q++; fl_strs_push(&v, p, q - p); p = q; }
+static fl_strs fl_split_char(fl_str s, uint32_t c) { char b[8]; int n = fl_utf8(b, c); return fl_split(s, (fl_str){ b, (uint64_t)n }); }
+static fl_strs fl_split_ws(fl_str s) {
+  fl_strs v = {0}; const char* p = s.p; const char* end = s.p + s.len;
+  for (;;) { while (p < end && (*p == ' ' || (*p >= 9 && *p <= 13))) p++; if (p >= end) break; const char* q = p; while (q < end && !(*q == ' ' || (*q >= 9 && *q <= 13))) q++; fl_strs_push(&v, p, (uint64_t)(q - p)); p = q; }
   return v;
 }
 static fl_string fl_char_escape(uint32_t c, int kind) {
@@ -230,32 +311,33 @@ static fl_string fl_char_escape(uint32_t c, int kind) {
   else snprintf(b, sizeof b, "\\u{%x}", c);
   return fl_str_from(b, strlen(b));
 }
-static fl_string fl_str_escape(const char* s, int kind) {
+static fl_string fl_str_escape(fl_str s, int kind) {
   fl_string r = fl_str_new();
-  const char* p = s;
-  while (*p) {
+  const char* p = s.p; const char* end = s.p + s.len;
+  while (p < end) {
     uint32_t c = fl_utf8_next(&p);
     fl_string e = fl_char_escape(c, kind);
     fl_str_push_str(&r, e.p, e.len);
   }
   return r;
 }
-static fl_strs fl_split_ascii_ws(const char* s) {
-  fl_strs v = {0}; const char* p = s;
+static fl_strs fl_split_ascii_ws(fl_str s) {
+  fl_strs v = {0}; const char* p = s.p; const char* end = s.p + s.len;
   #define FL_AWS(c) ((c) == ' ' || (c) == '\t' || (c) == '\n' || (c) == '\f' || (c) == '\r')
-  for (;;) { while (FL_AWS(*p)) p++; if (!*p) break; const char* q = p; while (*q && !FL_AWS(*q)) q++; fl_strs_push(&v, p, q - p); p = q; }
+  for (;;) { while (p < end && FL_AWS(*p)) p++; if (p >= end) break; const char* q = p; while (q < end && !FL_AWS(*q)) q++; fl_strs_push(&v, p, (uint64_t)(q - p)); p = q; }
   #undef FL_AWS
   return v;
 }
-static fl_strs fl_lines(const char* s) {
-  fl_strs v = {0}; const char* p = s;
-  while (*p) { const char* q = strchr(p, '\n'); size_t n = q ? (size_t)(q - p) : strlen(p); size_t m = n; if (m && p[m - 1] == '\r') m--; fl_strs_push(&v, p, m); if (!q) break; p = q + 1; }
+static fl_strs fl_lines(fl_str s) {
+  fl_strs v = {0}; const char* p = s.p; const char* end = s.p + s.len;
+  while (p < end) { const char* q = memchr(p, '\n', (size_t)(end - p)); size_t n = q ? (size_t)(q - p) : (size_t)(end - p); size_t m = n; if (m && p[m - 1] == '\r') m--; fl_strs_push(&v, p, (uint64_t)m); if (!q) break; p = q + 1; }
   return v;
 }
 typedef struct fl_cps { uint32_t* p; uint64_t* off; uint64_t len; } fl_cps;
-static fl_cps fl_codepoints(const char* s) {
-  size_t n = strlen(s); fl_cps r; r.p = malloc((n + 1) * sizeof *r.p); r.off = malloc((n + 1) * sizeof *r.off); r.len = 0;
-  for (const char* q = s; *q; ) { r.off[r.len] = q - s; r.p[r.len++] = fl_utf8_next(&q); }
+static fl_cps fl_codepoints(fl_str s) {
+  fl_cps r; r.p = malloc((s.len + 1) * sizeof *r.p); r.off = malloc((s.len + 1) * sizeof *r.off); r.len = 0;
+  const char* q = s.p; const char* end = s.p + s.len;
+  while (q < end) { r.off[r.len] = (uint64_t)(q - s.p); r.p[r.len++] = fl_utf8_next(&q); }
   return r;
 }
 static void fl_range_check(uint64_t a, uint64_t b, uint64_t n) {
