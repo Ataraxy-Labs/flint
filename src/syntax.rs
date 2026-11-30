@@ -531,7 +531,8 @@ pub enum Ty {
     Map(Box<Ty>, Box<Ty>, bool), // HashMap / BTreeMap (sorted)
     Set(Box<Ty>, bool),          // HashSet / BTreeSet
     Dyn(String),                 // dyn Trait (only behind & or Box)
-    Rc(Box<Ty>),                 // Rc / Arc: a shared heap pointer (resolves to &mut T; clone copies the pointer)
+    Rc(Box<Ty>),                 // Rc / Arc: ref-counted shared heap pointer
+    Weak(Box<Ty>),               // Weak<T>: weak reference to an Rc / Arc box (null when empty)
     Assoc(Box<Ty>, String),      // an associated type: <T as Trait>::Name, Self::Item
     ArrayN(Box<Ty>, Box<Ty>),    // [T; N] with a const-generic length (Param N / Var / Named("#k"))
     FnPtr(Vec<Ty>, Box<Ty>),     // fn(A) -> R
@@ -2172,13 +2173,12 @@ impl<'a> Parser<'a> {
             "AtomicI32" => Ty::Int("i32"),
             "AtomicBool" => Ty::Bool,
             "Sender" | "Receiver" | "SyncSender" => Ty::Rc(Box::new(Ty::Vec(Box::new(self.type_args()?.remove(0))))),
-            "JoinHandle" => Ty::Rc(Box::new(Ty::App("JoinHandle".into(), vec![self.type_args()?.remove(0)]))),
+            "JoinHandle" => Ty::Ref(Box::new(Ty::App("JoinHandle".into(), vec![self.type_args()?.remove(0)])), true),
             "Duration" => Ty::Int("u64"), // microseconds
             "ExitCode" => Ty::Int("u8"),  // std::process::ExitCode: the exit status
             // VecDeque and LinkedList are Vecs (front operations shift)
             "VecDeque" | "LinkedList" if self.is("<") && !self.struct_names.contains(&short) => Ty::Vec(Box::new(self.type_args()?.remove(0))),
-            // Weak<T>: the same pointer as Rc<T> (null when empty)
-            "Weak" if self.is("<") && !self.struct_names.contains(&short) => Ty::Rc(Box::new(self.type_args()?.remove(0))),
+            "Weak" if self.is("<") && !self.struct_names.contains(&short) => Ty::Weak(Box::new(self.type_args()?.remove(0))),
             _ if self.gparams.iter().any(|g| *g == short) => Ty::Param(short),
             _ => {
                 if self.is("<") {
@@ -2728,6 +2728,7 @@ impl<'a> Parser<'a> {
                         Ty::Vec(x) => Ty::Vec(r(x)),
                         Ty::Boxed(x) => Ty::Boxed(r(x)),
                         Ty::Rc(x) => Ty::Rc(r(x)),
+                        Ty::Weak(x) => Ty::Weak(r(x)),
                         Ty::Ref(x, m) => Ty::Ref(r(x), *m),
                         Ty::Array(x, k) => Ty::Array(r(x), *k),
                         t => t.clone(),
@@ -5822,7 +5823,7 @@ impl<'a> Parser<'a> {
             Ty::Bool => (1, 1),
             Ty::Char => (4, 4),
             Ty::Unit => (0, 1),
-            Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) => match &**i {
+            Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) | Ty::Weak(i) => match &**i {
                 Ty::Slice(_) | Ty::Str | Ty::Dyn(_) => (16, 8),
                 _ => (8, 8),
             },
@@ -6541,6 +6542,7 @@ pub fn type_key(t: &Ty) -> String {
         Ty::Slice(_) => "slice".into(),
         Ty::Boxed(i) => format!("Box_{}", type_key(i)),
         Ty::Ref(i, _) | Ty::Rc(i) => type_key(i),
+        Ty::Weak(_) => "Weak".into(),
         Ty::Ptr(..) => "ptr".into(),
         Ty::Map(..) => "HashMap".into(),
         Ty::Set(..) => "HashSet".into(),
@@ -6634,6 +6636,7 @@ pub fn subst_params(t: &Ty, m: &HashMap<String, Ty>) -> Ty {
         Ty::Ptr(i, mu) => Ty::Ptr(Box::new(r(i)), *mu),
         Ty::Slice(i) => Ty::Slice(Box::new(r(i))),
         Ty::Rc(i) => Ty::Rc(Box::new(r(i))),
+        Ty::Weak(i) => Ty::Weak(Box::new(r(i))),
         Ty::Map(a, b, so) => Ty::Map(Box::new(r(a)), Box::new(r(b)), *so),
         Ty::Set(a, so) => Ty::Set(Box::new(r(a)), *so),
         Ty::FnPtr(ps, ret) => Ty::FnPtr(ps.iter().map(r).collect(), Box::new(r(ret))),
