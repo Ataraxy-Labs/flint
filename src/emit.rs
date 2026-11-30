@@ -159,6 +159,7 @@ pub struct ClosureDef {
     pub params: Vec<(Pat, Option<Ty>)>,
     pub body: Expr,
     pub caps: Vec<(String, Ty)>,
+    pub ret: Option<Ty>,
 }
 
 pub const GLOBAL_CLOSURE: usize = 1 << 20;
@@ -368,6 +369,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     structs.entry("Mutex".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("lk".into(), Ty::Int("u32")), ("val".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("JoinHandle".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("th".into(), Ty::Int("u64")), ("res".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("IoError".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec![], fields: vec![("code".into(), Ty::Int("i32"))], tuple: false });
+    structs.entry("File".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec![], fields: vec![("f".into(), Ty::Int("u64"))], tuple: false });
     let mut enums = HashMap::new();
     for e in &p.enums {
         if structs.contains_key(&e.name) || enums.insert(e.name.clone(), EnumDef { discrs: e.discrs.clone(), copy: e.copy, generics: e.generics.clone(), variants: e.variants.clone() }).is_some() {
@@ -458,6 +460,8 @@ pub fn globals(p: &Program) -> R<Globals> {
                 }
                 f.params = f.params.iter().map(|(p, t)| (p.clone(), subst(t, &sub))).collect();
                 f.ret = subst(&f.ret, &sub);
+                f.fn_bounds = f.fn_bounds.iter().map(|(p, t)| (p.clone(), subst(t, &sub))).collect();
+                f.assoc_bounds = f.assoc_bounds.iter().map(|(p, a, t)| (p.clone(), a.clone(), subst(t, &sub))).collect();
                 // `self: Box<Self>`: a method of Box<Target>
                 f.self_ty = Some(if boxed { Ty::Boxed(Box::new(target.clone())) } else { target.clone() });
                 let mut gen = ig.clone();
@@ -579,6 +583,7 @@ pub fn globals(p: &Program) -> R<Globals> {
         assoc.entry((k, n)).or_insert((t, vec![], target));
     }
     assoc.entry(("FlIter".into(), "Item".into())).or_insert((Ty::Param("T".into()), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
+    assoc.entry(("FlIter".into(), "IntoIter".into())).or_insert((Ty::App("FlIter".into(), vec![Ty::Param("T".into())]), vec!["T".into()], Ty::App("FlIter".into(), vec![Ty::Param("T".into())])));
     // blanket impls: `impl<T: A + B> Tr for T`
     let blanket: Vec<(String, Vec<String>)> = p
         .impls
@@ -1104,9 +1109,12 @@ pub fn norm_assoc(g: &Globals, t: &Ty) -> Ty {
             let b0 = r(b);
             let (b, gat_args) = gat_split(&b0);
             if !has_var(&b) && !gat_args.iter().any(has_var) {
-                let key = crate::syntax::type_key(&assoc_base(&b));
+                let base = assoc_base(&b);
+                let key = crate::syntax::type_key(&base);
                 if !g.assoc.contains_key(&(key.clone(), n.clone())) {
                     match (&b, n.as_str()) {
+                        (Ty::Int(_), "Err") => return Ty::Named("ParseIntError".into()),
+                        (Ty::Float(_), "Err") => return Ty::Named("ParseFloatError".into()),
                         (Ty::Boxed(i) | Ty::Rc(i) | Ty::Ref(i, _), "Target") => return r(i),
                         (Ty::String, "Target") => return Ty::Str,
                         (Ty::Vec(e), "Target") => return Ty::Slice(Box::new(r(e))),
@@ -1114,10 +1122,40 @@ pub fn norm_assoc(g: &Globals, t: &Ty) -> Ty {
                         _ => {}
                     }
                 }
-                if let Some((at, ig, target)) = g.assoc.get(&(key, n.clone())).or_else(|| g.assoc.get(&("__any".to_string(), n.clone()))) {
+                if n == "Output" {
+                    match &b {
+                        Ty::FnPtr(_, ret, _) | Ty::FnBox(_, ret, _) => return r(ret),
+                        Ty::Closure(id) if *id >= GLOBAL_CLOSURE => {
+                            if let Some(rt) = g.closure_defs.borrow()[*id - GLOBAL_CLOSURE].ret.clone() {
+                                return r(&rt);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let (mkey, entry) = match g.assoc.get(&(key.clone(), n.clone())) {
+                    Some(e) => (key.clone(), Some(e)),
+                    None if matches!(base, Ty::Boxed(_)) => match g.assoc.get(&("Box___any".to_string(), n.clone())) {
+                        Some(e) => ("Box___any".to_string(), Some(e)),
+                        None => ("__any".to_string(), g.assoc.get(&("__any".to_string(), n.clone()))),
+                    },
+                    None => ("__any".to_string(), g.assoc.get(&("__any".to_string(), n.clone()))),
+                };
+                if let Some((at, ig, target)) = entry {
                     let mut map: HashMap<String, Ty> = HashMap::new();
                     assoc_match(target, &b, &mut map);
                     gat_bind(ig, &gat_args, &mut map);
+                    let bs = crate::syntax::IMPL_ASSOC_BOUNDS.lock().unwrap().get(&mkey).cloned();
+                    if let Some(bs) = bs {
+                        for (pn, an, pat) in &bs {
+                            if let Some(pt) = map.get(pn).cloned() {
+                                let actual = norm_assoc(g, &Ty::Assoc(Box::new(pt), an.clone()));
+                                if !matches!(actual, Ty::Assoc(..)) {
+                                    crate::ext::match_ty(pat, &actual, &mut map);
+                                }
+                            }
+                        }
+                    }
                     let out = subst(at, &map);
                     if &out != t {
                         return r(&out);
@@ -1963,6 +2001,24 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         let cn = n.replace("::", "__");
         let dt = x.deep(t);
         if matches!(dt, Ty::Ref(..)) && cty(&dt).ends_with('*') && !has_var(&dt) {
+            // forward-declare any non-generic functions referenced by this static-inline const initializer
+            for f in &p.funcs {
+                if f.generics.is_empty() {
+                    let fc = fname(&f.name);
+                    if c.contains(&fc) {
+                        let mut f2 = f.clone();
+                        f2.params = f2.params.iter().map(|(q, pt)| (q.clone(), norm_assoc(g, pt))).collect();
+                        f2.ret = norm_assoc(g, &f2.ret);
+                        let mut pdefs = Vec::new();
+                        let mut pseen = HashSet::new();
+                        for pt in f2.params.iter().map(|q| &q.1).chain(std::iter::once(&f2.ret)) {
+                            composite_defs(pt, g, &mut pdefs, &mut pseen);
+                        }
+                        h.push_str(&pdefs.concat());
+                        h.push_str(&format!("{};\n", proto_of(&f2, &HashMap::new(), &fc)));
+                    }
+                }
+            }
             // a const reference is one promoted value with one address, shared by every unit (weak symbol)
             // the promoted value moves to the heap: a compound literal in the initializer dies when it returns
             let init = if c.contains("[1]){") { format!("({{ {0} __p0 = ({1}); {0} __h = malloc(sizeof *__h ? sizeof *__h : 1); memcpy(__h, __p0, sizeof *__h); __h; }})", cty(&dt), c) } else { format!("({})", c) };
@@ -2298,6 +2354,12 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
         let mut tv = x.tvars.borrow_mut();
         for id in 1..=n {
             tv.entry(id).or_insert(Ty::Unit);
+        }
+    }
+    for (gid, br) in std::mem::take(&mut x.pending_clo_rets) {
+        let rt = x.norm_ty(&x.deep(&br));
+        if !has_var(&rt) {
+            g.closure_defs.borrow_mut()[gid].ret = Some(rt);
         }
     }
     let mut body = body;
@@ -2724,6 +2786,7 @@ pub struct Fx<'a> {
     pub clo_expect: Option<Ty>,    // what the next inlined closure's body is expected to produce (a map feeding collect::<Vec<X>>())
     pub recv_exact: bool,          // the next method receiver is already the exact `self` argument (probing chose the impl and the adjustment)
     pub assoc_later: RefCell<Vec<(Ty, Ty)>>, // `<_ as Tr>::N` against a type before its base is known: checked again once the body is typed
+    pub pending_clo_rets: Vec<(usize, Ty)>,  // global closures whose return type still had vars at the call site: settled at fn end
     pub cur_fn: String,            // the Rust name of the function currently being lowered
     pub cur_mod: String,           // the module the function being lowered was declared in ("" at the crate root)
     pub ret_label: Option<String>, // `return` inside an inlined closure body breaks out of this labeled block
@@ -2791,7 +2854,7 @@ impl<'a> Fx<'a> {
             closure_args_owned: false,
             ext_temps: None,
             pending_free: None, rc_fresh: false, rc_owned: HashSet::new(), rc_made: HashSet::new(),
-            ret_label: None, cur_fn: String::new(), cur_mod: String::new(), assoc_later: RefCell::new(vec![]), recv_exact: false, clo_expect: None,
+            ret_label: None, cur_fn: String::new(), cur_mod: String::new(), assoc_later: RefCell::new(vec![]), pending_clo_rets: vec![], recv_exact: false, clo_expect: None,
             ret_base: 0,
             move_caps: HashMap::new(),
         }
@@ -2947,7 +3010,7 @@ impl<'a> Fx<'a> {
 
     pub fn use_ty(&mut self, t: &Ty) {
         match t {
-            Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) | Ty::App(..) | Ty::Slice(_) | Ty::Map(..) | Ty::Set(..) => self.used.push(t.clone()),
+            Ty::Var(_) | Ty::Tuple(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..) | Ty::Vec(_) | Ty::App(..) | Ty::Slice(_) | Ty::Map(..) | Ty::Set(..) => self.used.push(t.clone()),
             Ty::Closure(id) if *id >= GLOBAL_CLOSURE => self.used.push(t.clone()),
             Ty::FnPtr(..) | Ty::FnBox(..) => self.used.push(t.clone()),
             Ty::Rc(i) | Ty::Ptr(i, _) if !matches!(**i, Ty::Slice(_)) => {
@@ -3231,6 +3294,8 @@ impl<'a> Fx<'a> {
                 (Ty::Boxed(i) | Ty::Rc(i) | Ty::Ref(i, _), "Target") => return Some((**i).clone()),
                 (Ty::String, "Target") => return Some(Ty::Str),
                 (Ty::Vec(e), "Target") => return Some(Ty::Slice(e.clone())),
+                (Ty::Int(_), "Err") => return Some(Ty::Named("ParseIntError".into())),
+                (Ty::Float(_), "Err") => return Some(Ty::Named("ParseFloatError".into())),
                 _ => {}
             }
         }
@@ -3266,10 +3331,42 @@ impl<'a> Fx<'a> {
                 return Some(if n == "Item" { it } else { Ty::App("FlIter".into(), vec![it]) });
             }
         }
-        let (at, ig, target) = self.g.assoc.get(&(key.clone(), n.to_string())).or_else(|| self.g.assoc.get(&("__any".to_string(), n.to_string())))?.clone();
+        if n == "Output" {
+            match &b {
+                Ty::FnPtr(_, ret, _) | Ty::FnBox(_, ret, _) => return Some((**ret).clone()),
+                Ty::Closure(id) if *id >= GLOBAL_CLOSURE => {
+                    if let Some(rt) = self.g.closure_defs.borrow()[*id - GLOBAL_CLOSURE].ret.clone() {
+                        return Some(rt);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let base = assoc_base(&b);
+        let (mkey, (at, ig, target)) = match self.g.assoc.get(&(key.clone(), n.to_string())) {
+            Some(e) => (key.clone(), e.clone()),
+            None if matches!(base, Ty::Boxed(_)) => match self.g.assoc.get(&("Box___any".to_string(), n.to_string())) {
+                Some(e) => ("Box___any".to_string(), e.clone()),
+                None => ("__any".to_string(), self.g.assoc.get(&("__any".to_string(), n.to_string()))?.clone()),
+            },
+            None => ("__any".to_string(), self.g.assoc.get(&("__any".to_string(), n.to_string()))?.clone()),
+        };
         let mut map: HashMap<String, Ty> = HashMap::new();
         assoc_match(&target, &b, &mut map);
         gat_bind(&ig, &gat_args, &mut map);
+        let bs = crate::syntax::IMPL_ASSOC_BOUNDS.lock().unwrap().get(&mkey).cloned();
+        if let Some(bs) = bs {
+            for (pn, an, pat) in &bs {
+                if let Some(pt) = map.get(pn).cloned() {
+                    if let Some(actual) = self.assoc_of(&pt, an) {
+                        let actual = self.norm_ty(&actual);
+                        if !matches!(actual, Ty::Assoc(..)) {
+                            crate::ext::match_ty(pat, &actual, &mut map);
+                        }
+                    }
+                }
+            }
+        }
         Some(subst(&at, &map))
     }
 
@@ -5879,9 +5976,14 @@ impl<'a> Fx<'a> {
                 }
             }
             Expr::Try(x) => {
-                let (c, t) = self.expr(x, None)?;
-                let t = self.resolve(&t);
                 let ret = self.resolve(&self.ret.clone());
+                let inner_exp = match (&ret, expect) {
+                    (Ty::Res(..), Some(e)) => Some(Ty::Res(Box::new(e.clone()), Box::new(self.new_var()))),
+                    (Ty::Opt(_), Some(e)) => Some(Ty::Opt(Box::new(e.clone()))),
+                    _ => None,
+                };
+                let (c, t) = self.expr(x, inner_exp.as_ref())?;
+                let t = self.norm_ty(&self.resolve(&t));
                 let tmp = self.fresh("try");
                 match (&t, &ret) {
                     (Ty::Opt(i), Ty::Opt(_)) => (format!("({{ {} {} = {}; if (!{}) return {}; {}; }})", cty(&t), tmp, c, opt_is(&cty(&t), &tmp), opt_none(&cty(&ret)), opt_val(&cty(&t), &tmp)), (**i).clone()),

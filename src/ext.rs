@@ -584,6 +584,16 @@ impl<'a> Fx<'a> {
                 }
             }
             let (c, ct) = self.expr_coerce(a, p)?;
+            if let (Some(Ty::FnPtr(_, br, _) | Ty::FnBox(_, br, _)), Ty::Closure(id)) = (bound.as_ref().map(|b| self.resolve(b)), self.resolve(&ct)) {
+                if id >= GLOBAL_CLOSURE {
+                    let rt = self.deep(&br);
+                    if !has_var(&rt) {
+                        self.g.closure_defs.borrow_mut()[id - GLOBAL_CLOSURE].ret = Some(rt);
+                    } else {
+                        self.pending_clo_rets.push((id - GLOBAL_CLOSURE, *br));
+                    }
+                }
+            }
             // an iterator for an `Iterator<Item = X>`-bounded parameter: the bound settles its item type
             if let Some(Ty::App(bn, ba)) = bound.as_ref().map(|b| self.resolve(b)) {
                 if bn == "FlIter" {
@@ -1643,11 +1653,15 @@ impl<'a> Fx<'a> {
             }
             ("panic::catch_unwind" | "catch_unwind", 1) if !self.g.funcs.contains_key(name) => {
                 // a landing pad: a panic inside the call longjmps back here and yields Err
-                let f = self.callable(&args[0])?;
+                let arg0 = match &args[0] {
+                    Expr::Call(cn, _, ca) if ca.len() == 1 && (cn == "AssertUnwindSafe" || cn.ends_with("::AssertUnwindSafe")) => &ca[0],
+                    e => e,
+                };
+                let f = self.callable(arg0)?;
                 let (c, t) = self.invoke(&f, vec![])?;
                 let rt = Ty::Res(Box::new(t.clone()), Box::new(Ty::Unit));
                 self.use_ty(&rt);
-                let v = if matches!(self.resolve(&t), Ty::Unit) { format!("({}, 0)", c) } else { c };
+                let v = if matches!(self.resolve(&t), Ty::Unit | Ty::Never) { format!("({}, 0)", c) } else { c };
                 (format!("({{ {0} __cu; int __cd = fl_catch_depth++; if (setjmp(fl_catch_bufs[__cd]) == 0) {{ __cu = ({0}){{ .tag = 0, .u.ok = {1} }}; fl_catch_depth = __cd; }} else {{ fl_catch_depth = __cd; __cu = ({0}){{ .tag = 1 }}; }} __cu; }})", cty(&rt), v), rt)
             }
             ("panic::AssertUnwindSafe" | "AssertUnwindSafe", 1) if !self.g.structs.contains_key("AssertUnwindSafe") => self.expr(&args[0], expect)?,
@@ -1810,6 +1824,12 @@ impl<'a> Fx<'a> {
                 let rt = Ty::Opt(Box::new(Ty::String));
                 self.use_ty(&rt);
                 (format!("({{ const char* __v = getenv({}); __v ? {} : {}; }})", k, opt_some(&cty(&rt), "fl_str_from(__v, strlen(__v))"), opt_none(&cty(&rt))), rt)
+            }
+            ("File::open" | "fs::File::open", 1) => {
+                let path = self.str_arg(Some(&args[0]))?;
+                let rt = Ty::Res(Box::new(Ty::Named("File".into())), Box::new(Ty::Named("IoError".into())));
+                self.use_ty(&rt);
+                (format!("({{ FILE* __fp = fopen({}, \"r\"); __fp ? ({1}){{ .tag = 0, .u.ok = {{ .m_f = (uint64_t)(uintptr_t)__fp }} }} : ({1}){{ .tag = 1, .u.err = {{ 1 }} }}; }})", path, cty(&rt)), rt)
             }
             ("fs::read_to_string", 1) => {
                 let path = self.str_arg(Some(&args[0]))?;
@@ -2513,7 +2533,7 @@ impl<'a> Fx<'a> {
         }
         let k = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![] });
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None });
             defs.len() - 1
         };
         let env_t = format!("struct fl_cenv_{}", k);
@@ -2578,7 +2598,7 @@ impl<'a> Fx<'a> {
         let (pts, rt) = (pts.clone(), (**rt).clone());
         let k = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![] });
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None });
             defs.len() - 1
         };
         let env_t = format!("T_env_{}", gid);
@@ -2676,7 +2696,7 @@ impl<'a> Fx<'a> {
         }
         let gid = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: ps, body, caps });
+            defs.push(ClosureDef { params: ps, body, caps, ret: None });
             defs.len() - 1
         };
         let t = Ty::Closure(GLOBAL_CLOSURE + gid);
@@ -2732,7 +2752,7 @@ impl<'a> Fx<'a> {
         // a dummy closure entry keeps units that spawn threads out of the lowering cache (names are per build)
         let k = {
             let mut defs = self.g.closure_defs.borrow_mut();
-            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![] });
+            defs.push(ClosureDef { params: vec![], body: Expr::Bool(false), caps: vec![], ret: None });
             defs.len() - 1
         };
         let env_t = format!("struct fl_tenv_{}", k);
@@ -4015,6 +4035,7 @@ impl<'a> Fx<'a> {
             other => return Err(format!("cannot store an iterator of {}", show(&other))),
         };
         let it = Ty::App("FlIter".into(), vec![el.clone()]);
+        self.use_ty(&el);
         self.use_ty(&vt);
         self.use_ty(&it);
         Ok((format!("({{ {0} __mv = {1}; ({2}){{ .m_v = __mv, .m_lo = 0, .m_hi = __mv.len }}; }})", cty(&vt), vc, cty(&it)), it))
@@ -5282,7 +5303,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     }
                 }
             }
-            (Ty::Named(n), _, _) if n == "Stdin" || n == "Stdout" => {
+            (Ty::Named(n), _, _) if n == "Stdin" || n == "Stdout" || n == "File" => {
                 let rt_io = |x: &mut Self, ok: Ty| -> Ty {
                     let rt = Ty::Res(Box::new(ok), Box::new(Ty::Named("IoError".into())));
                     x.use_ty(&rt);
@@ -5298,7 +5319,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     ("read_to_string", 1) => {
                         let (s, _) = self.expr_coerce(&args[0], &Ty::Ref(Box::new(Ty::String), true))?;
                         let rt = rt_io(self, Ty::Int("usize"));
-                        (format!("({{ fl_string* __s = {}; fl_string __a = fl_read_all(stdin); fl_str_push_str(__s, __a.p, __a.len); ({}){{ .tag = 0, .u.ok = __a.len }}; }})", s, cty(&rt)), rt)
+                        let fp = if n == "File" { format!("(FILE*)(uintptr_t)({}).m_f", c) } else { "stdin".into() };
+                        (format!("({{ fl_string* __s = {}; fl_string __a = fl_read_all({}); fl_str_push_str(__s, __a.p, __a.len); ({}){{ .tag = 0, .u.ok = __a.len }}; }})", s, fp, cty(&rt)), rt)
                     }
                     ("flush", 0) => {
                         let rt = rt_io(self, Ty::Unit);
