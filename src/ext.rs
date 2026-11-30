@@ -1972,7 +1972,9 @@ impl<'a> Fx<'a> {
                 (c, Ty::Int("u8"))
             }
             ("thread::yield_now", 0) => ("sched_yield()".into(), Ty::Unit),
-            ("hint::unreachable_unchecked", 0) => ("__builtin_unreachable()".into(), Ty::Never),
+            // a busy-wait hint: nothing to do in portable C beyond a compiler barrier
+            ("hint::spin_loop" | "std::hint::spin_loop" | "core::hint::spin_loop" | "sync::atomic::spin_loop_hint" | "std::sync::atomic::spin_loop_hint", 0) => ("__asm__ __volatile__(\"\" ::: \"memory\")".into(), Ty::Unit),
+            ("hint::unreachable_unchecked" | "intrinsics::unreachable" | "std::intrinsics::unreachable" | "core::intrinsics::unreachable" | "std::hint::unreachable_unchecked" | "core::hint::unreachable_unchecked", 0) => ("__builtin_unreachable()".into(), Ty::Never),
             ("ptr::eq", 2) => {
                 let (a, _) = self.expr(&args[0], None)?;
                 let (b, _) = self.expr(&args[1], None)?;
