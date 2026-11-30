@@ -172,6 +172,17 @@ impl<'a> Fx<'a> {
 
     // body of the per-type hash helper: combine fields
     pub fn hash_fields(&mut self, c: &str, t: &Ty) -> R<String> {
+        if let Some((hname, mut gargs)) = self.resolve_method(t, "hash")? {
+            if self.g.funcs.get(&hname).map_or(false, |f| f.trait_name.as_deref() == Some("Hash") && f.params.len() == 1) {
+                if let Some(last) = gargs.last_mut() {
+                    if matches!(self.resolve(last), Ty::Var(_)) {
+                        *last = Ty::Named("FlHasher".into());
+                    }
+                }
+                let cname = self.request(&hname, &gargs);
+                return Ok(format!("S_FlHasher __hs = {{ .m_state = 0xcbf29ce484222325ULL }}; {}(v, &__hs); return __hs.m_state;", cname));
+            }
+        }
         let mut s = String::from("uint64_t __h = 17; ");
         if let Some((fs, _)) = struct_fields(self.g, t) {
             for (f, ft) in &fs {
@@ -220,9 +231,21 @@ impl<'a> Fx<'a> {
             "static int64_t {p}_find({ct}* m, {kt}* key);\nstatic void {p}_rehash({ct}* m, uint64_t icap);\nstatic int64_t {p}_put({ct}* m, {kt} key, {vt} val, int* existed);\nstatic int {p}_del({ct}* m, {kt}* key, {vt}* out);\n"
         );
         self.helper_protos.push(format!("#ifndef HP_{p}\n#define HP_{p}\n{protos}#endif\n"));
-        let hk = self.hash_code("(*key)", &k)?;
-        let hj = self.hash_code("m->k[j]", &k)?;
-        let hn = self.hash_code("key", &k)?;
+        let (hk, hj, hn) = if sorted {
+            let (hd, hp, hb) = (self.helper_done.clone(), self.helper_protos.len(), self.helper_bodies.len());
+            match self.hash_code("(*key)", &k) {
+                Ok(hk) => (hk, self.hash_code("m->k[j]", &k)?, self.hash_code("key", &k)?),
+                Err(_) => {
+                    // BTreeMap / BTreeSet only require K: Ord, not K: Hash
+                    self.helper_done = hd;
+                    self.helper_protos.truncate(hp);
+                    self.helper_bodies.truncate(hb);
+                    ("0ULL".into(), "0ULL".into(), "0ULL".into())
+                }
+            }
+        } else {
+            (self.hash_code("(*key)", &k)?, self.hash_code("m->k[j]", &k)?, self.hash_code("key", &k)?)
+        };
         let eq = self.eq_code("m->k[e]", "(*key)", &k)?;
         let place = if sorted {
             let c = self.cmp_code("m->k[__p]", "key", &k)?;
