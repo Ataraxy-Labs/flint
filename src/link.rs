@@ -821,17 +821,37 @@ impl Linker {
     }
 }
 
-pub fn link(crates_in: &[CrateIn]) -> Result<String, String> {
+impl Linker {
+    // a crate's source and tokens are only held while it is being scanned or written: the whole build's
+    // expanded source never sits in memory at once
+    fn load(&mut self, c: usize, path: &str) -> Result<(), String> {
+        let src = std::fs::read_to_string(path).map_err(|e| format!("{}: {}", path, e))?;
+        let src = if src.contains("\r\n") { src.replace("\r\n", "\n") } else { src };
+        let lx = lex(&src).map_err(|e| format!("{}: {}", self.crates[c].name, e))?;
+        let cr = &mut self.crates[c];
+        cr.src = src;
+        cr.toks = lx.toks;
+        cr.pos = lx.pos;
+        Ok(())
+    }
+
+    fn unload(&mut self, c: usize) {
+        let cr = &mut self.crates[c];
+        cr.src = String::new();
+        cr.toks = Vec::new();
+        cr.pos = Vec::new();
+    }
+}
+
+pub fn link(crates_in: &[CrateIn], out_path: &str) -> Result<(), String> {
+    use std::io::Write;
     let mut l = Linker { crates: vec![], mods: vec![], defs: vec![], block_mods: HashMap::new(), def_at: HashMap::new(), variant_at: HashSet::new(), cache: Default::default(), busy: Default::default() };
     let mut key_ix: HashMap<String, usize> = HashMap::new();
     for ci in crates_in {
-        let src = std::fs::read_to_string(&ci.path).map_err(|e| format!("{}: {}", ci.path, e))?;
-        let src = if src.contains("\r\n") { src.replace("\r\n", "\n") } else { src };
-        let lx = lex(&src).map_err(|e| format!("{}: {}", ci.name, e))?;
         let c = l.crates.len();
         let root = l.new_mod(c, None, vec![], false);
         key_ix.insert(ci.key.clone(), c);
-        l.crates.push(Crate { name: ci.name.clone(), edition: ci.edition, src, toks: lx.toks, pos: lx.pos, root, externs: HashMap::new() });
+        l.crates.push(Crate { name: ci.name.clone(), edition: ci.edition, src: String::new(), toks: vec![], pos: vec![], root, externs: HashMap::new() });
     }
     for (c, ci) in crates_in.iter().enumerate() {
         for (alias, k) in &ci.externs {
@@ -841,9 +861,11 @@ pub fn link(crates_in: &[CrateIn]) -> Result<String, String> {
         }
     }
     for c in 0..l.crates.len() {
+        l.load(c, &crates_in[c].path)?;
         let root = l.crates[c].root;
         let n = l.crates[c].toks.len();
         l.collect(c, root, 0, n);
+        l.unload(c);
     }
     // unique names: an item keeps its name unless another item anywhere has it too, or std has it
     let mut count: HashMap<&str, usize> = HashMap::new();
@@ -891,21 +913,28 @@ pub fn link(crates_in: &[CrateIn]) -> Result<String, String> {
         l.defs[d].global = g;
     }
     // pass 2: emit
-    let mut out = String::new();
+    let tmp = format!("{}.tmp{}", out_path, std::process::id());
+    let f = std::fs::File::create(&tmp).map_err(|e| format!("{}: {}", tmp, e))?;
+    let mut out = std::io::BufWriter::new(f);
     let mut seen_externs: HashSet<String> = HashSet::new();
     for c in 0..l.crates.len() {
+        l.load(c, &crates_in[c].path)?;
         let mut top: Vec<String> = Vec::new();
         let root = l.crates[c].root;
         let n = l.crates[c].toks.len();
         let mut e = Emitter { l: &l, c, top: &mut top, generics: vec![], locals: vec![], seen_externs: &mut seen_externs };
         e.items(root, 0, n);
-        out.push_str(&format!("// ---- crate {} ----\n", l.crates[c].name));
+        let w = |out: &mut std::io::BufWriter<std::fs::File>, s: &str| out.write_all(s.as_bytes()).map_err(|e| format!("{}: {}", out_path, e));
+        w(&mut out, &format!("// ---- crate {} ----\n", l.crates[c].name))?;
         for s in top {
-            out.push_str(&s);
-            out.push('\n');
+            w(&mut out, &s)?;
+            w(&mut out, "\n")?;
         }
+        l.unload(c);
     }
-    Ok(out)
+    out.flush().map_err(|e| format!("{}: {}", out_path, e))?;
+    drop(out);
+    std::fs::rename(&tmp, out_path).map_err(|e| format!("{}: {}", out_path, e))
 }
 
 struct Emitter<'a> {
@@ -1386,13 +1415,8 @@ pub fn main(args: &[String]) {
             _ => {}
         }
     }
-    match link(&crates) {
-        Ok(s) => {
-            if let Err(e) = std::fs::write(&out, s) {
-                eprintln!("flint link: {}: {}", out, e);
-                std::process::exit(1)
-            }
-        }
+    match link(&crates, &out) {
+        Ok(()) => {}
         Err(e) => {
             eprintln!("flint link: {}", e);
             std::process::exit(1)
