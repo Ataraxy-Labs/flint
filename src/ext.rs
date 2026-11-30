@@ -3622,6 +3622,18 @@ impl<'a> Fx<'a> {
 
     // ---- methods
     pub fn method(&mut self, recv: &Expr, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>) -> R<(String, Ty)> {
+        // slice::get_unchecked(_mut)(i or range): the element / subslice without the bounds check (in-bounds is the
+        // caller's promise, so the checked index computes the same value)
+        if matches!(m, "get_unchecked" | "get_unchecked_mut") && args.len() == 1 {
+            let mut rt = self.peek_ty(recv).map(|t| self.deep(&t));
+            while let Some(Ty::Ref(i, _)) = rt {
+                rt = Some(*i);
+            }
+            if matches!(rt, Some(Ty::Array(..) | Ty::Slice(_) | Ty::Vec(_) | Ty::Str | Ty::String)) {
+                let ix = Expr::Index(Box::new(Expr::Deref(Box::new(Expr::Ref(m.ends_with("_mut"), Box::new(recv.clone()))))), Box::new(args[0].clone()));
+                return self.expr(&Expr::Ref(m.ends_with("_mut"), Box::new(ix)), expect);
+            }
+        }
         // a temporary Option / Result with a destructor that is only looked at (`f().is_ok()`, `f().as_ref()`):
         // it lives until the enclosing statement ends
         if self.defer_temps.is_some() && matches!(m, "is_ok" | "is_err" | "is_some" | "is_none" | "as_ref" | "as_mut" | "as_deref" | "as_deref_mut") && args.is_empty() && matches!(recv, Expr::Call(..) | Expr::MCall(..) | Expr::CallE(..)) {
