@@ -1270,7 +1270,31 @@ impl<'a> Emitter<'a> {
             return if g != first { Some((1, g.clone())) } else { None };
         }
         let prev = if j > 0 { t.get(j - 1) } else { None };
-        if is_p(prev, ".") || is_p(prev, "::") || matches!(prev, Some(Tok::Ident(k)) if matches!(k.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "type" | "mod" | "let" | "const" | "static" | "macro_rules")) {
+        // an attribute's name (`#[doc = ..]`, which every doc comment becomes) is never a path to an item
+        if is_p(prev, "[") && (is_p(t.get(j.wrapping_sub(2)), "#") || (is_p(t.get(j.wrapping_sub(2)), "!") && is_p(t.get(j.wrapping_sub(3)), "#"))) {
+            return None;
+        }
+        // `::krate::path` from the root (what `$crate::` becomes in another crate): resolve the first segment as an
+        // extern crate; the leading `::` stays, so only a path into std is rewritten (to `::std::..`)
+        let kw_before = matches!(t.get(j.wrapping_sub(2)), Some(Tok::Ident(k)) if matches!(k.as_str(), "impl" | "for" | "mut" | "dyn" | "as" | "in" | "return" | "where" | "const" | "static" | "let" | "move" | "unsafe" | "else" | "match" | "if" | "while" | "use" | "pub" | "crate" | "type" | "break"));
+        if is_p(prev, "::") && (kw_before || !matches!(t.get(j.wrapping_sub(2)), Some(Tok::Ident(_)) | Some(Tok::P(">")) | Some(Tok::P(">>")) | Some(Tok::P(")")))) {
+            let krate = self.l.mods[m].krate;
+            // `$crate` of a macro from a crate this one does not depend on directly is printed by that crate's name
+            let by_name = || self.l.crates.iter().position(|c| c.name == first).map(|dc| Res::Module(self.l.crates[dc].root));
+            if let Some(r) = self.l.extern_prelude(krate, first).or_else(by_name) {
+                if !matches!(r, Res::Std(_)) {
+                    if let Some((n, rep)) = self.finish_path(m, j, to, r) {
+                        if rep.starts_with("std::") {
+                            return Some((n, rep));
+                        }
+                    }
+                }
+            }
+            return None;
+        }
+        // `*const Arc` is a pointer type, not the definition of a const named Arc
+        let ptr_const = matches!(prev, Some(Tok::Ident(k)) if k == "const") && is_p(t.get(j.wrapping_sub(2)), "*");
+        if is_p(prev, ".") || is_p(prev, "::") || (!ptr_const && matches!(prev, Some(Tok::Ident(k)) if matches!(k.as_str(), "fn" | "struct" | "enum" | "union" | "trait" | "type" | "mod" | "let" | "const" | "static" | "macro_rules"))) {
             return None;
         }
         // `let mut x` / `ref mut x` bind; `&mut T` / `*mut T` are types
@@ -1301,7 +1325,7 @@ impl<'a> Emitter<'a> {
             // a local shadows only values: `let mut ucred = ucred { .. }` and `size_of::<ucred>()` name the type
             // `{` after the name is a struct literal only where an expression starts (`= ucred {`, `(ucred {`),
             // not after `if` / `match` / `in` / an operator, where it opens a block
-            let lit = is_p(next, "{") && matches!(prev, Some(Tok::P("=")) | Some(Tok::P("(")) | Some(Tok::P(",")) | Some(Tok::P("[")) | Some(Tok::P("{")) | Some(Tok::P(";")) | Some(Tok::P("=>")));
+            let lit = is_p(next, "{") && matches!(prev, Some(Tok::P("=")) | Some(Tok::P("(")) | Some(Tok::P(",")) | Some(Tok::P("[")) | Some(Tok::P("{")) | Some(Tok::P(";")) | Some(Tok::P("=>")) | Some(Tok::P(":")));
             let type_pos = lit
                 || matches!(prev, Some(Tok::P("<")) | Some(Tok::P("->")) | Some(Tok::P("<<")))
                 || matches!(prev, Some(Tok::Ident(k)) if matches!(k.as_str(), "as" | "dyn" | "impl"))

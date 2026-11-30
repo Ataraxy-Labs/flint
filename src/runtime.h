@@ -561,6 +561,30 @@ static int fl_run(char** argv, int capture, fl_string* out, fl_string* err, int3
   *code = WIFEXITED(st) ? WEXITSTATUS(st) : -1 - (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
   return 0;
 }
+// spawn argv[0] with each of stdin/stdout/stderr inherited (0), piped (1) or /dev/null (2); the parent's ends of
+// the pipes go to fds[0..3] (-1 where not piped), the child's pid to *pid. 0 or the errno.
+static int fl_spawn(char** argv, int mi, int mo, int me, int* fds, int32_t* pid_out) {
+  int p[3][2] = { { -1, -1 }, { -1, -1 }, { -1, -1 } }; int modes[3] = { mi, mo, me };
+  posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
+  for (int k = 0; k < 3; k++) {
+    fds[k] = -1;
+    if (modes[k] == 1) {
+      if (pipe(p[k])) { int e = errno; posix_spawn_file_actions_destroy(&fa); return e; }
+      int ce = k == 0 ? p[k][0] : p[k][1];
+      posix_spawn_file_actions_adddup2(&fa, ce, k); posix_spawn_file_actions_addclose(&fa, p[k][0]); posix_spawn_file_actions_addclose(&fa, p[k][1]);
+    } else if (modes[k] == 2) posix_spawn_file_actions_addopen(&fa, k, "/dev/null", k == 0 ? O_RDONLY : O_WRONLY, 0);
+  }
+  pid_t pid; int e = posix_spawnp(&pid, argv[0], &fa, 0, argv, environ);
+  posix_spawn_file_actions_destroy(&fa);
+  for (int k = 0; k < 3; k++) if (modes[k] == 1) {
+    int ce = k == 0 ? p[k][0] : p[k][1], pe = k == 0 ? p[k][1] : p[k][0];
+    close(ce);
+    if (e) close(pe); else { fds[k] = pe; fcntl(pe, F_SETFD, FD_CLOEXEC); }
+  }
+  if (e) return e;
+  *pid_out = pid;
+  return 0;
+}
 extern int fl_chan_lk; extern int fl_threads_running;
 static inline void fl_chan_acquire(void) { while (__atomic_exchange_n(&fl_chan_lk, 1, __ATOMIC_ACQUIRE)) sched_yield(); }
 static inline void fl_chan_release(void) { __atomic_store_n(&fl_chan_lk, 0, __ATOMIC_RELEASE); }
