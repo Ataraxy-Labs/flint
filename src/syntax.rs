@@ -2,6 +2,24 @@
 
 use std::collections::HashMap;
 
+// std::ffi / std::os::raw C type aliases and the primitive each one is on this target
+pub fn c_alias_prim(n: &str) -> Option<&'static str> {
+    Some(match n {
+        "c_int" => "i32",
+        "c_uint" => "u32",
+        "c_long" | "c_longlong" | "ssize_t" | "c_ssize_t" | "ptrdiff_t" | "c_ptrdiff_t" => "i64",
+        "c_ulong" | "c_ulonglong" | "size_t" => "u64",
+        "c_short" => "i16",
+        "c_ushort" => "u16",
+        "c_char" if cfg!(all(any(target_os = "linux", target_os = "android"), not(any(target_arch = "x86_64", target_arch = "x86")))) => "u8",
+        "c_char" | "c_schar" => "i8",
+        "c_uchar" => "u8",
+        "c_double" => "f64",
+        "c_float" => "f32",
+        _ => return None,
+    })
+}
+
 // a fast 64-bit hasher for the compiler's own cache keys (std's SipHash is built to resist attackers, which a
 // build cache does not need, and was a large share of front-end time): 8 bytes per step, 128-bit multiply mixing
 pub struct FastHasher(u64);
@@ -8779,6 +8797,15 @@ impl fmt::Display for Location {
 "#;
 
 // std::sync::Once: one-time initialization primitive
+// std::convert::Infallible: the error that cannot happen (an enum with no values)
+const INFALLIBLE_PRELUDE: &str = r#"
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Infallible {}
+impl std::fmt::Display for Infallible {
+    fn fmt(&self, _f: &mut std::fmt::Formatter) -> std::fmt::Result { match *self {} }
+}
+"#;
+
 // std::marker::PhantomPinned: a zero-sized marker
 const PHANTOM_PINNED_PRELUDE: &str = r#"
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -9013,7 +9040,7 @@ pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
             add_if("PinMacroHelper", PIN_HELPER_PRELUDE);
         }
     }
-    for (name, code) in [("PhantomPinned", PHANTOM_PINNED_PRELUDE), ("FpCategory", FP_CATEGORY_PRELUDE), ("Layout", LAYOUT_PRELUDE)] {
+    for (name, code) in [("Infallible", INFALLIBLE_PRELUDE), ("PhantomPinned", PHANTOM_PINNED_PRELUDE), ("FpCategory", FP_CATEGORY_PRELUDE), ("Layout", LAYOUT_PRELUDE)] {
         // FpCategory also comes with f32/f64::classify
         let used = src.contains(name) || (name == "FpCategory" && src.contains("classify"));
         if used && !prog.structs.iter().any(|s| s.name == name) && !prog.enums.iter().any(|e| e.name == name) {
