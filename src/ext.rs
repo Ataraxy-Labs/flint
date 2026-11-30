@@ -317,7 +317,34 @@ impl<'a> Fx<'a> {
         let raw_t = self.resolve(t);
         let t = self.deep(t);
         let key = crate::syntax::type_key(&t);
-        let name = if self.g.funcs.contains_key(&format!("{}::{}", key, m)) {
+        // an impl on one instance of a built-in shape (`impl AsRef<BStr> for [u8]`) is not a method of the others
+        // (`&[u32]`): the built-in method serves those
+        let own_fits = |me: &mut Self, nm: &str| -> bool {
+            if std::env::var_os("FLINT_NO_OWNFITS").is_some() { return true; }
+            // only where the built-in slice method of that name can serve instead
+            if !matches!(m, "as_ref" | "as_mut" | "as_ptr" | "as_mut_ptr" | "len" | "is_empty" | "iter" | "get" | "first" | "last" | "to_vec" | "contains" | "starts_with" | "ends_with" | "split_at" | "chunks" | "borrow" | "borrow_mut" | "to_owned") {
+                return true;
+            }
+            let Some(st) = me.g.funcs.get(nm).and_then(|f| f.self_ty.clone()) else { return true };
+            let st = match st { Ty::Ref(i, _) => *i, s => s };
+            let mut inner_t = t.clone();
+            while let Ty::Ref(i, _) = inner_t.clone() { inner_t = *i; }
+            if crate::syntax::has_param(&st) {
+                return true;
+            }
+            // only the element type decides (autoderef takes a Vec or an array to the slice impl)
+            let elem = |x: &Ty| match x { Ty::Slice(e) | Ty::Vec(e) | Ty::Array(e, _) => Some((**e).clone()), _ => None };
+            match (elem(&st), elem(&me.resolve(&inner_t))) {
+                // only a definite difference (u8 against u32) rules the impl out; an element still being inferred
+                // (an integer literal's) may be the impl's
+                (Some(a), Some(b)) => {
+                    let (a, b) = (me.deep(&a), me.deep(&b));
+                    has_var(&b) || matches!(b, Ty::Int(k) if k.starts_with('?')) || me.fits(&a, &b)
+                }
+                _ => true,
+            }
+        };
+        let name = if self.g.funcs.contains_key(&format!("{}::{}", key, m)) && own_fits(self, &format!("{}::{}", key, m)) {
             format!("{}::{}", key, m)
         } else if matches!(&t, Ty::Boxed(i) if !matches!(**i, Ty::Dyn(_))) && self.g.funcs.contains_key(&format!("Box___any::{}", m)) {
             // `impl<A> Tr for Box<A>`
@@ -562,9 +589,9 @@ impl<'a> Fx<'a> {
                     } else {
                         temp_drop = Some((format!("{} {} = {}; ", cty(&drt), tmp, rc), glue));
                     }
-                    cs.push(self.adapt_receiver(tmp, rt, true, sk, &owner)?);
+                    cs.push(self.adapt_receiver(tmp, rt, true, sk, &owner).map_err(|e| if e.contains("method receiver") { format!("{} (calling {})", e, name) } else { e })?);
                 } else {
-                    let rcode = self.adapt_receiver(rc, rt, lv, sk, &owner)?;
+                    let rcode = self.adapt_receiver(rc, rt, lv, sk, &owner).map_err(|e| if e.contains("method receiver") { format!("{} (calling {})", e, name) } else { e })?;
                     // a unit `self` by value is a byte in C
                     let rcode = if sk == SelfKind::Value { self.slot(rcode, &owner) } else { rcode };
                     cs.push(rcode);
@@ -1097,6 +1124,17 @@ impl<'a> Fx<'a> {
                     }
                     other => name = format!("{}::{}", crate::syntax::type_key(&self.deep(&other)), m),
                 }
+                // `C::finalize(..)` with `C: IsElement<T>`: the bound trait's method, even when the type also has an
+                // inherent one of the same name (crossbeam's Local::finalize)
+                let tr_name = format!("{}__trait", name);
+                if self.g.funcs.get(&name).map_or(false, |f| f.trait_name.is_none()) {
+                    if let Some(tf) = self.g.funcs.get(&tr_name) {
+                        let bound = self.g.bounds.get(&self.cur_fn).map_or(false, |bs| bs.iter().any(|(p, b)| p == tn && Some(b) == tf.trait_name.as_ref()));
+                        if bound {
+                            name = tr_name;
+                        }
+                    }
+                }
             }
             // a trait method called through the trait: Shape::area(&c)
             if !self.g.funcs.contains_key(&name) && self.g.traits.contains(tn) && !args.is_empty() && !self.g.trait_sigs.get(tn).map_or(false, |sigs| sigs.iter().any(|f| f.name.rsplit("::").next() == Some(m) && f.self_kind.is_none())) {
@@ -1107,6 +1145,18 @@ impl<'a> Fx<'a> {
         // one for the owner's arguments (given, or this method's own impl when called from inside it)
         if let (Some(list), Some((owner, _))) = (self.g.overloads.get(&name).cloned(), name.rsplit_once("::")) {
             let inherent = list.iter().all(|c| self.g.funcs[c].trait_name.is_none() && self.g.funcs[c].self_ty.is_some());
+            // `SmallIndex::try_from(index)` with TryFrom<u16> / <u32> / <usize> impls: the argument's type picks one
+            if !inherent && !args.is_empty() && list.iter().all(|c| self.g.funcs[c].trait_name.is_some() && self.g.funcs[c].self_kind.is_none()) {
+                if let Some(at) = self.peek_ty(&args[0]) {
+                    let at = self.resolve(&at);
+                    if !matches!(at, Ty::Var(_)) {
+                        let picked = self.pick_overload(&name, Some(&at));
+                        if picked != name {
+                            return self.call(&picked, &targs, args, expect);
+                        }
+                    }
+                }
+            }
             if inherent {
                 let mine = self.g.funcs.get(&self.cur_fn).and_then(|f| f.self_ty.clone()).map(|t| self.deep(&subst(&t, &self.sub)));
                 // a turbofish that cannot be the method's own (none of the impls' methods take generics) is the type's
@@ -2105,6 +2155,21 @@ impl<'a> Fx<'a> {
                 self.use_ty(&t);
                 (format!("(({}){{ .m_stack = 0 }})", cty(&t)), t)
             }
+            ("process::abort" | "std::process::abort", 0) if !self.g.funcs.contains_key(n) => ("({ fflush(stdout); abort(); })".into(), Ty::Never),
+            // the CPU's own description of itself (x86): cpuid leaf (and sub-leaf), xgetbv
+            ("__cpuid" | "arch::x86_64::__cpuid" | "x86_64::__cpuid", 1) | ("__cpuid_count" | "x86_64::__cpuid_count", 2) if !self.g.funcs.contains_key(n) => {
+                let (l, _) = self.expr_coerce(&args[0], &Ty::Int("u32"))?;
+                let sub = if args.len() == 2 { self.expr_coerce(&args[1], &Ty::Int("u32"))?.0 } else { "0".into() };
+                let t = Ty::Named("CpuidResult".into());
+                self.use_ty(&t);
+                (format!("({{ uint32_t __a, __b, __c, __d; __asm__ volatile(\"cpuid\" : \"=a\"(__a), \"=b\"(__b), \"=c\"(__c), \"=d\"(__d) : \"a\"({}), \"c\"({})); ({}){{ .m_eax = __a, .m_ebx = __b, .m_ecx = __c, .m_edx = __d }}; }})", l, sub, cty(&t)), t)
+            }
+            ("_xgetbv" | "x86_64::_xgetbv", 1) if !self.g.funcs.contains_key(n) => {
+                let (x, _) = self.expr_coerce(&args[0], &Ty::Int("u32"))?;
+                (format!("({{ uint32_t __lo, __hi; __asm__ volatile(\"xgetbv\" : \"=a\"(__lo), \"=d\"(__hi) : \"c\"({})); ((uint64_t)__hi << 32) | __lo; }})", x), Ty::Int("u64"))
+            }
+            // flint's panics exit or jump to catch_unwind without running drops, so no drop ever sees a panic
+            ("thread::panicking" | "std::thread::panicking" | "panicking", 0) if !self.g.funcs.contains_key(n) => ("((bool)0)".into(), Ty::Bool),
             // thread::current().id(): the calling thread's pthread id
             ("__fl_thread_id", 0) => ("((uint64_t)(uintptr_t)pthread_self())".into(), Ty::Int("u64")),
             ("Backtrace::capture" | "Backtrace::force_capture" | "Backtrace::disabled" | "backtrace::Backtrace::capture" | "backtrace::Backtrace::force_capture" | "backtrace::Backtrace::disabled", 0) if !self.g.funcs.contains_key(n) => {
@@ -4249,7 +4314,7 @@ impl<'a> Fx<'a> {
         }
         // `x.try_into().unwrap()` where an array is wanted: the conversion is told its target
         if let (true, Expr::MCall(_, tm, _, ta), Some(want)) = (matches!(m, "unwrap" | "expect"), recv, expect) {
-            if tm == "try_into" && ta.is_empty() && matches!(self.resolve(want), Ty::Array(..)) {
+            if tm == "try_into" && ta.is_empty() && (matches!(self.resolve(want), Ty::Array(..)) || matches!(self.resolve(want), Ty::Ref(ref i, _) if matches!(self.resolve(i), Ty::Array(..)))) {
                 let rt = Ty::Res(Box::new(want.clone()), Box::new(self.new_var()));
                 let (c, t) = self.expr(recv, Some(&rt))?;
                 let tmp = self.fresh("ti");
@@ -7548,6 +7613,28 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 let (o, _) = self.expr_coerce(&args[0], &st)?;
                 let cl = self.clone_code("__o.p[__k]", &el)?;
                 (wrap(format!("{} __o = {}; if (__o.len != {}) fl_panic(\"source slice length does not match destination slice length\"); for (uint64_t __k = 0; __k < __o.len; __k++) {}[__k] = {};", cty(&st), o, len, p, cl)), Ty::Unit)
+            }
+            // `<[T; N]>::try_from(slice)` / `slice.try_into()`: the array (or a reference to it) when the length is N
+            ("try_into", 0) if matches!(expect.map(|e| self.resolve(e)), Some(Ty::Res(ref o, _)) if matches!(self.resolve(o), Ty::Array(..)) || matches!(self.resolve(o), Ty::Ref(ref i, _) if matches!(self.resolve(i), Ty::Array(..)))) => {
+                let Some(Ty::Res(o, er)) = expect.map(|e| self.resolve(e)) else { unreachable!() };
+                let o = self.resolve(&o);
+                let (arr, by_ref) = match &o { Ty::Ref(i, _) => (self.resolve(i), true), a => (a.clone(), false) };
+                let Ty::Array(ae, n) = arr.clone() else { unreachable!() };
+                self.unify(&ae, &el, "try_into")?;
+                let rt = Ty::Res(Box::new(o.clone()), er.clone());
+                self.use_ty(&rt);
+                self.use_ty(&arr);
+                let ok = if by_ref { format!("(({}*)({}))", cty(&arr), p) } else { format!("({{ {} __a; memcpy(__a.a, {}, sizeof __a.a); __a; }})", cty(&arr), p) };
+                (wrap(format!("({}) == {} ? ({}){{ .tag = 0, .u.ok = {} }} : ({}){{ .tag = 1 }};", len, n, cty(&rt), ok, cty(&rt))), rt)
+            }
+            // the target array is only known later (`let b = s.try_into().map_err(..)?; f(b)` with f taking [u8; 4]):
+            // the slice goes through, and becomes the array (length checked) where that type is wanted
+            ("try_into", 0) if expect.map_or(true, |e| matches!(self.resolve(e), Ty::Var(_)) || matches!(self.resolve(e), Ty::Res(ref o, _) if matches!(self.resolve(o), Ty::Var(_)))) => {
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), false);
+                let ev = match expect.map(|e| self.resolve(e)) { Some(Ty::Res(_, e)) => *e, _ => self.new_var() };
+                let rt = Ty::Res(Box::new(st.clone()), Box::new(ev));
+                self.use_ty(&st);
+                (wrap(format!("({}){{ .tag = 0, .u.ok = ({}){{ {}, {} }} }};", self.cty_late(&rt), cty(&st), p, len)), rt)
             }
             ("eq_ignore_ascii_case", 1) if matches!(self.resolve(&el), Ty::Int("u8")) => {
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), false);

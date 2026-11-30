@@ -727,7 +727,7 @@ pub fn dyn_args(n: &str) -> Option<(String, Vec<Ty>)> {
     DYN_SPECS.lock().unwrap().iter().find(|s| s.0 == n).map(|s| (s.1.clone(), s.2.clone()))
 }
 
-fn has_param(t: &Ty) -> bool {
+pub fn has_param(t: &Ty) -> bool {
     format!("{:?}", t).contains("Param(")
 }
 
@@ -1785,6 +1785,11 @@ fn normalize_std_paths(lx: &Lexed) -> Lexed {
 }
 
 pub fn parse(lx: &Lexed) -> R<Program> {
+    // the defaults of every generic type's parameters, before any use of a type is parsed (a crate may use
+    // `List<T>` above `struct List<T, C = T>`); a prelude's own parse keeps the program's
+    if lx.toks.len() > 4096 || STRUCT_DEFAULTS.with(|m| m.borrow().is_empty()) {
+        scan_struct_defaults(&lx.toks);
+    }
     let normalized = normalize_std_paths(lx);
     let desugared = desugar_unsized_structs(&normalized);
     let lx = &desugared;
@@ -2775,7 +2780,26 @@ impl<'a> Parser<'a> {
 
     // `Foo<A>` for `struct Foo<T, U = T>`: append the defaults of the missing arguments
     fn fill_defaults(&self, name: &str, mut a: Vec<Ty>) -> Vec<Ty> {
-        let Some(gs) = self.gen_defaults.get(name) else { return a };
+        // a type used before its definition (`List<Local>` above `struct List<T, C = T>`): its defaults from the
+        // token pre-scan
+        let scanned;
+        let gs = match self.gen_defaults.get(name) {
+            Some(gs) => gs,
+            None => {
+                let Some((ps, ds)) = STRUCT_DEFAULTS.with(|m| m.borrow().get(name).cloned()) else { return a };
+                let mut v = Vec::new();
+                for (pn, d) in ps.iter().zip(ds.iter()) {
+                    let t = d.as_ref().and_then(|toks| {
+                        let mut sp = self.sub_parser(toks);
+                        sp.gparams = ps.clone();
+                        sp.ty().ok()
+                    });
+                    v.push((pn.clone(), t));
+                }
+                scanned = v;
+                &scanned
+            }
+        };
         if a.len() >= gs.len() {
             return a;
         }
@@ -9742,6 +9766,55 @@ pub fn add_process_prelude(prog: &mut Program, uses: bool) {
     prog.externs.extend(p.externs);
 }
 
+// std::num::Wrapping: arithmetic that wraps around
+const WRAPPING_PRELUDE: &str = r#"
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub struct Wrapping<T>(pub T);
+impl std::ops::Add for Wrapping<u8> { type Output = Wrapping<u8>; fn add(self, o: Wrapping<u8>) -> Wrapping<u8> { Wrapping(self.0.wrapping_add(o.0)) } }
+impl std::ops::Sub for Wrapping<u8> { type Output = Wrapping<u8>; fn sub(self, o: Wrapping<u8>) -> Wrapping<u8> { Wrapping(self.0.wrapping_sub(o.0)) } }
+impl std::ops::Mul for Wrapping<u8> { type Output = Wrapping<u8>; fn mul(self, o: Wrapping<u8>) -> Wrapping<u8> { Wrapping(self.0.wrapping_mul(o.0)) } }
+impl std::ops::Add for Wrapping<u16> { type Output = Wrapping<u16>; fn add(self, o: Wrapping<u16>) -> Wrapping<u16> { Wrapping(self.0.wrapping_add(o.0)) } }
+impl std::ops::Sub for Wrapping<u16> { type Output = Wrapping<u16>; fn sub(self, o: Wrapping<u16>) -> Wrapping<u16> { Wrapping(self.0.wrapping_sub(o.0)) } }
+impl std::ops::Mul for Wrapping<u16> { type Output = Wrapping<u16>; fn mul(self, o: Wrapping<u16>) -> Wrapping<u16> { Wrapping(self.0.wrapping_mul(o.0)) } }
+impl std::ops::Add for Wrapping<u32> { type Output = Wrapping<u32>; fn add(self, o: Wrapping<u32>) -> Wrapping<u32> { Wrapping(self.0.wrapping_add(o.0)) } }
+impl std::ops::Sub for Wrapping<u32> { type Output = Wrapping<u32>; fn sub(self, o: Wrapping<u32>) -> Wrapping<u32> { Wrapping(self.0.wrapping_sub(o.0)) } }
+impl std::ops::Mul for Wrapping<u32> { type Output = Wrapping<u32>; fn mul(self, o: Wrapping<u32>) -> Wrapping<u32> { Wrapping(self.0.wrapping_mul(o.0)) } }
+impl std::ops::Add for Wrapping<u64> { type Output = Wrapping<u64>; fn add(self, o: Wrapping<u64>) -> Wrapping<u64> { Wrapping(self.0.wrapping_add(o.0)) } }
+impl std::ops::Sub for Wrapping<u64> { type Output = Wrapping<u64>; fn sub(self, o: Wrapping<u64>) -> Wrapping<u64> { Wrapping(self.0.wrapping_sub(o.0)) } }
+impl std::ops::Mul for Wrapping<u64> { type Output = Wrapping<u64>; fn mul(self, o: Wrapping<u64>) -> Wrapping<u64> { Wrapping(self.0.wrapping_mul(o.0)) } }
+impl std::ops::Add for Wrapping<usize> { type Output = Wrapping<usize>; fn add(self, o: Wrapping<usize>) -> Wrapping<usize> { Wrapping(self.0.wrapping_add(o.0)) } }
+impl std::ops::Sub for Wrapping<usize> { type Output = Wrapping<usize>; fn sub(self, o: Wrapping<usize>) -> Wrapping<usize> { Wrapping(self.0.wrapping_sub(o.0)) } }
+impl std::ops::Mul for Wrapping<usize> { type Output = Wrapping<usize>; fn mul(self, o: Wrapping<usize>) -> Wrapping<usize> { Wrapping(self.0.wrapping_mul(o.0)) } }
+impl std::ops::Add for Wrapping<i8> { type Output = Wrapping<i8>; fn add(self, o: Wrapping<i8>) -> Wrapping<i8> { Wrapping(self.0.wrapping_add(o.0)) } }
+impl std::ops::Sub for Wrapping<i8> { type Output = Wrapping<i8>; fn sub(self, o: Wrapping<i8>) -> Wrapping<i8> { Wrapping(self.0.wrapping_sub(o.0)) } }
+impl std::ops::Mul for Wrapping<i8> { type Output = Wrapping<i8>; fn mul(self, o: Wrapping<i8>) -> Wrapping<i8> { Wrapping(self.0.wrapping_mul(o.0)) } }
+impl std::ops::Add for Wrapping<i16> { type Output = Wrapping<i16>; fn add(self, o: Wrapping<i16>) -> Wrapping<i16> { Wrapping(self.0.wrapping_add(o.0)) } }
+impl std::ops::Sub for Wrapping<i16> { type Output = Wrapping<i16>; fn sub(self, o: Wrapping<i16>) -> Wrapping<i16> { Wrapping(self.0.wrapping_sub(o.0)) } }
+impl std::ops::Mul for Wrapping<i16> { type Output = Wrapping<i16>; fn mul(self, o: Wrapping<i16>) -> Wrapping<i16> { Wrapping(self.0.wrapping_mul(o.0)) } }
+impl std::ops::Add for Wrapping<i32> { type Output = Wrapping<i32>; fn add(self, o: Wrapping<i32>) -> Wrapping<i32> { Wrapping(self.0.wrapping_add(o.0)) } }
+impl std::ops::Sub for Wrapping<i32> { type Output = Wrapping<i32>; fn sub(self, o: Wrapping<i32>) -> Wrapping<i32> { Wrapping(self.0.wrapping_sub(o.0)) } }
+impl std::ops::Mul for Wrapping<i32> { type Output = Wrapping<i32>; fn mul(self, o: Wrapping<i32>) -> Wrapping<i32> { Wrapping(self.0.wrapping_mul(o.0)) } }
+impl std::ops::Add for Wrapping<i64> { type Output = Wrapping<i64>; fn add(self, o: Wrapping<i64>) -> Wrapping<i64> { Wrapping(self.0.wrapping_add(o.0)) } }
+impl std::ops::Sub for Wrapping<i64> { type Output = Wrapping<i64>; fn sub(self, o: Wrapping<i64>) -> Wrapping<i64> { Wrapping(self.0.wrapping_sub(o.0)) } }
+impl std::ops::Mul for Wrapping<i64> { type Output = Wrapping<i64>; fn mul(self, o: Wrapping<i64>) -> Wrapping<i64> { Wrapping(self.0.wrapping_mul(o.0)) } }
+impl std::ops::Add for Wrapping<isize> { type Output = Wrapping<isize>; fn add(self, o: Wrapping<isize>) -> Wrapping<isize> { Wrapping(self.0.wrapping_add(o.0)) } }
+impl std::ops::Sub for Wrapping<isize> { type Output = Wrapping<isize>; fn sub(self, o: Wrapping<isize>) -> Wrapping<isize> { Wrapping(self.0.wrapping_sub(o.0)) } }
+impl std::ops::Mul for Wrapping<isize> { type Output = Wrapping<isize>; fn mul(self, o: Wrapping<isize>) -> Wrapping<isize> { Wrapping(self.0.wrapping_mul(o.0)) } }
+"#;
+
+pub fn add_wrapping_prelude(prog: &mut Program, uses: bool) {
+    if !uses || prog.structs.iter().any(|s| s.name == "Wrapping") {
+        return;
+    }
+    let Ok(lx) = lex(WRAPPING_PRELUDE) else { return };
+    let Ok(p) = parse(&lx) else { return };
+    prog.funcs.extend(p.funcs);
+    prog.structs.extend(p.structs);
+    prog.impls.extend(p.impls);
+    prog.impl_targs.extend(p.impl_targs);
+    prog.assoc.extend(p.assoc);
+}
+
 // add the range types unless the program defines types of the same names itself
 pub fn add_range_prelude(prog: &mut Program) {
     let names = ["Range", "RangeInclusive", "RangeFrom", "RangeTo", "RangeToInclusive", "RangeFull"];
@@ -9965,4 +10038,66 @@ fn own_assoc_subst(t: &Ty, target: &Ty, m: &HashMap<String, Ty>) -> Ty {
         Ty::Rc(i) => Ty::Rc(Box::new(r(i))),
         t => t.clone(),
     }
+}
+
+thread_local! {
+    // `struct Name<P, Q = default>` headers from a pre-scan of the tokens: (parameters, each one's default tokens)
+    pub static STRUCT_DEFAULTS: std::cell::RefCell<HashMap<String, (Vec<String>, Vec<Option<Vec<Tok>>>)>> = Default::default();
+}
+
+pub fn scan_struct_defaults(t: &[Tok]) {
+    let mut m: HashMap<String, (Vec<String>, Vec<Option<Vec<Tok>>>)> = HashMap::new();
+    let mut i = 0;
+    while i + 2 < t.len() {
+        if let (Tok::Ident(k), Tok::Ident(n), Tok::P("<")) = (&t[i], &t[i + 1], &t[i + 2]) {
+            if k == "struct" || k == "enum" || k == "union" {
+                let (mut ps, mut ds): (Vec<String>, Vec<Option<Vec<Tok>>>) = (vec![], vec![]);
+                let mut j = i + 3;
+                let mut depth = 1i32;
+                let mut expect_name = true;
+                let mut cur_default: Option<Vec<Tok>> = None;
+                let mut any_default = false;
+                while j < t.len() && depth > 0 {
+                    match &t[j] {
+                        Tok::P("<") => depth += 1,
+                        Tok::P("<<") => depth += 2,
+                        Tok::P(">") => depth -= 1,
+                        Tok::P(">>") => depth -= 2,
+                        _ => {}
+                    }
+                    if depth <= 0 {
+                        break;
+                    }
+                    if depth == 1 && matches!(t[j], Tok::P(",")) {
+                        if let Some(d) = cur_default.take() { if let Some(l) = ds.last_mut() { *l = Some(d); } }
+                        expect_name = true;
+                        j += 1;
+                        continue;
+                    }
+                    if let Some(d) = cur_default.as_mut() {
+                        d.push(t[j].clone());
+                    } else if depth == 1 && matches!(t[j], Tok::P("=")) {
+                        cur_default = Some(vec![]);
+                        any_default = true;
+                    } else if expect_name {
+                        match &t[j] {
+                            Tok::Lifetime(_) => expect_name = false,
+                            Tok::Ident(w) if w == "const" => {}
+                            Tok::Ident(w) => { ps.push(w.clone()); ds.push(None); expect_name = false; }
+                            _ => {}
+                        }
+                    }
+                    j += 1;
+                }
+                if let Some(d) = cur_default.take() { if let Some(l) = ds.last_mut() { *l = Some(d); } }
+                if any_default {
+                    m.insert(n.clone(), (ps, ds));
+                }
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    STRUCT_DEFAULTS.with(|s| *s.borrow_mut() = m);
 }

@@ -344,21 +344,46 @@ fn item_at(t: &[Tok], i: usize) -> Option<Item> {
 // the statement-level items anywhere inside the block [b, end) (a fn body or a const initializer), not
 // descending into the items themselves
 fn block_items(t: &[Tok], b: usize, end: usize) -> Vec<Item> {
+    // the items directly in this block; a nested block (`if c { fn f() {} }`) is a scope of its own
     let mut out = Vec::new();
     let mut j = b + 1;
     let mut at_stmt = true;
+    let mut depth = 0i32;
     while j < end.saturating_sub(1) {
-        if at_stmt {
+        if at_stmt && depth == 0 {
             if let Some(it) = item_at(t, j) {
-                if it.kind != Kind::Impl || true {
-                    j = it.end;
-                    out.push(it);
-                    at_stmt = true;
-                    continue;
-                }
+                j = it.end;
+                out.push(it);
+                at_stmt = true;
+                continue;
             }
         }
+        match &t[j] {
+            Tok::P("{") => depth += 1,
+            Tok::P("}") => depth -= 1,
+            _ => {}
+        }
         at_stmt = matches!(&t[j], Tok::P("{") | Tok::P(";") | Tok::P("}"));
+        j += 1;
+    }
+    out
+}
+
+// the `{` of every block nested directly in b's body (not inside items), with its end
+fn nested_blocks(t: &[Tok], b: usize, end: usize, items: &[Item]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut j = b + 1;
+    while j < end.saturating_sub(1) {
+        if let Some(it) = items.iter().find(|it| it.start == j) {
+            j = it.end;
+            continue;
+        }
+        if matches!(&t[j], Tok::P("{")) {
+            let e = group_end(t, j);
+            out.push((j, e));
+            j = e;
+            continue;
+        }
         j += 1;
     }
     out
@@ -646,7 +671,12 @@ impl Linker {
     // the items inside a fn body / const initializer block get a scope of their own
     fn collect_block(&mut self, c: usize, m: usize, b: usize, end: usize) {
         let items = block_items(&self.crates[c].toks, b, end);
+        let nested = nested_blocks(&self.crates[c].toks, b, end, &items);
         if items.is_empty() {
+            // no items here: blocks inside may still have some, scoped under m
+            for (nb, ne) in nested {
+                self.collect_block(c, m, nb, ne);
+            }
             return;
         }
         if std::env::var_os("FLINT_LINK_DEBUG").is_some() {
@@ -659,6 +689,9 @@ impl Linker {
         self.block_mods.insert((c, b), bm);
         for it in &items {
             self.collect_item(c, bm, it);
+        }
+        for (nb, ne) in nested {
+            self.collect_block(c, bm, nb, ne);
         }
     }
 
@@ -1331,7 +1364,9 @@ impl<'a> Emitter<'a> {
                 || matches!(prev, Some(Tok::Ident(k)) if matches!(k.as_str(), "as" | "dyn" | "impl"))
                 || (matches!(prev, Some(Tok::Ident(k)) if k == "mut" || k == "const") && type_mut)
                 ;
-            let shadowed = self.locals.iter().any(|g| g.contains(first)) && !type_pos;
+            // `D { call: call }`: the value of a field init is an expression (the local scan took `call:` for a binding)
+            let field_value = is_p(prev, ":") && !is_p(t.get(j.wrapping_sub(2)), ":") && (is_p(next, ",") || is_p(next, "}") || (is_p(next, "::") && is_p(t.get(k + 1), "<")));
+            let shadowed = self.locals.iter().any(|g| g.contains(first)) && !type_pos && !field_value;
             if self.generics.iter().any(|g| g.contains(first)) || shadowed {
                 return None;
             }
