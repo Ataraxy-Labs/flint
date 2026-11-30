@@ -255,6 +255,11 @@ static fl_string fl_str_replace(fl_str s, fl_str a, fl_str b) {
   if (!r.cap) r = fl_str_from("", 0);
   return r;
 }
+static fl_string fl_str_replacen(fl_str s, fl_str a, fl_str b, uint64_t n) {
+  fl_string r = fl_str_from("", 0); const char* p = s.p; const char* end = s.p + s.len; const char* f;
+  while (n && (f = fl_memmem(p, (size_t)(end - p), a.p, a.len)) && (a.len || f < end)) { fl_str_push_str(&r, p, (uint64_t)(f - p)); fl_str_push_str(&r, b.p, b.len); if (!a.len) { fl_str_push_str(&r, f, 1); p = f + 1; } else p = f + a.len; n--; }
+  fl_str_push_str(&r, p, (uint64_t)(end - p)); return r;
+}
 static fl_string fl_str_repeat(fl_str s, uint64_t n) { fl_string r = fl_str_from("", 0); for (uint64_t i = 0; i < n; i++) fl_str_push_str(&r, s.p, s.len); return r; }
 typedef struct fl_parsed { uint8_t ok; long long i; unsigned long long u; double f; } fl_parsed;
 static fl_parsed fl_parse_int(fl_str s, long long lo, long long hi) {

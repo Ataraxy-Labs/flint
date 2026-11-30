@@ -74,6 +74,9 @@ thread_local! {
 }
 
 // private fields ("Type.field") and private inherent methods ("Type::method") declared inside a module: that module's path
+thread_local! {
+    static TL_NAMES: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(Default::default());
+}
 pub static PRIVATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
 // the module each function inside a module was declared in
 pub static FN_MODS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
@@ -1523,6 +1526,19 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
         }
     }
+    // every thread_local! static, wherever declared (a block's items are hoisted and parsed after its body)
+    for (k, w) in lx.toks.windows(3).enumerate() {
+        if matches!(&w[0], Tok::Ident(t) if t == "thread_local") && w[1] == Tok::P("!") && matches!(w[2], Tok::P("(") | Tok::P("{")) {
+            let end = k + 2 + tree_len(&lx.toks, k + 2);
+            for j in k + 2..end.min(lx.toks.len()).saturating_sub(1) {
+                if let (Tok::Ident(st), Tok::Ident(n)) = (&lx.toks[j], &lx.toks[j + 1]) {
+                    if st == "static" {
+                        TL_NAMES.with(|t| t.borrow_mut().insert(n.clone()));
+                    }
+                }
+            }
+        }
+    }
     let life_arity_map = scan_life_arity(&lx.toks);
     LIFE_ARITY.lock().unwrap().extend(life_arity_map.iter().map(|(k, v)| (k.clone(), *v)));
     let mut p = Parser { gen_defaults: HashMap::new(), last_gen: vec![], t: lx.toks.clone(), pos: lx.pos.clone(), _l: std::marker::PhantomData, macros: HashMap::new(), expansions: 0, i: 0, self_ty: None, self_name: None, gparams: vec![], no_struct: false, consts, gt: false, mod_depth: 0, aliases: HashMap::new(), alias_params: HashMap::new(), impl_n: 0, impl_params: vec![], derives: vec![], in_ret: false, cfg_off: false, local_uses: vec![], const_generics: Default::default(), fn_bound_pos: vec![], assoc_bound_pos: vec![], impl_assoc_bounds: vec![], thread_locals: Default::default(), dup_items: std::rc::Rc::new(scan_dup_items(&lx.toks)), renames: 0, macro_block: false, seen_types: Default::default(), struct_names: lx.toks.windows(2).filter_map(|w| match w { [Tok::Ident(k), Tok::Ident(n)] if k == "struct" || k == "union" => Some(n.clone()), _ => None }).collect(), const_toks: std::rc::Rc::new(scan_consts(&lx.toks)), enum_discr: HashMap::new(), const_env: Default::default(), alias_src: std::rc::Rc::new(scan_aliases(&lx.toks)), mod_names: vec![], bounds: vec![], fn_bounds: HashMap::new(), extra_funcs: vec![], last_item: None, last_binds: vec![], self_box: false, self_wrap: None, var_scopes: vec![], var_seq: 0, fn_has_macro: false, in_hr: false, in_type_name: false, scope_path: vec![], life_arity: std::rc::Rc::new(life_arity_map) };
@@ -2041,6 +2057,8 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                 if body[k] == Tok::Ident("static".into()) {
                     if let Some(Tok::Ident(n)) = body.get(k + 1) {
                         p.thread_locals.insert(n.clone());
+                        // (a block's thread_local! is parsed by a parser of its own: remembered for the enclosing one)
+                        TL_NAMES.with(|t| t.borrow_mut().insert(n.clone()));
                     }
                 }
                 if body[k] == Tok::P("=") && body.get(k + 1) == Some(&Tok::Ident("const".into())) && body.get(k + 2) == Some(&Tok::P("{")) {
@@ -5562,7 +5580,7 @@ impl<'a> Parser<'a> {
                     e = Expr::Macro("__await".into(), vec![e]);
                     continue;
                 }
-                if n == "with" && self.is("(") && matches!(&e, Expr::Var(v) if self.thread_locals.contains(v)) {
+                if n == "with" && self.is("(") && matches!(&e, Expr::Var(v) if self.thread_locals.contains(v) || TL_NAMES.with(|t| t.borrow().contains(v))) {
                     let a = self.args()?;
                     if a.len() == 1 {
                         e = Expr::CallE(Box::new(a.into_iter().next().unwrap()), vec![Expr::Ref(false, Box::new(e))]);
