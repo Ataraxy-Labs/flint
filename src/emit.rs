@@ -725,6 +725,7 @@ pub fn mangle(t: &Ty) -> String {
         Ty::Unit | Ty::Never => "u".into(),
         Ty::Named(n) if n.starts_with('#') => format!("K{}", &n[1..]), // a const-generic value
         Ty::Named(n) => format!("N{}", n),
+        Ty::Ref(t, _) | Ty::Ptr(t, _) if matches!(&**t, Ty::Named(n) if n == "str") => "s".into(),
         Ty::Ref(t, _) => format!("r{}", mangle(t)),
         Ty::Ptr(t, _) => format!("r{}", mangle(t)), // same C type as a reference
         Ty::Tuple(ts) => format!("t{}_{}_e", ts.len(), ts.iter().map(mangle).collect::<Vec<_>>().join("_")),
@@ -759,9 +760,26 @@ pub fn mangle(t: &Ty) -> String {
 // boundary and transmutes as a pointer); a fat pointer or a raw pointer (which may be null in a Some) keeps the tag
 pub fn opt_ptr_form(p: &Ty) -> bool {
     match p {
-        Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) => !matches!(**i, Ty::Slice(_) | Ty::Dyn(_) | Ty::Formatter | Ty::Var(_)) && !unsized_app(i),
+        Ty::Ref(i, _) | Ty::Boxed(i) | Ty::Rc(i) => !matches!(&**i, Ty::Slice(_) | Ty::Dyn(_) | Ty::Formatter | Ty::Var(_)) && !matches!(&**i, Ty::Named(n) if n == "str") && !unsized_app(i),
         Ty::FnPtr(..) => true,
         _ => false,
+    }
+}
+// a struct or tuple that holds a reference, Box or fn pointer by value lends it to an Option around it: the path
+// to that field (None is the field being null, so the Option is as large as its payload, as in rustc). `&mut T`
+// is left out: an Rc or Weak is one once resolved, and an empty Weak is null.
+fn opt_niche_field(p: &Ty, g: &Globals, depth: usize) -> Option<String> {
+    if depth > 6 {
+        return None;
+    }
+    match p {
+        Ty::Ref(_, false) | Ty::Boxed(_) | Ty::FnPtr(..) if depth > 0 && opt_ptr_form(p) => Some(String::new()),
+        Ty::Tuple(ts) => ts.iter().enumerate().find_map(|(k, x)| opt_niche_field(x, g, depth + 1).map(|r| format!(".m_{}{}", k, r))),
+        Ty::Named(n) | Ty::App(n, _) if g.structs.get(n).map_or(false, |d| !d.union) && !unsized_app(p) => {
+            let (fs, _) = struct_fields(g, p)?;
+            fs.iter().find_map(|(f, ft)| opt_niche_field(ft, g, depth + 1).map(|r| format!(".m_{}{}", f, r)))
+        }
+        _ => None,
     }
 }
 // whether `t` is, or points at, an Option that is a bare pointer: such a type cannot be declared ahead as a struct
@@ -811,6 +829,7 @@ pub fn cty(t: &Ty) -> String {
         Ty::Ref(i, _) | Ty::Boxed(i) if unsized_app(i) => format!("T_dst_{}", mangle(i)),
         Ty::App(..) if unsized_app(t) => format!("T_dst_{}", mangle(t)),
         Ty::Ref(i, _) => match &**i {
+            Ty::Named(n) if n == "str" => "const char*".into(),
             Ty::Slice(e) => format!("T_sl_{}", mangle(e)),
             Ty::Formatter => "FILE*".into(),
             Ty::Dyn(_) => "fl_dyn".into(),
@@ -1180,8 +1199,17 @@ pub fn rust_layout(t: &Ty, g: &Globals) -> Option<(u64, u64, u128)> {
         }
         Some(tagged)
     }
+    // a pointer to an unsized type is fat; a struct is unsized when its last field is (through any nesting)
+    fn unsized_ty(i: &Ty, g: &Globals, depth: usize) -> bool {
+        match i {
+            Ty::Slice(_) | Ty::Str | Ty::Dyn(_) => true,
+            Ty::Named(n) if n == "str" => true,
+            Ty::Named(_) | Ty::App(..) if depth < 8 => unsized_app(i) || struct_fields(g, i).map_or(false, |(fs, _)| fs.last().map_or(false, |f| unsized_ty(&f.1, g, depth + 1))),
+            _ => false,
+        }
+    }
     let ptr = |i: &Ty| -> (u64, u64, u128) {
-        if matches!(i, Ty::Slice(_) | Ty::Str | Ty::Dyn(_)) { (16, 8, 1) } else { (8, 8, 1) }
+        if unsized_ty(i, g, 0) { (16, 8, 1) } else { (8, 8, 1) }
     };
     Some(match t {
         Ty::Int(n) => (int_size(n), int_size(n), 0),
@@ -1628,6 +1656,11 @@ pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut Has
     if let Ty::Opt(p) = t {
         if opt_ptr_form(p) {
             out.push(format!("#ifndef D_{0}\n#define D_{0}\ntypedef {1} {0};\n#define OS_{0}(c) ((c) != 0)\n#define OV_{0}(c) (c)\n#define OJ_{0}(v) (({0})v)\n#define ON_{0} (({0})0)\n#define OO_{0}(t, v) (t ? ({0})v : ({0})0)\n#endif\n", name, cty(p)));
+            return;
+        }
+        if let Some(path) = opt_niche_field(p, g, 0) {
+            fwd_def(t, out, seen);
+            out.push(format!("#ifndef D_{0}\n#define D_{0}\nstruct {0} {{ {1} val; }};\n#define OS_{0}(c) ((c).val{2} != 0)\n#define OV_{0}(c) ((c).val)\n#define OJ_{0}(v) (({0}){{ .val = v }})\n#define ON_{0} (({0}){{ 0 }})\n#define OO_{0}(t, v) (t ? ({0}){{ .val = v }} : ({0}){{ 0 }})\n#endif\n", name, fty(p), path));
             return;
         }
     }
@@ -3040,6 +3073,7 @@ impl<'a> Fx<'a> {
                     None => return t,
                 },
                 Ty::Rc(i) => return Ty::Ref(i.clone(), true),
+                Ty::Ref(i, _) if matches!(**i, Ty::Var(_) | Ty::Named(_)) => return if matches!(self.resolve(i), Ty::Named(n) if n == "str") { Ty::Str } else { t },
                 Ty::Assoc(b, n) => match self.assoc_of(b, n) {
                     Some(u) => t = u,
                     None => return t,
@@ -3364,6 +3398,8 @@ impl<'a> Fx<'a> {
                 self.unify(r, q, what)
             }
             (Ty::Dyn(a), Ty::Dyn(b)) if crate::syntax::dyn_same(a, b) => Ok(()),
+            // `&T` against `&str` (T: ?Sized): T is the unsized `str`, and `&str` stays the one string type
+            (Ty::Ref(a, _), Ty::Str) | (Ty::Str, Ty::Ref(a, _)) if matches!(self.resolve(a), Ty::Var(_)) => self.unify(a, &Ty::Named("str".into()), what),
             _ => Err(format!("type mismatch in {}: expected {}, found {}", what, show(&self.deep(&want)), show(&self.deep(&got)))),
         }
     }
@@ -3568,7 +3604,7 @@ impl<'a> Fx<'a> {
                 let (c, inner) = self.deref_code(code, &from);
                 if self.fits(s, &inner) && !matches!(self.resolve(s), Ty::Slice(_)) {
                     self.unify(s, &inner, "deref").ok()?;
-                    return Some(format!("(&{})", c));
+                    return Some(if unsized_app(&self.deep(&inner)) { c } else { format!("(&{})", c) });
                 }
                 // deref coercion through a user Deref impl: &W -> &W::Target (DerefMut for &mut)
                 if let Ty::Named(n) | Ty::App(n, _) = self.resolve(&inner) {
@@ -4203,8 +4239,21 @@ impl<'a> Fx<'a> {
                     }
                     s = format!("{}{{ {}}} ", chain, self.drop_glue(code, &t)?);
                 } else if let Some((fs, _)) = struct_fields(self.g, &t) {
+                    let packed = matches!(&t, Ty::Named(n) | Ty::App(n, _) if reprs_of(n).iter().any(|r| r.starts_with("packed")));
                     for (f, ft) in fs {
-                        match self.drop_glue_skipping(&format!("{}.m_{}", code, f), &ft, skip)? {
+                        let fc = format!("{}.m_{}", code, f);
+                        if packed {
+                            // a packed field may be misaligned: move it to an aligned temporary before dropping
+                            let tmp = self.fresh("pf");
+                            let sub_skip: Vec<String> = skip.iter().map(|x| place_retarget(x, &fc, &tmp)).collect();
+                            match self.drop_glue_skipping(&tmp, &ft, &sub_skip)? {
+                                Some(c) if c.is_empty() => {}
+                                Some(c) => s.push_str(&format!("{{ {} {} = {}; {}}} ", cty(&ft), tmp, fc, c)),
+                                None => return Ok(None),
+                            }
+                            continue;
+                        }
+                        match self.drop_glue_skipping(&fc, &ft, skip)? {
                             Some(c) => s.push_str(&c),
                             None => return Ok(None),
                         }
@@ -4693,9 +4742,19 @@ impl<'a> Fx<'a> {
             },
         };
         let mut s = String::new();
+        let packed = matches!(&t, Ty::Named(n) | Ty::App(n, _) if reprs_of(n).iter().any(|r| r.starts_with("packed")));
         for (f, ft) in fields {
             let sub: Vec<Vec<String>> = moved.iter().filter(|p| p[0] == f).map(|p| p[1..].to_vec()).collect();
             let fc = format!("({}).m_{}", c, f);
+            if packed {
+                // a packed field may be misaligned: what is left of it is moved to an aligned temporary and dropped there
+                let tmp = self.fresh("pf");
+                let glue = if sub.is_empty() { self.drop_glue(&tmp, &ft)? } else { self.drop_glue_except(&tmp, &ft, &sub)? };
+                if !glue.is_empty() {
+                    s.push_str(&format!("{{ {} {} = {}; {}}} ", cty(&ft), tmp, fc, glue));
+                }
+                continue;
+            }
             if sub.is_empty() {
                 s.push_str(&self.drop_glue(&fc, &ft)?);
             } else {
@@ -5390,6 +5449,14 @@ impl<'a> Fx<'a> {
                         // a unit place holds no value: evaluate both sides for their effects
                         return Ok((format!("({{ (void)({}); (void)({}); }})", lc, rc), Ty::Unit));
                     }
+                    // writing a zero-sized value through a pointer must not touch memory (it may be a dangling ZST address)
+                    if matches!(&**l, Expr::Deref(_)) {
+                        let pt = self.deep(&lt);
+                        if !has_var(&pt) && rust_layout(&pt, self.g).map_or(false, |l| l.0 == 0) && !needs_drop_glue(self.g, &pt, 0) {
+                            let ptr = lc.strip_prefix("(*").and_then(|s| s.strip_suffix(')')).unwrap_or(&lc);
+                            return Ok((format!("({{ (void)({}); (void)({}); }})", ptr, rc), Ty::Unit));
+                        }
+                    }
                     if let Expr::Var(n) = &**l {
                         // `x = x`: the place holds a value again
                         if let Some((vt, c)) = self.lookup(n) {
@@ -5721,11 +5788,13 @@ impl<'a> Fx<'a> {
                     return Ok((code, Ty::Ref(Box::new(Ty::Str), false)));
                 }
                 if matches!(self.resolve(&t), Ty::Unit) {
-                    // a unit field of a place has an address inside that place
-                    if matches!(&**x, Expr::Field(..)) && is_lvalue(x) && c.contains(".m_") {
+                    // a unit field of a place or a static has a real address; an rvalue &() is dangling (align 1)
+                    if (matches!(&**x, Expr::Field(..)) && is_lvalue(x) && c.contains(".m_"))
+                        || matches!(&**x, Expr::Var(n) if self.g.statics.contains_key(n))
+                    {
                         return Ok((format!("((void*)&({}))", c), Ty::Ref(Box::new(Ty::Unit), *m)));
                     }
-                    return Ok((format!("({{ {}; (void*)&fl_unit; }})", c), Ty::Ref(Box::new(Ty::Unit), *m)));
+                    return Ok((format!("({{ {}; (void*)(uintptr_t)1; }})", c), Ty::Ref(Box::new(Ty::Unit), *m)));
                 }
                 // an unsized value (a slice tail, an unsized struct) is already its fat pointer
                 if matches!(self.resolve(&t), Ty::Slice(_) | Ty::Dyn(_)) && matches!(&**x, Expr::Field(..) | Expr::Index(..)) || unsized_app(&self.deep(&t)) {
@@ -5747,8 +5816,22 @@ impl<'a> Fx<'a> {
                     }
                 };
                 let dt = self.deep(&t);
+                // a non-place reference to a zero-sized type (e.g. &Foo, &[]) is an aligned dangling address, no allocation
+                let zst_align = if !place && !*m && !needs_drop_glue(self.g, &dt, 0) {
+                    if let Ty::Array(e, 0) = &dt {
+                        Some(rust_layout(e, self.g).map(|l| l.1.to_string()).unwrap_or_else(|| format!("_Alignof({})", fty(e))))
+                    } else if !has_var(&dt) {
+                        rust_layout(&dt, self.g).filter(|l| l.0 == 0).map(|l| l.1.to_string())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let code = if place || (is_lvalue(x) && !fn_item && !self.promote) {
                     format!("(&{})", c)
+                } else if let Some(al) = zst_align {
+                    format!("({{ (void)({}); ({}*)(uintptr_t)({}); }})", c, cty(&t), al)
                 } else if self.defer_refs && self.defer_temps.is_some() && !self.promote && !has_var(&dt) && !matches!(dt, Ty::Unit | Ty::Never) && needs_drop_glue(self.g, &dt, 0) && matches!(&**x, Expr::Call(..) | Expr::MCall(..) | Expr::StructLit(..) | Expr::Tuple(_)) {
                     // a borrowed temporary with a destructor: it is dropped when the enclosing statement ends
                     let tmp = self.fresh("btmp");

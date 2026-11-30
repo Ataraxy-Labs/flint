@@ -1338,6 +1338,10 @@ impl<'a> Fx<'a> {
                 let rt = self.src_ty(&targs[0]);
                 return Ok(Some((self.default_code(&rt)?, rt)));
             }
+            if m == "default" && args.len() == 1 && !self.g.funcs.contains_key(&full) {
+                let code = self.default_code(&owner)?;
+                return Ok(Some((code, owner)));
+            }
             return self.call(&full, &targs[1..], &args[1..], expect).map(Some);
         }
         if n == "__assoc_const" && targs.len() == 1 && args.len() == 1 {
@@ -1915,7 +1919,7 @@ impl<'a> Fx<'a> {
             }
             ("mem::size_of" | "size_of" | "mem::align_of" | "align_of", 0) if !self.g.funcs.contains_key(name) => {
                 let t = targs.first().cloned().ok_or("size_of needs a type: size_of::<T>()")?;
-                let t = self.resolve(&t);
+                let t = self.deep(&t);
                 self.use_ty(&t);
                 let k = if n.ends_with("align_of") { "_Alignof" } else { "sizeof" };
                 if let Some((sz, al, _)) = rust_layout(&t, self.g) {
@@ -1924,7 +1928,12 @@ impl<'a> Fx<'a> {
                 (if matches!(t, Ty::Unit | Ty::Never) { "((uint64_t)0)".to_string() } else { format!("((uint64_t){}({}))", k, cty(&t)) }, Ty::Int("usize"))
             }
             ("mem::size_of_val" | "size_of_val" | "mem::align_of_val", 1) if !self.g.funcs.contains_key(name) => {
-                let (c, t) = self.expr(&args[0], None)?;
+                let (c, t) = if let Some(ta) = targs.first() {
+                    let want = Ty::Ref(Box::new(self.src_ty(ta)), false);
+                    self.expr_coerce(&args[0], &want)?
+                } else {
+                    self.expr(&args[0], None)?
+                };
                 if let Ty::Ref(i, _) | Ty::Boxed(i) = self.resolve(&t) {
                     if let Ty::Dyn(tr) = self.resolve(&i) {
                         // the vtable keeps the concrete size and alignment after its drop entry
@@ -1945,7 +1954,7 @@ impl<'a> Fx<'a> {
                     Ty::Ref(i, _) => *i,
                     t => t,
                 };
-                let t = self.resolve(&t);
+                let t = self.deep(&t);
                 let t = self.closure_as_captures(&t);
                 if let Some((sz, al, _)) = rust_layout(&t, self.g) {
                     return Ok(Some((format!("((uint64_t){})", if n.ends_with("align_of_val") { al } else { sz }), Ty::Int("usize"))));
@@ -2247,6 +2256,11 @@ impl<'a> Fx<'a> {
             Ty::Bool => "false".into(),
             Ty::String => "fl_str_new()".into(),
             Ty::Str => "\"\"".into(),
+            Ty::Ref(i, _) if matches!(self.resolve(i), Ty::Slice(_)) => {
+                let Ty::Slice(e) = self.resolve(i) else { unreachable!() };
+                let al = rust_layout(&self.deep(&e), self.g).map(|l| l.1.to_string()).unwrap_or_else(|| format!("_Alignof({})", fty(&e)));
+                format!("(({}){{ .p = ({}*)(uintptr_t)({}), .len = 0 }})", cty(&t), fty(&e), al)
+            }
             Ty::Map(..) | Ty::Set(..) => format!("(({}){{ 0 }})", cty(&t)),
             Ty::Vec(_) | Ty::Opt(_) | Ty::Array(..) | Ty::Tuple(_) => {
                 if let Ty::Tuple(ts) = &t {
@@ -2827,11 +2841,26 @@ impl<'a> Fx<'a> {
             ("is_null", 0) if matches!(self.resolve(inner), Ty::Slice(_)) => (format!("((void*)({}).p == 0)", rc), Ty::Bool),
             ("is_null", 0) if matches!(self.resolve(inner), Ty::Dyn(_)) => (format!("((void*)({}).d == 0)", rc), Ty::Bool),
             ("is_null", 0) => (format!("((void*)({}) == 0)", rc), Ty::Bool),
-            ("read" | "read_volatile" | "read_unaligned", 0) => (format!("(*({}))", rc), inner.clone()),
+            ("read" | "read_volatile" | "read_unaligned", 0) => {
+                if rust_zst(self, inner) {
+                    let di = self.deep(inner);
+                    if matches!(di, Ty::Unit | Ty::Never) {
+                        (format!("((void)({}))", rc), inner.clone())
+                    } else {
+                        (format!("({{ (void)({}); ({}){{ 0 }}; }})", rc, cty(&di)), inner.clone())
+                    }
+                } else {
+                    (format!("(*({}))", rc), inner.clone())
+                }
+            }
             ("write" | "write_volatile" | "write_unaligned", 1) => {
                 let (v, _) = self.expr_coerce(&args[0], inner)?;
                 self.consume(&args[0], inner);
-                (format!("((void)(*({}) = {}))", rc, v), Ty::Unit)
+                if rust_zst(self, inner) {
+                    (format!("({{ (void)({}); (void)({}); }})", rc, v), Ty::Unit)
+                } else {
+                    (format!("((void)(*({}) = {}))", rc, v), Ty::Unit)
+                }
             }
             ("replace", 1) => {
                 let (v, _) = self.expr_coerce(&args[0], inner)?;
@@ -5206,7 +5235,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 }
             }
             Ty::Array(_, n) => {
-                if lv {
+                if lv || (c.starts_with("(*") && c.ends_with(')')) {
                     (format!("{}* {} = &{};", cty(&t), base, c), format!("{}->a", base), n.to_string())
                 } else {
                     (format!("{0} {1}__v = {2}; {0}* {1} = &{1}__v;", cty(&t), base, c), format!("{}->a", base), n.to_string())
@@ -5443,7 +5472,10 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 (wrap(format!("{0}* __x = {1}; uint64_t __lo = 0, __hi = {2}; int __found = 0; while (__lo < __hi) {{ uint64_t __m = __lo + (__hi - __lo) / 2; int __c = {3}; if (__c == 0) {{ __lo = __m; __found = 1; break; }} if (__c < 0) __lo = __m + 1; else __hi = __m; }} __found ? ({4}){{ .tag = 0, .u.ok = __lo }} : ({4}){{ .tag = 1, .u.err = __lo }};", fty(&el), x, len, cmp, cty(&rt))), rt)
             }
             ("iter" | "iter_mut" | "into_iter", 0) => return Err(format!("store or return of an iterator is not supported yet; consume it with a for loop or .collect()")),
-            ("as_ptr" | "as_mut_ptr", 0) => (wrap(format!("{};", p)), Ty::Ptr(Box::new(el.clone()), m == "as_mut_ptr")),
+            ("as_ptr" | "as_mut_ptr", 0) => {
+                let al = rust_layout(&self.deep(&el), self.g).map(|l| l.1.to_string()).unwrap_or_else(|| format!("_Alignof({})", fty(&el)));
+                (wrap(format!("({0} ? {0} : ({1}*)(uintptr_t)({2}));", p, fty(&el), al)), Ty::Ptr(Box::new(el.clone()), m == "as_mut_ptr"))
+            }
             ("as_slice" | "as_mut_slice" | "to_bytes_with_nul" | "deref" | "deref_mut", 0) => {
                 let st = Ty::Ref(Box::new(Ty::Slice(Box::new(el.clone()))), m == "as_mut_slice" || m == "deref_mut");
                 self.use_ty(&st);
