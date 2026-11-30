@@ -84,6 +84,8 @@ const PUNCT: &[&str] = &[
 
 // #[target_feature(enable = "avx2,..")] of each fn by name: its C definition is compiled for those features
 pub static TARGET_FEATURES: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+// functions marked #[unsafe(naked)] / #[naked]: emitted as file-scope assembly defining their symbol
+pub static NAKED_FNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
 // #[repr(..)] of each struct / enum by name: "C", "packed", "packed(2)", "align(16)", "u8", ..
 pub static REPRS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Vec<String>>>> = std::sync::LazyLock::new(Default::default);
@@ -127,6 +129,7 @@ thread_local! {
     // and whether the function body being parsed is a tracked one
     static TRACKED_NAMES: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
     static TRACK_NEXT: std::cell::Cell<bool> = Default::default();
+    static NAKED_NEXT: std::cell::Cell<bool> = Default::default();
     // #[target_feature(enable = "..")] just seen: the features, for the fn that follows
     static TF_NEXT: std::cell::RefCell<Option<String>> = Default::default();
     static IN_TRACKED: std::cell::Cell<bool> = Default::default();
@@ -2061,6 +2064,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             p.self_name = Some(owner.clone());
             let impl_scope = fmt_impl_target_path(&target, &p.t[tgt_span.0..tgt_span.1]);
             p.scope_path.push(impl_scope);
+            // this impl's own associated types and where its functions start: `Self::Output` in a method's signature
+            // is this impl's `type Output`, not another impl's on the same type (typenum: Add/Sub/Mul for Z0)
+            let mut own_assoc: HashMap<String, Ty> = HashMap::new();
+            let fstart = prog.funcs.len();
             while !p.eat("}") {
                 p.skip_attrs()?;
                 if p.eat("}") {
@@ -2097,6 +2104,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                         // the impl's trait arguments ride along in the target (`__tr<target, trait args..>`)
                         let ta = prog.impl_targs.last().cloned().unwrap_or_default();
                         let tgt = if ta.is_empty() { target.clone() } else { Ty::App("__tr".into(), std::iter::once(target.clone()).chain(ta).collect()) };
+                        if own_g.is_empty() {
+                            own_assoc.insert(an.clone(), at.clone());
+                        }
                         prog.assoc.push((owner.clone(), an, at, ig2, tgt));
                     }
                     p.gparams = saved_g;
@@ -2183,6 +2193,14 @@ pub fn parse(lx: &Lexed) -> R<Program> {
                     p.fn_bounds.insert(f.name.clone(), fb);
                 }
                 prog.funcs.push(f);
+            }
+            if trait_name.is_some() && !own_assoc.is_empty() {
+                for f in &mut prog.funcs[fstart..] {
+                    f.ret = own_assoc_subst(&f.ret, &target, &own_assoc);
+                    for (_, pt) in &mut f.params {
+                        *pt = own_assoc_subst(pt, &target, &own_assoc);
+                    }
+                }
             }
             p.scope_path.pop();
             p.impl_assoc_bounds.clear();
@@ -2337,8 +2355,9 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             std::rc::Rc::make_mut(&mut p.aliases).insert(n.clone(), t);
             std::rc::Rc::make_mut(&mut p.alias_params).insert(n, ap);
         } else if p.eat(";") {
-        } else if p.is_kw("extern") && matches!(p.peek_at(1), Tok::Str(_)) && matches!(p.peek_at(2), Tok::P("{")) {
-            p.i += 3;
+        } else if p.is_kw("extern") && ((matches!(p.peek_at(1), Tok::Str(_)) && matches!(p.peek_at(2), Tok::P("{"))) || matches!(p.peek_at(1), Tok::P("{"))) {
+            // `extern "C" { .. }`, or `extern { .. }` (the ABI defaults to C)
+            p.i += if matches!(p.peek_at(1), Tok::P("{")) { 2 } else { 3 };
             while !p.eat("}") {
                 p.skip_attrs()?;
                 if p.eat("}") {
@@ -2485,6 +2504,10 @@ impl<'a> Parser<'a> {
     fn skip_angles(&mut self) {
         let mut d = 0i32;
         loop {
+            // `use<T, C>>`: the second `>` closes an enclosing list
+            if d == 1 && matches!(self.peek(), Tok::P(">>")) {
+                self.split_tok(">", ">");
+            }
             match self.peek() {
                 Tok::P("<") => d += 1,
                 Tok::P("<<") => d += 2,
@@ -2601,6 +2624,9 @@ impl<'a> Parser<'a> {
             self.expect("[")?;
             if self.is_kw("track_caller") && matches!(self.peek_at(1), Tok::P("]")) {
                 TRACK_NEXT.with(|c| c.set(true));
+            }
+            if (self.is_kw("naked") && matches!(self.peek_at(1), Tok::P("]"))) || (self.is_kw("unsafe") && matches!(self.peek_at(1), Tok::P("(")) && matches!(self.peek_at(2), Tok::Ident(k) if k == "naked")) {
+                NAKED_NEXT.with(|c| c.set(true));
             }
             if self.is_kw("target_feature") && matches!(self.peek_at(1), Tok::P("(")) {
                 if let (Tok::Ident(k), Tok::P("="), Tok::Str(f)) = (self.peek_at(2).clone(), self.peek_at(3).clone(), self.peek_at(4).clone()) {
@@ -3013,6 +3039,14 @@ impl<'a> Parser<'a> {
                     if std::env::var_os("FLINT_CONST_DEBUG").is_some() {
                         eprintln!("array length {:?} -> value {:?}", len, self.const_value(&len, 0));
                     }
+                    // a length flint cannot evaluate here (computed by const fns: const_format's concatenation):
+                    // an opaque length, so only code that uses the type fails, not the whole program's parse
+                    if self.is("]") {
+                        self.i += 1;
+                        let mut ce = CONST_EXPRS.lock().unwrap();
+                        ce.push(len);
+                        return Ok(Ty::ArrayN(Box::new(t), Box::new(Ty::Named(format!("__cexpr{}", ce.len() - 1)))));
+                    }
                     self.i = at;
                     return Err(self.err("array length must be a constant expression"));
                 }
@@ -3120,6 +3154,7 @@ impl<'a> Parser<'a> {
                     self.split_tok(">", ">");
                 }
                 match self.peek() {
+                    Tok::P("<<") => depth += 2, // `Option<<F as Tr>::Output>`
                     Tok::P("<") | Tok::P("(") | Tok::P("[") => depth += 1,
                     Tok::P(">") | Tok::P(")") | Tok::P("]") => depth -= 1,
                     Tok::P(">>") => depth -= 2,
@@ -3447,6 +3482,8 @@ impl<'a> Parser<'a> {
             "SystemTime" if !self.struct_names.contains(&short) => Ty::Named("FlSystemTime".into()),
             "Command" if !self.struct_names.contains(&short) && n.contains("process") || (short == "Command" && !self.struct_names.contains(&short) && self.t.iter().any(|t| matches!(t, Tok::Ident(x) if x == "process"))) => Ty::Named("FlCommand".into()),
             "ExitCode" => Ty::Int("u8"),  // std::process::ExitCode: the exit status
+            "ExitStatus" if !self.struct_names.contains(&short) => Ty::Named("FlExitStatus".into()),
+            "Output" if !self.struct_names.contains(&short) && n.contains("process") => Ty::Named("FlOutput".into()),
             // VecDeque and LinkedList are Vecs (front operations shift)
             "VecDeque" | "LinkedList" if self.is("<") && !self.struct_names.contains(&short) => Ty::Vec(Box::new(self.type_args()?.remove(0))),
             "Weak" if self.is("<") && !self.struct_names.contains(&short) => Ty::Weak(Box::new(self.type_args()?.remove(0))),
@@ -3897,13 +3934,28 @@ impl<'a> Parser<'a> {
             self.i += 1;
             let t = self.dyn_trait()?;
             self.expect(")")?;
+            // `dyn (FnMut(&mut T) -> &mut dyn X) + Send + Sync`: auto traits and lifetimes after the group
+            while self.is("+") && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Lifetime(_)) {
+                self.i += 2;
+            }
             return Ok(t);
         }
         self.eat("::");
         self.eat("?");
-        while let Tok::Lifetime(_) = self.peek() {
-            self.i += 1;
-            self.eat("+");
+        // leading lifetimes and auto traits (`dyn Send + Iterator<Item = T>`): the main trait comes after them,
+        // unless an auto trait is all there is (`dyn Send`)
+        loop {
+            if let Tok::Lifetime(_) = self.peek() {
+                self.i += 1;
+                self.eat("+");
+                continue;
+            }
+            let auto = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "Send" | "Sync" | "Unpin" | "UnwindSafe" | "RefUnwindSafe")) && matches!(self.peek_at(1), Tok::P("+"));
+            if auto {
+                self.i += 2;
+                continue;
+            }
+            break;
         }
         let hr_start = self.i;
         let has_for = self.is_kw("for") && matches!(self.peek_at(1), Tok::P("<"));
@@ -3925,6 +3977,12 @@ impl<'a> Parser<'a> {
                 }
             }
             while self.eat("+") {
+                if self.is_kw("use") && matches!(self.peek_at(1), Tok::P("<")) {
+                    // `+ use<..>`: the captured generics, nothing flint needs
+                    self.i += 1;
+                    self.skip_angles();
+                    continue;
+                }
                 if let Tok::Lifetime(_) = self.peek() {
                     self.i += 1;
                 } else {
@@ -3953,6 +4011,12 @@ impl<'a> Parser<'a> {
             // an iterator object: a materialised sequence with a cursor
             let t = t.clone();
             while self.eat("+") {
+                if self.is_kw("use") && matches!(self.peek_at(1), Tok::P("<")) {
+                    // `+ use<..>`: the captured generics, nothing flint needs
+                    self.i += 1;
+                    self.skip_angles();
+                    continue;
+                }
                 if let Tok::Lifetime(_) = self.peek() {
                     self.i += 1;
                 } else {
@@ -3962,6 +4026,12 @@ impl<'a> Parser<'a> {
             return Ok(Ty::App("FlIter".into(), vec![t]));
         }
         while self.eat("+") {
+            if self.is_kw("use") && matches!(self.peek_at(1), Tok::P("<")) {
+                // `+ use<..>`: the captured generics, nothing flint needs
+                self.i += 1;
+                self.skip_angles();
+                continue;
+            }
             // `dyn Trait + Send`: marker traits change nothing here
             if let Tok::Lifetime(_) = self.peek() {
                 self.i += 1;
@@ -4613,6 +4683,7 @@ impl<'a> Parser<'a> {
                     }
                     match self.peek() {
                         Tok::P("<") => depth += 1,
+                        Tok::P("<<") => depth += 2, // `G: Parser<<F as Parser<I>>::Output>`
                         Tok::P(">") if depth == 0 => break,
                         Tok::P(">") => depth -= 1,
                         Tok::P(">>") if depth == 1 => {
@@ -4797,6 +4868,36 @@ impl<'a> Parser<'a> {
                 }
             }
             if self.is(")") {
+                continue;
+            }
+            // 2015 edition trait methods may leave a parameter unnamed (`fn read(r: &mut R, SampleFormat, n: u16)`):
+            // no `:` at depth 0 before the parameter ends, and not a `self` form
+            if !self.is_kw("self") && !self.is_kw("mut") && !self.is("&") && !self.is("...") && !self.is("..") && {
+                let mut k = self.i;
+                let mut d = 0i32;
+                let mut colon = false;
+                while k < self.t.len() {
+                    match &self.t[k] {
+                        Tok::P("(") | Tok::P("[") | Tok::P("<") | Tok::P("{") => d += 1,
+                        Tok::P("<<") => d += 2,
+                        Tok::P(")") | Tok::P("]") | Tok::P(">") | Tok::P("}") if d > 0 => d -= 1,
+                        Tok::P(">>") if d > 0 => d -= 2,
+                        Tok::P(",") | Tok::P(")") if d == 0 => break,
+                        Tok::P(":") if d == 0 => { colon = true; break; }
+                        Tok::Eof => break,
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                !colon
+            } {
+                let t = self.ty()?;
+                let n = format!("__anon{}", params.len());
+                params.push((Pat::Bind(n), t));
+                if !self.eat(",") {
+                    self.expect(")")?;
+                    break;
+                }
                 continue;
             }
             if self.is("&") && matches!(self.peek_at(1), Tok::Lifetime(_)) {
@@ -5005,6 +5106,9 @@ impl<'a> Parser<'a> {
         };
         if let Some(tf) = target_features {
             TARGET_FEATURES.lock().unwrap().insert(name.clone(), tf);
+        }
+        if NAKED_NEXT.with(|c| c.replace(false)) {
+            NAKED_FNS.lock().unwrap().insert(name.clone());
         }
         Ok((Func { name, self_kind, owner, params, ret, body, generics, self_ty, trait_name: None, trait_args: vec![], fn_bounds, assoc_bounds, src_hash }, has_body))
     }
@@ -6865,6 +6969,17 @@ impl<'a> Parser<'a> {
                     self.i += 1;
                     return self.asm_macro();
                 }
+                if self.is("!") && (s == "naked_asm" || s.ends_with("::naked_asm")) && !self.macros.contains_key("naked_asm") {
+                    self.i += 1;
+                    // the whole body of a naked fn: it never falls through (it returns by itself, in assembly)
+                    let mut e = self.asm_macro()?;
+                    if let Expr::Macro(_, a) = &mut e {
+                        if let Some(Expr::Str(o)) = a.get_mut(2) {
+                            o.push_str(if o.is_empty() { "noreturn,naked" } else { ",noreturn,naked" });
+                        }
+                    }
+                    return Ok(e);
+                }
                 if self.is("!") && s == "cfg" {
                     self.i += 1;
                     let inner = self.group()?;
@@ -7833,9 +7948,57 @@ impl<'a> Parser<'a> {
         if d > 64 {
             return None;
         }
+        // a call wrapped for #[track_caller] (`__track(call, location)`): the call's value
+        if let Expr::Macro(m, a) = e {
+            if m == "__track" && !a.is_empty() {
+                return self.const_eval_d(&a[0], d + 1);
+            }
+        }
         // `b"PaxHeaders/".len()` / `"abc".len()` in an array length
         if let Expr::MCall(r, m, _, a) = e {
             if m == "len" && a.is_empty() {
+                // `CONST_TABLE.len()`: count the named constant's elements (`const T: &[X] = &[..]`, `[X; 3]`)
+                if let Expr::Var(name) = &**r {
+                    // the elements of the initializer `&[a, b, ..]` / `[a, b, ..]`, counted from its tokens (the
+                    // elements need not be evaluable: `Tag::new(b"nukt")`)
+                    if let Some(Some(toks)) = self.const_toks.get(name.as_str()) {
+                        let mut k = 0;
+                        while matches!(toks.get(k), Some(Tok::P("&"))) || matches!(toks.get(k), Some(Tok::Ident(w)) if w == "mut") {
+                            k += 1;
+                        }
+                        if matches!(toks.get(k), Some(Tok::P("["))) {
+                            let (mut depth, mut n, mut any, mut last_comma, mut semi) = (0i32, 0i128, false, false, false);
+                            for t in &toks[k..] {
+                                match t {
+                                    Tok::P("[") | Tok::P("(") | Tok::P("{") => {
+                                        depth += 1;
+                                        if depth > 1 { any = true; last_comma = false; }
+                                    }
+                                    Tok::P("]") | Tok::P(")") | Tok::P("}") => {
+                                        depth -= 1;
+                                        if depth == 0 { break; }
+                                    }
+                                    Tok::P(",") if depth == 1 => { n += 1; last_comma = true; }
+                                    Tok::P(";") if depth == 1 => { semi = true; }
+                                    _ if depth >= 1 => { any = true; last_comma = false; }
+                                    _ => {}
+                                }
+                            }
+                            if !semi {
+                                return Some(if !any { 0 } else if last_comma { n } else { n + 1 });
+                            }
+                        }
+                    }
+                    let mut v = self.const_value(r, d + 1);
+                    if let Some(Expr::Ref(_, x)) = &v {
+                        v = Some((**x).clone());
+                    }
+                    match v {
+                        Some(Expr::Array(items)) => return Some(items.len() as i128),
+                        Some(Expr::Str(s)) => return Some(s.len() as i128),
+                        _ => {}
+                    }
+                }
                 match &**r {
                     Expr::Str(s) => return Some(s.len() as i128),
                     Expr::Ref(_, x) => match &**x {
@@ -9337,6 +9500,105 @@ pub fn add_manually_drop_prelude(prog: &mut Program, src: &str) {
     prog.assoc.extend(p.assoc);
 }
 
+// std::process's child-process types, in Rust over libc, for programs that spawn with pipes
+const PROCESS_PRELUDE: &str = r#"
+pub struct Stdio { pub __mode: i32 }
+impl Stdio {
+    pub fn piped() -> Stdio { Stdio { __mode: 1 } }
+    pub fn null() -> Stdio { Stdio { __mode: 2 } }
+    pub fn inherit() -> Stdio { Stdio { __mode: 0 } }
+}
+fn __fl_read_fd(fd: i32, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        let n = __fl_sys_read(fd, buf.as_mut_ptr(), buf.len());
+        if n >= 0 { return Ok(n as usize); }
+        let e = std::io::Error::last_os_error();
+        if e.raw_os_error() != Some(4) { return Err(e); }
+    }
+}
+fn __fl_read_all(fd: i32, out: &mut Vec<u8>) -> std::io::Result<usize> {
+    let mut buf = [0u8; 65536];
+    let mut total = 0usize;
+    loop {
+        let n = __fl_read_fd(fd, &mut buf)?;
+        if n == 0 { return Ok(total); }
+        out.extend_from_slice(&buf[..n]);
+        total += n;
+    }
+}
+pub struct ChildStdout { __fd: i32 }
+impl ChildStdout {
+    pub fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> { __fl_read_fd(self.__fd, buf) }
+    pub fn read_to_end(&mut self, out: &mut Vec<u8>) -> std::io::Result<usize> { __fl_read_all(self.__fd, out) }
+    pub fn read_to_string(&mut self, out: &mut String) -> std::io::Result<usize> { let mut v = Vec::new(); let n = __fl_read_all(self.__fd, &mut v)?; out.push_str(&String::from_utf8_lossy(&v)); Ok(n) }
+}
+impl Drop for ChildStdout { fn drop(&mut self) { if self.__fd >= 0 { __fl_sys_close(self.__fd); } } }
+pub struct ChildStderr { __fd: i32 }
+impl ChildStderr {
+    pub fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> { __fl_read_fd(self.__fd, buf) }
+    pub fn read_to_end(&mut self, out: &mut Vec<u8>) -> std::io::Result<usize> { __fl_read_all(self.__fd, out) }
+    pub fn read_to_string(&mut self, out: &mut String) -> std::io::Result<usize> { let mut v = Vec::new(); let n = __fl_read_all(self.__fd, &mut v)?; out.push_str(&String::from_utf8_lossy(&v)); Ok(n) }
+}
+impl Drop for ChildStderr { fn drop(&mut self) { if self.__fd >= 0 { __fl_sys_close(self.__fd); } } }
+pub struct ChildStdin { __fd: i32 }
+impl ChildStdin {
+    pub fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = __fl_sys_write(self.__fd, buf.as_ptr(), buf.len());
+        if n < 0 { Err(std::io::Error::last_os_error()) } else { Ok(n as usize) }
+    }
+    pub fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        let mut done = 0usize;
+        while done < buf.len() { let n = self.write(&buf[done..])?; done += n; }
+        Ok(())
+    }
+    pub fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+impl Drop for ChildStdin { fn drop(&mut self) { if self.__fd >= 0 { __fl_sys_close(self.__fd); } } }
+pub struct Child { pub stdin: Option<ChildStdin>, pub stdout: Option<ChildStdout>, pub stderr: Option<ChildStderr>, __pid: i32 }
+impl Child {
+    pub fn id(&self) -> u32 { self.__pid as u32 }
+    pub fn kill(&mut self) -> std::io::Result<()> { __fl_sys_kill(self.__pid, 9); Ok(()) }
+    pub fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        drop(self.stdin.take());
+        let mut st: i32 = 0;
+        loop {
+            let r = __fl_sys_waitpid(self.__pid, &mut st);
+            if r >= 0 { break; }
+            let e = std::io::Error::last_os_error();
+            if e.raw_os_error() != Some(4) { return Err(e); }
+        }
+        // the wait status: exited (low 7 bits clear) with its code, or killed by a signal
+        let code = if st & 0x7f == 0 { (st >> 8) & 0xff } else { -1 - (st & 0x7f) };
+        Ok(__fl_exit_status(code))
+    }
+}
+fn __fl_child_new(err: i32, pid: i32, i: i32, o: i32, e: i32) -> std::io::Result<Child> {
+    if err != 0 { return Err(std::io::Error::from_raw_os_error(err)); }
+    Ok(Child {
+        stdin: if i >= 0 { Some(ChildStdin { __fd: i }) } else { None },
+        stdout: if o >= 0 { Some(ChildStdout { __fd: o }) } else { None },
+        stderr: if e >= 0 { Some(ChildStderr { __fd: e }) } else { None },
+        __pid: pid,
+    })
+}
+"#;
+
+// add the process types when the program spawns children with pipes and does not define them itself
+pub fn add_process_prelude(prog: &mut Program, uses: bool) {
+    let names = ["Child", "Stdio", "ChildStdout", "ChildStderr", "ChildStdin"];
+    if !uses || prog.structs.iter().any(|s| names.contains(&s.name.as_str())) {
+        return;
+    }
+    let Ok(lx) = lex(PROCESS_PRELUDE) else { return };
+    let Ok(p) = parse(&lx) else { return };
+    prog.funcs.extend(p.funcs);
+    prog.structs.extend(p.structs);
+    prog.impls.extend(p.impls);
+    prog.impl_targs.extend(p.impl_targs);
+    prog.assoc.extend(p.assoc);
+    prog.externs.extend(p.externs);
+}
+
 // add the range types unless the program defines types of the same names itself
 pub fn add_range_prelude(prog: &mut Program) {
     let names = ["Range", "RangeInclusive", "RangeFrom", "RangeTo", "RangeToInclusive", "RangeFull"];
@@ -9541,3 +9803,23 @@ fn note_alias_defaults(n: &str, gens: &[(String, Option<Ty>)]) {
 }
 
 thread_local! { static TY_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+// `Self::Name` (written against the impl's target) replaced by the impl's own `type Name = T`
+fn own_assoc_subst(t: &Ty, target: &Ty, m: &HashMap<String, Ty>) -> Ty {
+    let r = |x: &Ty| own_assoc_subst(x, target, m);
+    match t {
+        Ty::Assoc(b, n) if (**b == *target || matches!(&**b, Ty::Param(s) if s == "Self")) && m.contains_key(n) => m[n].clone(),
+        Ty::Ref(i, mu) => Ty::Ref(Box::new(r(i)), *mu),
+        Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(r).collect()),
+        Ty::Array(i, n) => Ty::Array(Box::new(r(i)), *n),
+        Ty::Opt(i) => Ty::Opt(Box::new(r(i))),
+        Ty::Res(a, b) => Ty::Res(Box::new(r(a)), Box::new(r(b))),
+        Ty::App(n, a) => Ty::App(n.clone(), a.iter().map(r).collect()),
+        Ty::Vec(i) => Ty::Vec(Box::new(r(i))),
+        Ty::Boxed(i) => Ty::Boxed(Box::new(r(i))),
+        Ty::Ptr(i, mu) => Ty::Ptr(Box::new(r(i)), *mu),
+        Ty::Slice(i) => Ty::Slice(Box::new(r(i))),
+        Ty::Rc(i) => Ty::Rc(Box::new(r(i))),
+        t => t.clone(),
+    }
+}
