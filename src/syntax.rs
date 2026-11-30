@@ -1497,6 +1497,7 @@ pub fn parse(lx: &Lexed) -> R<Program> {
         if p.peek() == &Tok::Eof {
             break;
         }
+        let item_pub = p.is_kw("pub");
         p.vis();
         if std::mem::take(&mut p.cfg_off) {
             p.skip_item();
@@ -1529,6 +1530,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
             }
             if !p.mod_names.is_empty() {
                 FN_MODS.lock().unwrap().insert(f.name.clone(), p.mod_names.join("::"));
+                // a private module function: out of reach of other modules' glob imports
+                if !item_pub && f.name.contains("::") {
+                    PRIVATE.lock().unwrap().insert(f.name.clone(), p.mod_names.join("::"));
+                }
             }
             p.seen_types.insert(f.name.clone());
             prog.funcs.push(f);
@@ -2884,6 +2889,10 @@ impl<'a> Parser<'a> {
             // (no reference counts and no runtime borrow checks: memory is never freed yet)
             "Rc" | "Arc" => Ty::Rc(Box::new(self.type_args()?.remove(0))),
             "RefCell" => self.type_args()?.remove(0),
+            // a lazily initialized value is the value (statics initialized by LazyLock::new run their
+            // initializer on first use, see static_defs)
+            "LazyLock" | "LazyCell" => self.type_args()?.remove(0),
+            "OnceLock" | "OnceCell" => Ty::App("OnceLock".into(), vec![self.type_args()?.remove(0)]),
             "Mutex" | "RwLock" => Ty::App("Mutex".into(), vec![self.type_args()?.remove(0)]),
             "AtomicUsize" => Ty::Int("usize"),
             "AtomicIsize" => Ty::Int("isize"),
@@ -4779,6 +4788,14 @@ impl<'a> Parser<'a> {
                     Tok::P("{") => stack.push(k),
                     Tok::P("}") => {
                         stack.pop();
+                    }
+                    // a `let` binding of the same name: a local value shadows the item from there to the block's end
+                    Tok::Ident(kw) if !stack.is_empty() && kw == "let" && (self.t.get(k + 1) == Some(&Tok::Ident(n.clone())) || (self.t.get(k + 1) == Some(&Tok::Ident("mut".into())) && self.t.get(k + 2) == Some(&Tok::Ident(n.clone())))) => {
+                        let b = *stack.last().unwrap();
+                        let e = b + tree_len(&self.t, b);
+                        for x in k..e.min(close) {
+                            shadow[x - open] = true;
+                        }
                     }
                     Tok::Ident(kw) if !stack.is_empty() && matches!(kw.as_str(), "fn" | "static" | "const") && self.t.get(k + 1) == Some(&Tok::Ident(n.clone())) && !matches!(self.t[k - 1], Tok::P("$")) => {
                         let b = *stack.last().unwrap();

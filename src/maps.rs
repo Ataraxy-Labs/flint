@@ -51,7 +51,8 @@ impl<'a> Fx<'a> {
                 for (local, full) in &self.g.uses {
                     if local == "*" {
                         let c = self.norm_plain(&format!("{}::{}", full, name));
-                        if exists(&c) {
+                        // a glob brings in only what the module lets this code see (its private items stay out)
+                        if exists(&c) && self.accessible(&c) {
                             return c;
                         }
                     }

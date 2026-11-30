@@ -371,6 +371,7 @@ pub fn globals(p: &Program) -> R<Globals> {
     // std's hashers (DefaultHasher / SipHasher): a running 64-bit state
     structs.entry("FlHasher".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec![], fields: vec![("state".into(), Ty::Int("u64"))], tuple: false });
     structs.entry("BinaryHeap".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Vec(Box::new(Ty::Param("T".into()))))], tuple: false });
+    structs.entry("OnceLock".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("v".into(), Ty::Opt(Box::new(Ty::Param("T".into()))))], tuple: false });
     structs.entry("Mutex".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("lk".into(), Ty::Int("u32")), ("val".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("JoinHandle".to_string()).or_insert(StructDef { union: false, copy: false, generics: vec!["T".into()], fields: vec![("th".into(), Ty::Int("u64")), ("res".into(), Ty::Param("T".into()))], tuple: false });
     structs.entry("IoError".to_string()).or_insert(StructDef { union: false, copy: true, generics: vec![], fields: vec![("code".into(), Ty::Int("i32"))], tuple: false });
@@ -1975,8 +1976,14 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         h.push_str(&format!("{} {}({});\n", cty(&norm_assoc(g, &f.ret)), f.name, ps.join(", ")));
     }
     // statics: `extern` declarations here, definitions in the entry unit (see static_defs)
-    for (n, t, _) in &p.statics {
-        h.push_str(&format!("extern {} g_{};\n", fty(t), n.replace("::", "__")));
+    for (n, t, e) in &p.statics {
+        let cn = n.replace("::", "__");
+        if lazy_static_init(e) {
+            // every use goes through the accessor, which runs the initializer the first time
+            h.push_str(&format!("{0}* fl_lazy_{1}(void);\n#define g_{1} (*fl_lazy_{1}())\n", fty(t), cn));
+        } else {
+            h.push_str(&format!("extern {} g_{};\n", fty(t), cn));
+        }
     }
     let mut all_consts: Vec<(String, Ty, Expr)> = p.consts.clone();
     for (tr, target, _) in &p.impls {
@@ -2098,6 +2105,11 @@ fn init_support(x: &mut Fx, out: &mut String) -> R<()> {
     Ok(())
 }
 
+// `static X: LazyLock<T> = LazyLock::new(f)`
+fn lazy_static_init(e: &Expr) -> bool {
+    matches!(e, Expr::Call(n, _, a) if a.len() == 1 && (n.ends_with("LazyLock::new") || n.ends_with("LazyCell::new")))
+}
+
 // definitions of every `static`, initialized before main runs
 pub fn static_defs(p: &Program, g: &Globals) -> R<String> {
     let mut out = String::new();
@@ -2105,11 +2117,24 @@ pub fn static_defs(p: &Program, g: &Globals) -> R<String> {
     for (n, t, e) in &p.statics {
         let mut x = Fx::new(g, Ty::Unit, HashMap::new());
         x.promote = true;
-        let (c, _) = x.expr_coerce(e, t).map_err(|m| format!("in static {}: {}", n, m))?;
+        let (c, _) = match x.expr_coerce(e, t).map_err(|m| format!("in static {}: {}", n, m)) {
+            Err(m) if std::env::var_os("FLINT_KEEP_GOING").is_some() => {
+                eprintln!("error: {}", m);
+                continue;
+            }
+            r => r?,
+        };
         x.apply_cast_defaults();
         let c = x.settle(c)?;
         init_support(&mut x, &mut out)?;
         let cn = format!("g_{}", n.replace("::", "__"));
+        if lazy_static_init(e) {
+            // LazyLock: initialized on first use, once, even when several threads race to it
+            let id = n.replace("::", "__");
+            let c = if matches!(t, Ty::Unit) { format!("({{ {}; (char)0; }})", c) } else { c };
+            out.push_str(&format!("static {0} gs_{1}; static int gi_{1};\n{0}* fl_lazy_{1}(void) {{ if (__atomic_load_n(&gi_{1}, __ATOMIC_ACQUIRE) != 2) {{ int __z = 0; if (__atomic_compare_exchange_n(&gi_{1}, &__z, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {{ gs_{1} = {2}; __atomic_store_n(&gi_{1}, 2, __ATOMIC_RELEASE); }} else while (__atomic_load_n(&gi_{1}, __ATOMIC_ACQUIRE) != 2) sched_yield(); }} return &gs_{1}; }}\n", fty(t), id, c));
+            continue;
+        }
         out.push_str(&format!("{} {};\n", fty(t), cn));
         let c = if matches!(t, Ty::Unit) { format!("({{ {}; (char)0; }})", c) } else { c };
         init.push_str(&format!("{} = {}; ", cn, c));
@@ -4056,6 +4081,11 @@ impl<'a> Fx<'a> {
         let deferred = std::mem::replace(&mut self.defer_temps, outer.0).unwrap_or_default();
         self.defer_refs = outer.1;
         let ext = std::mem::replace(&mut self.ext_temps, outer_ext).map(|x| x.1).unwrap_or_default();
+        // FLINT_DEBUG_STMT: name the innermost statement an error comes from (for working on flint itself)
+        let r = match r {
+            Err(e) if !e.contains(" [in stmt ") && std::env::var_os("FLINT_DEBUG_STMT").is_some() => Err(format!("{} [in stmt {}]", e, format!("{:?}", s).chars().take(400).collect::<String>())),
+            r => r,
+        };
         let code = r?;
         let code = if ext.is_empty() { code } else { format!("{} {}", ext.join(" "), code) };
         if deferred.is_empty() {
@@ -4443,7 +4473,10 @@ impl<'a> Fx<'a> {
                 let (conds, binds) = self.pat_test(p, &tmp, &ty, false, false)?;
                 // no match: a temporary is dropped whole before the else block runs
                 let miss = if matches!(own, PatOwn::Temp) { self.drop_glue(&tmp, &ty)? } else { String::new() };
+                // the else block diverges: what it moves stays in place for the code after the `let`
+                let moved_before = self.moved.clone();
                 let (ec, et) = self.block(els, None)?;
+                self.moved = moved_before;
                 if self.resolve(&et) != Ty::Never {
                     return Err("the `else` of a let-else must diverge (return, break, continue or panic)".into());
                 }
@@ -5878,6 +5911,7 @@ impl<'a> Fx<'a> {
                 self.scopes.pop();
                 // what the block moved is still there in the else branch
                 let after_then = std::mem::replace(&mut self.moved, before_moved);
+                let before_else = self.moved.clone();
                 pre.push_str(&enter);
                 // the pattern did not match: a temporary scrutinee is dropped whole (from the 2024 edition before
                 // the else block runs, earlier after it), and so are the scrutinee's temporaries
@@ -5892,7 +5926,12 @@ impl<'a> Fx<'a> {
                     }
                     None => ("({ })".into(), Ty::Unit),
                 };
-                self.moved.extend(after_then);
+                if self.resolve(&et) == Ty::Never && el.is_some() {
+                    self.moved = before_else;
+                }
+                if self.resolve(&tt) != Ty::Never {
+                    self.moved.extend(after_then);
+                }
                 let ty = self.join(&tt, &et, "if let branches")?;
                 let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
                 let (miss_before, miss_after) = if late { (String::new(), miss) } else { (miss, String::new()) };
@@ -6755,12 +6794,17 @@ impl<'a> Fx<'a> {
         let before = self.moved.clone();
         let (tc, tt) = self.block(t, expect)?;
         let after_then = std::mem::replace(&mut self.moved, before);
+        // a branch that never finishes (return, break, panic) moves nothing for the code after the `if`
+        let then_ends = self.resolve(&tt) != Ty::Never;
         let r = self.if_else(cc, tc, tt, el, expect);
-        self.moved.extend(after_then);
+        if then_ends {
+            self.moved.extend(after_then);
+        }
         r
     }
 
     fn if_else(&mut self, cc: String, mut tc: String, mut tt: Ty, el: Option<&Expr>, expect: Option<&Ty>) -> R<(String, Ty)> {
+        let moved_before_else = self.moved.clone();
         let (ec, et) = match el {
             Some(x) => {
                 let from_then = self.resolve(&tt) != Ty::Never;
@@ -6790,6 +6834,9 @@ impl<'a> Fx<'a> {
         };
         if el.is_none() && !matches!(self.resolve(&tt), Ty::Unit | Ty::Never) {
             return Err(format!("`if` without `else` must have type (), found {}", show(&self.deep(&tt))));
+        }
+        if el.is_some() && self.resolve(&et) == Ty::Never {
+            self.moved = moved_before_else;
         }
         let ty = self.join(&tt, &et, "if/else branches")?;
         Ok(if matches!(self.resolve(&ty), Ty::Unit | Ty::Never) {
@@ -8797,8 +8844,12 @@ impl<'a> Fx<'a> {
                 hint_from_arm = true;
             }
             let cond = if conds.is_empty() { "1".to_string() } else { conds.join(" && ") };
+            let arm_ends = self.resolve(&bt) != Ty::Never;
             parts.push((cond, pre, g, bc, bt, close));
-            all_moved.extend(std::mem::take(&mut self.moved));
+            let arm_moved = std::mem::take(&mut self.moved);
+            if arm_ends {
+                all_moved.extend(arm_moved);
+            }
         }
         self.moved = all_moved;
         let valued = !matches!(self.resolve(&ty), Ty::Unit | Ty::Never);
@@ -9239,10 +9290,36 @@ impl<'a> Fx<'a> {
 }
 
 // does dropping a value of this type run any Drop impl?
+thread_local! {
+    // types already explored by the needs_drop_glue query in progress, and finished answers per program
+    static NDG_SEEN: RefCell<Option<HashSet<String>>> = const { RefCell::new(None) };
+    static NDG_CACHE: RefCell<HashMap<(usize, String), bool>> = RefCell::new(HashMap::new());
+}
+
 pub fn needs_drop_glue(g: &Globals, t: &Ty, depth: usize) -> bool {
-    if depth > 8 {
-        return false;
+    let top = NDG_SEEN.with(|s| s.borrow().is_none());
+    if top {
+        // the answer is an `any` over the type graph: a type met a second time adds nothing (it is in progress, or
+        // already answered false), so each named type is explored once and recursive types terminate
+        let key = (g as *const Globals as usize, format!("{:?}", t));
+        if let Some(r) = NDG_CACHE.with(|c| c.borrow().get(&key).copied()) {
+            return r;
+        }
+        NDG_SEEN.with(|s| *s.borrow_mut() = Some(HashSet::new()));
+        let r = needs_drop_glue_in(g, t, depth);
+        NDG_SEEN.with(|s| *s.borrow_mut() = None);
+        NDG_CACHE.with(|c| c.borrow_mut().insert(key, r));
+        return r;
     }
+    if let Ty::Named(_) | Ty::App(..) = t {
+        if !NDG_SEEN.with(|s| s.borrow_mut().as_mut().map_or(true, |s| s.insert(format!("{:?}", t)))) {
+            return false;
+        }
+    }
+    needs_drop_glue_in(g, t, depth)
+}
+
+fn needs_drop_glue_in(g: &Globals, t: &Ty, depth: usize) -> bool {
     match t {
         Ty::Vec(i) | Ty::Array(i, _) | Ty::Opt(i) | Ty::Map(_, i, _) => needs_drop_glue(g, i, depth + 1),
         Ty::Boxed(i) if matches!(**i, Ty::Dyn(_)) => true, // the vtable's drop entry decides

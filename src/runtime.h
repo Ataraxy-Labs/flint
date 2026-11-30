@@ -273,6 +273,21 @@ static fl_parsed fl_parse_uint(fl_str s, unsigned long long hi) {
   for (const char* q = p; q < buf + s.len; q++) if (*q < '0' || *q > '9') return r;
   errno = 0; char* e; unsigned long long v = strtoull(p, &e, 10); if (errno || e != buf + s.len || v > hi) return r; r.ok = 1; r.u = v; return r;
 }
+// <int>::from_str_radix: an optional sign, then digits of the radix; magnitude limits for + and -
+typedef struct fl_parsed_r { uint8_t ok; uint8_t neg; unsigned __int128 v; } fl_parsed_r;
+static fl_parsed_r fl_parse_radix(fl_str s, uint32_t radix, unsigned __int128 maxpos, unsigned __int128 maxneg) {
+  fl_parsed_r r = {0}; uint64_t i = 0;
+  if (s.len && (s.p[0] == '+' || (s.p[0] == '-' && maxneg))) { r.neg = s.p[0] == '-'; i = 1; }
+  if (i >= s.len) return r;
+  unsigned __int128 lim = r.neg ? maxneg : maxpos, v = 0;
+  for (; i < s.len; i++) {
+    uint32_t c = (unsigned char)s.p[i], d = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'z' ? (c | 32) - 'a' + 10 : 99;
+    if (d >= radix) return r;
+    if (v > (lim - d) / radix) return r;
+    v = v * radix + d;
+  }
+  r.ok = 1; r.v = v; return r;
+}
 static fl_parsed fl_parse_float32(fl_str s) {
   fl_parsed r = {0};
   if (!s.len || s.p[0] == ' ' || memchr(s.p, 0, s.len)) return r;
@@ -296,6 +311,25 @@ static fl_strs fl_split(fl_str s, fl_str pat) {
   const char* p = s.p; const char* f;
   while ((f = fl_memmem(p, (size_t)(end - p), pat.p, pat.len))) { fl_strs_push(&v, p, (uint64_t)(f - p)); p = f + pat.len; }
   fl_strs_push(&v, p, (uint64_t)(end - p)); return v;
+}
+// at most n pieces; from the right (rsplitn) the pieces come last-first
+static fl_strs fl_splitn(fl_str s, fl_str pat, uint64_t n, int right) {
+  fl_strs v = {0}; if (!n) return v;
+  if (!right) {
+    const char* p = s.p; const char* end = s.p + s.len; const char* f;
+    while (v.len + 1 < n && (f = fl_memmem(p, (size_t)(end - p), pat.p, pat.len)) && (pat.len || f < end)) { if (!pat.len) { const char* q = f; fl_utf8_next(&q); fl_strs_push(&v, p, (uint64_t)(q - p)); p = q; continue; } fl_strs_push(&v, p, (uint64_t)(f - p)); p = f + pat.len; }
+    fl_strs_push(&v, p, (uint64_t)(end - p)); return v;
+  }
+  fl_str rest = s;
+  while (v.len + 1 < n) { int64_t i = fl_str_rfind(rest, pat); if (i < 0 || !pat.len) break; fl_strs_push(&v, rest.p + i + pat.len, rest.len - (uint64_t)i - pat.len); rest.len = (uint64_t)i; }
+  fl_strs_push(&v, rest.p, rest.len); return v;
+}
+// the non-overlapping occurrences of pat, left to right
+static fl_strs fl_str_matches(fl_str s, fl_str pat) {
+  fl_strs v = {0}; const char* p = s.p; const char* end = s.p + s.len; const char* f;
+  if (!pat.len) { for (uint64_t i = 0; i <= s.len; i++) if (i == s.len || (s.p[i] & 0xC0) != 0x80) fl_strs_push(&v, s.p + i, 0); return v; }
+  while ((f = fl_memmem(p, (size_t)(end - p), pat.p, pat.len))) { fl_strs_push(&v, f, pat.len); p = f + pat.len; }
+  return v;
 }
 static fl_strs fl_split_char(fl_str s, uint32_t c) { char b[8]; int n = fl_utf8(b, c); return fl_split(s, (fl_str){ b, (uint64_t)n }); }
 static fl_strs fl_split_ws(fl_str s) {

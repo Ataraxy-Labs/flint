@@ -130,9 +130,13 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
     Some((v.into(), Ty::Float(f)))
 }
 
-const SOURCES: &[&str] = &["keys", "values", "values_mut", "intersection", "union", "difference", "symmetric_difference", "drain", "iter", "iter_mut", "into_iter", "chars", "bytes", "char_indices", "lines", "split", "split_whitespace", "split_ascii_whitespace", "windows", "chunks", "escape_unicode", "escape_default", "escape_debug"];
+const SOURCES: &[&str] = &["rsplit", "splitn", "rsplitn", "split_terminator", "matches", "keys", "values", "values_mut", "intersection", "union", "difference", "symmetric_difference", "drain", "iter", "iter_mut", "into_iter", "chars", "bytes", "char_indices", "lines", "split", "split_whitespace", "split_ascii_whitespace", "windows", "chunks", "escape_unicode", "escape_default", "escape_debug"];
 const ADAPTERS: &[&str] = &["map", "filter", "filter_map", "enumerate", "rev", "skip", "take", "step_by", "zip", "cloned", "copied", "take_while", "skip_while", "inspect", "flat_map", "flatten"];
 const TERMINALS: &[&str] = &["next", "collect", "sum", "product", "count", "min", "max", "min_by_key", "max_by_key", "min_by", "max_by", "any", "all", "fold", "for_each", "last", "nth", "position", "find", "find_map"];
+
+thread_local! {
+    static MATERIALIZING: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 pub fn is_chain(e: &Expr) -> bool {
     match e {
@@ -1902,6 +1906,13 @@ impl<'a> Fx<'a> {
                 match self.resolve(&t) {
                     Ty::Boxed(i) if n.ends_with("into_raw") => (c, Ty::Ptr(i, true)),
                     Ty::Boxed(i) => (c, Ty::Ref(i, true)),
+                    // Box<str> and Box<[T]> share String's and Vec's layout: leaking hands out the buffer
+                    Ty::String if n.ends_with("leak") => (format!("({{ fl_string __l = {}; (fl_str){{ __l.p, __l.len }}; }})", c), Ty::Str),
+                    Ty::Vec(e) if n.ends_with("leak") => {
+                        let st = Ty::Ref(Box::new(Ty::Slice(e.clone())), true);
+                        self.use_ty(&st);
+                        (format!("({{ {} __l = {}; ({}){{ __l.p, __l.len }}; }})", cty(&Ty::Vec(e)), c, cty(&st)), st)
+                    }
                     other => return Err(format!("Box::into_raw needs a Box, found {}", show(&other))),
                 }
             }
@@ -2048,7 +2059,51 @@ impl<'a> Fx<'a> {
                 self.use_ty(&mt);
                 (format!("(({}){{ .m_lk = 0, .m_val = {} }})", cty(&mt), c), mt)
             }
-            ("AtomicUsize::new" | "AtomicIsize::new" | "AtomicU64::new" | "AtomicI64::new" | "AtomicU32::new" | "AtomicI32::new" | "AtomicBool::new" | "sync::atomic::AtomicUsize::new", 1) => {
+            (_, 2) if n.ends_with("::from_str_radix") && matches!(n.trim_end_matches("::from_str_radix"), "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize") => {
+                let tn = n.trim_end_matches("::from_str_radix");
+                let it = Ty::Int(Box::leak(tn.to_string().into_boxed_str()));
+                let sarg = self.flstr_arg(Some(&args[0]))?;
+                let (radix, _) = self.expr_coerce(&args[1], &Ty::Int("u32"))?;
+                let bits = int_bits(&it);
+                let (maxpos, maxneg) = if signed(&it) {
+                    (format!("(((unsigned __int128)1 << {}) - 1)", bits - 1), format!("((unsigned __int128)1 << {})", bits - 1))
+                } else {
+                    (if bits == 128 { "(~(unsigned __int128)0)".to_string() } else { format!("(((unsigned __int128)1 << {}) - 1)", bits) }, "0".to_string())
+                };
+                let rt = Ty::Res(Box::new(it.clone()), Box::new(Ty::Named("ParseIntError".into())));
+                self.use_ty(&rt);
+                let itc = cty(&it);
+                (format!("({{ fl_parsed_r __p = fl_parse_radix({}, {}, {}, {}); ({}){{ .tag = !__p.ok, .u.ok = __p.neg ? ({})(0 - __p.v) : ({})__p.v }}; }})", sarg, radix, maxpos, maxneg, cty(&rt), itc, itc), rt)
+            }
+            ("LazyLock::new" | "LazyCell::new" | "sync::LazyLock::new" | "cell::LazyCell::new", 1) => {
+                // the value its initializer produces (a static's initializer is deferred to first use by static_defs)
+                let want = exp.clone().unwrap_or_else(|| self.new_var());
+                return match &args[0] {
+                    Expr::Closure(ps, body) if ps.is_empty() => Ok(Some(self.expr_coerce(body, &want)?)),
+                    Expr::Var(path) if self.lookup(path).is_none() => Ok(Some(self.expr_coerce(&Expr::Call(path.clone(), vec![], vec![]), &want)?)),
+                    other => {
+                        let f = self.callable(other)?;
+                        let (c, t) = self.invoke(&f, vec![])?;
+                        self.unify(&want, &t, "LazyLock initializer")?;
+                        Ok(Some((c, t)))
+                    }
+                };
+            }
+            ("LazyLock::force" | "LazyCell::force" | "sync::LazyLock::force" | "cell::LazyCell::force", 1) => return Ok(Some(self.expr(&args[0], exp.as_ref())?)),
+            ("OnceLock::new" | "OnceCell::new" | "sync::OnceLock::new" | "cell::OnceCell::new", 0) => {
+                let el = match &exp {
+                    Some(Ty::App(n, a)) if n == "OnceLock" => a[0].clone(),
+                    _ => self.new_var(),
+                };
+                let t = Ty::App("OnceLock".into(), vec![el.clone()]);
+                self.use_ty(&t);
+                let ot = Ty::Opt(Box::new(el));
+                self.use_ty(&ot);
+                (format!("(({}){{ .m_v = {} }})", cty(&t), opt_none(&cty(&ot))), t)
+            }
+            ("AtomicUsize::new" | "AtomicIsize::new" | "AtomicU64::new" | "AtomicI64::new" | "AtomicU32::new" | "AtomicI32::new" | "AtomicBool::new" | "AtomicU8::new" | "AtomicI8::new" | "AtomicU16::new" | "AtomicI16::new"
+            | "sync::atomic::AtomicUsize::new" | "sync::atomic::AtomicIsize::new" | "sync::atomic::AtomicU64::new" | "sync::atomic::AtomicI64::new" | "sync::atomic::AtomicU32::new" | "sync::atomic::AtomicI32::new" | "sync::atomic::AtomicBool::new"
+            | "atomic::AtomicUsize::new" | "atomic::AtomicU32::new" | "atomic::AtomicU64::new" | "atomic::AtomicBool::new", 1) => {
                 let t = match n.rsplit("::").nth(1).unwrap_or("") {
                     "AtomicBool" => Ty::Bool,
                     "AtomicIsize" => Ty::Int("isize"),
@@ -4008,6 +4063,37 @@ impl<'a> Fx<'a> {
             }
         }
         if let Ty::App(an, aa) = &bt {
+            if an == "OnceLock" && matches!((m, args.len()), ("get" | "get_mut" | "into_inner" | "take", 0) | ("set" | "get_or_init", 1)) {
+                let el = aa[0].clone();
+                let ot = Ty::Opt(Box::new(el.clone()));
+                self.use_ty(&ot);
+                let otc = cty(&ot);
+                // the cell's Option, as a place
+                let place = if lv { format!("{}* __ol = &{};", cty(&bt), bc) } else { format!("{0} __olv = {1}; {0}* __ol = &__olv;", cty(&bt), bc) };
+                let cur = "__ol->m_v";
+                return Ok(match m {
+                    "get" | "get_mut" => {
+                        let rt = Ty::Opt(Box::new(Ty::Ref(Box::new(el.clone()), m == "get_mut")));
+                        self.use_ty(&rt);
+                        let rtc = cty(&rt);
+                        (format!("({{ {} {} ? {} : {}; }})", place, opt_is(&otc, cur), opt_some(&rtc, &format!("&{}", opt_val(&otc, cur))), opt_none(&rtc)), rt)
+                    }
+                    "into_inner" | "take" => (format!("({{ {} {} __ov = {}; {} = {}; __ov; }})", place, otc, cur, cur, opt_none(&otc)), ot),
+                    "set" => {
+                        let (v, _) = self.expr_coerce(&args[0], &el)?;
+                        let rt = Ty::Res(Box::new(Ty::Unit), Box::new(el.clone()));
+                        self.use_ty(&rt);
+                        let rtc = cty(&rt);
+                        (format!("({{ {} {} __sv = {}; {} __r; if ({}) {{ __r.tag = 1; __r.u.err = __sv; }} else {{ {} = {}; __r.tag = 0; }} __r; }})", place, cty(&el), v, rtc, opt_is(&otc, cur), cur, opt_some(&otc, "__sv")), rt)
+                    }
+                    _ => {
+                        let f = self.callable(&args[0])?;
+                        let (v, vt) = self.invoke(&f, vec![])?;
+                        self.unify(&el, &vt, "get_or_init")?;
+                        (format!("({{ {} if (!{}) {{ {} __iv = {}; if (!{}) {} = {}; }} &{}; }})", place, opt_is(&otc, cur), cty(&el), v, opt_is(&otc, cur), cur, opt_some(&otc, "__iv"), opt_val(&otc, cur)), Ty::Ref(Box::new(el), false))
+                    }
+                });
+            }
             if an == "Mutex" && matches!(m, "lock" | "write" | "read" | "try_lock" | "try_write" | "try_read" | "into_inner" | "get_mut") {
                 let el = aa[0].clone();
                 if m == "into_inner" {
@@ -4413,6 +4499,18 @@ impl<'a> Fx<'a> {
         if let Some(r) = self.lazy_iter(e)? {
             return Ok(r);
         }
+        // a pipeline whose source is this same iterator (an adapter the loop form lacks) would ask for it again
+        let key = format!("{:?}", e);
+        if MATERIALIZING.with(|m| m.borrow().contains(&key)) {
+            return Err(format!("this iterator chain is not supported yet ({})", key.chars().take(80).collect::<String>()));
+        }
+        MATERIALIZING.with(|m| m.borrow_mut().push(key));
+        let r = self.materialize_in(e);
+        MATERIALIZING.with(|m| m.borrow_mut().pop());
+        r
+    }
+
+    fn materialize_in(&mut self, e: &Expr) -> R<(String, Ty)> {
         let want = Ty::Vec(Box::new(self.new_var()));
         let (vc, vt) = self.pipeline(e, Terminal::Method("collect".into(), vec![], vec![want]), None)?;
         let el = match self.resolve(&vt) {
@@ -4575,7 +4673,8 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     return Ok(None);
                 }
                 // only worth it when something below needs laziness: a closure, an infinite source, an iterator object
-                if !matches!(m, "map" | "filter" | "filter_map" | "inspect" | "take_while" | "skip_while" | "map_while" | "cycle" | "scan") && !self.needs_lazy(r) {
+                // (a chain always is: a loop pipeline has no two-source form)
+                if !matches!(m, "map" | "filter" | "filter_map" | "inspect" | "take_while" | "skip_while" | "map_while" | "cycle" | "scan" | "chain") && !self.needs_lazy(r) {
                     return Ok(None);
                 }
                 // the wanted item type (`Box<dyn Iterator<Item = usize>>`), before any literal's type is fixed
@@ -5525,6 +5624,51 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 self.use_ty(&rt);
                 (format!("({{ uint32_t __c = {}, __r = {}, __d = __c >= '0' && __c <= '9' ? __c - '0' : (__c | 32) >= 'a' && (__c | 32) <= 'z' ? (__c | 32) - 'a' + 10 : 99; OO_{}((__d < __r), (__d)); }})", c, r, cty(&rt)), rt)
             }
+            (Ty::Bool, "then_some" | "then", 1) => {
+                let (v, vt) = if m == "then" {
+                    let f = self.callable(&args[0])?;
+                    self.invoke(&f, vec![])?
+                } else {
+                    self.expr(&args[0], None)?
+                };
+                let ot = Ty::Opt(Box::new(vt));
+                self.use_ty(&ot);
+                let otc = cty(&ot);
+                // `then` runs its closure only when true; then_some's argument is evaluated either way
+                if m == "then" {
+                    (format!("(({}) ? {} : {})", c, opt_some(&otc, &v), opt_none(&otc)), ot)
+                } else {
+                    let Ty::Opt(vt) = &ot else { unreachable!() };
+                    (format!("({{ bool __tc = {}; {} __ts = {}; __tc ? {} : {}; }})", c, cty(vt), v, opt_some(&otc, "__ts"), opt_none(&otc)), ot)
+                }
+            }
+            // ---- ASCII tests and case maps shared by char and u8
+            (Ty::Char | Ty::Int("u8"), "is_ascii_hexdigit" | "is_ascii_digit" | "is_ascii_alphabetic" | "is_ascii_alphanumeric" | "is_ascii_uppercase" | "is_ascii_lowercase" | "is_ascii_whitespace" | "is_ascii_punctuation" | "is_ascii_graphic" | "is_ascii_control" | "is_ascii", 0) => {
+                let test = match m {
+                    "is_ascii_hexdigit" => "((__c >= '0' && __c <= '9') || ((__c | 32) >= 'a' && (__c | 32) <= 'f'))",
+                    "is_ascii_digit" => "(__c >= '0' && __c <= '9')",
+                    "is_ascii_alphabetic" => "((__c | 32) >= 'a' && (__c | 32) <= 'z')",
+                    "is_ascii_alphanumeric" => "(((__c | 32) >= 'a' && (__c | 32) <= 'z') || (__c >= '0' && __c <= '9'))",
+                    "is_ascii_uppercase" => "(__c >= 'A' && __c <= 'Z')",
+                    "is_ascii_lowercase" => "(__c >= 'a' && __c <= 'z')",
+                    // Rust's ASCII whitespace: space, \t, \n, \x0C, \r (not \x0B)
+                    "is_ascii_whitespace" => "(__c == ' ' || __c == 9 || __c == 10 || __c == 12 || __c == 13)",
+                    "is_ascii_punctuation" => "((__c >= 33 && __c <= 47) || (__c >= 58 && __c <= 64) || (__c >= 91 && __c <= 96) || (__c >= 123 && __c <= 126))",
+                    "is_ascii_graphic" => "(__c >= 33 && __c <= 126)",
+                    "is_ascii_control" => "(__c < 32 || __c == 127)",
+                    _ => "(__c < 128)",
+                };
+                (format!("({{ uint32_t __c = {}; {}; }})", c, test), Ty::Bool)
+            }
+            (Ty::Int("u8"), "to_ascii_uppercase" | "to_ascii_lowercase", 0) => {
+                let f = if m == "to_ascii_uppercase" { "(__c >= 'a' && __c <= 'z') ? __c - 32 : __c" } else { "(__c >= 'A' && __c <= 'Z') ? __c + 32 : __c" };
+                (format!("({{ uint8_t __c = {}; (uint8_t)({}); }})", c, f), t.clone())
+            }
+            (Ty::Char | Ty::Int("u8"), "eq_ignore_ascii_case", 1) => {
+                let (o, _) = self.expr(&args[0], None)?;
+                let (o, _) = self.deref_code(&o, &Ty::Ref(Box::new(t.clone()), false));
+                (format!("({{ uint32_t __a = {}, __b = {}; if (__a >= 'A' && __a <= 'Z') __a += 32; if (__b >= 'A' && __b <= 'Z') __b += 32; __a == __b; }})", c, o), Ty::Bool)
+            }
             // ---- strings (&str and String)
             (Ty::Str | Ty::String, _, _) => return self.str_method(c, &t, lv, m, targs, args, expect, recv),
             // ---- Vec / slices / arrays
@@ -5574,6 +5718,51 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                         (format!("({{ {0} {1} = {2}; {5} ? ({3}) : ({4}); }})", ct, tmp, c, r, d, opt_is(&ct, &tmp)), rt)
                     }
                 }
+            }
+            (Ty::Opt(i), "ok_or_else", 1) => {
+                let f = self.callable(&args[0])?;
+                let (e, et) = self.invoke(&f, vec![])?;
+                let rt = Ty::Res(i.clone(), Box::new(et));
+                self.use_ty(&rt);
+                let tmp = self.fresh("o");
+                (format!("({{ {0} {1} = {2}; {5} ? ({3}){{ .tag = 0, .u.ok = {6} }} : ({3}){{ .tag = 1, .u.err = {4} }}; }})", ct, tmp, c, cty(&rt), e, opt_is(&ct, &tmp), opt_val(&ct, &tmp)), rt)
+            }
+            (Ty::Opt(i), "map_or_else", 2) => {
+                let tmp = self.fresh("o");
+                let f = self.callable(&args[1])?;
+                let (r, rt) = self.invoke(&f, vec![(opt_val(&ct, &tmp), (**i).clone())])?;
+                let d = self.callable(&args[0])?;
+                let (dc, dt) = self.invoke(&d, vec![])?;
+                self.unify(&rt, &dt, "map_or_else")?;
+                (format!("({{ {0} {1} = {2}; {5} ? ({3}) : ({4}); }})", ct, tmp, c, r, dc, opt_is(&ct, &tmp)), rt)
+            }
+            (Ty::Opt(i), "as_deref" | "as_deref_mut", 0) => {
+                // Option<Box<T>> / Option<String> / Option<Vec<T>> / Option<&T>: an Option of the dereferenced reference
+                let mu = m == "as_deref_mut";
+                let it = self.resolve(i);
+                let tmp = self.fresh("o");
+                let place = if lv { format!("{0}* {1}p = &{2};", ct, tmp, c) } else { format!("{0} {1}v = {2}; {0}* {1}p = &{1}v;", ct, tmp, c) };
+                let val = opt_val(&ct, &format!("(*{}p)", tmp));
+                let (inner_code, inner_t) = match &it {
+                    Ty::Boxed(x) => (format!("(&*{})", val), Ty::Ref(x.clone(), mu)),
+                    Ty::Rc(x) => (format!("(&*{})", val), Ty::Ref(x.clone(), false)),
+                    Ty::String => (format!("((fl_str){{ {0}.p, {0}.len }})", val), Ty::Str),
+                    Ty::Vec(x) => {
+                        let st = Ty::Ref(Box::new(Ty::Slice(x.clone())), mu);
+                        self.use_ty(&st);
+                        (format!("(({}){{ {1}.p, {1}.len }})", cty(&st), val), st)
+                    }
+                    Ty::Ref(x, _) => match self.resolve(x) {
+                        Ty::String => (format!("((fl_str){{ {0}->p, {0}->len }})", val), Ty::Str),
+                        Ty::Boxed(y) => (format!("(&**{})", val), Ty::Ref(y, false)),
+                        _ => (val.clone(), it.clone()),
+                    },
+                    _ => (format!("(&{})", val), Ty::Ref(Box::new(it.clone()), mu)),
+                };
+                let ot = Ty::Opt(Box::new(inner_t));
+                self.use_ty(&ot);
+                let otc = cty(&ot);
+                (format!("({{ {} {} ? {} : {}; }})", place, opt_is(&ct, &format!("(*{}p)", tmp)), opt_some(&otc, &inner_code), opt_none(&otc)), ot)
             }
             (Ty::Opt(i), "ok_or", 1) => {
                 let (e, et) = self.expr(&args[0], None)?;
@@ -5746,6 +5935,39 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
         })
     }
 
+    // a string pattern argument: Ok(fl_str code) for a &str/String/char, Err(predicate) for a closure or
+    // `char::is_*` path
+    fn str_pattern(&mut self, e: &Expr) -> R<Result<String, Callable>> {
+        let e = match e {
+            Expr::Var(v) if v.starts_with("char::") && !self.g.funcs.contains_key(v) => {
+                let ch = self.fresh("pc");
+                Expr::Closure(vec![(Pat::Bind(ch.clone()), Some(Ty::Char))], Box::new(Expr::MCall(Box::new(Expr::Var(ch)), v[6..].to_string(), vec![], vec![])))
+            }
+            other => other.clone(),
+        };
+        if let Expr::Closure(..) = e {
+            return Ok(Err(self.callable(&e)?));
+        }
+        let (a, at) = self.expr(&e, Some(&Ty::Str))?;
+        let (a, at) = self.deref_code(&a, &at);
+        match self.resolve(&at) {
+            Ty::Char => Ok(Ok(format!("({{ static __thread char __cb[8]; int __cn = fl_utf8(__cb, {}); (fl_str){{ __cb, (uint64_t)__cn }}; }})", a))),
+            Ty::Closure(_) | Ty::FnPtr(..) | Ty::FnBox(..) => {
+                let tmp = self.fresh("pf");
+                self.scopes.last_mut().unwrap().push((tmp.clone(), at.clone(), a));
+                Ok(Err(self.callable(&Expr::Var(tmp))?))
+            }
+            _ => Ok(Ok(self.as_flstr(&a, &at)?)),
+        }
+    }
+
+    fn str_pattern_lit(&mut self, e: &Expr) -> R<String> {
+        match self.str_pattern(e)? {
+            Ok(p) => Ok(p),
+            Err(_) => Err("a closure pattern is not supported here yet".into()),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn str_method(&mut self, c: &str, t: &Ty, lv: bool, m: &str, targs: &[Ty], args: &[Expr], expect: Option<&Ty>, recv: &Expr) -> R<(String, Ty)> {
         let is_string = *t == Ty::String;
@@ -5863,6 +6085,59 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 (format!("({{ fl_string* __s = &{}; uint64_t __i = {}; char __b[8]; int __k = fl_utf8(__b, {}); fl_str_reserve(__s, __k); memmove(__s->p + __i + __k, __s->p + __i, __s->len - __i + 1); memcpy(__s->p + __i, __b, __k); __s->len += __k; }})", c, i, ch), Ty::Unit)
             }
             ("capacity", 0) if is_string => (format!("({}).cap", c), Ty::Int("usize")),
+            ("into_boxed_str" | "into_string", 0) if is_string => (c.to_string(), Ty::String),
+            ("split_once" | "rsplit_once", 1) => {
+                let p = self.str_pattern_lit(&args[0])?;
+                let pt = Ty::Tuple(vec![Ty::Str, Ty::Str]);
+                let rt = Ty::Opt(Box::new(pt.clone()));
+                self.use_ty(&pt);
+                self.use_ty(&rt);
+                let f = if m == "split_once" { "fl_str_find" } else { "fl_str_rfind" };
+                let (ptc, rtc) = (cty(&pt), cty(&rt));
+                let some = opt_some(&rtc, &format!("(({}){{ .m_0 = (fl_str){{ __s.p, (uint64_t)__i }}, .m_1 = (fl_str){{ __s.p + __i + __p.len, __s.len - (uint64_t)__i - __p.len }} }})", ptc));
+                (format!("({{ fl_str __s = {}; fl_str __p = {}; int64_t __i = {}(__s, __p); __i >= 0 ? {} : {}; }})", s, p, f, some, opt_none(&rtc)), rt)
+            }
+            ("trim_start_matches" | "trim_end_matches" | "trim_matches" | "trim_left_matches" | "trim_right_matches", 1) => {
+                let left = matches!(m, "trim_start_matches" | "trim_matches" | "trim_left_matches");
+                let right = matches!(m, "trim_end_matches" | "trim_matches" | "trim_right_matches");
+                let sv = self.fresh("ts");
+                let mut code = format!("({{ fl_str {} = {}; ", sv, s);
+                match self.str_pattern(&args[0])? {
+                    Ok(p) => {
+                        code.push_str(&format!("fl_str {sv}_p = {p}; "));
+                        if left {
+                            code.push_str(&format!("while ({sv}_p.len && fl_str_starts_with({sv}, {sv}_p)) {{ {sv}.p += {sv}_p.len; {sv}.len -= {sv}_p.len; }} "));
+                        }
+                        if right {
+                            code.push_str(&format!("while ({sv}_p.len && fl_str_ends_with({sv}, {sv}_p)) {sv}.len -= {sv}_p.len; "));
+                        }
+                    }
+                    Err(f) => {
+                        let ch = self.fresh("ch");
+                        let (test, _) = self.invoke(&f, vec![(ch.clone(), Ty::Char)])?;
+                        if left {
+                            code.push_str(&format!("while ({sv}.len) {{ const char* __q = {sv}.p; uint32_t {ch} = fl_utf8_next(&__q); if (!({test})) break; {sv}.len -= (uint64_t)(__q - {sv}.p); {sv}.p = __q; }} "));
+                        }
+                        if right {
+                            code.push_str(&format!("while ({sv}.len) {{ uint64_t __j = {sv}.len - 1; while (__j > 0 && ({sv}.p[__j] & 0xC0) == 0x80) __j--; const char* __q = {sv}.p + __j; uint32_t {ch} = fl_utf8_next(&__q); if (!({test})) break; {sv}.len = __j; }} "));
+                        }
+                    }
+                }
+                code.push_str(&format!("{}; }})", sv));
+                (code, Ty::Str)
+            }
+            ("get", 1) => {
+                // s.get(a..b): the slice when both ends are in bounds and on character boundaries
+                let Expr::Range(lo, hi, incl) = &args[0] else { return Err("str::get needs a range".into()) };
+                let open = |e: &Expr| matches!(e, Expr::Var(v) if v == "..");
+                let lo_c = if open(lo) { "0".to_string() } else { self.expr_coerce(lo, &Ty::Int("usize"))?.0 };
+                let hi_c = if open(hi) { "__s.len".to_string() } else { format!("({}){}", self.expr_coerce(hi, &Ty::Int("usize"))?.0, if *incl { " + 1" } else { "" }) };
+                let rt = Ty::Opt(Box::new(Ty::Str));
+                self.use_ty(&rt);
+                let rtc = cty(&rt);
+                let bnd = |v: &str| format!("({v} == __s.len || ({v} < __s.len && (__s.p[{v}] & 0xC0) != 0x80))");
+                (format!("({{ fl_str __s = {}; uint64_t __a = {}; uint64_t __b = {}; (__a <= __b && __b <= __s.len && {} && {}) ? {} : {}; }})", s, lo_c, hi_c, bnd("__a"), bnd("__b"), opt_some(&rtc, "((fl_str){ __s.p + __a, __b - __a })"), opt_none(&rtc)), rt)
+            }
             _ => return Err(format!("no method `{}` with {} argument(s) on {} (not supported yet)", m, nargs, show(t))),
         })
     }
@@ -6684,6 +6959,27 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     ("split_ascii_whitespace", Ty::Str | Ty::String) => {
                         let s = if bt == Ty::String { format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", bc) } else { bc.clone() };
                         Ok(indexable(self, format!("fl_strs {} = fl_split_ascii_ws({}); ", base, s), format!("{}.p", base), format!("{}.len", base), Ty::Str, 0))
+                    }
+                    ("rsplit" | "splitn" | "rsplitn" | "split_terminator" | "matches", Ty::Str | Ty::String) => {
+                        let s = if bt == Ty::String { format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", bc) } else { bc.clone() };
+                        let (n_arg, pat) = if m.ends_with('n') { (Some(&a[0]), a.get(1)) } else { (None, a.first()) };
+                        let p = self.str_pattern_lit(pat.ok_or("needs a pattern")?)?;
+                        let call = match m.as_str() {
+                            "rsplit" | "split_terminator" => format!("fl_split({}, {})", s, p),
+                            "matches" => format!("fl_str_matches({}, {})", s, p),
+                            _ => {
+                                let (nc, _) = self.expr_coerce(n_arg.unwrap(), &Ty::Int("usize"))?;
+                                format!("fl_splitn({}, {}, {}, {})", s, p, nc, if m == "rsplitn" { 1 } else { 0 })
+                            }
+                        };
+                        let call = if m == "split_terminator" { format!("({{ fl_strs __v = {}; if (__v.len && !__v.p[__v.len - 1].len) __v.len--; __v; }})", call) } else { call };
+                        // rsplit yields split's pieces back to front (rsplitn's helper already orders them)
+                        let rev = rev ^ (m == "rsplit");
+                        let el = Ty::Str;
+                        self.use_ty(&el);
+                        let v = self.fresh("el");
+                        let head = if rev { format!("for (uint64_t {k} = {base}.len; {k}-- > 0; )") } else { format!("for (uint64_t {k} = 0; {k} < {base}.len; {k}++)") };
+                        Ok(Source { setup: format!("fl_strs {} = {}; ", base, call), head, init: format!("fl_str {} = {}.p[{}]; ", v, base, k), elem: v, elem_ty: el })
                     }
                     ("chars" | "bytes" | "char_indices" | "lines" | "split_whitespace" | "split", Ty::Str | Ty::String) => {
                         let s = if bt == Ty::String { format!("({{ fl_string __fs = {}; (fl_str){{ __fs.p, __fs.len }}; }})", bc) } else { bc.clone() };
