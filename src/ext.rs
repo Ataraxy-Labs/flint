@@ -1339,8 +1339,18 @@ impl<'a> Fx<'a> {
                 return Ok(Some((self.default_code(&rt)?, rt)));
             }
             if m == "default" && args.len() == 1 && !self.g.funcs.contains_key(&full) {
-                let code = self.default_code(&owner)?;
-                return Ok(Some((code, owner)));
+                let mut rt = self.src_ty(&targs[0]);
+                if let Some(e) = expect {
+                    match (self.resolve(&rt), self.resolve(e)) {
+                        (Ty::Array(a, _), Ty::Slice(b)) => { let _ = self.unify(&a, &b, "default"); }
+                        _ => { let _ = self.unify(&rt, e, "default"); }
+                    }
+                    rt = self.deep(&rt);
+                } else {
+                    rt = owner;
+                }
+                let code = self.default_code(&rt)?;
+                return Ok(Some((code, rt)));
             }
             return self.call(&full, &targs[1..], &args[1..], expect).map(Some);
         }
