@@ -507,8 +507,7 @@ static int {p}_del({ct}* m, {kt}* key, {vt}* out) {{ int64_t e = {p}_find(m, key
             let name = format!("fl_vt_Write_{}", mangle(&concrete));
             if self.helper_done.insert(name.clone()) {
                 let body = match &concrete {
-                    Ty::Named(n) if n == "Stdout" => "fwrite(__p, 1, __n, stdout); return __n;".to_string(),
-                    Ty::Named(n) if n == "Stderr" => "fwrite(__p, 1, __n, stderr); return __n;".to_string(),
+                    Ty::Named(n) if crate::ext::std_stream(n).is_some() => format!("fwrite(__p, 1, __n, {}); return __n;", crate::ext::std_stream(n).unwrap()),
                     Ty::Vec(e) if matches!(**e, Ty::Int("u8")) => {
                         self.use_ty(&concrete);
                         format!("{0}* __v = ({0}*)__self; __v->p = fl_grow(__v->p, &__v->cap, __v->len + __n, 1); memcpy(__v->p + __v->len, __p, __n); __v->len += __n; return __n;", cty(&concrete))

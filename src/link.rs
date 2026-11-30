@@ -1057,7 +1057,10 @@ impl<'a> Emitter<'a> {
         let t = self.toks();
         let mut out = HashSet::new();
         let mut j = kw + 1;
-        if matches!(t.get(j), Some(Tok::Ident(_))) && !is_p(t.get(j), "<") {
+        // `struct Name<T>` declares after the name; `impl<T> Name<X>` only right after the keyword: the `<X>` of
+        // `impl Name<X>` is a use, not a declaration
+        let is_impl = matches!(t.get(kw), Some(Tok::Ident(k)) if k == "impl");
+        if !is_impl && matches!(t.get(j), Some(Tok::Ident(_))) && !is_p(t.get(j), "<") {
             j += 1;
         }
         if !is_p(t.get(j), "<") {
