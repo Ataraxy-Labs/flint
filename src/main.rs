@@ -126,6 +126,39 @@ fn parse_args() -> Opts {
     o
 }
 
+// the C toolchain, found once and remembered: on macOS `cc` is a shim that looks clang up through xcrun on every
+// call (~10 ms per compile, ~15 ms per link), and `cc -dumpmachine` cost ~40 ms per build before any work started
+struct Toolchain {
+    cc: String,
+    args: Vec<String>,
+    target: String,
+}
+fn toolchain() -> Toolchain {
+    let key = h64(&(std::env::var("PATH").ok(), std::env::var("DEVELOPER_DIR").ok(), std::env::var("SDKROOT").ok(), std::env::consts::ARCH, std::env::var("FLINT_CC").ok()));
+    let file = dirs_cache().join(format!("toolchain-{:016x}", key));
+    if let Ok(t) = std::fs::read_to_string(&file) {
+        let l: Vec<&str> = t.lines().collect();
+        if l.len() == 3 && Path::new(l[0]).exists() {
+            return Toolchain { cc: l[0].into(), args: l[1].split('\t').filter(|a| !a.is_empty()).map(String::from).collect(), target: l[2].into() };
+        }
+    }
+    let run = |c: &str, a: &[&str]| Command::new(c).args(a).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    let (cc, args) = match std::env::var("FLINT_CC") {
+        Ok(c) => (c, vec![]),
+        Err(_) if cfg!(target_os = "macos") => match (run("xcrun", &["-f", "clang"]), run("xcrun", &["--show-sdk-path"])) {
+            (Some(c), Some(sdk)) if Path::new(&c).exists() => (c, vec!["-isysroot".to_string(), sdk]),
+            _ => ("cc".to_string(), vec![]),
+        },
+        Err(_) => ("cc".to_string(), vec![]),
+    };
+    let target = run(&cc, &["-dumpmachine"]).unwrap_or_default();
+    if cc != "cc" {
+        std::fs::create_dir_all(dirs_cache()).ok();
+        let _ = std::fs::write(&file, format!("{}\n{}\n{}\n", cc, args.join("\t"), target));
+    }
+    Toolchain { cc, args, target }
+}
+
 fn dirs_cache() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join(".cache/flint")
@@ -499,6 +532,16 @@ fn main() {
         }
     }
     let mut chunks: Vec<Vec<usize>> = Vec::new();
+    // groups smaller than a chunk share chunks by name (a small program stays one chunk: one clang run)
+    let small: Vec<usize> = groups.values().filter(|m| m.len() < 24).flatten().copied().collect();
+    groups.retain(|_, m| m.len() >= 24);
+    if !small.is_empty() {
+        let k = (small.len() / 24).max(1);
+        chunks.extend(std::iter::repeat(Vec::new()).take(k));
+        for &i in &small {
+            chunks[(h64(&units[i].0) % k as u64) as usize].push(i);
+        }
+    }
     for (_, members) in &groups {
         let k = (members.len() / 24).max(1);
         let base = chunks.len();
@@ -535,7 +578,8 @@ fn main() {
 
     // what `cc` builds for is part of every object's identity: a cc started from a translated (x86_64) process on an
     // arm64 Mac targets x86_64, and an object cached for one architecture must never be linked into the other
-    let cc_target = Command::new("cc").arg("-dumpmachine").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let tc = toolchain();
+    let cc_target = tc.target.clone();
     let jobs: Vec<(PathBuf, String, String)> = chunks
         .iter()
         .map(|c| {
@@ -561,6 +605,40 @@ fn main() {
         })
         .collect();
     let todo: Vec<&(PathBuf, String, String)> = jobs.iter().filter(|(obj, _, _)| !obj.exists()).collect();
+    // the C runtime is the same text for every program: precompile it once per toolchain and flags (shared by all
+    // builds), and have each chunk read the program's own part of the header after it
+    let extra_flags: Vec<String> = std::env::var("FLINT_CFLAGS").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_default();
+    let mut pchs: std::collections::HashMap<String, Option<PathBuf>> = std::collections::HashMap::new();
+    if !todo.is_empty() && header.starts_with(emit::RUNTIME) && std::env::var_os("FLINT_NO_PCH").is_none() && tc.cc.contains("clang") {
+        let rest_path = cache.join(format!("h-{:016x}-rest.h", hh));
+        if !rest_path.exists() {
+            std::fs::write(&rest_path, &header[emit::RUNTIME.len()..]).unwrap();
+        }
+        for opt in todo.iter().map(|j| j.2.clone()).collect::<std::collections::BTreeSet<_>>() {
+            let key = h64(&(emit::RUNTIME, &opt, &extra_flags, &tc.cc, &tc.args, &tc.target));
+            let pch = dirs_cache().join(format!("rt-{:016x}.pch", key));
+            if !pch.exists() {
+                std::fs::create_dir_all(dirs_cache()).ok();
+                // the precompiled header records its source path (and checks it), so the source stays next to it
+                let src_h = dirs_cache().join(format!("rt-{:016x}.h", key));
+                if std::fs::read_to_string(&src_h).map_or(true, |t| t != emit::RUNTIME) {
+                    let tmp_h = dirs_cache().join(format!("rt-{:016x}.{}.h", key, std::process::id()));
+                    let _ = std::fs::write(&tmp_h, emit::RUNTIME);
+                    let _ = std::fs::rename(&tmp_h, &src_h);
+                }
+                let tmp = dirs_cache().join(format!("rt-{:016x}.{}.pch", key, std::process::id()));
+                let ok = Command::new(&tc.cc).args(&tc.args).args(&extra_flags).args(["-x", "c-header", opt.as_str(), "-fwrapv", "-fno-strict-aliasing", "-w", "-o"]).arg(&tmp).arg(&src_h).output().map_or(false, |r| r.status.success());
+                if ok {
+                    let _ = std::fs::rename(&tmp, &pch);
+                } else {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
+            pchs.insert(opt, if pch.exists() { Some(pch) } else { None });
+        }
+    }
+    let rest_inc = format!("#include \"{}\"\n", cache.join(format!("h-{:016x}-rest.h", hh)).display());
+    let full_inc = format!("#include \"{}\"\n", hpath.display());
     let compiled = AtomicUsize::new(0);
     let next = AtomicUsize::new(0);
     let errors = std::sync::Mutex::new(Vec::new());
@@ -574,10 +652,17 @@ fn main() {
                 let (obj, text, opt) = todo[i];
                 let tmp_c = obj.with_extension(format!("{}.c", std::process::id()));
                 let tmp_o = obj.with_extension(format!("{}.tmp.o", std::process::id()));
-                std::fs::write(&tmp_c, text).unwrap();
-                let extra: Vec<String> = std::env::var("FLINT_CFLAGS").map(|v| v.split_whitespace().map(String::from).collect()).unwrap_or_default();
-                let out = Command::new("cc")
-                    .args(&extra)
+                let pch = pchs.get(opt).cloned().flatten();
+                match &pch {
+                    Some(_) => std::fs::write(&tmp_c, text.replacen(&full_inc, &rest_inc, 1)).unwrap(),
+                    None => std::fs::write(&tmp_c, text).unwrap(),
+                }
+                let extra = &extra_flags;
+                let pch_args: Vec<String> = pch.map(|p| vec!["-include-pch".to_string(), p.display().to_string()]).unwrap_or_default();
+                let out = Command::new(&tc.cc)
+                    .args(&tc.args)
+                    .args(extra)
+                    .args(&pch_args)
                     .args(["-c", opt.as_str(), "-fwrapv", "-fno-strict-aliasing", "-w", "-o"])
                     .arg(&tmp_o)
                     .arg(&tmp_c)
@@ -601,7 +686,8 @@ fn main() {
     }
     let t_cc = t0.elapsed();
 
-    let mut link = Command::new("cc");
+    let mut link = Command::new(&tc.cc);
+    link.args(&tc.args);
     if let Ok(v) = std::env::var("FLINT_CFLAGS") {
         link.args(v.split_whitespace());
     }
