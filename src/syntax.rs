@@ -2745,6 +2745,12 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 let d: String = k.chars().take_while(|c| c.is_ascii_digit()).collect();
                 v.push(Ty::Named(format!("#{}", d)));
+            } else if self.is("-") && matches!(self.peek_at(1), Tok::Int(_)) {
+                // a negative const-generic argument: `OptionRangedI8<-23, 23>`
+                let Tok::Int(k) = self.peek_at(1).clone() else { unreachable!() };
+                self.i += 2;
+                let d: String = k.chars().take_while(|c| c.is_ascii_digit()).collect();
+                v.push(Ty::Named(format!("#-{}", d)));
             } else if self.is("{") && matches!(self.peek_at(1), Tok::Ident(n) if self.gparams.contains(n)) && matches!(self.peek_at(2), Tok::P("}")) {
                 // `{N}`: a const generic parameter
                 if let Tok::Ident(n) = self.peek_at(1).clone() {
@@ -2973,7 +2979,7 @@ impl<'a> Parser<'a> {
             let len = len?;
             let n = match self.const_eval(&len) {
                 Some(n) if n >= 0 => n as usize,
-                _ if self.is("]") && (matches!(len, Expr::Call(ref c, ..) if c == "__assoc_const" || c.ends_with("size_of") || c.ends_with("align_of")) || matches!(len, Expr::Bin(..) | Expr::Cast(..) | Expr::If(..) | Expr::Un(..)) || matches!(len, Expr::Var(ref v) if v.contains("::"))) => {
+                _ if self.is("]") && (matches!(len, Expr::Call(ref c, ..) if c == "__assoc_const" || c.ends_with("size_of") || c.ends_with("align_of")) || matches!(len, Expr::Bin(..) | Expr::Cast(..) | Expr::If(..) | Expr::Un(..) | Expr::Var(..) | Expr::MCall(..) | Expr::Block(..))) => {
                     // evaluated at the use, once the generics are known
                     self.i += 1;
                     let mut ce = CONST_EXPRS.lock().unwrap();
@@ -3079,7 +3085,7 @@ impl<'a> Parser<'a> {
             self.i += 1;
             let mut depth = 0i32;
             let g = format!("__impl{}", self.impl_n + 1);
-            while !(depth == 0 && matches!(self.peek(), Tok::P(",") | Tok::P(")") | Tok::P("]") | Tok::P(">") | Tok::P("{") | Tok::P(";") | Tok::P("=") | Tok::P(">>"))) && self.peek() != &Tok::Eof {
+            while !(depth == 0 && (matches!(self.peek(), Tok::P(",") | Tok::P(")") | Tok::P("]") | Tok::P(">") | Tok::P("{") | Tok::P(";") | Tok::P("=") | Tok::P(">>")) || self.is_kw("where"))) && self.peek() != &Tok::Eof {
                 // `impl IntoIterator<Item = u32>`: the binding constrains the argument's associated type
                 if depth == 1 && !self.in_ret && matches!(self.peek_at(1), Tok::P("=")) && !matches!(self.peek_at(2), Tok::P("=")) && !matches!(self.peek_at(2), Tok::Ident(k) if k == "impl" || k == "dyn") {
                     if let Tok::Ident(a) = self.peek().clone() {
@@ -3126,11 +3132,12 @@ impl<'a> Parser<'a> {
             }
             return Ok(ty);
         }
-        if (self.is_kw("Fn") || self.is_kw("FnMut") || self.is_kw("FnOnce")) && matches!(self.peek_at(1), Tok::P("(")) {
+        let fn_param = matches!(self.peek(), Tok::Ident(k) if self.gparams.contains(k));
+        if !fn_param && (self.is_kw("Fn") || self.is_kw("FnMut") || self.is_kw("FnOnce")) && matches!(self.peek_at(1), Tok::P("(")) {
             // 2015 edition: a bare trait in a type position is a trait object (`type Action = Fn(&T) + Send;`)
             return self.dyn_trait();
         }
-        if self.is_kw("Fn") || self.is_kw("FnMut") || self.is_kw("FnOnce") {
+        if !fn_param && (self.is_kw("Fn") || self.is_kw("FnMut") || self.is_kw("FnOnce")) {
             return Err(self.err("bare Fn types need dyn or impl"));
         }
         if matches!(self.peek(), Tok::Ident(n) if self.macros.contains_key(n)) && self.peek_at(1) == &Tok::P("!") {
@@ -3294,7 +3301,8 @@ impl<'a> Parser<'a> {
                 let el = match a.last() {
                     Some(Ty::Named(k)) if k.starts_with('#') && a.len() >= 2 => a[0].clone(),
                     Some(t) => t.clone(),
-                    None => return Err(self.err("iterator type needs an item type")),
+                    // `path::Iter<'a>` / `str::Chars<'a>`-like: lifetimes only, an iterator over path parts (as str)
+                    None => Ty::Str,
                 };
                 let el = match short.as_str() {
                     "Iter" => Ty::Ref(Box::new(el), false),
@@ -4536,7 +4544,8 @@ impl<'a> Parser<'a> {
                 }
             }
             let is_bound = self.is(":");
-            if self.eat(":") || self.eat("=") {
+            // after a default that closed the list (`E = Error<I>>`), the next `=` is the alias's, not ours
+            if !self.gt && (self.eat(":") || self.eat("=")) {
                 // skip bounds / defaults up to the next top-level `,` or `>`
                 let mut depth = 0i32;
                 let param = v.last().cloned().unwrap_or_default();
@@ -5016,6 +5025,10 @@ impl<'a> Parser<'a> {
     }
 
     fn pat1(&mut self) -> R<Pat> {
+        // `::core::option::Option::Some(x)`: a path from the crate root, the same path without the leading `::`
+        if self.is("::") && matches!(self.peek_at(1), Tok::Ident(_)) {
+            self.i += 1;
+        }
         if matches!(self.peek(), Tok::Ident(_)) && self.peek_at(1) == &Tok::P("!") {
             // a macro in pattern position
             if matches!(self.peek(), Tok::Ident(n) if self.macros.contains_key(n)) {
@@ -5207,12 +5220,14 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        if self.is("..=") || self.is("...") || (self.is("..") && !matches!(self.peek_at(1), Tok::P(")") | Tok::P(",") | Tok::P("]"))) {
-            // CONST..=hi / i32::MIN..=-1
+        if self.is("..=") || self.is("...") || self.is("..") {
+            // CONST..=hi / i32::MIN..=-1 / CONST..
             let incl = !self.is("..");
             self.i += 1;
             let hi = match self.lit_pat_expr()? {
                 Some(h) => h,
+                // `CONST.. =>`: open above
+                None if matches!(self.peek(), Tok::P("=>") | Tok::P(",") | Tok::P(")") | Tok::P("]") | Tok::P("|") | Tok::P("}")) || self.is_kw("if") => Expr::Var("..".into()),
                 None => {
                     let mut h = self.ident()?;
                     while self.eat("::") {
@@ -7236,6 +7251,13 @@ fn scan_consts(t: &[Tok]) -> HashMap<String, Option<Vec<Tok>>> {
                     if let Some(o) = &owner {
                         m.insert(format!("{}::{}", o, n), Some(v.clone()));
                     }
+                    // an associated const (directly inside an impl block) is only `Type::NAME`: it must not make a
+                    // free const of the same name ambiguous (jiff's `LEN`s vs bytes' `const LEN: usize = 16`)
+                    let associated = matches!(owners.last(), Some(Some(_)));
+                    if associated {
+                        i = k;
+                        continue;
+                    }
                     match m.get(n) {
                         Some(Some(old)) if *old != v => {
                             m.insert(n.clone(), None);
@@ -7750,6 +7772,20 @@ impl<'a> Parser<'a> {
     fn const_eval_d(&self, e: &Expr, d: usize) -> Option<i128> {
         if d > 64 {
             return None;
+        }
+        // `b"PaxHeaders/".len()` / `"abc".len()` in an array length
+        if let Expr::MCall(r, m, _, a) = e {
+            if m == "len" && a.is_empty() {
+                match &**r {
+                    Expr::Str(s) => return Some(s.len() as i128),
+                    Expr::Ref(_, x) => match &**x {
+                        Expr::Array(v) => return Some(v.len() as i128),
+                        Expr::Cast(y, _) if matches!(&**y, Expr::Array(v) if v.is_empty()) => return Some(0),
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
         }
         if d == 0 {
             CONST_FUEL.with(|f| f.set(100_000));

@@ -1298,7 +1298,17 @@ impl<'a> Emitter<'a> {
             if std::env::var("FLINT_LINK_TRACE").map_or(false, |v| v == first) {
                 eprintln!("trace {} single: locals={} generics={}", first, self.locals.iter().any(|g| g.contains(first)), self.generics.iter().any(|g| g.contains(first)));
             }
-            if self.generics.iter().any(|g| g.contains(first)) || self.locals.iter().any(|g| g.contains(first)) {
+            // a local shadows only values: `let mut ucred = ucred { .. }` and `size_of::<ucred>()` name the type
+            // `{` after the name is a struct literal only where an expression starts (`= ucred {`, `(ucred {`),
+            // not after `if` / `match` / `in` / an operator, where it opens a block
+            let lit = is_p(next, "{") && matches!(prev, Some(Tok::P("=")) | Some(Tok::P("(")) | Some(Tok::P(",")) | Some(Tok::P("[")) | Some(Tok::P("{")) | Some(Tok::P(";")) | Some(Tok::P("=>")));
+            let type_pos = lit
+                || matches!(prev, Some(Tok::P("<")) | Some(Tok::P("->")) | Some(Tok::P("<<")))
+                || matches!(prev, Some(Tok::Ident(k)) if matches!(k.as_str(), "as" | "dyn" | "impl"))
+                || (matches!(prev, Some(Tok::Ident(k)) if k == "mut" || k == "const") && type_mut)
+                ;
+            let shadowed = self.locals.iter().any(|g| g.contains(first)) && !type_pos;
+            if self.generics.iter().any(|g| g.contains(first)) || shadowed {
                 return None;
             }
         } else if self.generics.iter().any(|g| g.contains(first)) {
