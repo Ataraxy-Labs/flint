@@ -1581,6 +1581,68 @@ fn elem_def(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut HashSet<Strin
     }
 }
 
+thread_local! {
+    static ANON_ELEMS: RefCell<HashMap<String, Vec<Ty>>> = RefCell::new(HashMap::new());
+}
+
+// the anonymous element types (tuples, Options, ..) of the Vecs reachable by value from t, through struct fields and
+// enum variants: composite_defs only declares a Vec's element, and code over the elements needs them defined
+fn anon_vec_elems(t: &Ty, g: &Globals) -> Vec<Ty> {
+    let key = mangle(t);
+    if let Some(v) = ANON_ELEMS.with(|c| c.borrow().get(&key).cloned()) {
+        return v;
+    }
+    let mut out: Vec<Ty> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut work = vec![t.clone()];
+    while let Some(t) = work.pop() {
+        if !seen.insert(mangle(&t)) {
+            continue;
+        }
+        match &t {
+            Ty::Vec(e) => {
+                if matches!(**e, Ty::Tuple(_) | Ty::Opt(_) | Ty::Res(..) | Ty::Array(..) | Ty::Vec(_)) {
+                    out.push((**e).clone());
+                }
+                work.push((**e).clone());
+            }
+            Ty::Tuple(ts) => work.extend(ts.iter().cloned()),
+            Ty::Opt(i) | Ty::Array(i, _) | Ty::Boxed(i) => work.push((**i).clone()),
+            Ty::Res(a, b) => {
+                work.push((**a).clone());
+                work.push((**b).clone());
+            }
+            // a map's keys and values live behind pointers too
+            Ty::Map(a, b, _) => {
+                for x in [a, b] {
+                    if matches!(**x, Ty::Tuple(_) | Ty::Opt(_) | Ty::Res(..) | Ty::Array(..) | Ty::Vec(_)) {
+                        out.push((**x).clone());
+                    }
+                    work.push((**x).clone());
+                }
+            }
+            Ty::Set(a, _) => {
+                if matches!(**a, Ty::Tuple(_) | Ty::Opt(_) | Ty::Res(..) | Ty::Array(..) | Ty::Vec(_)) {
+                    out.push((**a).clone());
+                }
+                work.push((**a).clone());
+            }
+            Ty::Named(_) | Ty::App(..) => {
+                if let Some((fs, _)) = struct_fields(g, &t) {
+                    work.extend(fs.into_iter().map(|f| f.1));
+                } else if let Some(vs) = enum_variants(g, &t) {
+                    for v in vs {
+                        work.extend(v.1.into_iter().map(|f| f.1));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    ANON_ELEMS.with(|c| c.borrow_mut().insert(key, out.clone()));
+    out
+}
+
 pub fn composite_defs(t: &Ty, g: &Globals, out: &mut Vec<String>, seen: &mut HashSet<String>) {
     if let Ty::Rc(i) | Ty::Weak(i) | Ty::Ptr(i, _) = t {
         return composite_defs(&Ty::Ref(i.clone(), true), g, out, seen);
@@ -1977,8 +2039,16 @@ pub fn header(p: &Program, g: &Globals) -> R<String> {
         }
         composite_defs(t, g, &mut defs, &mut seen);
     }
+    // the anonymous element types of Vecs (and maps) inside the named types, defined once those are complete
+    let mut late = Vec::new();
+    for n in &concrete {
+        for e in anon_vec_elems(&Ty::Named((*n).clone()), g) {
+            composite_defs(&e, g, &mut late, &mut seen);
+        }
+    }
     h.push_str(&out);
     h.push_str(&defs.concat());
+    h.push_str(&late.concat());
     const LIBC: &[&str] = &["abs", "labs", "strlen", "strcmp", "strncmp", "strcpy", "strcat", "printf", "puts", "putchar", "malloc", "calloc", "realloc", "free", "exit", "atoi", "atol", "atof", "getenv", "rand", "srand", "time", "sqrt", "sin", "cos", "tan", "pow", "exp", "log", "floor", "ceil", "fabs", "memcpy", "memset", "memcmp", "fflush", "getchar", "toupper", "tolower", "isdigit", "isalpha", "sleep", "usleep", "system", "qsort"];
     for f in &p.externs {
         if LIBC.contains(&f.name.as_str()) {
@@ -2527,6 +2597,13 @@ pub fn emit_unit(f: &Func, g: &Globals, args: &[Ty]) -> R<Unit> {
         let t = x.deep(t);
         composite_defs(&t, g, &mut defs, &mut seen);
     }
+    // then the element types the Vecs inside those types hold (after them: they may contain them by value)
+    for t in &used {
+        let t = x.deep(t);
+        for e in anon_vec_elems(&t, g) {
+            composite_defs(&e, g, &mut defs, &mut seen);
+        }
+    }
     let helpers = format!("{}{}", x.helper_protos.concat(), x.helper_bodies.concat());
     let text = x.settle(format!("{}{}{} {{\n{}}}\n", defs.concat(), helpers, proto_of(f, &m, &cname), body))?;
     let mut pdefs = Vec::new();
@@ -2689,6 +2766,18 @@ fn place_retarget(x: &str, m: &str, c: &str) -> String {
         }
     }
     x.to_string()
+}
+
+// can a value of this type hold a borrow (a reference, a str or slice view, a closure, a trait object)?
+pub fn may_borrow(t: &Ty) -> bool {
+    match t {
+        Ty::Ref(..) | Ty::Ptr(..) | Ty::Str | Ty::Slice(_) | Ty::Dyn(_) | Ty::Closure(_) | Ty::FnBox(..) | Ty::Var(_) | Ty::Param(_) | Ty::Assoc(..) => true,
+        Ty::Vec(i) | Ty::Opt(i) | Ty::Array(i, _) | Ty::Boxed(i) | Ty::Rc(i) | Ty::Weak(i) | Ty::Set(i, _) => may_borrow(i),
+        Ty::Res(a, b) | Ty::Map(a, b, _) => may_borrow(a) || may_borrow(b),
+        Ty::Tuple(ts) => ts.iter().any(may_borrow),
+        Ty::App(_, ts) => ts.iter().any(may_borrow),
+        _ => false,
+    }
 }
 
 pub fn is_lvalue(e: &Expr) -> bool {
@@ -4172,7 +4261,10 @@ impl<'a> Fx<'a> {
         }
         let new: Vec<String> = self.pending_unlocks.drain(before..).collect();
         if let Stmt::Let(Pat::Bind(n), _, _) = s {
-            if let Some((_, c)) = self.lookup(n) {
+            // the guard lives on only when the bound value may borrow from it (the guard itself, a reference
+            // into the data); an owned result (`let n = m.lock().unwrap().len();`) ends the guard with the statement
+            if let Some((t, c)) = self.lookup(n).filter(|(t, _)| may_borrow(&self.deep(t))) {
+                let _ = t;
                 let d = self.scopes.len();
                 self.scope_unlocks.entry(d).or_default().extend(new.into_iter().map(|u| (c.clone(), u)));
                 return Ok(code);

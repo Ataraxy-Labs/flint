@@ -5172,6 +5172,10 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             return Ok((format!("({{ fl_str __ps = {}; fl_parsed __p = FL_PARSE_{}(__ps); ({}){{ .tag = !__p.ok, .u.ok = ({})FL_PVAL_{}(__p) }}; }})", cs, m, cty(&rt), cty(&target), m), rt));
         }
         let (code, err) = match &target {
+            Ty::Int(n) if !n.starts_with('?') && matches!(*n, "i128" | "u128") => {
+                let t = Ty::Int(n);
+                (format!("({{ fl_str __ps = {}; fl_parsed __p = FL_PARSE_{1}(__ps); ({{RES}}){{ .tag = !__p.ok, .u.ok = FL_PVAL_{1}(__p) }}; }})", cs, cty(&t)), "ParseIntError")
+            }
             Ty::Int(n) if !n.starts_with('?') => {
                 let t = Ty::Int(n);
                 let call = if signed(&t) {
@@ -5201,6 +5205,12 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
 
     fn hash_into_user(&mut self, val: &str, t: &Ty, hasher: &str, wfn: &str, sl_cty: &str) -> R<String> {
         let t = self.deep(t);
+        // the glue reads into the value (through references too): its types must be defined in this unit
+        let mut inner = t.clone();
+        while let Ty::Ref(i, _) = inner {
+            inner = *i;
+        }
+        self.use_ty(&inner);
         let emit_bytes = |ptr: &str, len: &str| format!("{}({}, ({}){{ (uint8_t*)({}), {} }}); ", wfn, hasher, sl_cty, ptr, len);
         Ok(match &t {
             Ty::Unit | Ty::Never => String::new(),
@@ -6367,6 +6377,12 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             // `&str: Clone` copies the reference
             ("clone", 0) if !is_string => (s, Ty::Str),
             ("as_ptr", 0) => (format!("((uint8_t*)(({}).p))", c), Ty::Ptr(Box::new(Ty::Int("u8")), false)),
+            // Path/OsStr::to_str gives an Option, CStr::to_str a Result (both are str here): a wanted Result decides
+            ("to_str", 0) if !matches!(expect.map(|e| self.resolve(e)), Some(Ty::Res(..))) => {
+                let rt = Ty::Opt(Box::new(Ty::Str));
+                self.use_ty(&rt);
+                (opt_some(&cty(&rt), &s), rt)
+            }
             ("to_str", 0) => {
                 let rt = Ty::Res(Box::new(Ty::Str), Box::new(Ty::Unit));
                 self.use_ty(&rt);

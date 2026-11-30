@@ -269,7 +269,7 @@ static fl_string fl_str_replacen(fl_str s, fl_str a, fl_str b, uint64_t n) {
   fl_str_push_str(&r, p, (uint64_t)(end - p)); return r;
 }
 static fl_string fl_str_repeat(fl_str s, uint64_t n) { fl_string r = fl_str_from("", 0); for (uint64_t i = 0; i < n; i++) fl_str_push_str(&r, s.p, s.len); return r; }
-typedef struct fl_parsed { uint8_t ok; long long i; unsigned long long u; double f; } fl_parsed;
+typedef struct fl_parsed { uint8_t ok; long long i; unsigned long long u; double f; __int128 x; } fl_parsed;
 static fl_parsed fl_parse_int(fl_str s, long long lo, long long hi) {
   fl_parsed r = {0};
   if (s.len == 0 || s.len >= 64) return r;
@@ -458,6 +458,17 @@ static void fl_range_check(uint64_t a, uint64_t b, uint64_t n) {
 #define FL_PVAL_uint64_t(p) (p).u
 #define FL_PVAL_f64(p) (p).f
 #define FL_PVAL_f32(p) (p).f
+// 128-bit integers parse through the radix parser (decimal, optional sign for i128)
+static fl_parsed fl_parse_128(fl_str s, int sgn) {
+  fl_parsed r = {0};
+  if (s.len && s.p[0] == '+' && s.len > 1 && (s.p[1] == '-' || s.p[1] == '+')) return r;
+  fl_parsed_r q = fl_parse_radix(s, 10, sgn ? (((unsigned __int128)1 << 127) - 1) : ~(unsigned __int128)0, sgn ? ((unsigned __int128)1 << 127) : 0);
+  r.ok = q.ok; r.x = q.neg ? (__int128)(0 - q.v) : (__int128)q.v; return r;
+}
+#define FL_PARSE_fl_i128(s) fl_parse_128(s, 1)
+#define FL_PARSE_fl_u128(s) fl_parse_128(s, 0)
+#define FL_PVAL_fl_i128(p) (p).x
+#define FL_PVAL_fl_u128(p) ((unsigned __int128)(p).x)
 typedef struct fl_dyn { void* d; const void** vt; } fl_dyn;
 static inline uint64_t fl_mix(uint64_t h) { h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33; h *= 0xc4ceb9fe1a85ec53ULL; h ^= h >> 33; return h; }
 static inline uint64_t fl_hash_bytes(const void* p, uint64_t n) { const unsigned char* s = p; uint64_t h = 1469598103934665603ULL; for (uint64_t i = 0; i < n; i++) { h ^= s[i]; h *= 1099511628211ULL; } return fl_mix(h); }
