@@ -7707,7 +7707,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     Source { setup: ptr_setup, head, init: format!("{} {} = {}; ", cty(&ety), v, ecode), elem: v, elem_ty: ety }
                 };
                 match (m.as_str(), &bt) {
-                    ("lines", Ty::Named(n)) if n == "Stdin" => {
+                    ("lines", Ty::Named(n)) if n == "Stdin" || n == "StdinLock" => {
                         let rt = Ty::Res(Box::new(Ty::String), Box::new(Ty::Named("IoError".into())));
                         self.use_ty(&rt);
                         let v = self.fresh("ln");
