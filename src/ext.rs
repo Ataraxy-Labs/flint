@@ -59,6 +59,10 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
         const KINDS: &[&str] = &["NotFound", "PermissionDenied", "ConnectionRefused", "ConnectionReset", "ConnectionAborted", "NotConnected", "AddrInUse", "AddrNotAvailable", "BrokenPipe", "AlreadyExists", "WouldBlock", "InvalidInput", "InvalidData", "TimedOut", "WriteZero", "Interrupted", "Unsupported", "UnexpectedEof", "OutOfMemory", "Other"];
         return KINDS.iter().position(|x| *x == k).map(|i| (format!("((int32_t){})", i + 1), Ty::Int("i32")));
     }
+    if tn.ends_with("Ordering") && matches!(k, "Relaxed" | "Release" | "Acquire" | "AcqRel" | "SeqCst") {
+        let i = ["Relaxed", "Release", "Acquire", "AcqRel", "SeqCst"].iter().position(|x| *x == k).unwrap();
+        return Some((format!("((uint8_t){})", i), Ty::Int("u8")));
+    }
     if tn == "BacktraceStatus" || tn == "backtrace::BacktraceStatus" {
         return ["Unsupported", "Disabled", "Captured"].iter().position(|x| *x == k).map(|i| (format!("((int32_t){})", i), Ty::Int("i32")));
     }
@@ -511,7 +515,9 @@ impl<'a> Fx<'a> {
         if self.g.impls.contains(&(key.to_string(), tr.to_string())) {
             return true;
         }
-        depth < 4 && self.g.blanket.iter().any(|(t, bs)| t == tr && !bs.is_empty() && bs.iter().all(|b| !self.g.traits.contains(b) || self.implements(key, b, depth + 1)))
+        // a blanket impl covers the type when it meets the blanket's bounds; `impl<T> Tr for T` (no user-trait
+        // bounds) covers every type (crossbeam's `impl<T> Pointable for T`)
+        depth < 4 && self.g.blanket.iter().any(|(t, bs)| t == tr && bs.iter().all(|b| !self.g.traits.contains(b) || self.implements(key, b, depth + 1)))
     }
 
     // may a blanket impl (`impl<T: Bound> Tr for T`) supply method `m` for the user type `key`?
@@ -2121,6 +2127,14 @@ impl<'a> Fx<'a> {
                 let t = Ty::Named("IoError".into());
                 self.use_ty(&t);
                 (format!("(({}){{ .m_code = {} }})", cty(&t), c), t)
+            }
+            // ptr::drop_in_place(p): run the value's drop glue where it lies
+            ("ptr::drop_in_place" | "std::ptr::drop_in_place" | "core::ptr::drop_in_place" | "drop_in_place", 1) if !self.g.funcs.contains_key(n) => {
+                let (c, t) = self.expr(&args[0], None)?;
+                let inner = match self.deep(&t) { Ty::Ptr(i, _) | Ty::Ref(i, _) => *i, o => return Err(format!("drop_in_place needs a pointer, found {}", show(&o))) };
+                let tmp = self.fresh("dp");
+                let glue = self.drop_glue(&format!("(*{})", tmp), &inner)?;
+                (format!("({{ {}* {} = {}; {} }})", cty(&inner), tmp, c, glue), Ty::Unit)
             }
             // the process prelude's system calls (named apart from methods called read / write / kill)
             ("__fl_sys_read", 3) | ("__fl_sys_write", 3) => {

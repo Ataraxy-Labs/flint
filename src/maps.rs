@@ -114,6 +114,17 @@ impl<'a> Fx<'a> {
             return name.to_string();
         }
         let parts: Vec<&str> = name.split("::").collect();
+        // `std::ptr::read`: a std path names std, never a crate's free fn `read`; std is known by its last two
+        // segments (`ptr::read`)
+        if parts.len() >= 3 && matches!(parts[0], "std" | "core" | "alloc") {
+            let two = parts[parts.len() - 2..].join("::");
+            let last = parts[parts.len() - 1];
+            // a std type flint models under its own name (`std::cmp::Reverse` is `Reverse`)
+            if !exists(&two) && last.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && exists(last) {
+                return last.to_string();
+            }
+            return two;
+        }
         if parts.len() == 3 {
             // Type::Trait::CONST without a trait-specific constant: Type::CONST
             let c = format!("{}::{}", parts[0], parts[2]);
