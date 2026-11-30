@@ -1019,7 +1019,30 @@ impl<'a> Fx<'a> {
                     }
                 }
             }
+            // a const generic immediate (`_mm_srli_si128::<4>(a)`) is the C intrinsic's last argument
+            for t in &targs {
+                if let Ty::Named(k) = t {
+                    if let Some(v) = k.strip_prefix('#') {
+                        cs.push(v.to_string());
+                    }
+                }
+            }
             return Ok((format!("{}({})", f.name, cs.join(", ")), f.ret.clone()));
+        }
+        // `std::arch::x86_64::_mm_set1_epi8(..)`: the intrinsic the prelude declares
+        if let Some(last) = name.rsplit("::").next().filter(|l| name.contains("arch::") && self.g.externs.contains_key(*l)) {
+            return self.call(last, &targs, args, expect);
+        }
+        // is_x86_feature_detected!("avx2"): the CPU is asked at run time
+        if let Some(feat) = name.split("__is_feature_detected::").nth(1).filter(|_| args.is_empty()) {
+            let f = match feat {
+                "sse4_1" => "sse4.1",
+                "sse4_2" => "sse4.2",
+                "pclmulqdq" => "pclmul",
+                "bmi1" => "bmi",
+                o => o,
+            };
+            return Ok((format!("((bool)__builtin_cpu_supports(\"{}\"))", f), Ty::Bool));
         }
         if let Some(r) = self.std_call(name, &targs, args, expect)? {
             return Ok(r);
@@ -1593,6 +1616,34 @@ impl<'a> Fx<'a> {
                 };
                 (format!("(*({}))", a), inner)
             }
+            ("ptr::copy_nonoverlapping" | "ptr::copy" | "intrinsics::copy_nonoverlapping" | "intrinsics::copy", 3) => {
+                let (a, at) = self.expr(&args[0], None)?;
+                let inner = match self.resolve(&at) {
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => *i,
+                    other => return Err(format!("{} needs pointers, found {}", n, show(&other))),
+                };
+                let dt = Ty::Ptr(Box::new(inner.clone()), true);
+                let (b, _) = self.expr_coerce(&args[1], &dt)?;
+                let (k, _) = self.expr_coerce(&args[2], &Ty::Int("usize"))?;
+                let f = if n.ends_with("nonoverlapping") { "memcpy" } else { "memmove" };
+                let sz = if matches!(self.deep(&inner), Ty::Unit) { "0".to_string() } else { format!("sizeof({})", cty(&self.deep(&inner))) };
+                (format!("({{ uint64_t __n = (uint64_t)({}) * {}; if (__n) {}((void*)({}), (const void*)({}), __n); }})", k, sz, f, b, a), Ty::Unit)
+            }
+            ("ptr::write_bytes" | "intrinsics::write_bytes", 3) => {
+                let (a, at) = self.expr(&args[0], None)?;
+                let inner = match self.resolve(&at) {
+                    Ty::Ref(i, _) | Ty::Ptr(i, _) => *i,
+                    other => return Err(format!("ptr::write_bytes needs a pointer, found {}", show(&other))),
+                };
+                let (v, _) = self.expr_coerce(&args[1], &Ty::Int("u8"))?;
+                let (k, _) = self.expr_coerce(&args[2], &Ty::Int("usize"))?;
+                let sz = if matches!(self.deep(&inner), Ty::Unit) { "0".to_string() } else { format!("sizeof({})", cty(&self.deep(&inner))) };
+                (format!("({{ uint64_t __n = (uint64_t)({}) * {}; if (__n) memset((void*)({}), {}, __n); }})", k, sz, a, v), Ty::Unit)
+            }
+            ("sync::atomic::compiler_fence" | "atomic::compiler_fence", 1) => {
+                // the ordering argument is a constant; any fence keeps the compiler from moving memory accesses
+                ("({ __asm__ __volatile__(\"\" ::: \"memory\"); })".to_string(), Ty::Unit)
+            }
             ("ptr::swap", 2) => {
                 let (a, at) = self.expr(&args[0], None)?;
                 let (b, _) = self.expr_coerce(&args[1], &at)?;
@@ -1630,6 +1681,11 @@ impl<'a> Fx<'a> {
                 let tmp = self.fresh("dc");
                 let v = if let Ty::Opt(_) = self.deep(&t) { format!("(uint64_t){}", opt_is(&cty(&self.deep(&t)), &tmp)) } else if has_tag { format!("(uint64_t){}.tag", tmp) } else { "(uint64_t)0".into() };
                 (format!("({{ {} {} = {}; {}; }})", cty(&self.deep(&t)), tmp, c, v), Ty::Int("u64"))
+            }
+            ("intrinsics::discriminant_value", 1) if !self.g.funcs.contains_key(name) => {
+                // what #[derive(PartialEq, PartialOrd, Hash, ..)] compares enums by: the discriminant, as an isize
+                let (c, _) = self.std_call("mem::discriminant", &[], args, None)?.ok_or("discriminant_value")?;
+                (format!("((int64_t){})", c), Ty::Int("isize"))
             }
             ("mem::needs_drop" | "needs_drop", 0) if !self.g.funcs.contains_key(name) => {
                 let t = targs.first().cloned().ok_or("needs_drop needs a type: needs_drop::<T>()")?;
@@ -2048,9 +2104,20 @@ impl<'a> Fx<'a> {
                 self.use_ty(&mt);
                 (format!("(({}){{ .m_lk = 0, .m_val = {} }})", cty(&mt), c), mt)
             }
+            ("AtomicPtr::new" | "sync::atomic::AtomicPtr::new", 1) => {
+                let t = match &exp {
+                    Some(t @ Ty::Ptr(..)) => t.clone(),
+                    _ => Ty::Ptr(Box::new(self.new_var()), true),
+                };
+                return Ok(Some(self.expr_coerce(&args[0], &t)?));
+            }
             ("AtomicUsize::new" | "AtomicIsize::new" | "AtomicU64::new" | "AtomicI64::new" | "AtomicU32::new" | "AtomicI32::new" | "AtomicU16::new" | "AtomicI16::new" | "AtomicU8::new" | "AtomicI8::new" | "AtomicBool::new" | "sync::atomic::AtomicUsize::new", 1) => {
                 let t = match n.rsplit("::").nth(1).unwrap_or("") {
                     "AtomicBool" => Ty::Bool,
+                    "AtomicU16" => Ty::Int("u16"),
+                    "AtomicI16" => Ty::Int("i16"),
+                    "AtomicU8" => Ty::Int("u8"),
+                    "AtomicI8" => Ty::Int("i8"),
                     "AtomicIsize" => Ty::Int("isize"),
                     "AtomicU64" => Ty::Int("u64"),
                     "AtomicI64" => Ty::Int("i64"),
@@ -2341,6 +2408,16 @@ impl<'a> Fx<'a> {
                 let t = Ty::Opt(Box::new(Ty::Char));
                 self.use_ty(&t);
                 (format!("({{ uint32_t __c = {}; {}; }})", c, opt_of(&cty(&t), "__c < 0x110000 && (__c < 0xD800 || __c > 0xDFFF)", "__c")), t)
+            }
+            ("char::from_u32_unchecked", 1) => {
+                let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u32"))?;
+                (format!("((uint32_t)({}))", c), Ty::Char)
+            }
+            ("str::from_utf8_unchecked", 1) | ("str::from_utf8_unchecked_mut", 1) => {
+                let st = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int("u8")))), false);
+                self.use_ty(&st);
+                let (c, _) = self.expr_coerce(&args[0], &st)?;
+                (format!("({{ {} __b = {}; (fl_str){{ (const char*)__b.p, __b.len }}; }})", cty(&st), c), Ty::Str)
             }
             ("char::from_digit", 2) => {
                 let (c, _) = self.expr_coerce(&args[0], &Ty::Int("u32"))?;
@@ -3698,8 +3775,21 @@ impl<'a> Fx<'a> {
         if (ADAPTERS.contains(&m) || matches!(m, "cycle" | "chain" | "map_while" | "fuse" | "peekable" | "scan")) && (is_chain(recv) || self.needs_lazy(recv)) && !self.own_method(recv, m) {
             return self.materialize(&Expr::MCall(Box::new(recv.clone()), m.to_string(), targs.clone(), args.to_vec()));
         }
+        // `f.write_str(s)` on a Formatter writes s as it is: `write!(f, "{}", s)`
+        if (m == "write_str" || m == "pad") && args.len() == 1 && !self.own_method(recv, m) {
+            let (_, rt) = self.expr(recv, None)?;
+            let fmt_recv = match self.deep(&rt) {
+                Ty::Formatter => true,
+                Ty::Ref(i, _) => matches!(*i, Ty::Formatter) || matches!(&*i, Ty::Ref(j, _) if matches!(**j, Ty::Formatter)),
+                _ => false,
+            };
+            if fmt_recv {
+                return self.expr(&Expr::Write(Box::new(recv.clone()), false, "{}".into(), args.to_vec()), expect);
+            }
+        }
         // f.debug_struct("Name").field("a", &a).finish() and friends
-        if m == "finish" && args.is_empty() {
+        if (m == "finish" || m == "finish_non_exhaustive") && args.is_empty() {
+            DEBUG_NON_EXHAUSTIVE.with(|c| c.set(m == "finish_non_exhaustive"));
             if let Some(r) = self.debug_builder(recv)? {
                 return Ok(r);
             }
@@ -4069,7 +4159,16 @@ impl<'a> Fx<'a> {
                 return Ok((format!("({{ {}* __h = &{}; pthread_join((pthread_t)__h->m_th, 0); ({}){{ .tag = 0{} }}; }})", cty(&bt), bc, cty(&rt), v), rt));
             }
         }
-        if (bt.is_int() || bt == Ty::Bool) && matches!(m, "fetch_add" | "fetch_sub" | "fetch_or" | "fetch_and" | "load" | "store" | "swap") && !args.is_empty() || (m == "load" && args.len() == 1) {
+        if (bt.is_int() || bt == Ty::Bool || matches!(bt, Ty::Ptr(..))) && matches!(m, "compare_exchange" | "compare_exchange_weak") && args.len() == 4 && (lv || bc.starts_with("(*")) {
+            // atomics: compare_exchange(current, new, success, failure) -> Result<previous, actual>
+            let (cur, _) = self.expr_coerce(&args[0], &bt)?;
+            let (new, _) = self.expr_coerce(&args[1], &bt)?;
+            let rt = Ty::Res(Box::new(bt.clone()), Box::new(bt.clone()));
+            self.use_ty(&rt);
+            let weak = if m == "compare_exchange_weak" { 1 } else { 0 };
+            return Ok((format!("({{ {0} __e = {1}; int __ok = __atomic_compare_exchange_n(&{2}, &__e, {3}, {4}, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); ({5}){{ .tag = !__ok, .u.ok = __e }}; }})", cty(&bt), cur, bc, new, weak, cty(&rt)), rt));
+        }
+        if (bt.is_int() || bt == Ty::Bool || matches!(bt, Ty::Ptr(..)) && matches!(m, "load" | "store" | "swap")) && matches!(m, "fetch_add" | "fetch_sub" | "fetch_or" | "fetch_and" | "fetch_xor" | "fetch_max" | "fetch_min" | "load" | "store" | "swap") && !args.is_empty() || (m == "load" && args.len() == 1) {
             // atomics: the Ordering argument is accepted and treated as SeqCst
             if !(lv || bc.starts_with("(*")) {
                 return Err(format!("atomic .{}() needs a place", m));
@@ -4084,6 +4183,8 @@ impl<'a> Fx<'a> {
                         "fetch_add" => format!("__atomic_fetch_add(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
                         "fetch_sub" => format!("__atomic_fetch_sub(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
                         "fetch_or" => format!("__atomic_fetch_or(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
+                        "fetch_xor" => format!("__atomic_fetch_xor(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
+                        "fetch_max" | "fetch_min" => format!("({{ {0}* __p = &{1}; {0} __v = {2}, __o = __atomic_load_n(__p, __ATOMIC_SEQ_CST); while (!(__o {3} __v ? 1 : __atomic_compare_exchange_n(__p, &__o, __v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))) {{}} __o; }})", cty(&bt), bc, v, if m == "fetch_max" { ">=" } else { "<=" }),
                         _ => format!("__atomic_fetch_and(&{}, {}, __ATOMIC_SEQ_CST)", bc, v),
                     }
                 }
@@ -4815,6 +4916,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
     }
 
     fn debug_builder(&mut self, recv: &Expr) -> R<Option<(String, Ty)>> {
+        let non_exhaustive = DEBUG_NON_EXHAUSTIVE.with(|c| c.replace(false));
         let mut steps: Vec<(&str, &[Expr])> = Vec::new();
         let mut e = recv;
         let (fexpr, kind, kargs) = loop {
@@ -4882,7 +4984,12 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 _ => return Ok(None),
             }
         }
-        if n == 0 {
+        if non_exhaustive {
+            // finish_non_exhaustive: `S { .. }` / `S { a: 1, .. }`
+            parts.push(lit(if n == 0 { &open } else { sep }));
+            parts.push(lit(".."));
+            parts.push(lit(&close));
+        } else if n == 0 {
             parts.push(lit(match kind {
                 "debug_struct" | "debug_tuple" => &name,
                 "debug_list" => "[]",
@@ -5466,6 +5573,10 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 return self.method(&inner, mm, &[], &[], None);
             }
             (Ty::Int(_), "next_power_of_two", 0) => (format!("({{ {0} __v = {1}, __p = 1; while (__p < __v) __p <<= 1; __p; }})", ct, c), t.clone()),
+            (Ty::Int(_), "ilog10" | "ilog", _) if (m == "ilog10" && args.is_empty()) || (m == "ilog" && args.len() == 1) => {
+                let base = if m == "ilog" { arg(self, 0, &t)? } else { "10".to_string() };
+                (format!("({{ {0} __v = {1}, __b = {2}; if (__v <= 0 || __b < 2) fl_panic(\"argument of integer logarithm must be positive\"); uint32_t __r = 0; while (__v >= __b) {{ __v /= __b; __r++; }} __r; }})", ct, c, base), Ty::Int("u32"))
+            }
             (Ty::Int(_), "ilog2", 0) => (format!("((uint32_t)(63 - __builtin_clzll((uint64_t)({}))))", c), Ty::Int("u32")),
             (Ty::Int(_), "rem_euclid", 1) => {
                 let o = arg(self, 0, &t)?;
@@ -7345,4 +7456,9 @@ fn rust_zst(fx: &Fx, t: &Ty) -> bool {
 pub fn addr_expr(c: &str) -> bool {
     let t = c.trim_start_matches('(');
     t.starts_with('&') && !t.starts_with("&&")
+}
+
+thread_local! {
+    // the debug builder chain being finished ends in finish_non_exhaustive()
+    static DEBUG_NON_EXHAUSTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
