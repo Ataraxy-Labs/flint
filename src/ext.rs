@@ -3580,7 +3580,7 @@ impl<'a> Fx<'a> {
         if matches!(m, "add" | "offset" | "sub" | "wrapping_add" | "wrapping_sub" | "wrapping_offset" | "is_null" | "read" | "write" | "cast" | "offset_from") && !matches!(recv, Expr::Ref(..)) {
             if let Ty::Ref(inner, _) = self.resolve(&rt) {
                 let inner_r = self.resolve(&inner);
-                let real_writer = matches!(&inner_r, Ty::Dyn(_) | Ty::Vec(_)) || matches!(&inner_r, Ty::Named(n) if n == "Stdout");
+                let real_writer = matches!(&inner_r, Ty::Dyn(_) | Ty::Vec(_)) || matches!(&inner_r, Ty::Named(n) if n == "Stdout") || matches!(&inner_r, Ty::App(n, _) if n == "Mutex");
                 if !real_writer && (self.resolve_method(&inner_r, m)?.is_none() || m == "is_null" || m == "read") {
                     return Ok(match (m, args.len()) {
                         ("is_null", 0) => (format!("((void*)({}) == 0)", rc), Ty::Bool),
@@ -3762,8 +3762,8 @@ impl<'a> Fx<'a> {
                 }
             }
         }
-        let lv = is_lvalue(recv);
         let (bc, bt) = self.deref_code(&rc, &rt);
+        let lv = is_lvalue(recv) || bc.starts_with("(*");
         let bt = self.resolve(&bt);
         if let Ty::Boxed(d) | Ty::Ref(d, _) | Ty::Rc(d) = &bt {
             if let Ty::Dyn(tr) = &**d {
@@ -3819,7 +3819,7 @@ impl<'a> Fx<'a> {
             }
         }
         if let Ty::App(an, aa) = &bt {
-            if an == "Mutex" && matches!(m, "lock" | "write" | "read" | "into_inner" | "get_mut") {
+            if an == "Mutex" && matches!(m, "lock" | "write" | "read" | "try_lock" | "try_write" | "try_read" | "into_inner" | "get_mut") {
                 let el = aa[0].clone();
                 if m == "into_inner" {
                     let rt = Ty::Res(Box::new(el.clone()), Box::new(Ty::Unit));
@@ -3831,9 +3831,30 @@ impl<'a> Fx<'a> {
                 if m == "get_mut" {
                     return Ok((format!("(({}){{ .tag = 0, .u.ok = &({}).m_val }})", cty(&rt), bc), rt));
                 }
+                if m == "read" || m == "try_read" {
+                    let try_only = m == "try_read";
+                    let flag = self.fresh("rlk");
+                    let acquired = if try_only {
+                        if let Some(dt) = self.defer_temps.as_mut() {
+                            dt.push((format!("int {} = 0;", flag), format!("if ({}) __atomic_fetch_sub(&({}).m_lk, 1, __ATOMIC_RELEASE);", flag, bc)));
+                        }
+                        format!("({{ {}* __mx = &{}; uint32_t __c = __atomic_load_n(&__mx->m_lk, __ATOMIC_RELAXED); int __ok = !(__c & 0x80000000U) && __atomic_compare_exchange_n(&__mx->m_lk, &__c, __c + 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED); {} = __ok; __ok ? ({}){{ .tag = 0, .u.ok = &__mx->m_val }} : ({}){{ .tag = 1 }}; }})", cty(&bt), bc, flag, cty(&rt), cty(&rt))
+                    } else {
+                        self.pending_unlocks.push(format!("__atomic_fetch_sub(&({}).m_lk, 1, __ATOMIC_RELEASE);", bc));
+                        format!("({{ {}* __mx = &{}; uint32_t __c; do {{ while ((__c = __atomic_load_n(&__mx->m_lk, __ATOMIC_RELAXED)) & 0x80000000U) sched_yield(); }} while (!__atomic_compare_exchange_n(&__mx->m_lk, &__c, __c + 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)); ({}){{ .tag = 0, .u.ok = &__mx->m_val }}; }})", cty(&bt), bc, cty(&rt))
+                    };
+                    return Ok((acquired, rt));
+                }
+                if m == "try_lock" || m == "try_write" {
+                    let flag = self.fresh("tlk");
+                    if let Some(dt) = self.defer_temps.as_mut() {
+                        dt.push((format!("int {} = 0;", flag), format!("if ({}) __atomic_store_n(&({}).m_lk, 0, __ATOMIC_RELEASE);", flag, bc)));
+                    }
+                    return Ok((format!("({{ {}* __mx = &{}; uint32_t __ex = 0; int __ok = __atomic_compare_exchange_n(&__mx->m_lk, &__ex, 0x80000000U, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED); {} = __ok; __ok ? ({}){{ .tag = 0, .u.ok = &__mx->m_val }} : ({}){{ .tag = 1 }}; }})", cty(&bt), bc, flag, cty(&rt), cty(&rt)), rt));
+                }
                 // spin until we own the lock; the guard is released at the end of the statement or scope
                 self.pending_unlocks.push(format!("__atomic_store_n(&({}).m_lk, 0, __ATOMIC_RELEASE);", bc));
-                return Ok((format!("({{ {}* __mx = &{}; while (__atomic_exchange_n(&__mx->m_lk, 1, __ATOMIC_ACQUIRE)) sched_yield(); ({}){{ .tag = 0, .u.ok = &__mx->m_val }}; }})", cty(&bt), bc, cty(&rt)), rt));
+                return Ok((format!("({{ {}* __mx = &{}; uint32_t __ex = 0; while (!__atomic_compare_exchange_n(&__mx->m_lk, &__ex, 0x80000000U, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {{ __ex = 0; sched_yield(); }} ({}){{ .tag = 0, .u.ok = &__mx->m_val }}; }})", cty(&bt), bc, cty(&rt)), rt));
             }
             if an == "JoinHandle" && m == "join" {
                 let el = aa[0].clone();
