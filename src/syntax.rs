@@ -3467,6 +3467,21 @@ impl<'a> Parser<'a> {
                 };
                 Ty::App("FlIter".into(), vec![el])
             }
+            // std's iterator adapters held in a struct field: iterator objects of the items they yield
+            // (`Enumerate<Chunks<'a, T>>` yields (usize, &[T]))
+            "Enumerate" | "Chunks" | "ChunksExact" | "ChunksMut" | "Windows" | "Rev" | "Skip" | "Take" | "StepBy" | "Copied" | "Cloned" | "Fuse" if self.is("<") && !self.struct_names.contains(&short) => {
+                let a = self.type_args()?;
+                let inner = a.last().cloned().unwrap_or(Ty::Unit);
+                let item_of = |t: &Ty| match t { Ty::App(n, a) if n == "FlIter" => a[0].clone(), t => t.clone() };
+                let el = match short.as_str() {
+                    "Enumerate" => Ty::Tuple(vec![Ty::Int("usize"), item_of(&inner)]),
+                    "Chunks" | "ChunksExact" | "Windows" => Ty::Ref(Box::new(Ty::Slice(Box::new(inner.clone()))), false),
+                    "ChunksMut" => Ty::Ref(Box::new(Ty::Slice(Box::new(inner.clone()))), true),
+                    "Copied" | "Cloned" => match item_of(&inner) { Ty::Ref(i, _) => *i, t => t },
+                    _ => item_of(&inner),
+                };
+                Ty::App("FlIter".into(), vec![el])
+            }
             "Empty" | "Once" if self.is("<") && !self.struct_names.contains(&short) && (n.contains("iter::") || n == short) => {
                 let a = self.type_args()?;
                 Ty::App("FlIter".into(), vec![a.last().cloned().unwrap_or(Ty::Unit)])
@@ -7766,6 +7781,15 @@ impl<'a> Parser<'a> {
             let t = sp.ty().ok()?;
             std::rc::Rc::make_mut(&mut self.aliases).insert(n.to_string(), t);
             std::rc::Rc::make_mut(&mut self.alias_params).insert(n.to_string(), ap);
+        }
+        // an alias of a std type flint lowers to something else (`type R = AtomicU64;`, an integer underneath):
+        // `R::new(..)` is the std type's own `AtomicU64::new`
+        if let Some(toks) = self.alias_src.get(n) {
+            if let Some(Tok::Ident(last)) = toks.iter().rev().find(|t| matches!(t, Tok::Ident(_))) {
+                if last.starts_with("Atomic") && toks.iter().rev().nth(1).map_or(false, |t| matches!(t, Tok::Ident(_) | Tok::P("::"))) {
+                    return Some(last.clone());
+                }
+            }
         }
         match self.aliases.get(n)? {
             Ty::Named(m) | Ty::App(m, _) if m != n => Some(m.clone()),
