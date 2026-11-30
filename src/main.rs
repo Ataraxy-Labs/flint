@@ -387,7 +387,7 @@ fn main() {
             work.push(r.clone());
         }
         // units that hand closures to generic functions refer to this build's closure numbering: never cache them
-        let uses_closures = g.closure_defs.borrow().len() != closures_before || u.reqs.iter().any(|(_, a)| a.iter().any(|t| format!("{:?}", t).contains("Closure"))) || format!("{:?}", args).contains("Closure");
+        let uses_closures = g.closure_defs.borrow().len() != closures_before || u.reqs.iter().any(|(_, a)| a.iter().any(|t| format!("{:?}", t).contains("Closure"))) || format!("{:?}", args).contains("Closure") || u.text.contains("T_env_");
         if !uses_closures {
             new_pack.push((ukey, save_unit(&u)));
         }
