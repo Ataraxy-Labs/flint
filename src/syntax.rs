@@ -3469,7 +3469,7 @@ impl<'a> Parser<'a> {
             }
             // std's iterator adapters held in a struct field: iterator objects of the items they yield
             // (`Enumerate<Chunks<'a, T>>` yields (usize, &[T]))
-            "Enumerate" | "Chunks" | "ChunksExact" | "ChunksMut" | "Windows" | "Rev" | "Skip" | "Take" | "StepBy" | "Copied" | "Cloned" | "Fuse" if self.is("<") && !self.struct_names.contains(&short) => {
+            "Enumerate" | "Chunks" | "ChunksExact" | "ChunksMut" | "Windows" | "Rev" | "Skip" | "Take" | "StepBy" | "Copied" | "Cloned" | "Fuse" | "Peekable" if self.is("<") && !self.struct_names.contains(&short) => {
                 let a = self.type_args()?;
                 let inner = a.last().cloned().unwrap_or(Ty::Unit);
                 let item_of = |t: &Ty| match t { Ty::App(n, a) if n == "FlIter" => a[0].clone(), t => t.clone() };
@@ -9837,6 +9837,28 @@ pub fn add_wrapping_prelude(prog: &mut Program, uses: bool) {
     prog.impls.extend(p.impls);
     prog.impl_targs.extend(p.impl_targs);
     prog.assoc.extend(p.assoc);
+}
+
+// std::error::Error as a trait (with a hidden type id each impl gets, so a `dyn Error` can be downcast)
+const ERROR_PRELUDE: &str = r#"
+pub trait Error: std::fmt::Debug + std::fmt::Display {
+    fn source(&self) -> Option<&(dyn Error + 'static)> { None }
+    fn description(&self) -> &str { "description() is deprecated; use Display" }
+    fn cause(&self) -> Option<&dyn Error> { self.source() }
+    fn __fl_type_id(&self) -> std::any::TypeId { std::any::TypeId::of::<Self>() }
+    fn __fl_display(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "{}", self) }
+    fn __fl_debug(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "{:?}", self) }
+}
+"#;
+
+pub fn add_error_prelude(prog: &mut Program, uses: bool) {
+    if !uses || prog.traits.iter().any(|t| t.name == "Error") {
+        return;
+    }
+    let Ok(lx) = lex(ERROR_PRELUDE) else { return };
+    let Ok(p) = parse(&lx) else { return };
+    prog.traits.extend(p.traits);
+    prog.funcs.extend(p.funcs);
 }
 
 // add the range types unless the program defines types of the same names itself
