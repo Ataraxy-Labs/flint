@@ -6065,6 +6065,15 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 }
                 return Ok((c.to_string(), t.clone()));
             }
+            // `"msg".into()` / `e.into()` where a Box<dyn Error> is wanted
+            ("into", 0) if matches!(expect.map(|e| self.resolve(e)), Some(Ty::Boxed(ref i)) if matches!(self.resolve(i), Ty::Dyn(ref tr) if crate::syntax::dyn_base(tr) == "Error")) && {
+                let want = self.resolve(expect.unwrap());
+                self.convert_into(c, &t, &want)?.is_some()
+            } => {
+                let want = self.resolve(expect.unwrap());
+                let conv = self.convert_into(c, &t, &want)?.unwrap();
+                return Ok((conv, want));
+            }
             ("to_owned" | "to_string" | "into", 0) if t == Ty::Str => return Ok((format!("({{ fl_str __t = {}; fl_str_from(__t.p, __t.len); }})", c), Ty::String)),
             ("to_string", 0) => {
                 let tmp = self.fresh("ts");

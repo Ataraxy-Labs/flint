@@ -8012,6 +8012,26 @@ impl<'a> Fx<'a> {
         if let (Ty::Str, Ty::String) = (&from, &to) {
             return Ok(Some(format!("({{ fl_str __t = {}; fl_str_from(__t.p, __t.len); }})", c)));
         }
+        // into a real Box<dyn Error>: a message becomes the prelude's message error, any error type is boxed
+        if let Ty::Boxed(inner) = &to {
+            if matches!(self.resolve(inner), Ty::Dyn(ref tr) if crate::syntax::dyn_base(tr) == "Error") && self.g.structs.contains_key("__FlMsgError") {
+                let (val, vt) = match &from {
+                    Ty::Str | Ty::String => {
+                        let s = if from == Ty::Str { format!("({{ fl_str __t = {}; fl_str_from(__t.p, __t.len); }})", c) } else { c.to_string() };
+                        let mt = Ty::Named("__FlMsgError".into());
+                        self.use_ty(&mt);
+                        (format!("(({}){{ .m_0 = {} }})", cty(&mt), s), mt)
+                    }
+                    Ty::Named(k) | Ty::App(k, _) if self.implements(k, "Error", 0) => (c.to_string(), from.clone()),
+                    Ty::Boxed(_) => return Ok(None),
+                    _ => return Ok(None),
+                };
+                let bt = Ty::Boxed(Box::new(vt.clone()));
+                self.use_ty(&bt);
+                let boxed = format!("({{ {0}* __bx = malloc(sizeof({0}) ? sizeof({0}) : 1); *__bx = {1}; __bx; }})", cty(&vt), val);
+                return Ok(self.coerce(&boxed, &bt, &to));
+            }
+        }
         let owner = match &to {
             Ty::Named(n) | Ty::App(n, _) => n.clone(),
             _ => return Ok(None),
@@ -9532,6 +9552,17 @@ impl<'a> Fx<'a> {
                 } else {
                     format!("fprintf({0}, \"%s (os error %d)\", strerror(({1}).m_code), ({1}).m_code);", stream, c)
                 }
+            }
+            // std's parse / conversion errors print their messages
+            Ty::Named(n) if !sp.debug && matches!(n.as_str(), "ParseIntError" | "ParseFloatError" | "TryFromIntError" | "FmtError" | "Utf8Error") && !self.g.impls.contains(&(n.clone(), "Display".into())) => {
+                let msg = match n.as_str() {
+                    "ParseIntError" => "invalid digit found in string",
+                    "ParseFloatError" => "invalid float literal",
+                    "TryFromIntError" => "out of range integral type conversion attempted",
+                    "FmtError" => "an error occurred when formatting an argument",
+                    _ => "invalid utf-8 sequence",
+                };
+                format!("((void)({}), fputs(\"{}\", {}));", c, msg, stream)
             }
             Ty::Named(n) if n == "FlBacktrace" => format!("((void)({}), fputs(\"{}\", {}));", c, if sp.debug { "<disabled>" } else { "disabled backtrace" }, stream),
             Ty::Named(n) if n == "BoxError" => format!("fputs(({}).m_{}.p, {});", c, if sp.debug { "dbg" } else { "msg" }, stream),
