@@ -1810,7 +1810,7 @@ impl<'a> Fx<'a> {
                 };
                 (format!("({{ {0}* __pa = {1}; {0}* __pb = {2}; {0} __pt = *__pa; *__pa = *__pb; *__pb = __pt; }})", cty(&inner), a, b), Ty::Unit)
             }
-            ("Cow::Borrowed" | "borrow::Cow::Borrowed", 1) => {
+            ("Cow::Borrowed" | "borrow::Cow::Borrowed" | "Cow::from" | "borrow::Cow::from", 1) => {
                 // Cow is represented by its owned form
                 let (c, t) = self.expr(&args[0], None)?;
                 let (c, t) = self.deref_code(&c, &t);
@@ -2359,7 +2359,7 @@ impl<'a> Fx<'a> {
                 let rt = Ty::Res(Box::new(mt.clone()), Box::new(Ty::Named("IoError".into())));
                 self.use_ty(&mt);
                 self.use_ty(&rt);
-                (format!("({{ {2} __m = {{ 0 }}; int __e = fl_metadata2({}, 0, &__m.m_len, &__m.m_mtime, &__m.m_kind); __e ? ({1}){{ .tag = 1, .u.err = {{ __e }} }} : ({1}){{ .tag = 0, .u.ok = __m }}; }})", path, cty(&rt), cty(&mt)), rt)
+                (format!("({{ {2} __m = {{ 0 }}; int __e = fl_metadata2({}, 0, &__m.m_len, &__m.m_mtime, &__m.m_kind); __m.m_dev = fl_last_dev; __m.m_ino = fl_last_ino; __m.m_mode = fl_last_mode; __e ? ({1}){{ .tag = 1, .u.err = {{ __e }} }} : ({1}){{ .tag = 0, .u.ok = __m }}; }})", path, cty(&rt), cty(&mt)), rt)
             }
             // fs::read_dir and the fs prelude's directory intrinsics
             ("fs::read_dir", 1) if self.g.funcs.contains_key("__fl_read_dir") => {
@@ -2390,7 +2390,7 @@ impl<'a> Fx<'a> {
                 let rt = Ty::Res(Box::new(mt.clone()), Box::new(Ty::Named("IoError".into())));
                 self.use_ty(&mt);
                 self.use_ty(&rt);
-                (format!("({{ {2} __m = {{ 0 }}; int __e = fl_metadata({}, &__m.m_len, &__m.m_mtime, &__m.m_kind); __e ? ({1}){{ .tag = 1, .u.err = {{ __e }} }} : ({1}){{ .tag = 0, .u.ok = __m }}; }})", path, cty(&rt), cty(&mt)), rt)
+                (format!("({{ {2} __m = {{ 0 }}; int __e = fl_metadata({}, &__m.m_len, &__m.m_mtime, &__m.m_kind); __m.m_dev = fl_last_dev; __m.m_ino = fl_last_ino; __m.m_mode = fl_last_mode; __e ? ({1}){{ .tag = 1, .u.err = {{ __e }} }} : ({1}){{ .tag = 0, .u.ok = __m }}; }})", path, cty(&rt), cty(&mt)), rt)
             }
             ("env::set_var" | "env::remove_var", _) => {
                 let k = self.str_arg(Some(&args[0]))?;
@@ -6786,7 +6786,7 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                         let rt = Ty::Res(Box::new(mt.clone()), Box::new(Ty::Named("IoError".into())));
                         self.use_ty(&mt);
                         self.use_ty(&rt);
-                        (format!("({{ struct stat __sb; {2} __m = {{ 0 }}; int __e = fstat(fileno((FILE*)(uintptr_t)({0}).m_f), &__sb) ? errno : 0; if (!__e) {{ __m.m_len = (uint64_t)__sb.st_size; __m.m_kind = S_ISDIR(__sb.st_mode) ? 1 : S_ISREG(__sb.st_mode) ? 2 : S_ISLNK(__sb.st_mode) ? 3 : 0; }} __e ? ({1}){{ .tag = 1, .u.err = {{ __e }} }} : ({1}){{ .tag = 0, .u.ok = __m }}; }})", c, cty(&rt), cty(&mt)), rt)
+                        (format!("({{ struct stat __sb; {2} __m = {{ 0 }}; int __e = fstat(fileno((FILE*)(uintptr_t)({0}).m_f), &__sb) ? errno : 0; if (!__e) {{ __m.m_len = (uint64_t)__sb.st_size; __m.m_kind = S_ISDIR(__sb.st_mode) ? 1 : S_ISREG(__sb.st_mode) ? 2 : S_ISLNK(__sb.st_mode) ? 3 : 0; __m.m_dev = (uint64_t)__sb.st_dev; __m.m_ino = (uint64_t)__sb.st_ino; __m.m_mode = (uint32_t)__sb.st_mode; }} __e ? ({1}){{ .tag = 1, .u.err = {{ __e }} }} : ({1}){{ .tag = 0, .u.ok = __m }}; }})", c, cty(&rt), cty(&mt)), rt)
                     }
                     // a lock is the same stream (flint's writes are whole calls into stdio, which locks itself)
                     ("lock", 0) if !n.ends_with("Lock") && n != "File" => {
@@ -6959,6 +6959,9 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             }
             ("FlMetadata", "len", 0) => (format!("({}).m_len", c), Ty::Int("u64")),
             ("FlMetadata", "is_symlink", 0) => (format!("(({}).m_kind == 3)", c), Ty::Bool),
+            // std::os::unix::fs::MetadataExt
+            ("FlMetadata", "dev" | "ino" | "mode", 0) => (format!("({}).m_{}", c, m), if m == "mode" { Ty::Int("u32") } else { Ty::Int("u64") }),
+            ("FlMetadata", "permissions", 0) => (format!("({}).m_mode", c), Ty::Int("u32")),
             ("FlMetadata", "file_type", 0) if self.g.funcs.contains_key("__fl_file_type") => {
                 let tmp = self.fresh("mk");
                 self.scopes.push(vec![("__fl_mk".into(), Ty::Int("u32"), tmp.clone())]);
@@ -7205,6 +7208,29 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                 });
                 return self.parse_call(recv, target);
             }
+            ("reserve" | "reserve_exact" | "shrink_to_fit" | "shrink_to", _) if is_string && args.len() <= 1 => {
+                for a in args { let _ = self.expr(a, None)?; }
+                ("((void)0)".into(), Ty::Unit)
+            }
+            ("into_bytes", 0) if is_string => {
+                let vt = Ty::Vec(Box::new(Ty::Int("u8")));
+                self.use_ty(&vt);
+                (format!("({{ fl_string __s = {}; ({}){{ (uint8_t*)__s.p, __s.len, __s.cap }}; }})", c, cty(&vt)), vt)
+            }
+            ("split_at" | "split_at_checked", 1) => {
+                let (i, _) = self.expr_coerce(&args[0], &Ty::Int("usize"))?;
+                let tt = Ty::Tuple(vec![Ty::Str, Ty::Str]);
+                self.use_ty(&tt);
+                let pair = format!("(({}){{ .m_0 = (fl_str){{ __s.p, __i }}, .m_1 = (fl_str){{ __s.p + __i, __s.len - __i }} }})", cty(&tt));
+                if m == "split_at" {
+                    (format!("({{ fl_str __s = {}; uint64_t __i = {}; if (__i > __s.len || (__i < __s.len && (__s.p[__i] & 0xC0) == 0x80)) fl_panic(\"byte index is not a char boundary\"); {}; }})", s, i, pair), tt)
+                } else {
+                    let ot = Ty::Opt(Box::new(tt.clone()));
+                    self.use_ty(&ot);
+                    (format!("({{ fl_str __s = {}; uint64_t __i = {}; (__i > __s.len || (__i < __s.len && (__s.p[__i] & 0xC0) == 0x80)) ? {} : {}; }})", s, i, opt_none(&cty(&ot)), opt_some(&cty(&ot), &pair)), ot)
+                }
+            }
+            ("metadata" | "symlink_metadata", 0) => return self.call(if m == "metadata" { "fs::metadata" } else { "fs::symlink_metadata" }, &[], &[recv.clone()], None).map(|r| r),
             ("push_str", 1) if is_string => {
                 if !lv {
                     return Err("push_str needs a mutable String place".into());
@@ -7587,6 +7613,13 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
             ("dedup", 0) if is_vec => {
                 let eq = self.eq_code(&format!("{}->p[__r]", base), &format!("{}->p[__w - 1]", base), &el)?;
                 (wrap(format!("uint64_t __w = {0}->len ? 1 : 0; for (uint64_t __r = 1; __r < {0}->len; __r++) if (!({1})) {0}->p[__w++] = {0}->p[__r]; {0}->len = __w;", base, eq)), Ty::Unit)
+            }
+            // dedup_by(|a, b| same): b is the kept previous element, a the candidate (dropped when same)
+            ("dedup_by", 1) if is_vec => {
+                let f = self.callable(&args[0])?;
+                let (same, _) = self.invoke(&f, vec![(format!("(&{}->p[__r])", base), Ty::Ref(Box::new(el.clone()), true)), (format!("(&{}->p[__w - 1])", base), Ty::Ref(Box::new(el.clone()), true))])?;
+                let glue = self.drop_glue(&format!("{}->p[__r]", base), &el)?;
+                (wrap(format!("uint64_t __w = {0}->len ? 1 : 0; for (uint64_t __r = 1; __r < {0}->len; __r++) {{ if (!({1})) {0}->p[__w++] = {0}->p[__r]; else {{ {2} }} }} {0}->len = __w;", base, same, glue)), Ty::Unit)
             }
             ("retain", 1) if is_vec => {
                 let f = self.callable(&args[0])?;

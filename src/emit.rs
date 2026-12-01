@@ -388,7 +388,7 @@ pub fn globals(p: &Program) -> R<Globals> {
         ("FlBacktrace", vec![("st", Ty::Int("i32"))]),
         ("FlWaitTimeout", vec![("to", Ty::Bool)]),
         ("FlSystemTime", vec![("us", u64t.clone())]),
-        ("FlMetadata", vec![("len", u64t.clone()), ("mtime", u64t.clone()), ("kind", Ty::Int("u32"))]),
+        ("FlMetadata", vec![("len", u64t.clone()), ("mtime", u64t.clone()), ("kind", Ty::Int("u32")), ("dev", u64t.clone()), ("ino", u64t.clone()), ("mode", Ty::Int("u32"))]),
         ("FlExitStatus", vec![("code", Ty::Int("i32"))]),
         ("Utf8Error", vec![("valid_up_to", Ty::Int("usize"))]),
         ("FlOutput", vec![("status", Ty::Named("FlExitStatus".into())), ("stdout", vec_u8.clone()), ("stderr", vec_u8.clone())]),
@@ -7922,6 +7922,31 @@ impl<'a> Fx<'a> {
                 if let Some(eq) = self.mixed_seq_eq(&a, &lt, &b, &rt)? {
                     let neg = if op == "!=" { "!" } else { "" };
                     return Ok((format!("({{ __typeof__({0}) {1} = {0}; __typeof__({2}) {3} = {2}; {4}({5}); }})", lc, a, rc, b, neg, eq), Ty::Bool));
+                }
+            }
+            // `level <= max_level` with `impl PartialOrd<LevelFilter> for Level`: two different user types compare
+            // through the impl that takes the right-hand side's type
+            {
+                let (ld, rd) = (self.deep(&lt), self.deep(&rt));
+                let user = |t: &Ty| matches!(t, Ty::Named(_) | Ty::App(..));
+                if user(&ld) && user(&rd) && crate::syntax::type_key(&ld) != crate::syntax::type_key(&rd) {
+                    let m = if matches!(op, "==" | "!=") { "eq" } else { "partial_cmp" };
+                    let name0 = format!("{}::{}", crate::syntax::type_key(&ld), m);
+                    let rref = Ty::Ref(Box::new(rd.clone()), false);
+                    let cands: Vec<String> = self.g.overloads.get(&name0).cloned().unwrap_or_else(|| vec![name0.clone()]);
+                    let hit = cands.into_iter().find(|c| self.g.funcs.get(c).map_or(false, |f| f.params.first().map_or(false, |p| self.fits(&p.1, &rref))));
+                    if let Some(name) = hit {
+                        let rcode = format!("(&(({}[1]){{ {} }})[0])", cty(&rd), rc);
+                        let (c, _) = self.call_with_codes(&name, vec![], (lc.clone(), ld.clone(), false), vec![(rcode, rref)])?;
+                        return Ok(match op {
+                            "==" => (c, Ty::Bool),
+                            "!=" => (format!("(!{})", c), Ty::Bool),
+                            _ => {
+                                let test = match op { "<" => "== 0", "<=" => "!= 2", ">" => "== 2", _ => "!= 0" };
+                                (format!("({{ __typeof__({0}) __po = {0}; {2} && {3}.tag {1}; }})", c, test, opt_is("T_o_NOrdering", "__po"), opt_val("T_o_NOrdering", "__po")), Ty::Bool)
+                            }
+                        });
+                    }
                 }
             }
             self.unify(&lt, &rt, op)?;
