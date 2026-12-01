@@ -149,7 +149,7 @@ thread_local! {
 pub fn is_chain(e: &Expr) -> bool {
     match e {
         Expr::Range(..) => true,
-        Expr::Call(n, _, a) if a.is_empty() && (n == "env::args" || n == "std::env::args" || n == "args") => true,
+        Expr::Call(n, _, a) if a.is_empty() && matches!(n.as_str(), "env::args" | "std::env::args" | "args" | "env::args_os" | "std::env::args_os" | "args_os") => true,
         Expr::Call(n, _, _) if matches!(n.trim_start_matches("std::"), "iter::once" | "iter::empty" | "iter::repeat" | "once" | "repeat" | "empty" | "iter::successors") => true,
         Expr::MCall(_, m, _, _) if SOURCES.contains(&m.as_str()) => true,
         Expr::MCall(r, m, _, _) if ADAPTERS.contains(&m.as_str()) => is_chain(r),
@@ -350,7 +350,20 @@ impl<'a> Fx<'a> {
         } else if matches!(&t, Ty::Boxed(i) if !matches!(**i, Ty::Dyn(_))) && self.g.funcs.contains_key(&format!("Box___any::{}", m)) {
             // `impl<A> Tr for Box<A>`
             format!("Box___any::{}", m)
-        } else if !matches!(t, Ty::Var(_)) && self.g.funcs.contains_key(&format!("__any::{}", m)) {
+        } else if !matches!(t, Ty::Var(_)) && self.g.funcs.contains_key(&format!("__any::{}", m)) && {
+            // a built-in receiver (`&str`.replace) takes a blanket impl's method only when it meets the blanket's
+            // user-trait bounds; otherwise the built-in method serves
+            let mut inner_t = t.clone();
+            while let Ty::Ref(i, _) = inner_t.clone() { inner_t = *i; }
+            let builtin = matches!(inner_t, Ty::Str | Ty::String | Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Vec(_) | Ty::Slice(_) | Ty::Array(..) | Ty::Opt(_) | Ty::Res(..));
+            let str_builtin = matches!(inner_t, Ty::Str | Ty::String) && matches!(m, "replace" | "replacen" | "split" | "trim" | "contains" | "starts_with" | "ends_with" | "find" | "len" | "is_empty" | "to_string" | "to_owned" | "chars" | "bytes" | "lines" | "parse" | "as_bytes" | "to_lowercase" | "to_uppercase" | "repeat");
+            !builtin || !str_builtin || {
+                let bn = format!("__any::{}", m);
+                let k = crate::syntax::type_key(&inner_t);
+                let bs: Vec<String> = self.g.bounds.get(&bn).map(|v| v.iter().filter(|(_, tr)| self.g.traits.contains(tr)).map(|(_, tr)| tr.clone()).collect()).unwrap_or_default();
+                !bs.is_empty() && bs.iter().all(|tr| self.implements(&k, tr, 0))
+            }
+        } {
             format!("__any::{}", m)
         } else {
             return Ok(None);
@@ -1836,7 +1849,7 @@ impl<'a> Fx<'a> {
                 let b = self.needs_drop_ty(&t, 0);
                 (if b { "true" } else { "false" }.into(), Ty::Bool)
             }
-            ("env::args", 0) => {
+            ("env::args" | "env::args_os" | "std::env::args_os" | "args_os", 0) if n == "env::args" || !self.g.funcs.contains_key(n) => {
                 let t = Ty::Vec(Box::new(Ty::String));
                 self.use_ty(&t);
                 (format!("({{ {0} __a = {{ 0 }}; for (int __k = 0; __k < fl_argc; __k++) {{ __a.p = fl_grow(__a.p, &__a.cap, __a.len + 1, sizeof *__a.p); __a.p[__a.len++] = fl_str_from(fl_argv[__k], strlen(fl_argv[__k])); }} __a; }})", cty(&t)), t)
@@ -2182,6 +2195,31 @@ impl<'a> Fx<'a> {
                 let t = Ty::Named("FlCondvar".into());
                 self.use_ty(&t);
                 (format!("(({}){{ .m_seq = 0 }})", cty(&t)), t)
+            }
+            ("File::from_raw_fd" | "fs::File::from_raw_fd", 1) if !self.g.funcs.contains_key(n) => {
+                let (fd, _) = self.expr_coerce(&args[0], &Ty::Int("i32"))?;
+                let t = Ty::Named("File".into());
+                self.use_ty(&t);
+                (format!("(({}){{ .m_f = (uint64_t)(uintptr_t)fdopen({}, \"r+\") }})", cty(&t), fd), t)
+            }
+            ("path::is_separator" | "is_separator", 1) if !self.g.funcs.contains_key(n) => {
+                let (ch, _) = self.expr_coerce(&args[0], &Ty::Char)?;
+                (format!("((bool)(({}) == '/'))", ch), Ty::Bool)
+            }
+            // env::split_paths(v): the parts between ':' (an iterator object of paths)
+            ("env::split_paths" | "split_paths", 1) if !self.g.funcs.contains_key(n) => {
+                let p = self.flstr_arg(Some(&args[0]))?;
+                let vt = Ty::Vec(Box::new(Ty::String));
+                let it = Ty::App("FlIter".into(), vec![Ty::String]);
+                self.use_ty(&vt);
+                self.use_ty(&it);
+                (format!("({{ fl_str __sp = {}; {} __v = {{ 0 }}; uint64_t __st = 0; for (uint64_t __k = 0; __k <= __sp.len; __k++) if (__k == __sp.len || __sp.p[__k] == ':') {{ __v.p = fl_grow(__v.p, &__v.cap, __v.len + 1, sizeof *__v.p); __v.p[__v.len++] = fl_str_from(__sp.p + __st, __k - __st); __st = __k + 1; }} ({}){{ .m_v = __v, .m_lo = 0, .m_hi = __v.len }}; }})", p, cty(&vt), cty(&it)), it)
+            }
+            ("io::Error::other" | "Error::other" | "std::io::Error::other", 1) if !self.g.funcs.contains_key(n) => {
+                let (m, _) = self.expr(&args[0], None)?;
+                let t = Ty::Named("IoError".into());
+                self.use_ty(&t);
+                (format!("({{ (void)({}); (({}){{ .m_code = -20 }}); }})", m, cty(&t)), t)
             }
             ("io::Error::last_os_error" | "Error::last_os_error" | "std::io::Error::last_os_error", 0) if !self.g.funcs.contains_key(n) => {
                 let t = Ty::Named("IoError".into());
@@ -4370,6 +4408,24 @@ impl<'a> Fx<'a> {
                 }
             }
         }
+        // Formatter flags flint does not carry per call: `{:#}` alternate (pretty only for {:#?}), no width / precision
+        if matches!(m, "alternate" | "width" | "precision" | "sign_plus" | "sign_minus" | "sign_aware_zero_pad") && args.is_empty() && !self.own_method(recv, m) {
+            if let Some(t) = self.peek_ty(recv) {
+                let is_f = match self.deep(&t) { Ty::Formatter => true, Ty::Ref(i, _) => matches!(*i, Ty::Formatter), _ => false };
+                if is_f {
+                    let _ = self.expr(recv, None)?;
+                    return Ok(match m {
+                        "alternate" => ("((bool)fl_pretty)".into(), Ty::Bool),
+                        "width" | "precision" => {
+                            let ot = Ty::Opt(Box::new(Ty::Int("usize")));
+                            self.use_ty(&ot);
+                            (opt_none(&cty(&ot)), ot)
+                        }
+                        _ => ("((bool)0)".into(), Ty::Bool),
+                    });
+                }
+            }
+        }
         // `f.write_char(c)`: the char as it is
         if m == "write_char" && args.len() == 1 && !self.own_method(recv, m) {
             let (_, rt) = self.expr(recv, None)?;
@@ -4685,6 +4741,22 @@ impl<'a> Fx<'a> {
                     let (b, _) = self.expr_coerce(args.first().ok_or("write needs a buffer")?, &st)?;
                     let val = if m == "write" { ".u.ok = __wn" } else { ".tag = 0" };
                     return Ok((format!("({{ fl_dyn __dw = {}; {} __wb = {}; size_t __wn = {}(__dw.d, __wb.p, __wb.len); (void)__wn; ({}){{ {} }}; }})", bc, cty(&st), b, w, cty(&rt), val), rt));
+                }
+                // `dyn Error` downcasts: the object's own type id (the prelude's hidden trait method) against T's
+                if crate::syntax::dyn_base(tr) == "Error" && matches!(m, "is" | "downcast_ref" | "downcast_mut") && targs.len() == 1 && self.g.trait_sigs.get(crate::syntax::dyn_base(tr).as_str()).map_or(false, |v| v.iter().any(|f| f.name.ends_with("__fl_type_id"))) {
+                    let want = self.src_ty(&targs[0]);
+                    let (tid_dyn, tt) = self.dyn_call("__ad", tr, "__fl_type_id", &[])?;
+                    let (tid_t, _) = self.call("TypeId::of", &[want.clone()], &[], None)?;
+                    let eq = self.eq_code("__t1", "__t2", &tt)?;
+                    let test = format!("({{ {0} __t1 = {1}; {0} __t2 = {2}; {3}; }})", cty(&tt), tid_dyn, tid_t, eq);
+                    self.use_ty(&want);
+                    return Ok(if m == "is" {
+                        (format!("({{ fl_dyn __ad = {}; {}; }})", bc, test), Ty::Bool)
+                    } else {
+                        let rt = Ty::Opt(Box::new(Ty::Ref(Box::new(want.clone()), m == "downcast_mut")));
+                        self.use_ty(&rt);
+                        (format!("({{ fl_dyn __ad = {0}; {1} ? {2} : {3}; }})", bc, test, opt_some(&cty(&rt), &format!("({}*)__ad.d", cty(&want))), opt_none(&cty(&rt))), rt)
+                    });
                 }
                 if tr == "Any" && !self.g.trait_sigs.contains_key("Any") && matches!(m, "is" | "downcast_ref" | "downcast_mut" | "downcast") && targs.len() == 1 {
                     // the vtable's one entry tags the concrete type
@@ -6699,6 +6771,23 @@ static void {fill}({itc}* it) {{ if (!it->m_nx) return; {vtc} v = {{ 0 }}; for (
                     rt
                 };
                 match (m, nargs) {
+                    // io::IsTerminal
+                    ("is_terminal", 0) => {
+                        let fd = if n == "File" { format!("fileno((FILE*)(uintptr_t)({}).m_f)", c) } else { format!("fileno({})", std_stream(n).unwrap()) };
+                        (format!("((bool)isatty({}))", fd), Ty::Bool)
+                    }
+                    // AsRawFd / IntoRawFd
+                    ("as_raw_fd" | "into_raw_fd", 0) => {
+                        let fd = if n == "File" { format!("fileno((FILE*)(uintptr_t)({}).m_f)", c) } else { format!("fileno({})", std_stream(n).unwrap()) };
+                        (format!("((int32_t){})", fd), Ty::Int("i32"))
+                    }
+                    ("metadata", 0) if n == "File" => {
+                        let mt = Ty::Named("FlMetadata".into());
+                        let rt = Ty::Res(Box::new(mt.clone()), Box::new(Ty::Named("IoError".into())));
+                        self.use_ty(&mt);
+                        self.use_ty(&rt);
+                        (format!("({{ struct stat __sb; {2} __m = {{ 0 }}; int __e = fstat(fileno((FILE*)(uintptr_t)({0}).m_f), &__sb) ? errno : 0; if (!__e) {{ __m.m_len = (uint64_t)__sb.st_size; __m.m_kind = S_ISDIR(__sb.st_mode) ? 1 : S_ISREG(__sb.st_mode) ? 2 : S_ISLNK(__sb.st_mode) ? 3 : 0; }} __e ? ({1}){{ .tag = 1, .u.err = {{ __e }} }} : ({1}){{ .tag = 0, .u.ok = __m }}; }})", c, cty(&rt), cty(&mt)), rt)
+                    }
                     // a lock is the same stream (flint's writes are whole calls into stdio, which locks itself)
                     ("lock", 0) if !n.ends_with("Lock") && n != "File" => {
                         let lt = Ty::Named(format!("{}Lock", n));
