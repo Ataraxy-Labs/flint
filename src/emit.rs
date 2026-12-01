@@ -636,7 +636,38 @@ pub fn globals(p: &Program) -> R<Globals> {
             _ => None,
         })
         .collect();
-    Ok(Globals { blanket, structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), const_args, init_reqs: RefCell::new(vec![]), const_exprs: p.consts.iter().map(|(n, _, e)| (n.clone(), e.clone())).collect(), trait_impls: p.impls.iter().zip(&p.impl_targs).filter_map(|((tr, t, ig), ta)| tr.as_ref().map(|tr| (tr.clone(), t.clone(), ig.clone(), ta.clone()))).collect(), trait_impl_bounds: p.impls.iter().enumerate().zip(&p.impl_targs).filter(|((_, (tr, _, _)), _)| tr.is_some()).map(|((k, _), _)| p.impl_bounds.get(k).cloned().unwrap_or_default()).collect(), trait_generics: p.traits.iter().map(|t| (t.name.clone(), t.generics.clone())).collect(), dyn_lazy: RefCell::new(HashMap::new()) })
+    let mut g = Globals { blanket, structs, enums, funcs, consts, impls, traits, trait_sigs, closure_defs: RefCell::new(vec![]), externs, overloads, trait_supers, statics: p.statics.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect(), assoc, uses: p.uses.clone(), bounds, inline_consts: inline_consts_of(p), const_args, init_reqs: RefCell::new(vec![]), const_exprs: p.consts.iter().map(|(n, _, e)| (n.clone(), e.clone())).collect(), trait_impls: p.impls.iter().zip(&p.impl_targs).filter_map(|((tr, t, ig), ta)| tr.as_ref().map(|tr| (tr.clone(), t.clone(), ig.clone(), ta.clone()))).collect(), trait_impl_bounds: p.impls.iter().enumerate().zip(&p.impl_targs).filter(|((_, (tr, _, _)), _)| tr.is_some()).map(|((k, _), _)| p.impl_bounds.get(k).cloned().unwrap_or_default()).collect(), trait_generics: p.traits.iter().map(|t| (t.name.clone(), t.generics.clone())).collect(), dyn_lazy: RefCell::new(HashMap::new()) };
+    // struct fields whose array length is a constant expression of the struct's own consts (zmij's
+    // `[u64; if Self::ENABLE { .. } else { 0 }]`): evaluated now, so every use sees a plain `[T; N]`
+    let fixes: Vec<(String, usize, Ty)> = {
+        let probe = Fx::new(&g, Ty::Unit, HashMap::new());
+        let mut v = Vec::new();
+        for (sn, d) in &g.structs {
+            if !d.generics.is_empty() {
+                continue;
+            }
+            for (k, (_, ft)) in d.fields.iter().enumerate() {
+                if let Ty::ArrayN(e, n) = ft {
+                    if let Ty::Named(c) = &**n {
+                        if c.starts_with("__cexpr") {
+                            if let Some(val) = crate::syntax::const_expr_of(c).and_then(|x| probe.const_int(&x)) {
+                                if val >= 0 {
+                                    v.push((sn.clone(), k, Ty::Array(e.clone(), val as usize)));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        v
+    };
+    for (sn, k, t) in fixes {
+        if let Some(d) = g.structs.get_mut(&sn) {
+            d.fields[k].1 = t;
+        }
+    }
+    Ok(g)
 }
 
 // the specialisation of a generic trait for these arguments (`dyn Bar<i32>`), made on first use
@@ -7311,8 +7342,25 @@ impl<'a> Fx<'a> {
                     }
                 }
                 let normed = self.norm(n);
+                // a primitive's own constant (`f64::MAX_10_EXP`) shadows a trait's of the same name, as inherent
+                // items do (zmij's FloatTraits defines `const MAX_10_EXP: i32 = Self::MAX_10_EXP;`)
+                let prim_owner = n.rsplit_once("::").map_or(false, |(o, _)| matches!(o.trim_start_matches("std::").trim_start_matches("core::"), "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64"));
+                let trait_const = n.rsplit_once("::").map_or(false, |(o, cn)| self.trait_const_on(o, cn));
+                if let (true, true, Some((code, _))) = (prim_owner, trait_const, crate::ext::std_const(n)) {
+                    let digits: String = code.chars().skip_while(|c| *c != ')').skip(1).filter(|c| c.is_ascii_digit() || *c == '-').collect();
+                    if let Ok(v) = digits.parse::<i128>() {
+                        return Some(v);
+                    }
+                }
                 if let Some(e) = self.g.const_exprs.get(&normed) {
                     return self.const_int_env(e, &HashMap::new(), d + 1);
+                }
+                // a std constant (`f64::MAX_10_EXP`, `u8::MAX`): its value is the number in its C spelling
+                if let Some((code, _)) = crate::ext::std_const(n) {
+                    let digits: String = code.chars().skip_while(|c| *c != ')').skip(1).filter(|c| c.is_ascii_digit() || *c == '-').collect();
+                    if let Ok(v) = digits.parse::<i128>() {
+                        return Some(v);
+                    }
                 }
                 if let Some((o, m)) = normed.rsplit_once("::") {
                     if self.g.structs.contains_key(o) || self.g.enums.contains_key(o) {
@@ -7363,10 +7411,24 @@ impl<'a> Fx<'a> {
         }
     }
 
+    // is `owner::name` a trait impl's constant (registered as `owner::Trait::name`), not a module's or inherent one?
+    fn trait_const_on(&self, owner: &str, name: &str) -> bool {
+        let (pre, suf) = (format!("{}::", owner), format!("::{}", name));
+        self.g.consts.keys().any(|k| k.starts_with(&pre) && k.ends_with(&suf) && k.matches("::").count() == 2)
+    }
+
     pub fn var(&mut self, n: &str, expect: Option<&Ty>) -> R<(String, Ty)> {
         if self.lookup(n).is_none() {
             if let Some(base) = unhygiene(n) {
                 return self.var(base, expect);
+            }
+            // a primitive's own constant shadows a trait's of the same name (`f64::MAX_10_EXP`)
+            if let Some((o, cn)) = n.rsplit_once("::") {
+                if matches!(o.trim_start_matches("std::").trim_start_matches("core::"), "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64") && self.trait_const_on(o, cn) {
+                    if let Some(r) = crate::ext::std_const(n) {
+                        return Ok(r);
+                    }
+                }
             }
         }
         if let Some((t, c)) = self.lookup(n) {
@@ -8310,6 +8372,8 @@ impl<'a> Fx<'a> {
         let mut pre = String::new();
         for (f, v) in fs {
             let ft = fields.iter().find(|(k, _)| k == f).map(|(_, t)| t.clone()).ok_or_else(|| format!("no field {} on {}", f, n))?;
+            // a field whose array length is a constant expression: evaluated (it must agree with the value's)
+            let ft = self.norm_ty(&ft);
             let (c, ct) = self.expr_coerce(v, &ft)?;
             self.consume(v, &ct);
             let c = self.slot(c, &ft);
@@ -10796,6 +10860,23 @@ pub fn check_borrows(b: &Block) -> R<()> {
                         }
                     });
                     if assigns > 0 && assigns == from_r {
+                        continue;
+                    }
+                    // `let r = &x[..n]; x = &x[n..];`: x is a reference being advanced (reslicing), r borrowed
+                    // through it, so moving x on leaves r alone
+                    let mut reslice = 0;
+                    walk(e, &mut |y| {
+                        if let Expr::Assign("=", lhs, rhs) = y {
+                            if matches!(&**lhs, Expr::Var(v) if *v == x) {
+                                let mut v = Vec::new();
+                                crate::ext::free_vars(rhs, &mut v);
+                                if v.iter().any(|m| *m == x) && matches!(&**rhs, Expr::Ref(..) | Expr::MCall(..)) {
+                                    reslice += 1;
+                                }
+                            }
+                        }
+                    });
+                    if assigns > 0 && reslice == assigns && matches!(init, Expr::Ref(_, ie) if matches!(&**ie, Expr::Index(..))) {
                         continue;
                     }
                 }
