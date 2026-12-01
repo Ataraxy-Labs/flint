@@ -500,7 +500,9 @@ static int fl_mkdir_p(const char* path) {
 static int fl_realpath(const char* path, fl_string* out) { char* r = realpath(path, 0); if (!r) return errno; *out = fl_str_from(r, strlen(r)); free(r); return 0; }
 static int fl_rename(const char* a, const char* b) { return rename(a, b) ? errno : 0; }
 static int fl_remove_file(const char* a) { return unlink(a) ? errno : 0; }
-// kind: 1 directory, 2 regular file, 3 symbolic link (only when not following links), 0 anything else
+// kind: 1 directory, 2 regular file, 3 symbolic link (only when not following links), 0 anything else; the
+// device, inode and mode of the last stat (copied into the Metadata right after)
+static __thread uint64_t fl_last_dev, fl_last_ino; static __thread uint32_t fl_last_mode;
 static int fl_metadata2(const char* path, int follow, uint64_t* len, uint64_t* mtime_us, uint32_t* kind) {
   struct stat sb; if (follow ? stat(path, &sb) : lstat(path, &sb)) return errno; *len = (uint64_t)sb.st_size;
 #ifdef __APPLE__
@@ -508,7 +510,7 @@ static int fl_metadata2(const char* path, int follow, uint64_t* len, uint64_t* m
 #else
   *mtime_us = (uint64_t)sb.st_mtim.tv_sec * 1000000ULL + (uint64_t)sb.st_mtim.tv_nsec / 1000ULL;
 #endif
-  *kind = S_ISDIR(sb.st_mode) ? 1 : S_ISREG(sb.st_mode) ? 2 : S_ISLNK(sb.st_mode) ? 3 : 0; return 0;
+  *kind = S_ISDIR(sb.st_mode) ? 1 : S_ISREG(sb.st_mode) ? 2 : S_ISLNK(sb.st_mode) ? 3 : 0; fl_last_dev = (uint64_t)sb.st_dev; fl_last_ino = (uint64_t)sb.st_ino; fl_last_mode = (uint32_t)sb.st_mode; return 0;
 }
 // a directory's entries one at a time: the name and, when the file system says, the kind (0 = ask lstat)
 static uint64_t fl_dir_open(fl_str p) { char* c = fl_str_nul(p); DIR* d = opendir(c); free(c); return (uint64_t)(uintptr_t)d; }
@@ -530,7 +532,7 @@ static int fl_metadata(const char* path, uint64_t* len, uint64_t* mtime_us, uint
 #else
   *mtime_us = (uint64_t)sb.st_mtim.tv_sec * 1000000ULL + (uint64_t)sb.st_mtim.tv_nsec / 1000ULL;
 #endif
-  *kind = S_ISDIR(sb.st_mode) ? 1 : S_ISREG(sb.st_mode) ? 2 : 0; return 0;
+  *kind = S_ISDIR(sb.st_mode) ? 1 : S_ISREG(sb.st_mode) ? 2 : 0; fl_last_dev = (uint64_t)sb.st_dev; fl_last_ino = (uint64_t)sb.st_ino; fl_last_mode = (uint32_t)sb.st_mode; return 0;
 }
 #ifdef __APPLE__
 extern int _NSGetExecutablePath(char* buf, uint32_t* size);
