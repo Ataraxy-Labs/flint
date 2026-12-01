@@ -7023,9 +7023,12 @@ impl<'a> Fx<'a> {
                         let parts = self.format(&f, args, "__wf")?;
                         (format!("({{ FILE* __wf = {}; {} ({}){{ .tag = 0 }}; }})", tc, parts.join(" "), cty(&rt)), rt)
                     }
+                    // io::Write::write_fmt on a std stream: an io::Result (whose error is an io::Error, `.kind()`-able)
                     Ty::Named(n) if crate::ext::std_stream(&n).is_some() => {
                         let parts = self.format(&f, args, crate::ext::std_stream(&n).unwrap())?;
-                        (format!("({{ {} ({}){{ .tag = 0 }}; }})", parts.join(" "), cty(&rt)), rt)
+                        let irt = Ty::Res(Box::new(Ty::Unit), Box::new(Ty::Named("IoError".into())));
+                        self.use_ty(&irt);
+                        (format!("({{ {} ({}){{ .tag = 0 }}; }})", parts.join(" "), cty(&irt)), irt)
                     }
                     Ty::String if is_lvalue(target) => {
                         let parts = self.format(&f, args, "__ms")?;
@@ -9438,6 +9441,17 @@ impl<'a> Fx<'a> {
             if let Ty::Dyn(tr) = &**i {
                 if matches!(tr.as_str(), "Debug" | "Display") && !self.g.trait_sigs.contains_key(tr.as_str()) {
                     return Ok(format!("{{ fl_dyn __dd = {}; ((void (*)(const void*, FILE*))__dd.vt[0])(__dd.d, {}); }}", c, stream));
+                }
+                // dyn Error prints through its impl's Display / Debug (the prelude's hidden methods)
+                let base = crate::syntax::dyn_base(tr);
+                let hidden = if sp.debug { "__fl_debug" } else { "__fl_display" };
+                if self.g.trait_sigs.get(base.as_str()).map_or(false, |v| v.iter().any(|f| f.name.ends_with(hidden))) {
+                    let tr = tr.clone();
+                    self.scopes.push(vec![("__fl_fmtf".into(), Ty::Ref(Box::new(Ty::Formatter), true), stream.to_string())]);
+                    let r = self.dyn_call("__dd", &tr, hidden, &[Expr::Var("__fl_fmtf".into())]);
+                    self.scopes.pop();
+                    let (call, _) = r?;
+                    return Ok(format!("{{ fl_dyn __dd = {}; (void)({}); }}", c, call));
                 }
                 // dyn Any's Debug hides the value
                 if tr == "Any" && sp.debug && !self.g.trait_sigs.contains_key("Any") {
