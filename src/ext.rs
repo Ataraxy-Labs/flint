@@ -78,6 +78,7 @@ pub fn std_const(n: &str) -> Option<(String, Ty)> {
     let iv = match (tn, k) {
         ("f64" | "f32", "MANTISSA_DIGITS") => Some(if w { 24 } else { 53 }),
         ("f64" | "f32", "DIGITS") => Some(if w { 6 } else { 15 }),
+        ("f64" | "f32", "MAX_DIGITS10") => Some(if w { 9 } else { 17 }),
         ("f64" | "f32", "RADIX") => Some(2),
         ("f64" | "f32", "MAX_EXP") => Some(if w { 128 } else { 1024 }),
         ("f64" | "f32", "MIN_EXP") => Some(if w { -125 } else { -1021 }),
