@@ -1789,6 +1789,10 @@ pub fn parse(lx: &Lexed) -> R<Program> {
     // `List<T>` above `struct List<T, C = T>`); a prelude's own parse keeps the program's
     if lx.toks.len() > 4096 || STRUCT_DEFAULTS.with(|m| m.borrow().is_empty()) {
         scan_struct_defaults(&lx.toks);
+        // does the program implement std::error::Error for its own types? then dyn Error is a real trait object
+        let mentions = lx.toks.windows(3).any(|w| matches!(w, [Tok::Ident(e), Tok::P("::"), Tok::Ident(r)] if e == "error" && r == "Error"));
+        let real = mentions && lx.toks.windows(2).any(|w| matches!(w, [Tok::Ident(r), Tok::Ident(f)] if r == "Error" && f == "for"));
+        REAL_ERROR_TRAIT.with(|c| c.set(real));
     }
     let normalized = normalize_std_paths(lx);
     let desugared = desugar_unsized_structs(&normalized);
@@ -3533,7 +3537,9 @@ impl<'a> Parser<'a> {
             "Option" => Ty::Opt(Box::new(self.type_args()?.remove(0))),
             "Vec" => Ty::Vec(Box::new(self.type_args()?.remove(0))),
             "Box" => match self.type_args()?.remove(0) {
-                Ty::Dyn(t) if t == "Error" => Ty::Named("BoxError".into()),
+                // Box<dyn Error> is a message pair, unless the program uses std::error::Error as a trait (then a
+                // real trait object: anyhow and friends box their own error types into it)
+                Ty::Dyn(t) if t == "Error" && !REAL_ERROR_TRAIT.with(|c| c.get()) => Ty::Named("BoxError".into()),
                 t @ Ty::FnBox(..) => t,
                 Ty::Slice(e) => Ty::Vec(e), // Box<[T]>: an owned buffer, same layout as Vec<T>
                 Ty::Str => Ty::String,      // Box<str>: same (p, len, cap) layout as Box<[u8]>
@@ -3619,7 +3625,8 @@ impl<'a> Parser<'a> {
                     let a = self.fill_defaults(&short, a);
                     // only lifetime arguments (`Foo<'a>`): the plain type
                     if a.is_empty() { Ty::Named(short) } else { Ty::App(short, a) }
-                } else if self.gen_defaults.contains_key(&short) {
+                } else if self.gen_defaults.contains_key(&short) || STRUCT_DEFAULTS.with(|m| m.borrow().get(&short).map_or(false, |(_, ds)| !ds.is_empty() && ds.iter().all(|d| d.is_some()))) {
+                    // `ErrorImpl` for `struct ErrorImpl<E = ()>`: every parameter takes its default
                     let a = self.fill_defaults(&short, vec![]);
                     if a.is_empty() { Ty::Named(short) } else { Ty::App(short, a) }
                 } else {
@@ -9849,6 +9856,17 @@ pub trait Error: std::fmt::Debug + std::fmt::Display {
     fn __fl_display(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "{}", self) }
     fn __fl_debug(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "{:?}", self) }
 }
+// Box<dyn Error> made from a &str / String
+pub struct __FlMsgError(String);
+impl std::fmt::Display for __FlMsgError { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "{}", self.0) } }
+impl std::fmt::Debug for __FlMsgError { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "{:?}", self.0) } }
+impl Error for __FlMsgError {}
+impl Error for ParseIntError {}
+impl Error for ParseFloatError {}
+impl Error for TryFromIntError {}
+impl Error for std::io::Error {}
+impl Error for std::fmt::Error {}
+impl Error for std::str::Utf8Error {}
 "#;
 
 pub fn add_error_prelude(prog: &mut Program, uses: bool) {
@@ -9859,6 +9877,9 @@ pub fn add_error_prelude(prog: &mut Program, uses: bool) {
     let Ok(p) = parse(&lx) else { return };
     prog.traits.extend(p.traits);
     prog.funcs.extend(p.funcs);
+    prog.structs.extend(p.structs);
+    prog.impls.extend(p.impls);
+    prog.impl_targs.extend(p.impl_targs);
 }
 
 // add the range types unless the program defines types of the same names itself
@@ -10147,3 +10168,5 @@ pub fn scan_struct_defaults(t: &[Tok]) {
     }
     STRUCT_DEFAULTS.with(|s| *s.borrow_mut() = m);
 }
+
+thread_local! { pub static REAL_ERROR_TRAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
