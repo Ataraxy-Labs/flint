@@ -1060,9 +1060,10 @@ impl<'a> TaintWalk<'a> {
                 }
             }
             InstData::Call { callee, args } => {
-                // Nothing of this function runs after a call that
-                // does not return.
-                let noreturn = cx.is_some_and(|c| c.decls.func(callee).noreturn);
+                // Nothing of this function runs after a call that does
+                // not return, unless it unwinds into this function's
+                // cleanup.
+                let noreturn = cx.is_some_and(|c| c.decls.func(callee).noreturn && !c.may_unwind(callee));
                 if !noreturn {
                     let s = cx.and_then(|c| crate::fnattr::summary_of(c, callee));
                     for (j, &a) in f.list(args).iter().enumerate() {

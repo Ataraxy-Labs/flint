@@ -239,7 +239,8 @@ fn forward(f: &mut Function, cx: &PassCtx, alias: &AliasInfo, ana: &Analyses) ->
                         facts.retain(|fa| !alias.call_may_touch(&fa.dst) && !alias.call_may_touch(&fa.src_loc));
                     }
                 }
-                ref d if d.writes_memory() => facts.clear(),
+                // a write, or an acquire load or fence that makes other threads' writes visible
+                ref d if d.writes_memory() || d.is_sync_barrier() => facts.clear(),
                 _ => {}
             }
             idx += 1;
@@ -284,7 +285,7 @@ fn source_kept(
                     alias.call_may_touch(src)
                 }
             }
-            ref d => d.writes_memory(),
+            ref d => d.writes_memory() || d.is_sync_barrier(),
         }
     };
     let ((ob, k), (b, mpos)) = (from, to);

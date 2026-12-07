@@ -764,9 +764,11 @@ fn wide_slot(fx: &mut FunctionCx<'_, '_, '_>) -> Value {
 
 /// `name(16, ptrs.., seq_cst)`.
 fn wide_atomic_call(fx: &mut FunctionCx<'_, '_, '_>, name: &str, ptrs: &[Value]) {
-    let mut tys = vec![Type::I32];
-    let mut vals = vec![fx.bcx.iconst(Type::I32, 16)];
+    generic_atomics_linked(fx);
+    // `size_t size, void *..., int order`
     let ptr = fx.ptr_ty();
+    let mut tys = vec![ptr];
+    let mut vals = vec![fx.bcx.iconst(ptr, 16)];
     for &p in ptrs {
         tys.push(ptr);
         vals.push(p);
@@ -778,11 +780,23 @@ fn wide_atomic_call(fx: &mut FunctionCx<'_, '_, '_>, name: &str, ptrs: &[Value])
 
 /// `*p == *expected ? (*p = *new, true) : (*expected = *p, false)`.
 fn wide_atomic_cas(fx: &mut FunctionCx<'_, '_, '_>, p: Value, expected: Value, new: Value) -> Value {
-    let size = fx.bcx.iconst(Type::I32, 16);
-    let order = fx.bcx.iconst(Type::I32, 5);
+    generic_atomics_linked(fx);
+    // `bool __atomic_compare_exchange(size_t, void *, void *, void *, int, int)`: only the low byte of a C `bool` in
+    // a register is defined.
     let ptr = fx.ptr_ty();
-    let tys = [Type::I32, ptr, ptr, ptr, Type::I32, Type::I32];
-    fx.lib_call("__atomic_compare_exchange", &tys, &[Type::I32], &[size, p, expected, new, order, order])[0]
+    let size = fx.bcx.iconst(ptr, 16);
+    let order = fx.bcx.iconst(Type::I32, 5);
+    let tys = [ptr, ptr, ptr, ptr, Type::I32, Type::I32];
+    let ok = fx.lib_call("__atomic_compare_exchange", &tys, &[Type::I32], &[size, p, expected, new, order, order])[0];
+    fx.bcx.band_imm(ok, 0xff)
+}
+
+/// The generic `__atomic_*` calls come from compiler-rt on macOS and from libatomic on Linux, which rustc does not
+/// link: there LLVM compiles the crate instead (it emits the 128-bit instructions in place).
+fn generic_atomics_linked(fx: &FunctionCx<'_, '_, '_>) {
+    if matches!(fx.tcx.sess.target.os, rustc_target::spec::Os::Linux | rustc_target::spec::Os::Android) {
+        fx.tcx.dcx().fatal("128-bit atomics through libatomic are not supported by rustc_codegen_flint on this target yet");
+    }
 }
 
 /// These Rust AArch64 sysroots provide the outlined CAS. Neither Android's

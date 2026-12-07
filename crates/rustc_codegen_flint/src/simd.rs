@@ -1291,14 +1291,17 @@ pub(crate) fn codegen_simd_intrinsic_call<'tcx>(
                     (None, Some((pp, pl))) => Pointer::new(read_lane(fx, *pp, pl, i)),
                     (None, None) => unreachable!(),
                 };
+                // Only the mask makes the lane's address valid: the access may trap (no `NOTRAP`), so that
+                // nothing moves it out of the block the mask guards.
+                let addr = at.get_addr(fx);
                 match &d {
                     Some(d) => {
-                        let x = at.load(fx, l.ty, MemFlags::default());
+                        let x = fx.bcx.load(l.ty, MemFlags::default(), addr, 0);
                         write_lane(fx, d.ptr, &l, i, x);
                     }
                     None => {
                         let x = read_lane(fx, pv, &l, i);
-                        at.store(fx, x, MemFlags::default());
+                        fx.bcx.store(MemFlags::default(), x, addr, 0);
                     }
                 }
                 fx.bcx.jump(next, &[]);

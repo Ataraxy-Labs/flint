@@ -669,13 +669,20 @@ fn tool_version(tool: &Path, name: &str, valid: fn(&str) -> bool) -> Option<Stri
         h.field(format!("{} {} {}.{}", md.dev(), md.ino(), md.ctime(), md.ctime_nsec()));
     }
     let cache = store::flint_home().join("cache").join(format!("{name}-{}", &h.hex()[..24]));
-    if let Ok(v) = fs::read_to_string(&cache) {
+    // What is cached is checked like what the tool prints: a write cut short leaves nothing to trust.
+    if let Ok(v) = fs::read_to_string(&cache)
+        && valid(&v)
+    {
         return Some(v);
     }
     let out = Command::new(tool).arg("-vV").output().ok()?;
     let v = String::from_utf8(out.stdout).ok().filter(|v| out.status.success() && valid(v))?;
     let _ = fs::create_dir_all(cache.parent().unwrap());
-    let _ = fs::write(&cache, &v);
+    // written whole, then renamed into place
+    let tmp = cache.with_extension(format!("tmp-{}", std::process::id()));
+    if fs::write(&tmp, &v).and_then(|_| fs::rename(&tmp, &cache)).is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
     Some(v)
 }
 
