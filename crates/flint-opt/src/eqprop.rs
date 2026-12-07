@@ -588,8 +588,11 @@ fn neq_switch_run(f: &mut Function) -> bool {
                     continue;
                 }
                 let ty = f.value_type(x);
-                let vals: SmallVec<[u64; 8]> = sw.cases.iter().map(|&(k, _)| mask(ty, k as u128) as u64).collect();
-                facts.push((def_blk, x, vals));
+                let max_val = mask(ty, u128::MAX) as u64;
+                let vals: SmallVec<[u64; 8]> = sw.cases.iter().filter_map(|&(k, _)| (k <= max_val).then_some(k)).collect();
+                if !vals.is_empty() {
+                    facts.push((def_blk, x, vals));
+                }
             }
             InstData::Brif { cond, then_dest, else_dest } => {
                 if then_dest.block == else_dest.block {

@@ -373,8 +373,10 @@ impl State<'_> {
                     Some(if b < 0 { 0 } else { b as u128 })
                 }
                 (Some(_), true, false) => None,
-                // x < y for some y in the same domain: x <= max - 1.
-                (None, fs, s) if strict && fs == s => Some(max - 1),
+                // x < y for some y in the same domain: x <= max - 1, provided y
+                // is no wider than x's queried type (comparing `u8 as u64 < y: u64`
+                // still allows `x == u8::MAX`).
+                (None, fs, s) if strict && fs == s && f.value_type(y).bits() <= ty.bits() => Some(max - 1),
                 (None, ..) => None,
             };
             if bound.is_some_and(|b| b.checked_add(k).is_some_and(|s| s <= max)) {

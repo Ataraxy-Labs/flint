@@ -102,6 +102,19 @@ pub(crate) fn write(
             func_sec.push(func_sec[rep]);
             continue;
         }
+        if let Some(name) = d.section.as_deref() {
+            if name.is_empty() {
+                return Err(ObjectError(format!("link_section \"\" on `{}`: empty section name", d.name)));
+            }
+            let sec = obj.add_section(Vec::new(), name.as_bytes().to_vec(), SectionKind::Text);
+            obj.section_mut(sec).flags = object::SectionFlags::Elf {
+                sh_flags: u64::from(elf::SHF_ALLOC | elf::SHF_EXECINSTR),
+            };
+            obj.set_section_data(sec, cf.code.as_slice(), cf.align.max(4) as u64);
+            obj.set_symbol_data(sym, sec, 0, cf.code.len() as u64);
+            func_sec.push(sec);
+            continue;
+        }
         let sec = obj.add_subsection(StandardSection::Text, crate::parse_symbol_name(&d.name).0.as_bytes());
         obj.set_section_data(sec, cf.code.as_slice(), cf.align.max(4) as u64);
         obj.set_symbol_data(sym, sec, 0, cf.code.len() as u64);
@@ -113,10 +126,12 @@ pub(crate) fn write(
     let mut data_sec: Vec<Option<SectionId>> = vec![None; decls.datas.len()];
     let mut data_base: Vec<u64> = vec![0; decls.datas.len()];
     let mut section_writable: rustc_hash::FxHashMap<&str, bool> = Default::default();
+    let mut section_used: rustc_hash::FxHashMap<&str, bool> = Default::default();
     for d in decls.datas.iter().filter(|d| d.linkage.is_definition()) {
         if let Some(name) = d.section.as_deref() {
             let writable = matches!(d.kind, DataKind::Writable | DataKind::Zeroed) || !d.relocs.is_empty();
             *section_writable.entry(name).or_insert(false) |= writable;
+            *section_used.entry(name).or_insert(false) |= d.used;
         }
     }
     let mut named_secs: rustc_hash::FxHashMap<&str, SectionId> = Default::default();
@@ -135,6 +150,7 @@ pub(crate) fn write(
         // in the linked symbol table): it is the start of its section.
         if d.linkage == Linkage::Local
             && d.section.is_none()
+            && !d.used
             && d.name.starts_with(ANON_DATA_PREFIX)
             && matches!(d.kind, DataKind::ReadOnly | DataKind::Writable)
             && !d.bytes.is_empty()
@@ -185,6 +201,9 @@ pub(crate) fn write(
                 if writable {
                     sh_flags |= u64::from(elf::SHF_WRITE);
                 }
+                if section_used.get(name).copied().unwrap_or(false) {
+                    sh_flags |= u64::from(elf::SHF_GNU_RETAIN);
+                }
                 obj.section_mut(sec).flags = object::SectionFlags::Elf { sh_flags };
                 sec
             });
@@ -203,6 +222,16 @@ pub(crate) fn write(
             DataKind::ThreadLocal => StandardSection::Tls,
         };
         let sec = obj.add_subsection(std, raw_name.as_bytes());
+        if d.used {
+            let mut sh_flags = u64::from(elf::SHF_ALLOC | elf::SHF_GNU_RETAIN);
+            if matches!(std, StandardSection::Data | StandardSection::UninitializedData | StandardSection::Tls | StandardSection::UninitializedTls) {
+                sh_flags |= u64::from(elf::SHF_WRITE);
+            }
+            if matches!(std, StandardSection::Tls | StandardSection::UninitializedTls) {
+                sh_flags |= u64::from(elf::SHF_TLS);
+            }
+            obj.section_mut(sec).flags = object::SectionFlags::Elf { sh_flags };
+        }
         if matches!(std, StandardSection::UninitializedData | StandardSection::UninitializedTls) {
             obj.add_symbol_bss(sym, sec, d.bytes.len() as u64, align);
         } else {

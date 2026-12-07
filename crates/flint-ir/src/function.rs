@@ -221,6 +221,25 @@ impl Function {
         Function { name: name.into(), sig, ptr_32, ..Default::default() }
     }
 
+    /// Create an empty function body inheriting all target/metadata fields from `old`,
+    /// so rewriting passes (like `legalize_i128`) cannot silently drop metadata.
+    pub fn with_meta_from(old: &Function) -> Self {
+        Function {
+            name: old.name.clone(),
+            sig: old.sig.clone(),
+            ptr_32: old.ptr_32,
+            aarch64_fp16: old.aarch64_fp16,
+            stack_protector: old.stack_protector,
+            ro_args: old.ro_args.clone(),
+            noalias_args: old.noalias_args.clone(),
+            deref_args: old.deref_args.clone(),
+            heap_promoted: old.heap_promoted,
+            opt_cap: old.opt_cap,
+            pre_opt: old.pre_opt,
+            ..Default::default()
+        }
+    }
+
     #[inline]
     pub fn ptr_ty(&self) -> Type {
         if self.ptr_32 { Type::I32 } else { Type::I64 }
@@ -366,19 +385,29 @@ impl Function {
         inst
     }
 
+    /// Source location of `inst`, or `0` when none is recorded.
+    #[inline]
+    pub fn loc(&self, inst: Inst) -> u64 {
+        self.locs.get(inst.index()).copied().unwrap_or(0)
+    }
+
+    /// Record source location `loc` for `inst` (a `0` location is a no-op).
+    #[inline]
+    pub fn set_loc(&mut self, inst: Inst, loc: u64) {
+        if loc != 0 {
+            if self.locs.len() <= inst.index() {
+                self.locs.resize(inst.index() + 1, 0);
+            }
+            self.locs[inst.index()] = loc;
+        }
+    }
+
     /// Gives `to` the source location of `from` (debug info: nothing to do
     /// without it, or when `from` has none). For a pass that copies or
     /// replaces an instruction.
     #[inline]
     pub fn copy_loc(&mut self, from: Inst, to: Inst) {
-        if let Some(&loc) = self.locs.get(from.index())
-            && loc != 0
-        {
-            if self.locs.len() <= to.index() {
-                self.locs.resize(to.index() + 1, 0);
-            }
-            self.locs[to.index()] = loc;
-        }
+        self.set_loc(to, self.loc(from));
     }
 
     #[inline]

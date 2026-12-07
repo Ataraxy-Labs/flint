@@ -131,7 +131,7 @@ fn slot_accesses_inner<const RESOLVED: bool>(f: &Function, decls: &ModuleDecls, 
                         }
                         (None, None) => continue,
                     };
-                    let offset = base.and_then(|o| iconst_of(f, other).map(|(_, c)| o + c as i64));
+                    let offset = base.and_then(|o| iconst_of(f, other).and_then(|(ty, c)| o.checked_add(crate::util::sext(ty, c) as i64)));
                     der.insert(f.first_result(i), (slot, offset));
                 }
                 InstData::Unary { op: UnaryOp::NonNull, arg, .. } => {

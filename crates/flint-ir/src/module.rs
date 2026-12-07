@@ -247,6 +247,9 @@ pub struct FuncDecl {
     /// Explicit host import, independent of the linker symbol name.
     #[serde(skip)]
     pub wasm_import: Option<Box<WasmImport>>,
+    /// Object section from `#[link_section]`, in the target's own syntax.
+    #[serde(skip)]
+    pub section: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,13 +323,16 @@ pub struct DataDecl {
     /// Object section from `#[link_section]`, in the target's own syntax.
     #[serde(skip)]
     pub section: Option<String>,
+    /// Retained by the linker even if unreferenced (`#[used]`).
+    #[serde(skip)]
+    pub used: bool,
 }
 
 impl DataDecl {
     /// Does something outside the IR use this object (an exported symbol, a
-    /// loader table, a section a linker or runtime walks)?
+    /// loader table, a section a linker or runtime walks, or `#[used]`)?
     pub fn is_root(&self) -> bool {
-        self.linkage != Linkage::Local || self.kind.is_macho_initializer() || self.section.is_some()
+        self.linkage != Linkage::Local || self.kind.is_macho_initializer() || self.section.is_some() || self.used
     }
 }
 
@@ -487,6 +493,7 @@ impl ModuleDecls {
             nounwind: false,
             drop_glue: false,
             wasm_import: None,
+            section: None,
         });
         self.func_names.insert_unique_with_hash(hash, id.0);
         id
@@ -512,6 +519,7 @@ impl ModuleDecls {
             bytes: Vec::new(),
             relocs: Vec::new(),
             section: None,
+            used: false,
         });
         self.data_names.insert_unique_with_hash(hash, id.0);
         id
@@ -946,6 +954,7 @@ pub fn try_merge_modules(mods: Vec<Module>) -> Result<Module, String> {
                             ed.linkage = d.linkage;
                             ed.kind = d.kind;
                             ed.section = d.section.take();
+                            ed.used |= d.used;
                         } else {
                             keep = false;
                         }

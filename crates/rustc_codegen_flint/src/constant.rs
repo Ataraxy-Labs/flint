@@ -320,15 +320,20 @@ pub(crate) fn data_id_for_static(mcx: &mut ModuleCx<'_>, def_id: DefId, definiti
         tcx.dcx().fatal(format!("`{symbol_name}` declared as both a static and a function"));
     }
     let id = mcx.module.declare_data(symbol_name, linkage, kind);
-    if definition && let Some(section) = attrs.link_section {
-        if tls {
-            tcx.dcx().fatal(format!(
-                "thread-local static `{symbol_name}` with #[link_section = \"{}\"] is not supported by rustc_codegen_flint",
-                section.as_str()
-            ));
+    if definition {
+        if attrs.flags.contains(CodegenFnAttrFlags::USED_COMPILER) || attrs.flags.contains(CodegenFnAttrFlags::USED_LINKER) {
+            mcx.module.decls.datas[id.index()].used = true;
         }
-        if !kind.is_macho_initializer() {
-            mcx.module.decls.datas[id.index()].section = Some(section.as_str().to_string());
+        if let Some(section) = attrs.link_section {
+            if tls {
+                tcx.dcx().fatal(format!(
+                    "thread-local static `{symbol_name}` with #[link_section = \"{}\"] is not supported by rustc_codegen_flint",
+                    section.as_str()
+                ));
+            }
+            if !kind.is_macho_initializer() {
+                mcx.module.decls.datas[id.index()].section = Some(section.as_str().to_string());
+            }
         }
     }
     mcx.statics.insert(def_id, (id, definition));
