@@ -965,6 +965,8 @@ pub(super) fn tracks_env(name: &str) -> bool {
     const EXACT: &[&str] = &[
         "CARGO_CRATE_NAME", "CARGO_BIN_NAME", "CARGO_MANIFEST_DIR", "CARGO_MANIFEST_PATH", "CARGO_MANIFEST_LINKS",
         "CARGO_PRIMARY_PACKAGE", "OUT_DIR", "RUSTC_BOOTSTRAP", "SOURCE_DATE_EPOCH", "ZERO_AR_DATE",
+        // what the linker searches and embeds, and which macOS toolchain xcrun picks
+        "LIBRARY_PATH", "LD_RUN_PATH", "TOOLCHAINS",
     ];
     const PREFIX: &[&str] = &["CARGO_PKG_", "CARGO_CFG_", "CARGO_FEATURE_", "CARGO_BIN_EXE_", "FLINT_"];
     // The front-end's own settings (FLINT_THREADS reaches the key as the
@@ -1155,11 +1157,31 @@ fn mentioned_files<'a>(value: &'a str, cwd: &'a Path) -> impl Iterator<Item = Pa
     value
         .split([',', '='])
         .flat_map(|piece| piece.split_whitespace().chain(piece.contains(char::is_whitespace).then_some(piece)))
-        .flat_map(|piece| [Some(piece), piece.strip_prefix("-T"), piece.strip_prefix("-L")])
+        .flat_map(|piece| [(Some(piece), false), (piece.strip_prefix("-T"), false), (piece.strip_prefix("-L"), true)])
+        .filter_map(|(piece, search)| piece.map(|p| (p, search)))
+        .filter(|(piece, _)| piece.contains(['/', '.']) && !piece.starts_with('-'))
+        .map(move |(p, search)| (cwd.join(p), search))
+        // a library search directory (`-L`) by what it holds
+        .filter(|(p, search)| p.is_file() || (*search && p.is_dir()))
+        .map(|(p, _)| p)
+}
+
+/// A file named by a flag, by content; a library search directory by its listing (name, kind, size and time of each
+/// entry), which changes when a library in it is replaced.
+fn input_sha(path: &Path) -> Option<String> {
+    if !path.is_dir() {
+        return file_sha(path);
+    }
+    let mut entries: Vec<String> = fs::read_dir(path)
+        .ok()?
         .flatten()
-        .filter(|piece| piece.contains(['/', '.']) && !piece.starts_with('-'))
-        .map(move |p| cwd.join(p))
-        .filter(|p| p.is_file())
+        .map(|e| {
+            let md = e.metadata().ok();
+            format!("{:?}\t{:?}\t{:?}\t{:?}", e.file_name(), md.as_ref().map(|m| m.is_dir()), md.as_ref().map(|m| m.len()), md.and_then(|m| m.modified().ok()))
+        })
+        .collect();
+    entries.sort();
+    Some(sha256::hex_of(entries.join("\n").as_bytes()))
 }
 
 fn msvc_definition_file(arg: &str) -> Option<&str> {
@@ -1348,7 +1370,7 @@ pub fn level1_key(
                     hash_inputs(&mut h, file_sha(&Path::new(cwd).join(def)));
                 } else {
                     for file in mentioned_files(arg, Path::new(cwd)) {
-                        hash_inputs(&mut h, file_sha(&file));
+                        hash_inputs(&mut h, input_sha(&file));
                     }
                 }
             };
@@ -2271,7 +2293,7 @@ impl HostRecord {
     /// proc-macro links. Host code is compiled for this machine, and the
     /// option is only for macOS hosts.
     fn artifact(&self) -> PathBuf {
-        self.dir.join(format!("{}.{}", self.lib, if self.proc_macro { "dylib" } else { "rlib" }))
+        self.dir.join(format!("{}.{}", self.lib, if self.proc_macro { std::env::consts::DLL_EXTENSION } else { "rlib" }))
     }
 
     fn read(dir: &Path, lib: &str) -> Option<HostRecord> {
@@ -2466,11 +2488,15 @@ fn unloadable_crates(stderr: &str) -> Vec<(String, String)> {
     found
 }
 
-/// The signals of a process that crashed (macOS numbers: the option is for
-/// macOS hosts): SIGILL, SIGTRAP, SIGABRT, SIGFPE, SIGKILL (what the kernel
-/// does to a process that runs code its signature does not cover), SIGBUS,
-/// SIGSEGV, SIGSYS. Not the signals somebody sends to stop a build.
-const CRASH_SIGNALS: [i32; 8] = [4, 5, 6, 8, 9, 10, 11, 12];
+/// The signals of a process that crashed, by this host's numbers (SIGBUS and
+/// SIGSYS differ between macOS and Linux): SIGILL, SIGTRAP, SIGABRT, SIGFPE,
+/// SIGKILL (what the kernel does to a process that runs code its signature
+/// does not cover), SIGBUS, SIGSEGV, SIGSYS. Not the signals somebody sends to
+/// stop a build.
+#[cfg(unix)]
+const CRASH_SIGNALS: [i32; 8] = [libc::SIGILL, libc::SIGTRAP, libc::SIGABRT, libc::SIGFPE, libc::SIGKILL, libc::SIGBUS, libc::SIGSEGV, libc::SIGSYS];
+#[cfg(not(unix))]
+const CRASH_SIGNALS: [i32; 0] = [];
 
 /// Did rustc die, or lose its mind, while it could still be running a
 /// proc-macro? Macro expansion is over before the dep-info is written.
@@ -2914,8 +2940,9 @@ impl Unit<'_> {
             let stored = self.paths.norm_input(file);
             let real = self.paths.resolve_input(&stored).ok_or("unresolvable source path")?;
             let md = fs::metadata(&real).map_err(|_| "missing source file")?;
-            // A file written while rustc ran may not be what rustc read.
-            if md.modified().map_or(true, |t| t >= started) {
+            // A file written while rustc ran may not be what rustc read. By its change time: `cp -p` and `tar x`
+            // keep an old modification time, and a coarse clock may round a new one down.
+            if !store::settled(&md, started) {
                 return Err("source changed during the build");
             }
             let data = fs::read(&real).map_err(|_| "unreadable source file")?;
@@ -3070,7 +3097,7 @@ fn probe_key(ctx: &Ctx, rustc: &str, args: &[String], env: impl Iterator<Item = 
         // A target specification, a codegen backend: files named by an
         // argument are part of the question.
         for file in mentioned_files(a, Path::new(".")) {
-            h.field(file_sha(&file)?);
+            h.field(input_sha(&file)?);
         }
     }
     // What rustc itself reads from the environment (`RUSTC_BOOTSTRAP`,
@@ -4132,6 +4159,7 @@ mod tests {
 
         // One that is not there makes the unit incomplete.
         script("libfoo-abc.other");
+        settle(&source);
         assert_eq!(unit.compile(&compiler, &[], &[], None), 0);
         assert_eq!(store.manifests(&k1).count(), 0);
 
@@ -4292,10 +4320,18 @@ mod tests {
     /// is there, and the unit is done.
     fn host_unit(f: &Fixture, inv: &Invocation<'_>) {
         fs::create_dir_all(inv.out_dir).unwrap();
-        let ext = if inv.crate_types.contains(&"proc-macro") { "dylib" } else { "rlib" };
+        let ext = if inv.crate_types.contains(&"proc-macro") { std::env::consts::DLL_EXTENSION } else { "rlib" };
         fs::write(inv.out_dir.join(format!("lib{}.{ext}", inv.output_stem())), inv.crate_name).unwrap();
         let marker = inv.uses_flint(&f.ctx).then(|| llvm_only_marker(&f.ctx, inv)).filter(|m| !m.exists());
         host_unit_done(&f.ctx, inv, marker.as_deref());
+    }
+
+    /// Waits until a source a test just wrote is older than a build that starts now, as a build's sources are
+    /// (`store::settled`: past the margin of a clock that ticks in milliseconds, or in seconds).
+    fn settle(source: &Path) {
+        while fs::metadata(source).is_ok_and(|md| !store::settled(&md, SystemTime::now())) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     const KILLED: Exit = Exit { code: None, signal: Some(9) };
@@ -4374,8 +4410,9 @@ mod tests {
         // A crate that names one, and can find the other through a
         // dependency (`-L dependency=`).
         let user = format!(
-            "{} --extern uno={t}/release/build/one/out/libone-1.dylib -L dependency={t}/release/build/two/out",
-            f.cmdline().replace("--crate-name foo", "--crate-name user")
+            "{} --extern uno={t}/release/build/one/out/libone-1.{dll} -L dependency={t}/release/build/two/out",
+            f.cmdline().replace("--crate-name foo", "--crate-name user"),
+            dll = std::env::consts::DLL_EXTENSION
         );
         let user = parse_invocation(&user).unwrap();
         fs::create_dir_all(user.out_dir).unwrap();
@@ -4483,7 +4520,7 @@ mod tests {
         let four = host_cmdline(&f, "four", "proc-macro", &[]);
         let four = parse_invocation(&four).unwrap();
         host_unit(&f, &four);
-        let dylib = four.out_dir.join("libfour-1.dylib");
+        let dylib = four.out_dir.join(format!("libfour-1.{}", std::env::consts::DLL_EXTENSION));
         assert!(HostRecord::of_artifact(&dylib).is_some());
         fs::write(&dylib, "compiled by LLVM since").unwrap();
         assert!(HostRecord::of_artifact(&dylib).is_none());
@@ -4828,6 +4865,7 @@ mod tests {
             let inv = parse_invocation(&self.cmd).unwrap();
             let out = &self.f.paths.out_dir;
             let source = self.root.join("crates/foo/src/lib.rs");
+            settle(&source);
             let script = format!(
                 "printf '%s' '{rlib}' > {out}/libfoo-abc.rlib; printf '%s\\n' '{out}/libfoo-abc.rlib: {src}' '' '{src}:' '' {env} > {out}/foo-abc.d",
                 src = source.display()

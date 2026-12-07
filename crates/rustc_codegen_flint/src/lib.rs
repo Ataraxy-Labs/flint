@@ -238,38 +238,7 @@ impl CodegenBackend for FlintCodegenBackend {
     }
 
     fn codegen_crate(&self, tcx: TyCtxt<'_>) -> Box<dyn Any> {
-        if let Err(e) = lto::check_cli_crate_types(tcx.sess, tcx.crate_types()) {
-            tcx.dcx().fatal(e);
-        }
-        // For the tests of what `flint` does when the plugin panics.
-        if std::env::var("FLINT_TEST_PANIC").is_ok_and(|c| c == tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).as_str()) {
-            panic!("FLINT_TEST_PANIC: asked to panic in this crate");
-        }
-        if tcx.sess.target.llvm_target == "x86_64-pc-windows-msvc"
-            && tcx.sess.panic_strategy().unwinds()
-            && !env_flag("FLINT_NO_UNWIND")
-        {
-            tcx.sess.dcx().warn(
-                "rustc_codegen_flint: panic=unwind (__CxxFrameHandler3 funclets) is not yet implemented for x86_64-pc-windows-msvc; cleanup pads are omitted (build with -Cpanic=abort)",
-            );
-        }
-        if timings::enabled() {
-            timings::backend_started(tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).as_str());
-        }
-        driver::note_deferred_deps(tcx);
-        if let lto::Role::Link { paths, .. } = driver::lto_role(tcx)
-            && std::env::var_os("FLINT_LTO_ONLY").is_none() {
-                // The crate's source, as rustc hashed it while reading: all
-                // the cache needs to guess that nothing changed.
-                let mut hint = lto::Key::new();
-                for f in tcx.sess.source_map().files().iter().filter(|f| f.cnum == rustc_hir::def_id::LOCAL_CRATE) {
-                    hint.field(format!("{:?}", f.src_hash).as_bytes());
-                }
-                let program = format!("{:x}", tcx.stable_crate_id(rustc_hir::def_id::LOCAL_CRATE).as_u64());
-                lto::prefetch(paths, hint.hex(), program);
-            }
-        driver::lower_ahead(tcx);
-        Box::new(rustc_codegen_ssa::base::codegen_crate(driver::FlintDriver, tcx))
+        naming_flint(tcx.dcx(), || codegen_crate_inner(tcx))
     }
 
     fn join_codegen(
@@ -280,22 +249,9 @@ impl CodegenBackend for FlintCodegenBackend {
         outputs: &OutputFilenames,
         crate_info: &CrateInfo,
     ) -> (CompiledModules, WorkProductMap) {
-        let (mut modules, products) = ongoing_codegen
-            .downcast::<rustc_codegen_ssa::back::write::OngoingCodegen<driver::FlintDriver>>()
-            .unwrap()
-            .join(sess, incr_comp_session, crate_info);
-        // The native code of the dependencies that left it to this link.
-        match driver::deferred_objects(outputs) {
-            Ok(more) => modules.modules.extend(more),
-            Err(e) => lto::missing_native_code(sess, e),
-        }
-        match driver::lto_assembly_objects(outputs) {
-            Ok(more) => modules.modules.extend(more),
-            Err(e) => sess.dcx().fatal(e),
-        }
-        timings::backend_done();
-        (modules, products)
+        naming_flint(sess.dcx(), || join_codegen_inner(ongoing_codegen, sess, incr_comp_session, outputs, crate_info))
     }
+
 
     fn link(
         &self,
@@ -323,6 +279,79 @@ impl CodegenBackend for FlintCodegenBackend {
         }
         if let Some((krate, start)) = link_started {
             timings::linked(&krate, start);
+        }
+    }
+}
+
+fn codegen_crate_inner(tcx: TyCtxt<'_>) -> Box<dyn Any> {
+    if let Err(e) = lto::check_cli_crate_types(tcx.sess, tcx.crate_types()) {
+        tcx.dcx().fatal(e);
+    }
+    // For the tests of what `flint` does when the plugin panics.
+    if std::env::var("FLINT_TEST_PANIC").is_ok_and(|c| c == tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).as_str()) {
+        panic!("FLINT_TEST_PANIC: asked to panic in this crate");
+    }
+    if tcx.sess.target.llvm_target == "x86_64-pc-windows-msvc"
+        && tcx.sess.panic_strategy().unwinds()
+        && !env_flag("FLINT_NO_UNWIND")
+    {
+        tcx.sess.dcx().warn(
+            "rustc_codegen_flint: panic=unwind (__CxxFrameHandler3 funclets) is not yet implemented for x86_64-pc-windows-msvc; cleanup pads are omitted (build with -Cpanic=abort)",
+        );
+    }
+    if timings::enabled() {
+        timings::backend_started(tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).as_str());
+    }
+    driver::note_deferred_deps(tcx);
+    if let lto::Role::Link { paths, .. } = driver::lto_role(tcx)
+        && std::env::var_os("FLINT_LTO_ONLY").is_none() {
+            // The crate's source, as rustc hashed it while reading: all
+            // the cache needs to guess that nothing changed.
+            let mut hint = lto::Key::new();
+            for f in tcx.sess.source_map().files().iter().filter(|f| f.cnum == rustc_hir::def_id::LOCAL_CRATE) {
+                hint.field(format!("{:?}", f.src_hash).as_bytes());
+            }
+            let program = format!("{:x}", tcx.stable_crate_id(rustc_hir::def_id::LOCAL_CRATE).as_u64());
+            lto::prefetch(paths, hint.hex(), program);
+        }
+    driver::lower_ahead(tcx);
+    Box::new(rustc_codegen_ssa::base::codegen_crate(driver::FlintDriver, tcx))
+}
+
+fn join_codegen_inner(
+    ongoing_codegen: Box<dyn Any>,
+    sess: &Session,
+    incr_comp_session: Option<&IncrCompSession>,
+    outputs: &OutputFilenames,
+    crate_info: &CrateInfo,
+) -> (CompiledModules, WorkProductMap) {
+    let (mut modules, products) = ongoing_codegen
+        .downcast::<rustc_codegen_ssa::back::write::OngoingCodegen<driver::FlintDriver>>()
+        .unwrap()
+        .join(sess, incr_comp_session, crate_info);
+    // The native code of the dependencies that left it to this link.
+    match driver::deferred_objects(outputs) {
+        Ok(more) => modules.modules.extend(more),
+        Err(e) => lto::missing_native_code(sess, e),
+    }
+    match driver::lto_assembly_objects(outputs) {
+        Ok(more) => modules.modules.extend(more),
+        Err(e) => sess.dcx().fatal(e),
+    }
+    timings::backend_done();
+    (modules, products)
+}
+
+/// Runs the backend's part of rustc, so that every fatal error raised in it names the backend: `flint` compiles a crate
+/// with LLVM instead when what failed names `rustc_codegen_flint`, whatever error it was.
+fn naming_flint<R>(dcx: rustc_errors::DiagCtxtHandle<'_>, f: impl FnOnce() -> R) -> R {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(payload) => {
+            if payload.is::<rustc_span::fatal_error::FatalErrorMarker>() {
+                dcx.note("the error above was raised by rustc_codegen_flint");
+            }
+            std::panic::resume_unwind(payload)
         }
     }
 }

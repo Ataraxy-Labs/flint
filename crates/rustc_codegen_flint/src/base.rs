@@ -2110,8 +2110,9 @@ fn codegen_inline_asm<'tcx>(
             InlineAsmTemplatePiece::Placeholder { .. } => text.push_str("{}"),
         }
     }
-    // Strip comments and whitespace.
+    // Strip comments and whitespace (and keep a copy with its statements apart).
     let mut code = String::new();
+    let mut statements = String::new();
     let mut rest = text.as_str();
     while !rest.is_empty() {
         if let Some(r) = rest.strip_prefix("/*") {
@@ -2123,6 +2124,7 @@ fn codegen_inline_asm<'tcx>(
             if !c.is_whitespace() && c != ';' {
                 code.push(c);
             }
+            statements.push(if c == ';' { '\n' } else { c.to_ascii_lowercase() });
             rest = &rest[c.len_utf8()..];
         }
     }
@@ -2167,7 +2169,16 @@ fn codegen_inline_asm<'tcx>(
     // Any other form of x86 feature detection: the CPU reports
     // nothing, so only the compile-time (baseline) features are used and
     // code behind run-time detection is never selected.
-    let no_features = !native_detection && (code.contains("cpuid") || code == "xgetbv");
+    // (a `cpuid` instruction, not the word in a label or a symbol)
+    let runs_cpuid = statements.lines().any(|l| {
+        let l = l.trim();
+        let l = match l.split_once(':') {
+            Some((label, rest)) if !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') => rest.trim(),
+            _ => l,
+        };
+        l.split_whitespace().next() == Some("cpuid")
+    });
+    let no_features = !native_detection && (runs_cpuid || code == "xgetbv");
     let hint = matches!(code.as_str(), "nop" | "pause" | "mfence" | "lfence" | "sfence");
     match code.as_str() {
         "" => {}
@@ -2205,16 +2216,17 @@ fn codegen_inline_asm<'tcx>(
     }
     for op in operands {
         match op {
+            // a zero of the output's own width (a `u64` output gets 64 zero bits)
             InlineAsmOperand::InOut { in_value, out_place: Some(place), .. } if no_features => {
                 codegen_operand(fx, in_value);
                 let p = codegen_place(fx, *place);
-                let zero = fx.bcx.iconst(flint_ir::Type::I32, 0);
-                p.write_cvalue(fx, crate::place::CValue::by_val(zero, p.layout()));
+                let zero = crate::place::CValue::const_val(fx, p.layout(), 0);
+                p.write_cvalue(fx, zero);
             }
             InlineAsmOperand::Out { place: Some(place), .. } if no_features => {
                 let p = codegen_place(fx, *place);
-                let zero = fx.bcx.iconst(flint_ir::Type::I32, 0);
-                p.write_cvalue(fx, crate::place::CValue::by_val(zero, p.layout()));
+                let zero = crate::place::CValue::const_val(fx, p.layout(), 0);
+                p.write_cvalue(fx, zero);
             }
             InlineAsmOperand::InOut { in_value, out_place: Some(place), .. } => {
                 let v = codegen_operand(fx, in_value);
