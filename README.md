@@ -68,4 +68,4 @@ flint doctor
 
 ## License
 
-Apache-2.0 or MIT, at your option; see `LICENSE-APACHE` and `LICENSE-MIT`.
+MIT; see `LICENSE`.
