@@ -1,0 +1,15 @@
+[package]
+name = "flint-aarch64"
+description = "AArch64 backend of flint: instruction selection, ABI, encoding"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flint-ir.workspace = true
+flint-codegen.workspace = true
+smallvec.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+object = { workspace = true, features = ["read"] }

@@ -1,0 +1,26 @@
+[package]
+name = "flint-tool"
+description = "Command-line driver for flint IR (like llc/opt)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "flint"
+path = "src/main.rs"
+
+[dependencies]
+flint.workspace = true
+serde_json = "1"
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
+memchr = { version = "2", default-features = false }
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
+
+[dev-dependencies]
+flint-x86_64.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+blake3 = { version = "1", features = ["pure"] }

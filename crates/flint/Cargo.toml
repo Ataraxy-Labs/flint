@@ -1,0 +1,19 @@
+[package]
+name = "flint"
+description = "flint: a fast compiler backend for Rust (facade crate)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flint-ir.workspace = true
+flint-opt.workspace = true
+flint-codegen.workspace = true
+flint-aarch64.workspace = true
+flint-x86_64.workspace = true
+flint-object.workspace = true
+
+object = { workspace = true, features = ["read_core", "archive"] }
+
+[dev-dependencies]
+object = { workspace = true, features = ["read"] }

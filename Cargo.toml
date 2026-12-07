@@ -1,10 +1,28 @@
-[package]
-name = "flint"
-version = "0.1.0"
-edition = "2021"
-description = "A Rust-subset compiler whose unit of work is the function: fingerprinted, compiled in parallel, cached forever."
+[workspace]
+resolver = "2"
+members = ["crates/*"]
 
-[dependencies]
+[workspace.package]
+version = "0.1.3"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+flint-ir = { path = "crates/flint-ir" }
+flint-opt = { path = "crates/flint-opt" }
+flint-codegen = { path = "crates/flint-codegen" }
+flint-aarch64 = { path = "crates/flint-aarch64" }
+flint-x86_64 = { path = "crates/flint-x86_64" }
+flint-object = { path = "crates/flint-object" }
+flint = { path = "crates/flint" }
+object = { version = "0.37", default-features = false, features = ["std", "write", "macho", "elf", "coff"] }
+rustc-hash = "2.1"
+smallvec = { version = "1.15", features = ["union", "const_generics"] }
 
 [profile.release]
-opt-level = 3
+debug = "line-tables-only"
+codegen-units = 16
+incremental = false
+
+[profile.dev]
+opt-level = 1

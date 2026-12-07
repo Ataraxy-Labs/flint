@@ -1,36 +1,71 @@
 # flint
 
-A compiler for a subset of Rust whose unit of work is the **function**, not the crate.
+Faster Rust builds without LLVM. `flint` runs your normal cargo commands, compiles your code with an LLVM-free
+backend, and keeps every compiled crate in a content-addressed store that every checkout on the machine shares.
+Your `Cargo.toml`, `Cargo.lock` and workspace stay exactly as they are.
 
-Every function is type-checked and lowered on its own, fingerprinted, and compiled once into a
-content-addressed cache. Editing one function recompiles one small chunk and relinks.
-
+```sh
+flint build --release
+flint test
+flint check
 ```
-flint build file.rs [-o out] [-O0|-O1|-O2] [-j N] [--cache DIR] [--stats] [--emit-c]
-```
 
-Supported today: functions, structs, `impl` blocks with `self` / `&self` / `&mut self` methods, associated
-functions, references and dereference, `let` with integer-literal inference, `if`/`else` and blocks as
-expressions, `while`, `loop`, `break`, `continue`, `return`, integer and float types with Rust's wrapping and
-division semantics, `as` casts, and `println!`/`print!` with `{}`. Sources stay valid Rust, so rustc compiles the
-same files and the outputs are compared.
+## Measured
 
-Backend: C through the system `cc`, one object per chunk, compiled in parallel.
+All numbers below were measured on a 16 vCPU Google Cloud c4 machine (Debian 12), on real repositories, with a fresh
+tree and empty caches for every mode. An "edit" adds a statement inside an existing function body.
 
-## Results (Apple M4, 28 Nov 2026)
+**land** (a 30-crate Rust workspace), `--release --bin land`
 
-Generated 5,000-function program (75k lines), same source for both compilers, identical output:
+| | cold build | edit | second checkout | tests |
+|---|---|---|---|---|
+| cargo, the repo's own profile (thin LTO) | 59.4 s | 12.5 s | 59 s | 133/133 |
+| cargo, LTO off | 55.9 s | 2.7 s | | |
+| flint | **27.8 s** | **1.45 s** | **21.2 s** | 133/133 |
 
-| | cold build | rebuild after editing one function |
+flint's cold build is 2.1x faster than cargo's, an edit 8.6x faster with the repo's profile and 1.9x faster than
+cargo with LTO turned off, and a second checkout of the same tree reuses the store (21.2 s, before whole-build replay).
+
+**Second checkout of a built commit** (a new git worktree, an agent's copy, or a build after `rm -rf target`). When
+this machine has already built the commit with the same arguments, toolchain and environment, `flint build` puts the
+finished artifacts back instead of compiling them, and the binaries are byte for byte the first checkout's.
+
+| land, `--release --bin land` | cargo, cold | flint, first build in a brand-new worktree |
 |---|---|---|
-| rustc -O, incremental | 39.2 s | 35.1 s |
-| rustc debug, incremental | 4.9 s | 2.8 s |
-| flint -O1 | 4.2 s | **0.30 s** |
+| Apple M4 MacBook Pro | 32.7 s | 13.5 ms, the median of 10 worktrees (10.0 to 20.3 ms) |
+| 16 vCPU Linux c4 | 28.2 s | 21 ms |
 
-Run with `bench/race.sh N`.
+uv (`--release --bin uv`) on the Linux machine went from 452.8 s with cargo to 0.36 s for the first build in a new
+worktree and 17 ms after that (most of the 0.36 s was git re-reading the fresh worktree, a check flint now does
+itself on every core). Replay applies only to `flint build` on a clean git tree. A dirty tree, another command or
+other flags build normally, an edit never replays, and `FLINT_REPLAY=0` turns it off.
 
-## Not yet
+**Debug edit loop** (land, `--bin land`): cargo 0.99 s, flint 2.06 s with mold. For the debug edit loop, cargo is
+still faster today.
 
-Generics, traits, enums and `match`, closures, `Vec`/`String` and the standard library, modules, lifetimes and
-the borrow checker, macros other than `println!`. Each is a milestone; the function-level cache is the design
-they all build on.
+**uv** (`--release --bin uv`) builds and links with flint on Linux x86_64, and the binary runs (checked in December
+2026; earlier versions missed the symbols of aws-lc's static C library at the final link).
+
+## What flint changes
+
+- **Incremental compilation is kept on cold builds**, so the first edit after a cold build is incremental
+  (land: first edit 2.37 s to 1.46 s, cold build 33 s to 28 s).
+- **Crates that link a static native library go to the standard backend** (work in progress, see uv above).
+- **A second checkout of a commit this machine already built replays the build** instead of compiling it (see
+  above, and [Replay](docs/cli.md#replay)).
+- One `flint` command for build, check, test and run, with the shared crate store underneath.
+
+## Build from source
+
+`rust-toolchain.toml` pins the nightly flint needs; rustup installs it on first use.
+
+```sh
+git clone https://github.com/Ataraxy-Labs/flint.git && cd flint
+cargo build --release -p rustc_codegen_flint -p flint-tool
+target/release/flint setup
+flint doctor
+```
+
+## License
+
+Apache-2.0 or MIT, at your option; see `LICENSE-APACHE` and `LICENSE-MIT`.
