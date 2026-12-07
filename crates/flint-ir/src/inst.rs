@@ -850,6 +850,37 @@ impl InstData {
         }
     }
 
+    /// True for a volatile load or store, whose order relative to other
+    /// observable operations must be preserved.
+    #[inline]
+    pub fn is_volatile(&self) -> bool {
+        matches!(
+            *self,
+            InstData::Load { flags, .. } | InstData::Store { flags, .. } if flags.contains(MemFlags::VOLATILE)
+        )
+    }
+
+    /// True if this instruction can write memory or synchronize with another
+    /// thread's writes (an `acquire` load may publish prior writes or frees).
+    /// Passes that forward or reuse loaded values must treat this as a clobber.
+    #[inline]
+    pub fn may_clobber_memory(&self) -> bool {
+        self.writes_memory() || self.is_sync_barrier()
+    }
+
+    /// True if a plain load later in the same block must not be hoisted above
+    /// this instruction: memory writes, thread synchronization, calls,
+    /// terminators, volatile accesses, or trapping arithmetic.
+    #[inline]
+    pub fn stops_load_motion(&self) -> bool {
+        self.writes_memory()
+            || self.is_sync_barrier()
+            || self.is_call()
+            || self.is_terminator()
+            || self.is_volatile()
+            || matches!(*self, InstData::Binary { op, .. } if op.can_trap())
+    }
+
     /// A `LifetimeStart`/`LifetimeEnd`: no operands, results or memory effects (rules in docs/architecture.md).
     #[inline]
     pub fn is_lifetime_marker(&self) -> bool {

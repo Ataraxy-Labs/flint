@@ -50,14 +50,14 @@ jobs:
           key: cargo-registry-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-registry-${{ matrix.target }}-
 
+      - name: Build the release backend and flint
+        run: cargo build --release --locked -p rustc_codegen_flint -p flint-tool
+
       - name: cargo test
         run: cargo test --workspace --locked
 
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --locked
-
-      - name: Build the release backend and flint
-        run: cargo build --release --locked -p rustc_codegen_flint -p flint-tool
 
   scripts:
     name: install.sh and workflow syntax

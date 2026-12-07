@@ -128,7 +128,7 @@ fn swap_loads(f: &mut Function) -> bool {
                     partner = Some((j, i2, fl2));
                     break;
                 }
-                if d.writes_memory() || d.is_sync_barrier() || d.is_call() || d.is_terminator() {
+                if d.stops_load_motion() {
                     break;
                 }
             }

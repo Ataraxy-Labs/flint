@@ -490,8 +490,9 @@ fn mem_ops(f: &Function, blk: Block) -> Vec<MemOp> {
             InstData::Store { value, addr, offset, .. } => {
                 (Some(crate::alias::loc(f, addr, offset as i64, f.value_type(value).bytes() as u64)), false, true)
             }
-            // an acquire load or fence orders accesses around it like a write to memory other threads see
-            _ if d.reads_memory() || d.writes_memory() || d.is_sync_barrier() => (None, d.reads_memory(), d.writes_memory() || d.is_sync_barrier()),
+            // an acquire load or fence orders accesses around it like a read+write barrier
+            _ if d.is_sync_barrier() => (None, true, true),
+            _ if d.reads_memory() || d.may_clobber_memory() => (None, d.reads_memory(), d.may_clobber_memory()),
             _ => continue,
         };
         v.push(MemOp { pos: k as u32, inst: i, loc, writes, reads });

@@ -121,9 +121,7 @@ pub fn legalize_i128(f: &Function, decls: &ModuleDecls, s: &mut LegalizeScratch)
     if !uses_i128 {
         return Ok(None);
     }
-    let mut l = Legalizer { old: f, decls, new: Function::new(f.name.clone(), f.sig.clone()), map: std::mem::take(&mut s.map) };
-    l.new.aarch64_fp16 = f.aarch64_fp16;
-    l.new.stack_protector = f.stack_protector;
+    let mut l = Legalizer { old: f, decls, new: Function::with_meta_from(f), map: std::mem::take(&mut s.map), cur_loc: 0 };
     let r = l.run();
     s.map = std::mem::take(&mut l.map);
     r.map(|()| Some(l.new)).map_err(|e| CodegenError::Unsupported(format!("{}: {e}", f.name)))
@@ -135,6 +133,8 @@ struct Legalizer<'a> {
     new: Function,
     /// old value -> (new value, INVALID) or (lo, hi) for i128.
     map: Vec<(Value, Value)>,
+    /// Source location of the instruction currently being legalized.
+    cur_loc: u64,
 }
 
 type R<T> = Result<T, String>;
@@ -175,9 +175,11 @@ impl Legalizer<'_> {
         let rpo = reverse_postorder(old, &cfg);
         for &b in &rpo {
             for &inst in old.block_insts(b) {
+                self.cur_loc = old.loc(inst);
                 self.inst(b, inst)?;
             }
         }
+        self.cur_loc = 0;
         Ok(())
     }
 
@@ -205,6 +207,7 @@ impl Legalizer<'_> {
 
     fn add(&mut self, b: Block, data: InstData, tys: &[Type]) -> Inst {
         let i = self.new.make_inst(data, tys);
+        self.new.set_loc(i, self.cur_loc);
         self.new.append_inst(b, i);
         i
     }

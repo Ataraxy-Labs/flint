@@ -240,7 +240,7 @@ fn forward(f: &mut Function, cx: &PassCtx, alias: &AliasInfo, ana: &Analyses) ->
                     }
                 }
                 // a write, or an acquire load or fence that makes other threads' writes visible
-                ref d if d.writes_memory() || d.is_sync_barrier() => facts.clear(),
+                ref d if d.may_clobber_memory() => facts.clear(),
                 _ => {}
             }
             idx += 1;
@@ -285,7 +285,7 @@ fn source_kept(
                     alias.call_may_touch(src)
                 }
             }
-            ref d => d.writes_memory() || d.is_sync_barrier(),
+            ref d => d.may_clobber_memory(),
         }
     };
     let ((ob, k), (b, mpos)) = (from, to);

@@ -389,7 +389,7 @@ fn try_one(f: &mut Function, cx: &PassCtx, ix: &Index, ab: Block, ai: Inst) -> b
             // A `no_write` callee neither changes nor frees `src`.
             InstData::Call { .. } | InstData::CallIndirect { .. } => !is_read(i) && crate::fnattr::inst_clobbers(cx, d),
             // (an acquire load or fence makes other threads' writes visible)
-            ref d => d.writes_memory() || d.is_sync_barrier(),
+            ref d => d.may_clobber_memory(),
         }
     };
     for &b in &f.layout {

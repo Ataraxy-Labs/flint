@@ -55,7 +55,8 @@ fn shapes_build(name: &str) -> bool {
     ];
     const PREFIX: &[&str] = &["CARGO_", "RUSTC_", "RUST_", "PKG_CONFIG", "CC_", "CXX_", "AR_", "CFLAGS_", "CXXFLAGS_", "TARGET_", "HOST_", "FLINT_"];
     const NOT: &[&str] = &[
-        "FLINT_TIMINGS_LOG", "FLINT_VERBOSE", "FLINT_REPLAY", "FLINT_REPLAY_TRACE", "FLINT_KEY_TRACE", "CARGO_TERM_COLOR", "CARGO_TERM_PROGRESS_WHEN", "CARGO_TERM_PROGRESS_WIDTH",
+        "FLINT_TIMINGS_LOG", "FLINT_VERBOSE", "FLINT_REPLAY", "FLINT_REPLAY_TRACE", "FLINT_KEY_TRACE", "FLINT_UPSTREAM_STORE",
+        "CARGO_TERM_COLOR", "CARGO_TERM_PROGRESS_WHEN", "CARGO_TERM_PROGRESS_WIDTH",
         "CARGO_TERM_VERBOSE", "CARGO_TERM_QUIET", "RUST_LOG", "RUST_BACKTRACE", "RUST_LIB_BACKTRACE",
     ];
     !NOT.contains(&name) && (EXACT.contains(&name) || PREFIX.iter().any(|p| name.starts_with(p)))
@@ -66,7 +67,8 @@ fn replayable_args(cargo: &[String]) -> bool {
     !cargo.iter().any(|a| {
         let a = a.as_str();
         a.starts_with("--message-format") || a.starts_with("--unit-graph") || a.starts_with("--build-plan") || a.starts_with("--timings")
-            || a.starts_with("--artifact-dir") || a.starts_with("--out-dir") || a == "-Z" || a.starts_with("-Z") || a == "--help" || a == "-h"
+            || a.starts_with("--artifact-dir") || a.starts_with("--out-dir") || a.starts_with("--manifest-path")
+            || a == "-Z" || a.starts_with("-Z") || a == "--help" || a == "-h"
             || a == "-v" || a == "-vv" || a == "--verbose"
     })
 }
@@ -320,9 +322,10 @@ impl Replay {
         self.store_root.join("replay").join(&key[..2]).join(key)
     }
 
-    /// An artifact kept by its content, as the plain file it was (put back by reflink or copy, never unpacked).
+    /// An artifact kept by its content in the store's unified `v1/blobs/` pool,
+    /// avoiding duplicate blob storage between unit builds and whole-build replay.
     fn blob_path(&self, sha: &str) -> PathBuf {
-        self.store_root.join("replay").join("blobs").join(&sha[..2]).join(sha)
+        self.store_root.join("v1").join("blobs").join(&sha[..2]).join(sha)
     }
 
     /// Put the artifacts of an earlier build with this key back, and say so as cargo would. `None` when there is no
@@ -363,20 +366,16 @@ impl Replay {
             let blob = self.blob_path(&a.sha);
             let dest = self.profile_dir.join(&a.rel);
             let tmp = self.profile_dir.join(format!(".flint-replay-{}-{}-{}", std::process::id(), nonce(), a.rel));
-            // A hard link to the read-only blob: nothing is copied, and a write through the link fails instead of
-            // reaching the store (cargo removes an artifact before it replaces it). Across file systems, a copy.
+            // Copy-on-write clone (APFS clonefile / Linux FICLONE), falling back
+            // to a plain copy. Never hard-link into the store: post-build tools
+            // (`chmod +w`, `codesign`, `strip`, `patchelf`) mutate the artifact
+            // in place, which through a hard link corrupts the shared store blob
+            // for every other checkout on the machine.
             use std::os::unix::fs::PermissionsExt;
-            if let Ok(md) = fs::metadata(&blob)
-                && md.permissions().mode() & 0o222 != 0
-            {
-                let _ = fs::set_permissions(&blob, fs::Permissions::from_mode(md.permissions().mode() & 0o555));
-            }
-            if fs::hard_link(&blob, &tmp).is_err() {
-                crate::store::clone_or_copy(&blob, &tmp).ok()?;
-                if fs::set_permissions(&tmp, fs::Permissions::from_mode(if a.exec { 0o755 } else { 0o644 })).is_err() {
-                    let _ = fs::remove_file(&tmp);
-                    return None;
-                }
+            crate::store::clone_or_copy(&blob, &tmp).ok()?;
+            if fs::set_permissions(&tmp, fs::Permissions::from_mode(if a.exec { 0o755 } else { 0o644 })).is_err() {
+                let _ = fs::remove_file(&tmp);
+                return None;
             }
             if fs::rename(&tmp, &dest).is_err() {
                 let _ = fs::remove_file(&tmp);
@@ -464,9 +463,9 @@ impl Replay {
         use std::os::unix::fs::PermissionsExt;
         let md = fs::metadata(path)?;
         let exec = md.permissions().mode() & 0o111 != 0;
-        let dir = self.store_root.join("replay").join("blobs");
+        let dir = self.store_root.join("v1").join("tmp");
         crate::store::create_private_dir_all(&dir)?;
-        let tmp = dir.join(format!(".in-{}-{}", std::process::id(), nonce()));
+        let tmp = dir.join(format!(".replay-{}-{}", std::process::id(), nonce()));
         let mut dst = crate::store::create_private_file(&tmp)?;
         let copied = (|| -> io::Result<(String, bool)> {
             let mut src = fs::File::open(path)?;

@@ -271,11 +271,14 @@ fn tls_options(tcx: TyCtxt<'_>) -> crate::backend::TlsOptions {
 
 /// Does std's `System` allocator end in `malloc`/`free`/`realloc` for
 /// alignments up to 16 on this target (`library/std/src/sys/alloc/unix.rs`)?
-/// Only enabled where it is tested: 64-bit Apple targets, whose `malloc`
-/// aligns every block to 16 bytes (`malloc(3)`), whatever its size.
+/// Only enabled where it is tested: 64-bit Apple targets linking `std`, whose
+/// `malloc` aligns every block to 16 bytes (`malloc(3)`), whatever its size.
 pub(crate) fn system_malloc_fast_path(tcx: TyCtxt<'_>) -> bool {
     let t = &tcx.sess.target;
-    t.is_like_darwin && t.pointer_width == 64 && !crate::env_flag("FLINT_NO_ALLOC_FAST_PATH")
+    t.is_like_darwin
+        && t.pointer_width == 64
+        && tcx.crates(()).iter().any(|&c| tcx.crate_name(c) == rustc_span::sym::std)
+        && !crate::env_flag("FLINT_NO_ALLOC_FAST_PATH")
 }
 
 /// Use the process heap only for the ordinary allocator supplied by std.

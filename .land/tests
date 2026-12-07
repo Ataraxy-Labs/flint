@@ -1,3 +1,4 @@
 # name   folder  files  command
 build    .       -      RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo cargo build --release --offline --locked -p rustc_codegen_flint -p flint-tool  ;; keep
 unit     .       -      RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo cargo test --release --offline --locked -p flint-tool --bin flint                ;; after=build
+diff     .       -      RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo cargo test --release --offline --locked -p flint-tool --test differential_gate   ;; after=build

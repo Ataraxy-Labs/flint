@@ -27,6 +27,7 @@ mod native_cache;
 mod native_objects;
 mod power;
 mod private_tmp;
+mod remote;
 mod replay;
 mod scheduler;
 mod self_update;
@@ -53,7 +54,7 @@ fn usage() -> ExitCode {
          \x20     --power auto|eco|max  how much of the machine to use (also FLINT_POWER): auto leaves\n\
          \x20                  4 cores free, and is eco on battery: half the P-cores, low clocks\n\
          \x20 flint <any other cargo command>   (passed to cargo unchanged)\n\
-         \x20 flint store status | gc [--older-than DAYS] [--max-size N[K|M|G]] [--all] | verify [--dry-run] | path\n\
+         \x20 flint store status | gc [--older-than DAYS] [--max-size N[K|M|G]] [--all] | verify [--dry-run] | serve [--addr HOST:PORT] | path\n\
          \x20 flint store config [set [--project [DIR]] PATH | unset [--project [DIR]]]\n\
          \x20 flint du [DIR]                     real disk use of a target dir\n\
          \x20 flint setup [--backend PATH]       install the plugin and flint under ~/.flint\n\

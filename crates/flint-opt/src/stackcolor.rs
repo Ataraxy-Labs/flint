@@ -8,8 +8,7 @@ use crate::PassCtx;
 /// Most slots colored at once (the conflict matrix is `n * n` bits); the rest keep their own storage.
 const MAX_COLORED: usize = 8192;
 
-const NONE: u32 = u32::MAX;
-const MULTI: u32 = u32::MAX - 1;
+const UNCOLORED: u32 = u32::MAX;
 
 pub fn run(f: &mut Function, cx: &PassCtx) -> bool {
     let colored = color(f, cx);
@@ -64,33 +63,45 @@ fn or_into(dst: &mut [u64], src: &[u64]) -> bool {
     changed
 }
 
-/// Pointer provenance: the slot each value points into (`NONE`, a slot index, or `MULTI`).
+/// Pointer provenance lattice: `Unvisited < { External, Slot(s) } < Multi`.
+/// Separating `Unvisited` (lattice bottom) from `External` (non-stack pointer)
+/// ensures merging a stack slot with an external pointer produces `Multi` and
+/// escapes the slot instead of treating the merge as exclusively the stack slot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Src {
+    Unvisited,
+    External,
+    Slot(u32),
+    Multi,
+}
+
+/// Pointer provenance: the slot each value points into.
 struct Provenance {
-    src: Vec<u32>,
+    src: Vec<Src>,
     off: Vec<Option<i64>>,
     escaped: Vec<bool>,
 }
 
 impl Provenance {
-    fn escape(&mut self, s: u32) {
-        if s < MULTI {
-            self.escaped[s as usize] = true;
+    fn escape(&mut self, s: Src) {
+        if let Src::Slot(idx) = s {
+            self.escaped[idx as usize] = true;
         }
     }
 
-    fn merge(&mut self, a: u32, b: u32) -> u32 {
+    fn merge(&mut self, a: Src, b: Src) -> Src {
         match (a, b) {
-            (NONE, x) | (x, NONE) => x,
+            (Src::Unvisited, x) | (x, Src::Unvisited) => x,
             (x, y) if x == y => x,
             (x, y) => {
                 self.escape(x);
                 self.escape(y);
-                MULTI
+                Src::Multi
             }
         }
     }
 
-    fn of(&self, f: &Function, v: Value) -> u32 {
+    fn of(&self, f: &Function, v: Value) -> Src {
         self.src[f.resolve(v).index()]
     }
 
@@ -98,7 +109,7 @@ impl Provenance {
         self.off[f.resolve(v).index()]
     }
 
-    fn define(&mut self, v: Value, s: u32, off: Option<i64>) -> bool {
+    fn define(&mut self, v: Value, s: Src, off: Option<i64>) -> bool {
         let i = v.index();
         let changed = self.src[i] != s || self.off[i] != off;
         self.src[i] = s;
@@ -107,7 +118,30 @@ impl Provenance {
     }
 
     fn compute(f: &Function, rpo: &[Block]) -> Self {
-        let mut p = Provenance { src: vec![NONE; f.values.len()], off: vec![None; f.values.len()], escaped: vec![false; f.slots.len()] };
+        let mut src = vec![Src::External; f.values.len()];
+        // Non-entry block params and pointer-propagating instructions start at
+        // lattice bottom (`Unvisited`) until their inputs are evaluated; all
+        // other values (entry params, loads, calls, constants) are `External`.
+        for (pos, &b) in rpo.iter().enumerate() {
+            if pos > 0 {
+                for &q in f.block_params(b) {
+                    src[q.index()] = Src::Unvisited;
+                }
+            }
+            for &i in f.block_insts(b) {
+                let propagates = matches!(
+                    *f.inst(i),
+                    InstData::StackAddr { .. }
+                        | InstData::Binary { op: BinaryOp::Iadd | BinaryOp::Isub | BinaryOp::Band | BinaryOp::Bor, .. }
+                        | InstData::Unary { op: UnaryOp::NonNull | UnaryOp::Bitcast, .. }
+                        | InstData::Select { .. }
+                );
+                if propagates {
+                    src[f.first_result(i).index()] = Src::Unvisited;
+                }
+            }
+        }
+        let mut p = Provenance { src, off: vec![None; f.values.len()], escaped: vec![false; f.slots.len()] };
         loop {
             let mut changed = false;
             for &b in rpo {
@@ -125,28 +159,30 @@ impl Provenance {
     fn step(&mut self, f: &Function, i: Inst) -> bool {
         let d = *f.inst(i);
         match d {
-            InstData::StackAddr { slot, offset } => self.define(f.first_result(i), slot.index() as u32, Some(offset.into())),
+            InstData::StackAddr { slot, offset } => self.define(f.first_result(i), Src::Slot(slot.index() as u32), Some(offset.into())),
             InstData::Binary { op, args: [a, b] } if matches!(op, BinaryOp::Iadd | BinaryOp::Isub | BinaryOp::Band | BinaryOp::Bor) => {
                 let (sa, sb) = (self.of(f, a), self.of(f, b));
-                if sa == NONE && sb == NONE {
-                    return false;
-                }
-                let s = self.merge(sa, sb);
+                let s = match (sa, sb) {
+                    (Src::Unvisited, Src::Unvisited) => return false,
+                    (Src::External, Src::External) | (Src::External, Src::Unvisited) | (Src::Unvisited, Src::External) => Src::External,
+                    (Src::Slot(x), Src::External | Src::Unvisited) | (Src::External | Src::Unvisited, Src::Slot(x)) => Src::Slot(x),
+                    (x, y) => self.merge(x, y),
+                };
                 let konst = |v: Value| match f.value_inst_data(v) {
                     Some(&InstData::Iconst { imm, .. }) => Some(imm),
                     _ => None,
                 };
                 let off = match op {
-                    BinaryOp::Iadd if sb == NONE => self.offset(f, a).zip(konst(b)).and_then(|(o, k)| o.checked_add(k)),
-                    BinaryOp::Iadd if sa == NONE => self.offset(f, b).zip(konst(a)).and_then(|(o, k)| o.checked_add(k)),
-                    BinaryOp::Isub if sb == NONE => self.offset(f, a).zip(konst(b)).and_then(|(o, k)| o.checked_sub(k)),
+                    BinaryOp::Iadd if matches!(sb, Src::External) => self.offset(f, a).zip(konst(b)).and_then(|(o, k)| o.checked_add(k)),
+                    BinaryOp::Iadd if matches!(sa, Src::External) => self.offset(f, b).zip(konst(a)).and_then(|(o, k)| o.checked_add(k)),
+                    BinaryOp::Isub if matches!(sb, Src::External) => self.offset(f, a).zip(konst(b)).and_then(|(o, k)| o.checked_sub(k)),
                     _ => None,
                 };
                 self.define(f.first_result(i), s, off)
             }
             InstData::Unary { op: UnaryOp::NonNull | UnaryOp::Bitcast, arg, .. } => {
                 let s = self.of(f, arg);
-                if s == NONE {
+                if s == Src::Unvisited {
                     return false;
                 }
                 let off = self.offset(f, arg);
@@ -154,11 +190,11 @@ impl Provenance {
             }
             InstData::Select { args: [a, b], .. } => {
                 let (sa, sb) = (self.of(f, a), self.of(f, b));
-                if sa == NONE && sb == NONE {
+                if sa == Src::Unvisited && sb == Src::Unvisited {
                     return false;
                 }
                 let s = self.merge(sa, sb);
-                let off = if self.offset(f, a) == self.offset(f, b) { self.offset(f, a) } else { None };
+                let off = if matches!(s, Src::Slot(_)) && self.offset(f, a) == self.offset(f, b) { self.offset(f, a) } else { None };
                 self.define(f.first_result(i), s, off)
             }
             InstData::Jump { .. } | InstData::Brif { .. } | InstData::Switch { .. } | InstData::Invoke { .. } => {
@@ -166,12 +202,16 @@ impl Provenance {
                 f.for_each_dest(i, |bc| {
                     for (&a, &q) in f.list(bc.args).iter().zip(f.block_params(bc.block)) {
                         let (s, off) = (self.of(f, a), self.offset(f, a));
-                        if s == NONE {
+                        if s == Src::Unvisited {
                             continue;
                         }
                         let qs = self.src[q.index()];
-                        let noff = if qs == NONE || self.off[q.index()] == off { off } else { None };
                         let ns = self.merge(qs, s);
+                        let noff = if matches!(ns, Src::Slot(_)) && (qs == Src::Unvisited || self.off[q.index()] == off) {
+                            off
+                        } else {
+                            None
+                        };
                         changed |= self.define(q, ns, noff);
                     }
                 });
@@ -186,13 +226,15 @@ impl Provenance {
 fn events(f: &Function, cx: &PassCtx, prov: &mut Provenance, idx: &[u32], marked: &[bool], i: Inst, out: &mut SmallVec<[Ev; 4]>) {
     let d = *f.inst(i);
     let slot_of = |p: &Provenance, v: Value| -> Option<u32> {
-        let s = p.of(f, v);
-        (s < MULTI).then_some(s)
+        match p.of(f, v) {
+            Src::Slot(s) => Some(s),
+            _ => None,
+        }
     };
     let mut unknown = false;
     let access = |p: &Provenance, out: &mut SmallVec<[Ev; 4]>, addr: Value, read: bool, write: Option<bool>| -> bool {
         let Some(s) = slot_of(p, addr) else { return true };
-        if idx[s as usize] != NONE {
+        if idx[s as usize] != UNCOLORED {
             if read {
                 out.push(Ev::Read(idx[s as usize]));
             }
@@ -209,17 +251,17 @@ fn events(f: &Function, cx: &PassCtx, prov: &mut Provenance, idx: &[u32], marked
     match d {
         InstData::StackAddr { slot, .. } => {
             let s = idx[slot.index()];
-            if s != NONE && !marked[slot.index()] {
+            if s != UNCOLORED && !marked[slot.index()] {
                 out.push(Ev::Addr(s));
             }
         }
         InstData::LifetimeStart { slot } => {
-            if idx[slot.index()] != NONE {
+            if idx[slot.index()] != UNCOLORED {
                 out.push(Ev::Start(idx[slot.index()]));
             }
         }
         InstData::LifetimeEnd { slot } => {
-            if idx[slot.index()] != NONE {
+            if idx[slot.index()] != UNCOLORED {
                 out.push(Ev::End(idx[slot.index()]));
             }
         }
@@ -247,13 +289,14 @@ fn events(f: &Function, cx: &PassCtx, prov: &mut Provenance, idx: &[u32], marked
                 && ((is_inbounds(prov, a) && is_zero(b)) || (is_inbounds(prov, b) && is_zero(a))))
             {
                 for v in [a, b] {
-                    let s = prov.of(f, v);
-                    if s < MULTI {
-                        if idx[s as usize] != NONE {
-                            out.push(Ev::Observe(idx[s as usize]));
+                    match prov.of(f, v) {
+                        Src::Slot(s) => {
+                            if idx[s as usize] != UNCOLORED {
+                                out.push(Ev::Observe(idx[s as usize]));
+                            }
                         }
-                    } else if s == MULTI {
-                        unknown = true;
+                        Src::Multi => unknown = true,
+                        Src::External | Src::Unvisited => {}
                     }
                 }
             }
@@ -302,13 +345,13 @@ fn events(f: &Function, cx: &PassCtx, prov: &mut Provenance, idx: &[u32], marked
             unknown = true;
             for (k, &a) in f.list(args).iter().enumerate() {
                 let s = prov.of(f, a);
-                if s == NONE {
+                if matches!(s, Src::External | Src::Unvisited) {
                     continue;
                 }
-                if s < MULTI && crate::fnattr::summary_of(cx, callee).is_some_and(|sm| sm.arg_nocapture(k)) {
-                    if idx[s as usize] != NONE {
-                        out.push(Ev::Read(idx[s as usize]));
-                        out.push(Ev::Write(idx[s as usize], false));
+                if let Src::Slot(slot) = s && crate::fnattr::summary_of(cx, callee).is_some_and(|sm| sm.arg_nocapture(k)) {
+                    if idx[slot as usize] != UNCOLORED {
+                        out.push(Ev::Read(idx[slot as usize]));
+                        out.push(Ev::Write(idx[slot as usize], false));
                     }
                 } else {
                     prov.escape(s);
@@ -317,7 +360,7 @@ fn events(f: &Function, cx: &PassCtx, prov: &mut Provenance, idx: &[u32], marked
         }
         _ => {
             unknown |= d.reads_memory() || d.writes_memory() || d.is_call();
-            let mut esc: SmallVec<[u32; 4]> = SmallVec::new();
+            let mut esc: SmallVec<[Src; 4]> = SmallVec::new();
             f.for_each_arg(i, |v| esc.push(prov.of(f, v)));
             for s in esc {
                 prov.escape(s);
@@ -360,7 +403,7 @@ fn color(f: &mut Function, cx: &PassCtx) -> bool {
     });
     cands.truncate(MAX_COLORED);
     let n = cands.len();
-    let mut idx = vec![NONE; nslots];
+    let mut idx = vec![UNCOLORED; nslots];
     for (k, &s) in cands.iter().enumerate() {
         idx[s] = k as u32;
     }

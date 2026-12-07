@@ -487,7 +487,13 @@ fn dse(f: &mut Function, cx: &PassCtx, untouched: bool) -> bool {
                         mark_slot(alias.private_slot_of(f, a), &mut read_after, nslots);
                     });
                 }
-                InstData::Call { .. } | InstData::CallIndirect { .. } | InstData::Fence { .. } | InstData::AtomicStore { .. } => {
+                InstData::Call { .. } | InstData::CallIndirect { .. } => {
+                    killed.retain(|k| alias.is_local(k.base));
+                    f.for_each_arg(i, |a| {
+                        mark_slot(alias.private_slot_of(f, a), &mut read_after, nslots);
+                    });
+                }
+                InstData::Fence { .. } | InstData::AtomicStore { .. } => {
                     killed.retain(|k| alias.is_local(k.base));
                 }
                 _ => {}

@@ -76,9 +76,15 @@ pub(crate) fn fold_identical_tagged(
     for (k, (id, _)) in funcs.iter().enumerate() {
         slot[id.index()] = k as u32;
     }
-    // A weak definition may be replaced by another object's at link time.
-    let f_ok: Vec<bool> =
-        funcs.iter().map(|(id, cf)| decls.func(*id).linkage != Linkage::Weak && !cf.code.is_empty()).collect();
+    // A weak definition may be replaced by another object's at link time, and a
+    // function placed in a custom `#[link_section]` must remain in that section.
+    let f_ok: Vec<bool> = funcs
+        .iter()
+        .map(|(id, cf)| {
+            let d = decls.func(*id);
+            d.linkage != Linkage::Weak && d.section.is_none() && !cf.code.is_empty()
+        })
+        .collect();
     let d_ok: Vec<bool> = decls.datas.iter().map(is_anon_const).collect();
     let tag = |k: usize| tags.get(k).copied().unwrap_or(0);
     refine(decls, funcs, &slot, &f_ok, &d_ok, &tag).unwrap_or_else(|| fixed_point(decls, funcs, &slot, &f_ok, &d_ok, &tag))
@@ -327,6 +333,7 @@ fn is_anon_const(d: &flint_ir::DataDecl) -> bool {
         && d.kind == DataKind::ReadOnly
         && !d.bytes.is_empty()
         && d.section.is_none()
+        && !d.used
         && d.name.starts_with(ANON_DATA_PREFIX)
 }
 

@@ -1147,11 +1147,15 @@ pub(crate) fn write_func_decl<const COUNT: bool>(w: &mut Writer<'_, COUNT>, d: &
         | ((d.noreturn as u8) << 3)
         | ((d.nounwind as u8) << 4)
         | ((d.drop_glue as u8) << 5)
+        | ((d.section.is_some() as u8) << 6)
         | ((d.wasm_import.is_some() as u8) << 7);
     w.u8(flags);
     if let Some(import) = &d.wasm_import {
         w.str(&import.module);
         w.str(&import.name);
+    }
+    if let Some(sec) = &d.section {
+        w.str(sec);
     }
 }
 
@@ -1160,14 +1164,12 @@ pub(crate) fn read_func_decl(r: &mut Reader<'_>) -> io::Result<FuncDecl> {
     let sig = read_signature(r)?;
     let linkage = dec_linkage(r.u8()?)?;
     let flags = r.u8()?;
-    if flags & 0x40 != 0 {
-        return Err(invalid());
-    }
     let wasm_import = if flags & 0x80 != 0 {
         Some(Box::new(crate::WasmImport { module: r.string()?, name: r.string()? }))
     } else {
         None
     };
+    let section = if flags & 0x40 != 0 { Some(r.string()?) } else { None };
     Ok(FuncDecl {
         name,
         sig,
@@ -1178,6 +1180,7 @@ pub(crate) fn read_func_decl(r: &mut Reader<'_>) -> io::Result<FuncDecl> {
         nounwind: (flags & 0x10) != 0,
         drop_glue: (flags & 0x20) != 0,
         wasm_import,
+        section,
     })
 }
 
@@ -1193,12 +1196,10 @@ pub(crate) fn write_data_decl<const COUNT: bool>(w: &mut Writer<'_, COUNT>, d: &
         enc_symbol(w, rel.target);
         w.vars64(rel.addend);
     }
-    match &d.section {
-        Some(s) => {
-            w.u8(1);
-            w.str(s);
-        }
-        None => w.u8(0),
+    let sec_flags = (d.section.is_some() as u8) | ((d.used as u8) << 1);
+    w.u8(sec_flags);
+    if let Some(s) = &d.section {
+        w.str(s);
     }
 }
 
@@ -1215,12 +1216,13 @@ pub(crate) fn read_data_decl(r: &mut Reader<'_>) -> io::Result<DataDecl> {
         let addend = r.vars64()?;
         relocs.push(DataReloc { offset, target, addend });
     }
-    let section = match r.u8()? {
-        0 => None,
-        1 => Some(r.string()?),
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid data section flag")),
-    };
-    Ok(DataDecl { name, linkage, kind, align, bytes, relocs, section })
+    let sec_flags = r.u8()?;
+    if sec_flags & !0x03 != 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid data section flag"));
+    }
+    let section = if sec_flags & 0x01 != 0 { Some(r.string()?) } else { None };
+    let used = (sec_flags & 0x02) != 0;
+    Ok(DataDecl { name, linkage, kind, align, bytes, relocs, section, used })
 }
 
 pub(crate) fn write_module_decls<const COUNT: bool>(w: &mut Writer<'_, COUNT>, decls: &ModuleDecls) {

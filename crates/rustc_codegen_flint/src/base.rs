@@ -232,6 +232,9 @@ impl<'tcx> ModuleCx<'tcx> {
             InlineAttr::Never => InlineHint::Never,
         };
         decl.cold = attrs.flags.contains(CodegenFnAttrFlags::COLD);
+        if linkage.is_definition() && let Some(section) = attrs.link_section {
+            decl.section = Some(section.as_str().to_string());
+        }
         decl.drop_glue = matches!(instance.def, ty::InstanceKind::Shim(ty::ShimKind::DropGlue(..)));
         if self.unwind {
             // A diverging function may still unwind into its caller's
@@ -2151,10 +2154,19 @@ fn codegen_inline_asm<'tcx>(
     // Windows x64 uses the same hardware feature detection as its prebuilt std.
     // Preserve the full instruction template, including CPUID and XGETBV.
     let native_detection = crate::is_win64(&fx.tcx.sess.target);
+    // (a `cpuid` instruction, not the word in a label, symbol, or `#` comment)
+    let runs_cpuid = statements.lines().any(|l| {
+        let l = l.split('#').next().unwrap_or("").trim();
+        let l = match l.split_once(':') {
+            Some((label, rest)) if !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') => rest.trim(),
+            _ => l,
+        };
+        l.split_whitespace().next() == Some("cpuid")
+    });
     // `__cpuid_count`: the instruction, with the features flint cannot
     // compile code for hidden (see `codegen_cpuid`).
     if fx.tcx.sess.target.arch == rustc_target::spec::Arch::X86_64
-        && !native_detection && code.contains("cpuid")
+        && !native_detection && runs_cpuid
         && crate::simd::codegen_cpuid(fx, operands)
     {
         match targets.first() {
@@ -2169,15 +2181,6 @@ fn codegen_inline_asm<'tcx>(
     // Any other form of x86 feature detection: the CPU reports
     // nothing, so only the compile-time (baseline) features are used and
     // code behind run-time detection is never selected.
-    // (a `cpuid` instruction, not the word in a label or a symbol)
-    let runs_cpuid = statements.lines().any(|l| {
-        let l = l.trim();
-        let l = match l.split_once(':') {
-            Some((label, rest)) if !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') => rest.trim(),
-            _ => l,
-        };
-        l.split_whitespace().next() == Some("cpuid")
-    });
     let no_features = !native_detection && (runs_cpuid || code == "xgetbv");
     let hint = matches!(code.as_str(), "nop" | "pause" | "mfence" | "lfence" | "sfence");
     match code.as_str() {

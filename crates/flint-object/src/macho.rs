@@ -314,6 +314,7 @@ pub(crate) fn write(
         };
         let anon_private = keys[i].is_none()
             && d.section.is_none()
+            && !d.used
             && local_suffix.is_none()
             && d.linkage == Linkage::Local
             && d.name.starts_with(ANON_DATA_PREFIX);
@@ -332,7 +333,7 @@ pub(crate) fn write(
             scope,
             weak,
             section: SymbolSection::Undefined,
-            flags: SymbolFlags::None,
+            flags: if d.used { SymbolFlags::MachO { n_desc: macho::N_NO_DEAD_STRIP } } else { SymbolFlags::None },
         });
         if let Some(k) = keys[i] {
             by_key.insert(k, i);
@@ -358,12 +359,42 @@ pub(crate) fn write(
     }
     let data_sym = |d: usize| data_sym[d].expect("a data object that is defined or referenced has a symbol");
 
+    // Named sections (`#[link_section]` on functions or statics, and
+    // `__mod_init_func` initializers), keyed by `(segment, section)`.
+    let mut named_secs: FxHashMap<(Vec<u8>, Vec<u8>), (SectionId, u32)> = FxHashMap::default();
+    let mut get_named_section = |obj: &mut Object<'_>, segment: &[u8], name: &[u8], flags: u32, kind: SectionKind, err_ctx: &str| -> Result<SectionId, ObjectError> {
+        let key = (segment.to_vec(), name.to_vec());
+        match named_secs.get_mut(&key) {
+            Some((sec, existing_flags)) => {
+                if (*existing_flags & macho::SECTION_TYPE) != (flags & macho::SECTION_TYPE) {
+                    return Err(ObjectError(format!(
+                        "{err_ctx}: section {},{} is also requested with a different type",
+                        String::from_utf8_lossy(&key.0),
+                        String::from_utf8_lossy(&key.1),
+                    )));
+                }
+                let merged = *existing_flags | flags;
+                if merged != *existing_flags {
+                    *existing_flags = merged;
+                    obj.section_mut(*sec).flags = object::SectionFlags::MachO { flags: merged };
+                }
+                Ok(*sec)
+            }
+            None => {
+                let sec = obj.add_section(key.0.clone(), key.1.clone(), kind);
+                obj.section_mut(sec).flags = object::SectionFlags::MachO { flags };
+                named_secs.insert(key, (sec, flags));
+                Ok(sec)
+            }
+        }
+    };
+
     // Code. Build the `__text` buffer once with exact pre-sized capacity
     // instead of growing `object`'s internal section buffer incrementally.
     let mut text_cap = 0usize;
     let mut text_align = 4u64;
-    for (k, (_, cf)) in funcs.iter().enumerate() {
-        if fcanon[k] == k as u32 {
+    for (k, (id, cf)) in funcs.iter().enumerate() {
+        if fcanon[k] == k as u32 && decls.func(*id).section.is_none() {
             let align = cf.align.max(4) as usize;
             let rem = text_cap % align;
             if rem != 0 {
@@ -375,16 +406,39 @@ pub(crate) fn write(
     }
     let mut text_data = Vec::with_capacity(text_cap);
     let mut func_off: Vec<(u64, u64)> = Vec::with_capacity(funcs.len());
+    let mut func_sec: Vec<SectionId> = Vec::with_capacity(funcs.len());
     for (k, (id, cf)) in funcs.iter().enumerate() {
         if fcanon[k] != k as u32 {
             let (off, len) = func_off[fcanon[k] as usize];
+            let sec = func_sec[fcanon[k] as usize];
             if !folded_local[id.index()].is_valid() {
-                obj.set_symbol_data(func_sym(*id), text, off, len);
+                obj.set_symbol_data(func_sym(*id), sec, off, len);
             }
             func_off.push((off, len));
+            func_sec.push(sec);
             continue;
         }
         let align = cf.align.max(4) as usize;
+        if let Some(spec) = decls.func(*id).section.as_deref() {
+            let parsed = parse_section(spec, &decls.func(*id).name)?;
+            if parsed.zerofill {
+                return Err(ObjectError(format!("link_section \"{spec}\" on `{}`: a zerofill section cannot hold code", decls.func(*id).name)));
+            }
+            let flags = parsed.flags | macho::S_ATTR_PURE_INSTRUCTIONS | macho::S_ATTR_SOME_INSTRUCTIONS;
+            let sec = get_named_section(
+                &mut obj,
+                &parsed.segment,
+                &parsed.name,
+                flags,
+                SectionKind::Text,
+                &format!("link_section \"{spec}\" on `{}`", decls.func(*id).name),
+            )?;
+            let code_slice: &[u8] = if cf.code.is_empty() { &[0] } else { &cf.code };
+            let off = obj.add_symbol_data(func_sym(*id), sec, code_slice, align as u64);
+            func_off.push((off, cf.code.len() as u64));
+            func_sec.push(sec);
+            continue;
+        }
         let rem = text_data.len() % align;
         if rem != 0 {
             text_data.resize(text_data.len() + (align - rem), 0);
@@ -396,6 +450,7 @@ pub(crate) fn write(
         text_data.resize(off as usize + len, 0);
         obj.set_symbol_data(func_sym(*id), text, off, len as u64);
         func_off.push((off, cf.code.len() as u64));
+        func_sec.push(text);
     }
     if !text_data.is_empty() {
         obj.set_section_data(text, text_data, text_align);
@@ -418,42 +473,6 @@ pub(crate) fn write(
     // with another object's copy) left up to 15 bytes of padding before
     // the next string.
     let mut const_secs: Vec<(u64, SectionId)> = Vec::new();
-    // Named sections (`#[link_section]` and `__mod_init_func` initializers),
-    // keyed by `(segment, section)` so both paths share one Mach-O section.
-    let mut named_secs: FxHashMap<(Vec<u8>, Vec<u8>), (SectionId, u32)> = FxHashMap::default();
-    let mut get_named_section = |obj: &mut Object<'_>, segment: &[u8], name: &[u8], flags: u32, zerofill: bool, err_ctx: &str| -> Result<SectionId, ObjectError> {
-        let key = (segment.to_vec(), name.to_vec());
-        match named_secs.get_mut(&key) {
-            Some((sec, existing_flags)) => {
-                if (*existing_flags & macho::SECTION_TYPE) != (flags & macho::SECTION_TYPE) {
-                    return Err(ObjectError(format!(
-                        "{err_ctx}: section {},{} is also requested with a different type",
-                        String::from_utf8_lossy(&key.0),
-                        String::from_utf8_lossy(&key.1),
-                    )));
-                }
-                let merged = *existing_flags | flags;
-                if merged != *existing_flags {
-                    *existing_flags = merged;
-                    obj.section_mut(*sec).flags = object::SectionFlags::MachO { flags: merged };
-                }
-                Ok(*sec)
-            }
-            None => {
-                let kind = if zerofill {
-                    SectionKind::UninitializedData
-                } else if segment == b"__TEXT" {
-                    SectionKind::ReadOnlyData
-                } else {
-                    SectionKind::Data
-                };
-                let sec = obj.add_section(key.0.clone(), key.1.clone(), kind);
-                obj.section_mut(sec).flags = object::SectionFlags::MachO { flags };
-                named_secs.insert(key, (sec, flags));
-                Ok(sec)
-            }
-        }
-    };
     for i in order {
         let d = &decls.datas[i];
         if d.linkage == Linkage::Import || dcanon[i] != i as u32 || same_key[i] {
@@ -466,12 +485,20 @@ pub(crate) fn write(
                 return Err(ObjectError(format!("link_section \"{spec}\" on `{}`: not supported for a {} object", d.name, d.kind.name())));
             }
             let parsed = parse_section(spec, &d.name)?;
+            let flags = parsed.flags | if d.used { macho::S_ATTR_NO_DEAD_STRIP } else { 0 };
+            let kind = if parsed.zerofill {
+                SectionKind::UninitializedData
+            } else if parsed.segment == b"__TEXT" {
+                SectionKind::ReadOnlyData
+            } else {
+                SectionKind::Data
+            };
             let sec = get_named_section(
                 &mut obj,
                 &parsed.segment,
                 &parsed.name,
-                parsed.flags,
-                parsed.zerofill,
+                flags,
+                kind,
                 &format!("link_section \"{spec}\" on `{}`", d.name),
             )?;
             let off = if parsed.zerofill {
@@ -497,7 +524,7 @@ pub(crate) fn write(
                     segment,
                     b"__mod_init_func",
                     macho::S_MOD_INIT_FUNC_POINTERS,
-                    false,
+                    SectionKind::Data,
                     &format!("link_section on `{}`", d.name),
                 )?;
                 let off = obj.add_symbol_data(data_sym(i), sec, &d.bytes, align);
@@ -563,6 +590,7 @@ pub(crate) fn write(
         if fcanon[k] != k as u32 {
             continue;
         }
+        let sec = func_sec[k];
         let base = func_off[k].0;
         for r in &cf.relocs {
             let symbol = sym_for(&mut obj, r.target);
@@ -570,7 +598,7 @@ pub(crate) fn write(
                 // RIP-relative 32-bit field ending the instruction: the
                 // addend is relative to the end of the field.
                 obj.add_relocation(
-                    text,
+                    sec,
                     Relocation {
                         offset: base + r.offset as u64,
                         symbol,
@@ -599,7 +627,7 @@ pub(crate) fn write(
                 return Err(ObjectError(format!("addend not supported on {:?}", r.kind)));
             }
             obj.add_relocation(
-                text,
+                sec,
                 Relocation {
                     offset: base + r.offset as u64,
                     symbol,
@@ -654,7 +682,7 @@ pub(crate) fn write(
             }
             let UnwindInfo::CompactUnwind(mut enc) = cf.unwind else { continue };
             let (off, len) = func_off[k];
-            relocs.push((data.len() as u64, off));
+            relocs.push((data.len() as u64, func_sec[k], off));
             if !cf.lsda.is_empty() {
                 enc |= UNWIND_HAS_LSDA;
                 personality_relocs.push(data.len() as u64 + 16);
@@ -729,12 +757,13 @@ pub(crate) fn write(
                     .map_err(|e| ObjectError(e.to_string()))?;
             }
         }
-        for (at, func_off) in relocs {
+        for (at, sec, func_off) in relocs {
+            let symbol = if sec == text { text_sym } else { obj.section_symbol(sec) };
             obj.add_relocation(
                 cu,
                 Relocation {
                     offset: at,
-                    symbol: text_sym,
+                    symbol,
                     addend: func_off as i64,
                     flags: RelocationFlags::Generic {
                         kind: RelocationKind::Absolute,
@@ -760,11 +789,13 @@ pub(crate) fn write(
             .iter()
             .filter_map(|f| {
                 let k = *at.get(&f.func)?;
-                Some(crate::dwarf::DebugRange { sym: dbg_text, addend: func_off[k].0 as i64, size: funcs[k].1.code.len() as u64, func: f, rows: &funcs[k].1.lines })
+                let sym = if func_sec[k] == text { dbg_text } else { obj.section_symbol(func_sec[k]) };
+                Some(crate::dwarf::DebugRange { sym, addend: func_off[k].0 as i64, size: funcs[k].1.code.len() as u64, func: f, rows: &funcs[k].1.lines })
             })
             .collect();
-        let lo = ranges.iter().map(|r| r.addend).min().unwrap_or(0);
-        let hi = ranges.iter().map(|r| r.addend + r.size as i64).max().unwrap_or(0);
+        let text_ranges = ranges.iter().filter(|r| r.sym == dbg_text);
+        let lo = text_ranges.clone().map(|r| r.addend).min().unwrap_or(0);
+        let hi = text_ranges.map(|r| r.addend + r.size as i64).max().unwrap_or(0);
         crate::dwarf::emit(&mut obj, dbg, &ranges, Some((dbg_text, lo, (hi - lo) as u64)))?;
     }
 
