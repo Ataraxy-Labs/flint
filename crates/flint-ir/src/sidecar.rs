@@ -300,7 +300,7 @@ fn decode_binary_func(bodies: &[u8], entry: &BinFuncEntry, decls: &ModuleDecls) 
             }
         }
     }
-    // A forged summary can otherwise hide references during dependency pruning.
+    // A tampered summary can otherwise hide references during dependency pruning.
     let (func_refs, data_refs) = collect_body_refs(&body);
     if func_refs != entry.func_refs || data_refs != entry.data_refs {
         return Err(invalid());
@@ -655,7 +655,7 @@ fn decode_wire_func(
     scratch.frefs.dedup();
     scratch.drefs.sort_unstable();
     scratch.drefs.dedup();
-    // A forged summary can otherwise hide references during dependency pruning.
+    // A tampered summary can otherwise hide references during dependency pruning.
     if scratch.frefs != entry.func_refs || scratch.drefs != entry.data_refs {
         return Err(invalid());
     }
