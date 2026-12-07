@@ -2087,6 +2087,11 @@ fn codegen_inline_asm<'tcx>(
     targets: &[BasicBlock],
 ) {
     use rustc_ast::InlineAsmTemplatePiece;
+    // Unwinding out of assembly needs an unwind edge on the call and unwind tables for the assembly; neither is made
+    // yet, so a panic would abort past every `catch_unwind`. LLVM compiles the crate instead.
+    if options.contains(rustc_ast::InlineAsmOptions::MAY_UNWIND) {
+        fx.tcx.dcx().span_fatal(span, "inline assembly with options(may_unwind) is not supported by rustc_codegen_flint yet");
+    }
     // aarch64: straight-line templates are assembled instruction by instruction.
     if fx.tcx.sess.target.arch == rustc_target::spec::Arch::AArch64 && crate::asm::try_codegen_aarch64(fx, template, operands) {
         match targets.first() {

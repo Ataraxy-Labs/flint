@@ -411,6 +411,19 @@ fn try_one(f: &mut Function, cx: &PassCtx, ix: &Index, ab: Block, ai: Inst) -> b
             }
         }
     }
+    // A param that also takes a constant (a null `None`, a dangling empty
+    // pointer) stays a param: on those edges it is not the allocation, and a
+    // test of it must still see the constant. What is passed into it from the
+    // allocation becomes `src`, which is what it held there.
+    let keep: Vec<Value> = set
+        .iter()
+        .copied()
+        .filter(|&v| match f.value_def(v) {
+            ValueDef::Param(b, k) => ix.incoming[b.index()].iter().any(|&(t, e)| iconst_of(f, f.resolve(f.list(edge(f, t, e).args)[k as usize])).is_some()),
+            _ => false,
+        })
+        .collect();
+    let replaced = |v: Value| set.contains(&v) && !keep.contains(&v);
     // Rewrite: the copy is the source.
     let shim = {
         let ins = f.block_insts(ab);
@@ -432,9 +445,9 @@ fn try_one(f: &mut Function, cx: &PassCtx, ix: &Index, ab: Block, ai: Inst) -> b
         for k in 0..f.block_insts(b).len() {
             let i = f.block_insts(b)[k];
             let mut hit = false;
-            f.for_each_arg(i, |v| hit |= set.contains(&f.resolve(v)));
+            f.for_each_arg(i, |v| hit |= replaced(f.resolve(v)));
             if hit {
-                f.map_args(i, |v| if set.contains(&v) { src } else { v });
+                f.map_args(i, |v| if replaced(v) { src } else { v });
             }
         }
     }

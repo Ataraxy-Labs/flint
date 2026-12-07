@@ -476,7 +476,11 @@ fn lower_bounds(f: &Function, rpo: &[Block]) -> LowerBounds {
             for &a in args {
                 let (mut r, mut o, _) = get(&walk, a);
                 if r == p {
-                    ok &= o >= 0;
+                    // Moving up by a bounded step: the IR does not say which
+                    // adds are in bounds, and a large enough step (as from
+                    // `wrapping_byte_add`) wraps around in a few turns. At
+                    // this cap, wrapping takes over 2^40 turns.
+                    ok &= (0..=MAX_IV_STEP).contains(&o);
                     continue;
                 }
                 // Through a sibling (a param of the same block): a root
@@ -531,6 +535,9 @@ const MAX_SPAN: i64 = 1 << 48;
 /// lie within 2^27 bytes of each other and stay apart modulo 2^32: a
 /// wrapping address is never taken for a distant one.
 const MAX_SPAN_32: i64 = 1 << 24;
+/// The most an induction pointer may move up per turn for [`lower_bounds`] to take it as only moving up: a pointer
+/// can wrap only after more than 2^40 turns.
+const MAX_IV_STEP: i64 = 1 << 24;
 
 /// The largest span, offset or size followed for `f`'s address width.
 #[inline]

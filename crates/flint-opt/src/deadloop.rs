@@ -108,8 +108,9 @@ fn remove_one(f: &mut Function) -> bool {
                 let ok = match d {
                     InstData::Load { flags, .. } => !flags.contains(MemFlags::VOLATILE),
                     InstData::Trap { .. } => false,
-                    InstData::Binary { op: BinaryOp::Udiv | BinaryOp::Sdiv | BinaryOp::Urem | BinaryOp::Srem, args: [_, y] } => {
-                        iconst_of(f, *y).is_some_and(|(_, c)| c != 0)
+                    // a division cannot trap: not by 0, and a signed one not by -1 (MIN / -1 overflows)
+                    InstData::Binary { op: op @ (BinaryOp::Udiv | BinaryOp::Sdiv | BinaryOp::Urem | BinaryOp::Srem), args: [_, y] } => {
+                        iconst_of(f, *y).is_some_and(|(ty, c)| c != 0 && (!matches!(op, BinaryOp::Sdiv | BinaryOp::Srem) || sext(ty, c) != -1))
                     }
                     d if d.is_terminator() => true,
                     d => !d.writes_memory() && !d.is_call() && !d.reads_memory(),
@@ -212,14 +213,17 @@ fn remove_one(f: &mut Function) -> bool {
                     }
                 }
             }
-            if f.block_insts(h).iter().any(|&i| matches!(*f.inst(i), InstData::Load { addr, .. } if strip(f, addr) == p)) {
-                return true;
-            }
             let (true, Some(step)) = (uniform_step, same_step) else { return false };
             // Check that the loop body (excluding back edges to `h`) is acyclic,
             // so no inner cycle can prevent reaching the exit test on every turn.
             if !body_is_acyclic(f, h, &l.blocks, &in_loop) {
                 return false;
+            }
+            // A pointer that moves by the same step on every turn and is read
+            // on every turn leaves its object eventually: the loop ends before
+            // that. (One that moves back and forth may loop forever.)
+            if f.block_insts(h).iter().any(|&i| matches!(*f.inst(i), InstData::Load { addr, .. } if strip(f, addr) == p)) {
+                return true;
             }
             let ty = f.value_type(p);
             let umax = mask(ty, u128::MAX);

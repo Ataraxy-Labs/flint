@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use flint_ir::*;
 
 use crate::alias::{Base, decompose};
-use crate::util::{edge, num_edges};
+use crate::util::{edge, iconst_of, num_edges};
 
 /// Parameters beyond this index are never `nocapture`/`readonly`.
 pub const MAX_ARGS: usize = 30;
@@ -365,6 +365,8 @@ pub fn summarize(f: &Function, me: FuncId, decls: &ModuleDecls, lookup: &dyn Fn(
 #[derive(Default)]
 struct FnAttrScratch {
     taint: Vec<u32>,
+    /// Params whose bits (not the pointer moved by an offset) each value is computed from.
+    bits: Vec<u32>,
     seen: Vec<bool>,
 }
 
@@ -400,14 +402,17 @@ fn summarize_on_paths(
     }
     if ptrs == 0 {
         let assume = Summary { no_write: true, ret_fresh: false, nocapture: 0, readonly: 0 };
-        let s = effects(f, me, decls, lookup, &|_| 0, assume, paths);
+        let s = effects(f, me, decls, lookup, &|_| 0, &|_| 0, assume, paths);
         return Some(Summary { no_write: s.no_write, ret_fresh: false, nocapture: 0, readonly: 0 });
     }
     let mut sc = FNATTR_SCRATCH.try_with(|s| std::mem::take(&mut *s.borrow_mut())).unwrap_or_default();
     // Taint: which pointer params each value is computed from.
     sc.taint.clear();
     sc.taint.resize(f.values.len(), 0);
+    sc.bits.clear();
+    sc.bits.resize(f.values.len(), 0);
     let taint = &mut sc.taint;
+    let bits = &mut sc.bits;
     for (k, &p) in params.iter().enumerate().take(MAX_ARGS) {
         if ptrs >> k & 1 != 0 {
             taint[p.index()] = 1 << k;
@@ -440,10 +445,11 @@ fn summarize_on_paths(
                                     has_back = true;
                                 }
                                 for (k, &a) in f.list(bc.args).iter().enumerate() {
-                                    let t = taint[f.resolve(a).index()];
+                                    let (t, tb) = (taint[f.resolve(a).index()], bits[f.resolve(a).index()]);
                                     let pv = f.block_params(bc.block)[k];
-                                    if t & !taint[pv.index()] != 0 {
+                                    if t & !taint[pv.index()] != 0 || tb & !bits[pv.index()] != 0 {
                                         taint[pv.index()] |= t;
+                                        bits[pv.index()] |= tb;
                                         changed = true;
                                     }
                                 }
@@ -477,9 +483,21 @@ fn summarize_on_paths(
                             let mut t = 0;
                             f.for_each_arg(i, |v| t |= taint[f.resolve(v).index()]);
                             if t != 0 {
+                                // A pointer moved by an offset stays a pointer; anything else computed from it (masked,
+                                // shifted, multiplied, two pointers added) holds bits of its address.
+                                let (tv, bv) = (|v: Value| taint[f.resolve(v).index()], |v: Value| bits[f.resolve(v).index()]);
+                                let tb = match *d {
+                                    InstData::Binary { op: BinaryOp::Iadd | BinaryOp::Isub, args: [x, y] } => {
+                                        bv(x) | bv(y) | if tv(x) != 0 && tv(y) != 0 { t } else { 0 }
+                                    }
+                                    InstData::Unary { op: UnaryOp::Bitcast | UnaryOp::NonNull, arg, .. } => bv(arg),
+                                    InstData::Select { args: [x, y], .. } => bv(x) | bv(y),
+                                    _ => t,
+                                };
                                 for r in f.inst_results(i) {
-                                    if t & !taint[r.index()] != 0 {
+                                    if t & !taint[r.index()] != 0 || tb & !bits[r.index()] != 0 {
                                         taint[r.index()] |= t;
+                                        bits[r.index()] |= tb;
                                         changed = true;
                                     }
                                 }
@@ -504,7 +522,8 @@ fn summarize_on_paths(
     for _ in 0..(2 * MAX_ARGS + 2) {
         let s = {
             let t = |v: Value| sc.taint[f.resolve(v).index()];
-            effects(f, me, decls, lookup, &t, assume, paths)
+            let b = |v: Value| sc.bits[f.resolve(v).index()];
+            effects(f, me, decls, lookup, &t, &b, assume, paths)
         };
         let s = Summary { no_write: s.no_write && assume.no_write, ret_fresh: false, nocapture: s.nocapture & assume.nocapture, readonly: s.readonly & assume.readonly };
         if !recursive || s == assume {
@@ -524,6 +543,7 @@ fn effects(
     decls: &ModuleDecls,
     lookup: &dyn Fn(FuncId) -> Option<Summary>,
     t: &dyn Fn(Value) -> u32,
+    bits: &dyn Fn(Value) -> u32,
     me_sum: Summary,
     paths: Option<&EffectPaths>,
 ) -> Summary {
@@ -539,6 +559,18 @@ fn effects(
     let mut written = 0u32;
     let mut writes = false;
     let own_slot = |addr: Value| matches!(decompose(f, addr, 0).0, Base::Slot(_));
+    // A comparison tells something about a pointer's address unless it tests it against null or against another
+    // pointer into the same objects; bits computed from a pointer always do. Enough comparisons (a mask per bit, or
+    // a search over constants) rebuild the address, and an integer equal to it can become a pointer again.
+    let leaks = |a: Value, b: Value| -> u32 {
+        let (ta, tb) = (t(a), t(b));
+        let null = |v: Value| iconst_of(f, v).is_some_and(|(_, k)| k == 0);
+        if ta | tb == 0 || (bits(a) | bits(b) == 0 && (ta == tb || (tb == 0 && null(b)) || (ta == 0 && null(a)))) {
+            0
+        } else {
+            ta | tb
+        }
+    };
     for (b, i) in f.layout_insts() {
         if paths.is_some_and(|p| !p.live.contains(b.index())) {
             continue;
@@ -619,6 +651,9 @@ fn effects(
                 }
             }
             InstData::Switch { arg, .. } => captured |= t(arg),
+            InstData::Icmp { args: [a, b], .. } => captured |= leaks(a, b),
+            InstData::Fcmp { args: [a, b], .. } => captured |= bits(a) | bits(b),
+            InstData::Brif { cond, .. } | InstData::Select { cond, .. } => captured |= bits(cond),
             // Pure computations carry the taint to their results; a branch
             // on a pointer (null test) keeps nothing.
             _ => {}

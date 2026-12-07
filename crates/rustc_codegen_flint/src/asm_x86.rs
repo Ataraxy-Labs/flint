@@ -504,7 +504,7 @@ pub(crate) fn codegen<'tcx>(
                 let Some(&InstData::Iconst { imm, .. }) = fx.bcx.func.value_inst_data(v) else {
                     return false;
                 };
-                Op::Text(imm.to_string())
+                Op::Text(crate::asm::const_operand_value(fx, value, imm).to_string())
             }
             InlineAsmOperand::SymFn { value } => {
                 let ty = fx.monomorphize(value.const_.ty());

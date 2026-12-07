@@ -154,6 +154,8 @@ pub fn licm(f: &mut Function, cx: &PassCtx) -> bool {
         let mut opaque = false;
         let mut sync = false;
         let mut has_call = false;
+        // A call that may unwind or never returns leaves the loop without a branch.
+        let mut leaves = false;
         // Calls that may write memory: each load is asked about them (a
         // callee cannot reach what only a `noalias` argument it was not
         // handed points to: the `&mut W` behind a `&mut &mut W`).
@@ -168,6 +170,10 @@ pub fn licm(f: &mut Function, cx: &PassCtx) -> bool {
                     }
                     ref d @ (InstData::Call { .. } | InstData::CallIndirect { .. }) => {
                         has_call = true;
+                        leaves |= match *d {
+                            InstData::Call { callee, .. } => cx.may_unwind(callee) || cx.decls.func(callee).noreturn,
+                            _ => true,
+                        };
                         if crate::fnattr::inst_clobbers(cx, d) {
                             calls.push(i);
                         }
@@ -189,7 +195,9 @@ pub fn licm(f: &mut Function, cx: &PassCtx) -> bool {
             }
         }
         // Blocks with an edge out of the loop: a block dominating all of
-        // them runs whenever the loop is entered.
+        // them runs whenever the loop is entered, if there are any (a loop
+        // with none may leave only through a call, or never) and no call in
+        // the loop can leave it by unwinding or never returning.
         let exiting: SmallVec<[Block; 4]> =
             l.blocks.iter().copied().filter(|&b| f.successors(b).iter().any(|s| !in_loop.contains(s.index()))).collect();
         // A `readonly notrap` load cannot fault where it is, which may be
@@ -200,7 +208,7 @@ pub fn licm(f: &mut Function, cx: &PassCtx) -> bool {
         // (`scoped`, for the whole call) or constant data.
         let anywhere = |f: &Function, i: Inst, b: Block| -> bool {
             let InstData::Load { flags, addr, offset, .. } = *f.inst(i) else { return true };
-            if flags.contains(MemFlags::SCOPED) || (!sync && exiting.iter().all(|&e| dt.dominates(b, e))) {
+            if flags.contains(MemFlags::SCOPED) || (!sync && !leaves && !exiting.is_empty() && exiting.iter().all(|&e| dt.dominates(b, e))) {
                 return true;
             }
             matches!(crate::alias::decompose(f, addr, offset as i64).0, crate::alias::Base::Sym(_) | crate::alias::Base::Slot(_))
