@@ -322,9 +322,10 @@ impl Replay {
         self.store_root.join("replay").join(&key[..2]).join(key)
     }
 
-    /// An artifact kept by its content, as the plain file it was (put back by reflink or copy, never unpacked).
+    /// An artifact kept by its content in the store's unified `v1/blobs/` pool,
+    /// avoiding duplicate blob storage between unit builds and whole-build replay.
     fn blob_path(&self, sha: &str) -> PathBuf {
-        self.store_root.join("replay").join("blobs").join(&sha[..2]).join(sha)
+        self.store_root.join("v1").join("blobs").join(&sha[..2]).join(sha)
     }
 
     /// Put the artifacts of an earlier build with this key back, and say so as cargo would. `None` when there is no
@@ -462,9 +463,9 @@ impl Replay {
         use std::os::unix::fs::PermissionsExt;
         let md = fs::metadata(path)?;
         let exec = md.permissions().mode() & 0o111 != 0;
-        let dir = self.store_root.join("replay").join("blobs");
+        let dir = self.store_root.join("v1").join("tmp");
         crate::store::create_private_dir_all(&dir)?;
-        let tmp = dir.join(format!(".in-{}-{}", std::process::id(), nonce()));
+        let tmp = dir.join(format!(".replay-{}-{}", std::process::id(), nonce()));
         let mut dst = crate::store::create_private_file(&tmp)?;
         let copied = (|| -> io::Result<(String, bool)> {
             let mut src = fs::File::open(path)?;

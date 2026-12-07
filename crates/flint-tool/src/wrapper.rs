@@ -598,8 +598,7 @@ impl Workspace {
     /// the package and the working directory are below the root, and
     /// nobody else decides how paths are written.
     fn of(ctx: &Ctx, inv: &Invocation, cwd: &Path, manifest_dir: Option<&str>) -> Option<Workspace> {
-        let root = ctx.workspace_root.as_deref()?;
-        if inv.uncacheable.is_some() || root.parent().is_none() {
+        if inv.uncacheable.is_some() {
             return None;
         }
         // The user's (or cargo's) own mapping decides; a coverage report
@@ -614,7 +613,32 @@ impl Workspace {
             return None;
         }
         let manifest = Path::new(manifest_dir?);
-        if !manifest.is_absolute() || !manifest.canonicalize().ok()?.starts_with(root) || !cwd.canonicalize().ok()?.starts_with(root) {
+        if !manifest.is_absolute() {
+            return None;
+        }
+        // Registry/git crates.io dependencies under `<cargo_home>/{registry/src,git/checkouts}`
+        // are portable across machines and users when rooted at `<cargo_home>`:
+        // two machines with `/Users/alice/.cargo` and `/opt/cargo` then compute
+        // the exact same K1 key and share compiled artifacts over a remote store.
+        let manifest_real = manifest.canonicalize().ok()?;
+        let cwd_real = cwd.canonicalize().ok()?;
+        if let Some(cargo_root) = registry_cargo_root(&manifest_real)
+            && cwd_real.starts_with(&cargo_root)
+        {
+            let spelled = if manifest.starts_with(&cargo_root) {
+                cargo_root.as_path()
+            } else {
+                manifest.ancestors().find(|a| a.canonicalize().is_ok_and(|c| c == cargo_root))?
+            };
+            let workspace = Workspace {
+                real: cargo_root.to_str()?.to_owned(),
+                spelled: spelled.to_str()?.to_owned(),
+                manifest_dir: manifest_dir?.to_owned(),
+            };
+            return (template_safe_path(&workspace.real) && template_safe_path(&workspace.spelled)).then_some(workspace);
+        }
+        let root = ctx.workspace_root.as_deref()?;
+        if root.parent().is_none() || !manifest_real.starts_with(root) || !cwd_real.starts_with(root) {
             return None;
         }
         let spelled = if manifest.starts_with(root) { root } else { manifest.ancestors().find(|a| a.canonicalize().is_ok_and(|c| c == root))? };
@@ -647,6 +671,24 @@ impl Workspace {
     fn remap_args(&self) -> impl Iterator<Item = String> {
         self.spellings().map(|(root, _)| format!("--remap-path-prefix={root}={WORKSPACE}"))
     }
+}
+
+/// If `manifest_real` is an extracted crates.io or git dependency under
+/// `<cargo_home>/registry/src/...` or `<cargo_home>/git/checkouts/...`, returns
+/// `<cargo_home>` so registry units share portable keys across machines/users.
+fn registry_cargo_root(manifest_real: &Path) -> Option<PathBuf> {
+    let comps: Vec<_> = manifest_real.components().collect();
+    for i in 1..comps.len().saturating_sub(1) {
+        let a = comps[i].as_os_str();
+        let b = comps[i + 1].as_os_str();
+        if (a == "registry" && b == "src") || (a == "git" && b == "checkouts") {
+            let root: PathBuf = comps[..i].iter().collect();
+            if root.parent().is_some() {
+                return Some(root);
+            }
+        }
+    }
+    None
 }
 
 /// The paths that differ from one project to the next, and their
@@ -5477,5 +5519,43 @@ mod tests {
         let win = args(&["C:\\tc\\lib\\rustlib\\src\\rust\\library\\core\\src\\lib.rs"]);
         assert_eq!(rust_src_root(&win), Some("C:\\tc\\lib\\rustlib\\src\\rust"));
         assert_eq!(rust_src_root(&args(&["src/main.rs"])), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn registry_crate_keys_match_across_different_cargo_homes() {
+        let make = |tag: &str| {
+            let mut f = Fixture::new(tag);
+            let cargo_home = f.dir.canonicalize().unwrap().join("cargo_home");
+            let pkg = cargo_home.join("registry/src/index.crates.io-abc/serde-1.0.229");
+            fs::create_dir_all(pkg.join("src")).unwrap();
+            let lib_rs = pkg.join("src/lib.rs");
+            fs::write(&lib_rs, "pub fn answer() -> u32 { 42 }\n").unwrap();
+            let target = f.dir.canonicalize().unwrap().join("target");
+            let out_dir = target.join("release/deps");
+            fs::create_dir_all(&out_dir).unwrap();
+            let cmd = format!(
+                "--crate-name serde --crate-type lib --edition=2021 {} --emit=dep-info,metadata,link --out-dir {} -C opt-level=3 -C metadata=1234",
+                lib_rs.display(),
+                out_dir.display()
+            );
+            let inv = parse_invocation(&cmd).unwrap();
+            let manifest_dir = pkg.to_str().unwrap().to_owned();
+            let ws = Workspace::of(&f.ctx, &inv, &pkg, Some(&manifest_dir)).expect("registry crate should relocate");
+            f.env.insert("CARGO_MANIFEST_DIR".into(), manifest_dir);
+            f.env.insert("CARGO_MANIFEST_PATH".into(), pkg.join("Cargo.toml").to_str().unwrap().into());
+            let paths = Paths {
+                target_dir: target.to_str().unwrap().into(),
+                out_dir: out_dir.to_str().unwrap().into(),
+                build_out: None,
+                workspace: Some(ws),
+            };
+            let (k1, _, why) = level1_key(&f.ctx, &inv, pkg.to_str().unwrap(), &paths, &f.env, &[], true);
+            assert_eq!(why, None);
+            (k1, f)
+        };
+        let (k_alice, _fa) = make("alice-cargo");
+        let (k_bob, _fb) = make("bob-cargo");
+        assert_eq!(k_alice, k_bob, "identical crates.io package under different CARGO_HOME paths must share K1");
     }
 }

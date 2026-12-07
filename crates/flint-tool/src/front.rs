@@ -2880,6 +2880,30 @@ pub fn store_cmd(args: &[String]) -> i32 {
                 println!("removed {} C/C++ objects ({}); {} left ({})", r.units_removed, human(r.bytes_freed), r.units_kept, human(r.bytes_left));
             }
         }
+        Some("serve") => {
+            let mut addr = "127.0.0.1:7878".to_string();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--addr" if i + 1 < args.len() => {
+                        addr = args[i + 1].clone();
+                        i += 2;
+                    }
+                    a if a.starts_with("--addr=") => {
+                        addr = a["--addr=".len()..].to_string();
+                        i += 1;
+                    }
+                    _ => {
+                        eprintln!("usage: flint store serve [--addr HOST:PORT]");
+                        return 2;
+                    }
+                }
+            }
+            if let Err(e) = crate::remote::serve(&root, &addr) {
+                eprintln!("flint: store serve: {e}");
+                return 1;
+            }
+        }
         Some("verify") => {
             let dry_run = match &args[1..] {
                 [] => false,

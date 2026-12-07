@@ -728,12 +728,37 @@ impl Manifest {
     }
 }
 
+/// Read-only upstream store (`FLINT_UPSTREAM_STORE`): either a local/mounted
+/// directory or an HTTP/HTTPS store URL.
+#[derive(Clone, Debug)]
+enum Upstream {
+    Dir(PathBuf),
+    Http(crate::remote::RemoteStore),
+}
+
+impl Upstream {
+    fn from_env(local_root: &Path) -> Option<Self> {
+        let raw = std::env::var_os("FLINT_UPSTREAM_STORE")?;
+        let s = raw.to_string_lossy();
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(remote) = crate::remote::RemoteStore::parse(trimmed) {
+            return Some(Self::Http(remote));
+        }
+        let p = PathBuf::from(raw);
+        let up = if p.file_name().is_some_and(|n| n == "v1") { p } else { p.join("v1") };
+        (up != local_root).then_some(Self::Dir(up))
+    }
+}
+
 pub struct Store {
     root: PathBuf,
     /// Optional read-only upstream store (`FLINT_UPSTREAM_STORE`, e.g. a shared
-    /// host/CI/crates.io seed store). Blobs fetched from upstream are SHA-256
-    /// verified before being ingested locally.
-    upstream: Option<PathBuf>,
+    /// host/CI/crates.io seed store or HTTP/HTTPS mirror). Blobs fetched from
+    /// upstream are SHA-256 verified before being ingested locally.
+    upstream: Option<Upstream>,
     /// `FLINT_STORE_VERIFY=1`: see [`Store::on_read_failure`].
     verify_reads: bool,
     /// Whether an `EXDEV` clone failure should record a session note suggesting
@@ -1409,11 +1434,7 @@ impl Store {
     /// create only the directories they need, even on the first build.
     pub fn new(root: &Path) -> Store {
         let local_root = root.join("v1");
-        let upstream = std::env::var_os("FLINT_UPSTREAM_STORE")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .map(|p| if p.file_name().is_some_and(|n| n == "v1") { p } else { p.join("v1") })
-            .filter(|p| *p != local_root);
+        let upstream = Upstream::from_env(&local_root);
         Store {
             root: local_root,
             upstream,
@@ -1423,12 +1444,18 @@ impl Store {
         }
     }
 
-    /// Attach a read-only upstream store root explicitly (used by tests and
-    /// callers overriding `FLINT_UPSTREAM_STORE`).
+    /// Attach a read-only local upstream store root explicitly (used by tests).
     #[allow(dead_code)]
     pub fn with_upstream(mut self, root: &Path) -> Self {
         let up = if root.file_name().is_some_and(|n| n == "v1") { root.to_path_buf() } else { root.join("v1") };
-        self.upstream = (up != self.root).then_some(up);
+        self.upstream = (up != self.root).then_some(Upstream::Dir(up));
+        self
+    }
+
+    /// Attach a read-only HTTP/HTTPS upstream store explicitly (used by tests).
+    #[allow(dead_code)]
+    pub fn with_upstream_url(mut self, url: &str) -> Self {
+        self.upstream = crate::remote::RemoteStore::parse(url).map(Upstream::Http);
         self
     }
 
@@ -1478,8 +1505,8 @@ impl Store {
         self.root.join("packed").join(shard).join(sha)
     }
 
-    /// Fetch a blob from the read-only upstream store, verifying its SHA-256
-    /// (and optional size) before ingesting it into the local store.
+    /// Fetch a blob from the read-only upstream store (directory or HTTP/HTTPS),
+    /// verifying its SHA-256 (and optional size) before ingesting it locally.
     fn upstream_blob_bytes(&self, sha: &str, size: Option<u64>) -> io::Result<Vec<u8>> {
         let Some(up) = &self.upstream else {
             return Err(io::Error::new(io::ErrorKind::NotFound, "no upstream store"));
@@ -1488,16 +1515,35 @@ impl Store {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad blob name"));
         }
         let shard = &sha[..2];
-        let mut bytes = Vec::new();
-        let plain = up.join("blobs").join(shard).join(sha);
-        match read_verified(&plain, sha, size, &mut bytes) {
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let packed = up.join("packed").join(shard).join(sha);
-                bytes = packed_bytes(&packed, sha, size)?;
+        let bytes = match up {
+            Upstream::Dir(dir) => {
+                let mut buf = Vec::new();
+                let plain = dir.join("blobs").join(shard).join(sha);
+                match read_verified(&plain, sha, size, &mut buf) {
+                    Ok(_) => buf,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        let packed = dir.join("packed").join(shard).join(sha);
+                        packed_bytes(&packed, sha, size)?
+                    }
+                    Err(e) => return Err(e),
+                }
             }
-            Err(e) => return Err(e),
-        }
+            Upstream::Http(remote) => {
+                let data = match remote.fetch_blob(sha, false) {
+                    Ok(raw) => raw,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        let compressed = remote.fetch_blob(sha, true)?;
+                        lz4_flex::block::decompress_size_prepended(&compressed)
+                            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "corrupt packed remote blob"))?
+                    }
+                    Err(e) => return Err(e),
+                };
+                if size.is_some_and(|expected| data.len() as u64 != expected) || !sha256::matches(&data, sha) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "remote blob digest mismatch"));
+                }
+                data
+            }
+        };
         // Populate local store atomically so later lookups clone locally.
         let dest = self.blob_path(sha);
         if self.check_parent(&dest).is_ok() {
@@ -1895,12 +1941,9 @@ impl Store {
 
     /// Read one manifest at a time so a hit stops I/O on older source revisions.
     /// Searches the local store first, then any configured read-only upstream
-    /// store (`FLINT_UPSTREAM_STORE`).
+    /// store (`FLINT_UPSTREAM_STORE`: directory or HTTP/HTTPS URL).
     pub fn manifests(&self, k1: &str) -> impl Iterator<Item = (PathBuf, Manifest)> {
         let local_dir = valid_blob_id(k1).then(|| self.unit_dir(k1)).filter(|dir| self.check_dirs(dir).is_ok());
-        let up_dir = valid_blob_id(k1)
-            .then(|| self.upstream.as_ref().map(|u| u.join("units").join(&k1[..2]).join(k1)))
-            .flatten();
         let read_dir = |dir: Option<PathBuf>| {
             dir.and_then(|d| fs::read_dir(d).ok()).into_iter().flatten().filter_map(|entry| {
                 let entry = entry.ok()?;
@@ -1912,7 +1955,27 @@ impl Store {
                 Some((path, manifest))
             })
         };
-        read_dir(local_dir).chain(read_dir(up_dir))
+        let up_dir = valid_blob_id(k1)
+            .then(|| match &self.upstream {
+                Some(Upstream::Dir(u)) => Some(u.join("units").join(&k1[..2]).join(k1)),
+                _ => None,
+            })
+            .flatten();
+        let remote_iter = match (&self.upstream, valid_blob_id(k1)) {
+            (Some(Upstream::Http(remote)), true) => {
+                let ids = remote.list_manifests(k1);
+                let remote = remote.clone();
+                let k1_owned = k1.to_string();
+                let local_unit_dir = self.unit_dir(k1);
+                Some(ids.into_iter().filter_map(move |k2| {
+                    let text = remote.fetch_manifest(&k1_owned, &k2).ok()?;
+                    let manifest = Manifest::parse(&text)?;
+                    Some((local_unit_dir.join(k2), manifest))
+                }))
+            }
+            _ => None,
+        };
+        read_dir(local_dir).chain(read_dir(up_dir)).chain(remote_iter.into_iter().flatten())
     }
 
     pub fn write_manifest(&self, k1: &str, k2: &str, m: &Manifest) -> io::Result<()> {
@@ -2137,8 +2200,9 @@ impl Store {
                 }
             }
         }
-        // Whole-build replay keeps its own records and blobs (see `replay.rs`).
-        // (beside `v1`, in the store's own directory)
+        // Whole-build replay records live beside `v1`; their blobs live in the
+        // single `v1/blobs/` pool (legacy `replay/blobs/` entries, if any, are
+        // still verified here).
         let kept = crate::replay::kept(self.root.parent().unwrap_or(&self.root));
         for (path, name, _, _) in &kept.blobs {
             match crate::replay::blob_intact(path, name) {
@@ -2151,11 +2215,16 @@ impl Store {
             }
         }
         for (path, _, _, shas) in &kept.records {
-            if shas.is_some() {
-                report.units_ok += 1;
-            } else {
-                report.units_bad += 1;
-                flag(&mut report, path, "replay record does not parse");
+            match shas {
+                Some(shas) if shas.iter().all(|s| good.contains(s)) => report.units_ok += 1,
+                Some(_) => {
+                    report.units_bad += 1;
+                    flag(&mut report, path, "replay record names a missing or damaged blob");
+                }
+                None => {
+                    report.units_bad += 1;
+                    flag(&mut report, path, "replay record does not parse");
+                }
             }
         }
         report
@@ -2337,8 +2406,28 @@ impl Store {
             }
             kept.extend(units);
         }
-        report.units_kept = kept.len() as u64;
-        let live: std::collections::HashSet<&str> = kept.iter().flat_map(|(_, _, _, blobs)| blobs.iter().map(String::as_str)).collect();
+        // Whole-build replay: a record ages from its last use (a replay touches it), and its blobs live in the
+        // unified `v1/blobs/` pool so live replay SHAs stay protected during the single blob sweep below.
+        let store_dir = self.root.parent().unwrap_or(&self.root);
+        let replay = crate::replay::kept(store_dir);
+        let mut replay_named = std::collections::HashSet::new();
+        for (path, used, len, shas) in replay.records {
+            let age = now.duration_since(used).unwrap_or(Duration::ZERO);
+            if (opts.all || shas.is_none() || opts.older_than.is_some_and(|limit| age >= limit)) && fs::remove_file(&path).is_ok() {
+                report.units_removed += 1;
+                report.bytes_freed += len;
+            } else {
+                report.units_kept += 1;
+                report.bytes_left += len;
+                replay_named.extend(shas.unwrap_or_default());
+            }
+        }
+        report.units_kept += kept.len() as u64;
+        let live: std::collections::HashSet<&str> = kept
+            .iter()
+            .flat_map(|(_, _, _, blobs)| blobs.iter().map(String::as_str))
+            .chain(replay_named.iter().map(String::as_str))
+            .collect();
         for (path, len, mtime) in self.all_blobs().filter_map(cache_file) {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             let young = now.duration_since(mtime).unwrap_or(Duration::ZERO) < opts.blob_grace;
@@ -2352,6 +2441,19 @@ impl Store {
             } else {
                 report.bytes_left += len;
             }
+        }
+        // Sweep any legacy `replay/blobs/` files from older builds.
+        for (path, name, written, len) in replay.blobs {
+            let age = now.duration_since(written).unwrap_or(Duration::ZERO);
+            if !replay_named.contains(&name) && (opts.all || age >= opts.blob_grace) && fs::remove_file(&path).is_ok() {
+                report.blobs_removed += 1;
+                report.bytes_freed += len;
+            } else {
+                report.bytes_left += len;
+            }
+        }
+        if opts.all {
+            let _ = fs::remove_dir_all(store_dir.join("replay"));
         }
         // Empty directories and leftovers of interrupted builds.
         for unit in shard_entries(&self.root.join("units")).filter(is_directory) {
@@ -2381,34 +2483,6 @@ impl Store {
                 }
             }
             let _ = fs::remove_dir(&dir);
-        }
-        // Whole-build replay: a record ages from its last use (a replay touches it), and blobs no kept record names
-        // go once they are older than the grace a running build needs to write the record that names them.
-        let store_dir = self.root.parent().unwrap_or(&self.root);
-        let replay = crate::replay::kept(store_dir);
-        let mut named = std::collections::HashSet::new();
-        for (path, used, len, shas) in replay.records {
-            let age = now.duration_since(used).unwrap_or(Duration::ZERO);
-            if (opts.all || shas.is_none() || opts.older_than.is_some_and(|limit| age >= limit)) && fs::remove_file(&path).is_ok() {
-                report.units_removed += 1;
-                report.bytes_freed += len;
-            } else {
-                report.units_kept += 1;
-                report.bytes_left += len;
-                named.extend(shas.unwrap_or_default());
-            }
-        }
-        for (path, name, written, len) in replay.blobs {
-            let age = now.duration_since(written).unwrap_or(Duration::ZERO);
-            if !named.contains(&name) && (opts.all || age >= opts.blob_grace) && fs::remove_file(&path).is_ok() {
-                report.blobs_removed += 1;
-                report.bytes_freed += len;
-            } else {
-                report.bytes_left += len;
-            }
-        }
-        if opts.all {
-            let _ = fs::remove_dir_all(store_dir.join("replay"));
         }
         // Quarantined entries are kept for inspection, as long as old units.
         for entry in root_entries(&self.quarantine_dir()) {
