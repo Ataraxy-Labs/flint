@@ -140,7 +140,7 @@ pub(crate) fn try_codegen_aarch64<'tcx>(
                 }
                 let v = v.load_scalar(fx);
                 let Some(&InstData::Iconst { imm, .. }) = fx.bcx.func.value_inst_data(v) else { return false };
-                (Some((Class::Gpr, true)), Some(imm))
+                (Some((Class::Gpr, true)), Some(const_operand_value(fx, value, imm) as i64))
             }
             InlineAsmOperand::SymFn { .. } | InlineAsmOperand::SymStatic { .. } | InlineAsmOperand::Label { .. } => return false,
         };
@@ -236,6 +236,14 @@ pub(crate) fn try_codegen_aarch64<'tcx>(
         place.write_cvalue(fx, CValue::by_val(v, place.layout()));
     }
     true
+}
+
+/// A `const` operand's value as rustc writes it: at its type's width and signedness (`-1i8` is `-1`, not `255`, and
+/// `u64::MAX` is not `-1`), from the constant's bits as the IR holds them.
+pub(crate) fn const_operand_value<'tcx>(fx: &FunctionCx<'_, '_, 'tcx>, value: &rustc_middle::mir::ConstOperand<'tcx>, imm: i64) -> i128 {
+    let ty = fx.monomorphize(value.const_.ty());
+    let shift = 64 - fx.layout_of(ty).size.bits().clamp(1, 64) as u32;
+    if ty.is_signed() { (((imm as u64) << shift) as i64 >> shift) as i128 } else { (((imm as u64) << shift) >> shift) as i128 }
 }
 
 fn strip_comments(text: &str, semicolon: bool) -> String {
@@ -993,6 +1001,18 @@ fn zero(fx: &mut FunctionCx<'_, '_, '_>, ty: Type) -> Value {
 // a hash of their text and are weak and hidden: copies of one block in
 // several objects merge.
 
+/// Whether an aarch64 template reads the stack or frame pointer, the link register or its own address (`adr x0, .`),
+/// which in a wrapper function are the wrapper's. A comment that names one only sends the block to LLVM.
+fn reads_frame(body: &str) -> bool {
+    let body = body.to_ascii_lowercase();
+    body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+        .any(|t| matches!(t, "sp" | "wsp" | "x29" | "w29" | "fp" | "x30" | "w30" | "lr"))
+        || body.lines().any(|l| {
+            let l = l.trim();
+            (l.starts_with("adr ") || l.starts_with("adrp ")) && l.split(',').nth(1).is_some_and(|a| a.trim() == ".")
+        })
+}
+
 enum OolOp {
     Reg { class: Class, n: u32 },
     Text(String),
@@ -1064,7 +1084,7 @@ pub(crate) fn codegen_out_of_line<'tcx>(
                 }
                 let v = v.load_scalar(fx);
                 let Some(&InstData::Iconst { imm, .. }) = fx.bcx.func.value_inst_data(v) else { return false };
-                OolOp::Text(imm.to_string())
+                OolOp::Text(const_operand_value(fx, value, imm).to_string())
             }
             InlineAsmOperand::SymFn { value } => {
                 let ty = fx.monomorphize(value.const_.ty());
@@ -1116,6 +1136,10 @@ pub(crate) fn codegen_out_of_line<'tcx>(
                 OolOp::Ignored => return false,
             },
         }
+    }
+    // Out of line, `sp`, `x29`, `x30` and the template's own address would be the wrapper's: LLVM compiles it.
+    if reads_frame(&body) {
+        return false;
     }
     // Operands by direction.
     let is_in = |i: usize| matches!(operands[i], InlineAsmOperand::In { .. } | InlineAsmOperand::InOut { .. });
