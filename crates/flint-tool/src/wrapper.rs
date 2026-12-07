@@ -973,7 +973,7 @@ pub(super) fn tracks_env(name: &str) -> bool {
     // flag it becomes), and how many threads the plugin uses (what it
     // compiles does not depend on it).
     const NOT: &[&str] =
-        &["FLINT_STORE", "FLINT_STORE_NO_CLONE", "FLINT_HOME", "FLINT_BACKEND", "FLINT_CARGO", "FLINT_RUSTC", "FLINT_THREADS", "FLINT_VERBOSE", "FLINT_KEY_TRACE", "FLINT_NO_PROBE_CACHE", "FLINT_NATIVE_CACHE", "FLINT_HOST_MACROS",
+        &["FLINT_STORE", "FLINT_UPSTREAM_STORE", "FLINT_STORE_NO_CLONE", "FLINT_HOME", "FLINT_BACKEND", "FLINT_CARGO", "FLINT_RUSTC", "FLINT_THREADS", "FLINT_VERBOSE", "FLINT_KEY_TRACE", "FLINT_NO_PROBE_CACHE", "FLINT_NATIVE_CACHE", "FLINT_HOST_MACROS",
           "FLINT_POWER", "FLINT_JOBS", "FLINT_SCHEDULER", "FLINT_CODEGEN_THREADS", "FLINT_RELOCATE_WORKSPACE",
           "FLINT_STORE_VERIFY", "FLINT_ALLOW_UNTRUSTED_BACKEND",
           // Whether and how a whole build is replayed: what is compiled does not depend on it.
@@ -2289,9 +2289,8 @@ impl HostRecord {
         dir.join(".flint-host").join(lib)
     }
 
-    /// What flint wrote: the dylib rustc loads, or the library the
-    /// proc-macro links. Host code is compiled for this machine, and the
-    /// option is only for macOS hosts.
+    /// What flint wrote: the shared library rustc loads, or the library the
+    /// proc-macro links.
     fn artifact(&self) -> PathBuf {
         self.dir.join(format!("{}.{}", self.lib, if self.proc_macro { std::env::consts::DLL_EXTENSION } else { "rlib" }))
     }

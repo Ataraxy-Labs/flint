@@ -730,6 +730,10 @@ impl Manifest {
 
 pub struct Store {
     root: PathBuf,
+    /// Optional read-only upstream store (`FLINT_UPSTREAM_STORE`, e.g. a shared
+    /// host/CI/crates.io seed store). Blobs fetched from upstream are SHA-256
+    /// verified before being ingested locally.
+    upstream: Option<PathBuf>,
     /// `FLINT_STORE_VERIFY=1`: see [`Store::on_read_failure`].
     verify_reads: bool,
     /// Whether an `EXDEV` clone failure should record a session note suggesting
@@ -1404,12 +1408,28 @@ impl Store {
     /// The wrapper can read a store without creating its layout. Writers
     /// create only the directories they need, even on the first build.
     pub fn new(root: &Path) -> Store {
+        let local_root = root.join("v1");
+        let upstream = std::env::var_os("FLINT_UPSTREAM_STORE")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .map(|p| if p.file_name().is_some_and(|n| n == "v1") { p } else { p.join("v1") })
+            .filter(|p| *p != local_root);
         Store {
-            root: root.join("v1"),
+            root: local_root,
+            upstream,
             verify_reads: verify_on_read(),
             note_exdev: true,
             exdev_logged: AtomicBool::new(false),
         }
+    }
+
+    /// Attach a read-only upstream store root explicitly (used by tests and
+    /// callers overriding `FLINT_UPSTREAM_STORE`).
+    #[allow(dead_code)]
+    pub fn with_upstream(mut self, root: &Path) -> Self {
+        let up = if root.file_name().is_some_and(|n| n == "v1") { root.to_path_buf() } else { root.join("v1") };
+        self.upstream = (up != self.root).then_some(up);
+        self
     }
 
     /// Where the flint plugin keeps the objects of whole programs, by the
@@ -1458,7 +1478,36 @@ impl Store {
         self.root.join("packed").join(shard).join(sha)
     }
 
-    /// The verified content of the blob `sha`, from `blobs/` or `packed/`.
+    /// Fetch a blob from the read-only upstream store, verifying its SHA-256
+    /// (and optional size) before ingesting it into the local store.
+    fn upstream_blob_bytes(&self, sha: &str, size: Option<u64>) -> io::Result<Vec<u8>> {
+        let Some(up) = &self.upstream else {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no upstream store"));
+        };
+        if !valid_blob_id(sha) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad blob name"));
+        }
+        let shard = &sha[..2];
+        let mut bytes = Vec::new();
+        let plain = up.join("blobs").join(shard).join(sha);
+        match read_verified(&plain, sha, size, &mut bytes) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let packed = up.join("packed").join(shard).join(sha);
+                bytes = packed_bytes(&packed, sha, size)?;
+            }
+            Err(e) => return Err(e),
+        }
+        // Populate local store atomically so later lookups clone locally.
+        let dest = self.blob_path(sha);
+        if self.check_parent(&dest).is_ok() {
+            let _ = self.write_file(&dest, &bytes);
+        }
+        Ok(bytes)
+    }
+
+    /// The verified content of the blob `sha`, from `blobs/`, `packed/`, or
+    /// the read-only upstream store.
     fn blob_bytes(&self, sha: &str, size: Option<u64>) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
         match read_verified(&self.blob_path(sha), sha, size, &mut bytes) {
@@ -1466,7 +1515,11 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let packed = self.packed_path(sha);
                 self.check_parent(&packed)?;
-                packed_bytes(&packed, sha, size)
+                match packed_bytes(&packed, sha, size) {
+                    Ok(b) => Ok(b),
+                    Err(pe) if pe.kind() == io::ErrorKind::NotFound => self.upstream_blob_bytes(sha, size),
+                    Err(pe) => Err(pe),
+                }
             }
             Err(e) => Err(e),
         }
@@ -1786,11 +1839,18 @@ impl Store {
                         Ok(mut plain) => {
                             io::copy(&mut plain, &mut file)?;
                         }
-                        // Stored compressed. What is written here is verified again below, like a copy.
+                        // Stored compressed, or present in the upstream store.
                         Err(e) if e.kind() == io::ErrorKind::NotFound => {
                             let packed = self.packed_path(&output.sha);
                             self.check_parent(&packed)?;
-                            file.write_all(&packed_bytes(&packed, &output.sha, Some(output.size))?)?;
+                            let data = match packed_bytes(&packed, &output.sha, Some(output.size)) {
+                                Ok(b) => b,
+                                Err(pe) if pe.kind() == io::ErrorKind::NotFound => {
+                                    self.upstream_blob_bytes(&output.sha, Some(output.size))?
+                                }
+                                Err(pe) => return Err(pe),
+                            };
+                            file.write_all(&data)?;
                         }
                         Err(e) => return Err(e),
                     }
@@ -1834,18 +1894,25 @@ impl Store {
     }
 
     /// Read one manifest at a time so a hit stops I/O on older source revisions.
-    /// Only regular files with a valid key as their name are manifests.
+    /// Searches the local store first, then any configured read-only upstream
+    /// store (`FLINT_UPSTREAM_STORE`).
     pub fn manifests(&self, k1: &str) -> impl Iterator<Item = (PathBuf, Manifest)> {
-        let dir = valid_blob_id(k1).then(|| self.unit_dir(k1)).filter(|dir| self.check_dirs(dir).is_ok());
-        dir.and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().filter_map(|entry| {
-            let entry = entry.ok()?;
-            if !entry.file_name().to_str().is_some_and(valid_blob_id) || !entry.file_type().ok()?.is_file() {
-                return None;
-            }
-            let path = entry.path();
-            let manifest = Manifest::parse(&read_manifest_text(&path).ok()?)?;
-            Some((path, manifest))
-        })
+        let local_dir = valid_blob_id(k1).then(|| self.unit_dir(k1)).filter(|dir| self.check_dirs(dir).is_ok());
+        let up_dir = valid_blob_id(k1)
+            .then(|| self.upstream.as_ref().map(|u| u.join("units").join(&k1[..2]).join(k1)))
+            .flatten();
+        let read_dir = |dir: Option<PathBuf>| {
+            dir.and_then(|d| fs::read_dir(d).ok()).into_iter().flatten().filter_map(|entry| {
+                let entry = entry.ok()?;
+                if !entry.file_name().to_str().is_some_and(valid_blob_id) || !entry.file_type().ok()?.is_file() {
+                    return None;
+                }
+                let path = entry.path();
+                let manifest = Manifest::parse(&read_manifest_text(&path).ok()?)?;
+                Some((path, manifest))
+            })
+        };
+        read_dir(local_dir).chain(read_dir(up_dir))
     }
 
     pub fn write_manifest(&self, k1: &str, k2: &str, m: &Manifest) -> io::Result<()> {
@@ -3693,6 +3760,61 @@ mod tests {
         // Without __FLINT_SESSION, wrapper stderr is still completely empty.
         let stderr = run("no-session", None);
         assert!(stderr.is_empty(), "stderr without session must be empty: {stderr:?}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upstream_store_read_through_and_rejects_tampered_blob() {
+        let dir = test_dir("upstream-store");
+        let up_root = dir.join("upstream");
+        let local_root = dir.join("local");
+        let up = Store::open(&up_root).unwrap();
+        let local = Store::open(&local_root).unwrap().with_upstream(&up_root);
+
+        let payload = b"compiled crate artifact bytes";
+        let sha = up.ingest_bytes(payload).unwrap();
+        let empty = up.ingest_bytes(b"").unwrap();
+        let k1 = sha256::hex_of(b"unit-k1");
+        let k2 = sha256::hex_of(b"unit-k2");
+        let manifest = Manifest {
+            crate_name: "foo".into(),
+            outputs: vec![Output { rel: "libfoo.rlib".into(), sha: sha.clone(), size: payload.len() as u64, exec: false }],
+            stderr: empty.clone(),
+            stdout: empty,
+            ..Manifest::default()
+        };
+        up.write_manifest(&k1, &k2, &manifest).unwrap();
+
+        // Empty local store sees the upstream manifest and fetches + caches the verified blob.
+        let found: Vec<_> = local.manifests(&k1).collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1.outputs[0].sha, sha);
+
+        let dest = dir.join("out").join("libfoo.rlib");
+        let mut scratch = Vec::new();
+        let staged = local.stage_output(&manifest.outputs[0], dest.clone(), &mut scratch).unwrap();
+        staged.publish().unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), payload);
+        assert!(local.blob_path(&sha).exists(), "verified upstream blob should be populated locally");
+
+        // A tampered upstream blob must be rejected by SHA-256 verification and never ingested locally.
+        let bad_payload = b"other artifact bytes";
+        let bad_sha = up.ingest_bytes(bad_payload).unwrap();
+        let up_blob = up.blob_path(&bad_sha);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&up_blob, fs::Permissions::from_mode(0o600));
+        }
+        fs::write(&up_blob, b"TAMPERED BYTES!12345").unwrap();
+        let bad_out = Output { rel: "libbad.rlib".into(), sha: bad_sha.clone(), size: bad_payload.len() as u64, exec: false };
+        let bad_dest = dir.join("out").join("libbad.rlib");
+        let Err(err) = local.stage_output(&bad_out, bad_dest, &mut scratch) else {
+            panic!("tampered upstream blob must be rejected");
+        };
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(!local.blob_path(&bad_sha).exists(), "tampered upstream blob must never enter local store");
 
         let _ = fs::remove_dir_all(&dir);
     }
