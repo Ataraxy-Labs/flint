@@ -2533,28 +2533,26 @@ pub fn run_cargo(parsed: &CargoArgs, kind: Kind, install_bins: bool) -> CargoRun
     {
         eprintln!("{note}");
     }
-    // A successful build of a clean tree is kept for replay (see `replay.rs`). One that wrote nothing (cargo found it
-    // fresh) has its artifacts named by cargo: the same command with `--message-format=json`, still fresh.
+    // A successful build of a clean tree is kept for replay (see `replay.rs`), with the artifacts cargo names: the
+    // same command with `--message-format=json`, which finds everything fresh.
     if status.as_ref().is_ok_and(|s| s.success())
         && let Some(r) = &replay
-        && !r.record()
     {
-        let mut q = Command::new(cmd.get_program());
-        q.args(cmd.get_args()).arg("--message-format=json-render-diagnostics");
-        for (k, v) in cmd.get_envs() {
-            match v {
-                Some(v) => q.env(k, v),
-                None => q.env_remove(k),
-            };
-        }
-        if let Some(d) = cmd.get_current_dir() {
-            q.current_dir(d);
-        }
-        if let Ok(out) = q.stdin(Stdio::null()).stderr(Stdio::null()).output()
-            && out.status.success()
-        {
-            r.record_listed(&String::from_utf8_lossy(&out.stdout));
-        }
+        r.after_build(|| {
+            let mut q = Command::new(cmd.get_program());
+            q.args(cmd.get_args()).arg("--message-format=json-render-diagnostics");
+            for (k, v) in cmd.get_envs() {
+                match v {
+                    Some(v) => q.env(k, v),
+                    None => q.env_remove(k),
+                };
+            }
+            if let Some(d) = cmd.get_current_dir() {
+                q.current_dir(d);
+            }
+            let out = q.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+            out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        });
     }
     if let Some(path) = session {
         let _ = fs::remove_file(path);

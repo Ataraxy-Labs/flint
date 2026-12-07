@@ -78,17 +78,24 @@ pub struct Replay {
     bound_key: String,
     store_root: PathBuf,
     git_root: PathBuf,
+    /// Where relative paths in cargo's dep-info start.
+    ws_root: PathBuf,
     target_dir: PathBuf,
     profile_dir: PathBuf,
     profile: String,
-    start: SystemTime,
     quiet: bool,
     plan_ms: f64,
     /// How the tree was found clean, for `FLINT_REPLAY_TRACE`.
     clean_note: String,
     head: Option<String>,
-    /// The record of an earlier build with this key, if there is one.
-    found: Option<Record>,
+    /// The record of an earlier build with this key, and where it is, if there is one.
+    found: Option<(PathBuf, Record)>,
+}
+
+fn trace(msg: &str) {
+    if std::env::var_os("FLINT_REPLAY_TRACE").is_some() {
+        eprintln!("flint: replay: {msg}");
+    }
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
@@ -195,23 +202,37 @@ impl Replay {
             None => ws_root.join("target"),
         };
         let profile_dir = profile_dir(&target_dir, &parsed.profile, &parsed.targets)?;
-        // The edit loop: a target directory cargo has built in, with HEAD where the last build left it, has nothing to
-        // replay or record (the tree can only have changed by edits). No git process runs.
+        // A target directory that has built this commit goes to cargo, whatever it holds: an edit loop, a changed
+        // variable or a changed ignored file is cargo's to see, and cargo tracks them all. Replay is for a target that
+        // has not built this commit (a new checkout, `rm -rf target`, HEAD moved). No git process runs.
         let head = head_commit(cwd);
         let head_file = profile_dir.join(".flint-replay-head");
-        let fresh = !profile_dir.join(".fingerprint").exists();
-        if !fresh && head.is_some() && fs::read_to_string(&head_file).ok().as_deref() == head.as_deref() {
+        if head.is_some() && fs::read_to_string(&head_file).ok().as_deref() == head.as_deref() {
             return None;
         }
         // The commit names the tree (a second checkout of the same commit replays; two commits with one tree do not).
         let commit = head.clone()?;
         let git_root = cwd.ancestors().find(|d| d.join(".git").exists())?.canonicalize().ok()?;
+        let cwd_real = cwd.canonicalize().ok()?;
         let mut h = Sha256::new();
         h.field(FORMAT);
         h.field(&commit);
-        h.field(cwd.canonicalize().ok()?.strip_prefix(&git_root).ok()?.to_string_lossy().as_bytes());
-        for arg in &parsed.cargo {
+        h.field(cwd_real.strip_prefix(&git_root).ok()?.to_string_lossy().as_bytes());
+        // The lockfile names every dependency's version. Without one cargo resolves them again, perhaps to others; one
+        // git ignores is not in the commit, so its bytes are.
+        h.field("Cargo.lock");
+        h.update(&fs::read(ws_root.join("Cargo.lock")).ok()?);
+        let mut args = parsed.cargo.iter().map(String::as_str);
+        while let Some(arg) = args.next() {
             h.field(arg);
+            // `--config <file>`: what the file says, not only its name
+            let value = if arg == "--config" { args.clone().next() } else { arg.strip_prefix("--config=") };
+            if let Some(v) = value
+                && let Ok(text) = fs::read(cwd.join(v))
+            {
+                h.field("config file");
+                h.update(&text);
+            }
         }
         h.field(&parsed.profile);
         for t in &parsed.targets {
@@ -228,12 +249,15 @@ impl Replay {
             h.field(v.to_string_lossy().as_bytes());
         }
         let cargo_home = var("CARGO_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
-        // Config files inside the tree are in its id; the others are named by where they are.
-        let configs = cwd.ancestors().filter(|d| !d.starts_with(&git_root)).map(|d| d.join(".cargo")).chain(cargo_home.iter().cloned());
+        // Cargo's configuration from the invocation directory up and in $CARGO_HOME, by content (a file git ignores is
+        // not in the commit): inside the tree named by where in the tree, outside it by its path.
+        let configs = cwd_real.ancestors().map(|d| d.join(".cargo")).chain(cargo_home.iter().cloned());
         for dir in configs {
             for name in ["config.toml", "config"] {
-                if let Ok(text) = fs::read(dir.join(name)) {
-                    h.field(dir.join(name).to_string_lossy().as_bytes());
+                let path = dir.join(name);
+                if let Ok(text) = fs::read(&path) {
+                    let shown = path.strip_prefix(&git_root).map_or_else(|_| path.to_string_lossy().into_owned(), |r| format!("ws:{}", r.display()));
+                    h.field(shown.as_bytes());
                     h.update(&text);
                 }
             }
@@ -252,22 +276,25 @@ impl Replay {
             bound_key: b.hex(),
             store_root: store_root.to_path_buf(),
             git_root,
+            ws_root,
             target_dir,
             profile_dir,
             profile: parsed.profile.clone(),
-            start: SystemTime::now(),
             quiet: parsed.quiet,
             plan_ms: 0.0,
             clean_note: String::new(),
             head,
             found: None,
         };
-        replay.found = [&replay.key, &replay.bound_key].into_iter().find_map(|k| fs::read_to_string(replay.record_path(k)).ok()).and_then(|t| Record::parse(&t));
+        replay.found = [&replay.key, &replay.bound_key]
+            .into_iter()
+            .map(|k| replay.record_path(k))
+            .find_map(|p| fs::read_to_string(&p).ok().and_then(|t| Record::parse(&t)).map(|r| (p, r)));
         // Only a clean tree is replayed (and recorded): the commit then names every file the checkout holds, wherever
         // it is. A record names the commit's tree, which lets the index answer without starting git.
         let checked = Instant::now();
         let target_rel = real_path(&replay.target_dir).and_then(|t| t.strip_prefix(&replay.git_root).ok().map(|r| r.as_os_str().as_bytes().to_vec()));
-        let (verdict, hashed) = match (replay.found.as_ref().and_then(|r| r.tree.as_deref()), git_dir(cwd)) {
+        let (verdict, hashed) = match (replay.found.as_ref().and_then(|(_, r)| r.tree.as_deref()), git_dir(cwd)) {
             (Some(tree), Some(gd)) => crate::clean::check(&replay.git_root, &gd, tree, target_rel.as_slice()),
             _ => (Verdict::Unknown, 0),
         };
@@ -277,10 +304,8 @@ impl Replay {
             Verdict::Unknown => status_clean(&replay.git_root, target_rel.as_deref())?,
         };
         if !clean {
-            // the edit loop that follows has nothing to replay or record until HEAD moves
-            if !fresh {
-                let _ = fs::write(&head_file, &commit);
-            }
+            // the builds that follow at this commit (an edit loop) go to cargo without this check
+            let _ = fs::create_dir_all(&replay.profile_dir).and_then(|_| fs::write(&head_file, &commit));
             return None;
         }
         replay.clean_note = match verdict {
@@ -304,19 +329,31 @@ impl Replay {
     /// such build, or something the key cannot see has changed since: then cargo builds.
     pub fn try_replay(&self) -> Option<i32> {
         let t = Instant::now();
-        let rec = self.found.as_ref()?;
+        let (record_path, rec) = self.found.as_ref()?;
         for (name, value) in &rec.env {
             if std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()) != *value {
+                trace(&format!("not replayed: {name} differs from the recorded build"));
                 return None;
             }
         }
-        for (path, sha) in &rec.inputs {
+        for (path, recorded) in &rec.inputs {
             let real = match path.strip_prefix("ws:") {
                 Some(rel) => self.git_root.join(rel),
                 None => PathBuf::from(path),
             };
-            let now = file_sha(&real).unwrap_or_else(|_| "-".to_string());
-            if now != *sha {
+            if input_value(&real, &self.target_dir).as_ref() != Some(recorded) {
+                trace(&format!("not replayed: {} differs from the recorded build", real.display()));
+                return None;
+            }
+        }
+        // A blob that is not the size it was kept at is not the build's: build instead (`FLINT_STORE_VERIFY=1` also
+        // checks the content, as for the rest of the store).
+        for a in &rec.artifacts {
+            let blob = self.blob_path(&a.sha);
+            if fs::metadata(&blob).map(|m| m.len()).ok() != Some(a.size)
+                || (crate::store::verify_on_read() && file_sha(&blob).ok().as_deref() != Some(a.sha.as_str()))
+            {
+                trace(&format!("not replayed: {} is damaged", blob.display()));
                 return None;
             }
         }
@@ -325,8 +362,7 @@ impl Replay {
         for a in &rec.artifacts {
             let blob = self.blob_path(&a.sha);
             let dest = self.profile_dir.join(&a.rel);
-            let tmp = self.profile_dir.join(format!(".flint-replay-{}-{}", std::process::id(), a.rel));
-            let _ = fs::remove_file(&tmp);
+            let tmp = self.profile_dir.join(format!(".flint-replay-{}-{}-{}", std::process::id(), nonce(), a.rel));
             // A hard link to the read-only blob: nothing is copied, and a write through the link fails instead of
             // reaching the store (cargo removes an artifact before it replaces it). Across file systems, a copy.
             use std::os::unix::fs::PermissionsExt;
@@ -347,6 +383,11 @@ impl Replay {
                 return None;
             }
         }
+        // later builds at this commit go to cargo; the record was used now (`flint store gc` ages records by use)
+        if let Some(h) = &self.head {
+            let _ = fs::write(self.profile_dir.join(".flint-replay-head"), h);
+        }
+        let _ = fs::File::options().write(true).open(record_path).and_then(|f| f.set_modified(SystemTime::now()));
         if std::env::var_os("FLINT_REPLAY_TRACE").is_some() {
             eprintln!(
                 "flint: replay: plan {:.1} ms ({}), checks {:.1} ms, artifacts {:.1} ms",
@@ -367,74 +408,36 @@ impl Replay {
         Some(0)
     }
 
-    /// After a successful build: keep its artifacts and what to compare on replay. `Ok(false)` when the build wrote
-    /// no artifact (cargo found everything fresh): then [`Replay::record_listed`] takes the ones cargo names.
-    pub fn record(&self) -> bool {
+    /// After a successful build: the builds that follow at this commit go to cargo, and the build is kept for replay
+    /// with the artifacts cargo names. `list` runs the same command with `--message-format=json` (everything fresh
+    /// now) and returns what cargo printed. A build that replaced a record whose inputs differed records again: the
+    /// latest build of a key wins.
+    pub fn after_build(&self, list: impl FnOnce() -> Option<String>) {
         if let Some(h) = &self.head {
             let _ = fs::write(self.profile_dir.join(".flint-replay-head"), h);
         }
-        if self.record_path(&self.key).exists() || self.record_path(&self.bound_key).exists() {
-            return true;
-        }
         let t = Instant::now();
-        let written: Vec<String> = fs::read_dir(&self.profile_dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|t| t >= self.start)))
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| !n.starts_with('.') && !n.ends_with(".d"))
-            .collect();
-        if written.is_empty() {
-            return false;
+        let Some(json) = list() else { return trace("not recorded: cargo did not list the artifacts") };
+        let names = artifact_names(&json, &self.profile_dir);
+        if names.is_empty() {
+            return trace("not recorded: cargo named no artifact in the profile directory");
         }
-        self.keep(&written, t);
-        true
-    }
-
-    /// A build that wrote nothing: record the artifacts cargo lists for it (`--message-format=json` of the same
-    /// build, everything fresh), which cargo has just found up to date for this tree.
-    pub fn record_listed(&self, cargo_json: &str) {
-        let t = Instant::now();
-        let mut names = Vec::new();
-        for line in cargo_json.lines().filter(|l| l.contains("\"compiler-artifact\"")) {
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-            for f in v["filenames"].as_array().into_iter().flatten().filter_map(|f| f.as_str()) {
-                let p = Path::new(f);
-                if p.parent() == Some(self.profile_dir.as_path())
-                    && let Some(n) = p.file_name().and_then(|n| n.to_str())
-                    && !n.ends_with(".d")
-                    && !names.iter().any(|x: &String| x == n)
-                {
-                    names.push(n.to_string());
-                }
-            }
-        }
-        if !names.is_empty() {
-            self.keep(&names, t);
+        match self.keep(&names) {
+            Ok(()) => trace(&format!("recorded {} artifact(s) in {:.1} ms", names.len(), t.elapsed().as_secs_f64() * 1e3)),
+            Err(e) => trace(&format!("not recorded: {e}")),
         }
     }
 
-    fn keep(&self, names: &[String], t: Instant) {
-        if let Err(e) = self.try_keep(names) {
-            if std::env::var_os("FLINT_REPLAY_TRACE").is_some() {
-                eprintln!("flint: replay not recorded: {e}");
-            }
-        } else if std::env::var_os("FLINT_REPLAY_TRACE").is_some() {
-            eprintln!("flint: replay: recorded {} artifact(s) in {:.1} ms", names.len(), t.elapsed().as_secs_f64() * 1e3);
-        }
-    }
-
-    fn try_keep(&self, names: &[String]) -> io::Result<()> {
+    fn keep(&self, names: &[String]) -> Result<(), String> {
         let root = self.git_root.to_string_lossy().into_owned();
+        let (inputs, env) = self.unseen_inputs(names)?;
         let mut artifacts = Vec::new();
         let mut bound = false;
         for name in names {
-            let (out, has_root) = self.ingest(&self.profile_dir.join(name), name, root.as_bytes())?;
+            let (out, has_root) = self.ingest(&self.profile_dir.join(name), name, root.as_bytes()).map_err(|e| format!("{name}: {e}"))?;
             bound |= has_root;
             artifacts.push(out);
         }
-        let (inputs, env) = self.unseen_inputs()?;
         // the commit's tree, which a later checkout's index is compared with
         let tree = self
             .head
@@ -444,10 +447,15 @@ impl Replay {
             .filter(|t| is_oid(t));
         let rec = Record { tree, artifacts, inputs, env };
         let path = self.record_path(if bound { &self.bound_key } else { &self.key });
-        fs::create_dir_all(path.parent().unwrap())?;
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        fs::File::create(&tmp)?.write_all(rec.to_text().as_bytes())?;
-        fs::rename(&tmp, &path)
+        let write = || -> io::Result<()> {
+            crate::store::create_private_dir_all(path.parent().unwrap())?;
+            let tmp = path.with_extension(format!("tmp-{}-{}", std::process::id(), nonce()));
+            crate::store::create_private_file(&tmp)?.write_all(rec.to_text().as_bytes())?;
+            fs::rename(&tmp, &path).inspect_err(|_| {
+                let _ = fs::remove_file(&tmp);
+            })
+        };
+        write().map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// Keep one artifact as a read-only blob named by its content, in one pass over it: hash, copy, and look for the
@@ -457,113 +465,258 @@ impl Replay {
         let md = fs::metadata(path)?;
         let exec = md.permissions().mode() & 0o111 != 0;
         let dir = self.store_root.join("replay").join("blobs");
-        fs::create_dir_all(&dir)?;
-        let tmp = dir.join(format!(".in-{}-{name}", std::process::id()));
-        let _ = fs::remove_file(&tmp);
-        let mut src = fs::File::open(path)?;
-        let mut dst = fs::File::create(&tmp)?;
-        let mut h = Sha256::new();
-        let mut buf = vec![0u8; 1 << 20];
-        let mut edge: Vec<u8> = Vec::new();
-        let mut has_root = false;
-        loop {
-            let n = src.read(&mut buf)?;
-            if n == 0 {
-                break;
+        crate::store::create_private_dir_all(&dir)?;
+        let tmp = dir.join(format!(".in-{}-{}", std::process::id(), nonce()));
+        let mut dst = crate::store::create_private_file(&tmp)?;
+        let copied = (|| -> io::Result<(String, bool)> {
+            let mut src = fs::File::open(path)?;
+            let mut h = Sha256::new();
+            let mut buf = vec![0u8; 1 << 20];
+            let mut edge: Vec<u8> = Vec::new();
+            let mut has_root = false;
+            loop {
+                let n = src.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                let chunk = &buf[..n];
+                h.update(chunk);
+                dst.write_all(chunk)?;
+                if !has_root && !root.is_empty() {
+                    // across the previous chunk's end, then within this one
+                    edge.extend_from_slice(&chunk[..chunk.len().min(root.len() - 1)]);
+                    has_root = memchr::memmem::find(&edge, root).is_some() || memchr::memmem::find(chunk, root).is_some();
+                    edge.clear();
+                    edge.extend_from_slice(&chunk[chunk.len().saturating_sub(root.len() - 1)..]);
+                }
             }
-            let chunk = &buf[..n];
-            h.update(chunk);
-            dst.write_all(chunk)?;
-            if !has_root && !root.is_empty() {
-                // across the previous chunk's end, then within this one
-                edge.extend_from_slice(&chunk[..chunk.len().min(root.len() - 1)]);
-                has_root = memchr::memmem::find(&edge, root).is_some() || memchr::memmem::find(chunk, root).is_some();
-                edge.clear();
-                edge.extend_from_slice(&chunk[chunk.len().saturating_sub(root.len() - 1)..]);
-            }
-        }
+            Ok((h.hex(), has_root))
+        })();
         drop(dst);
-        let sha = h.hex();
+        let (sha, has_root) = copied.inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })?;
         let blob = self.blob_path(&sha);
         if blob.exists() {
             let _ = fs::remove_file(&tmp);
         } else {
-            fs::create_dir_all(blob.parent().unwrap())?;
+            crate::store::create_private_dir_all(blob.parent().unwrap())?;
             fs::set_permissions(&tmp, fs::Permissions::from_mode(if exec { 0o555 } else { 0o444 }))?;
             fs::rename(&tmp, &blob)?;
         }
         Ok((Output { rel: name.to_string(), sha, size: md.len(), exec }, has_root))
     }
 
-    /// What the key cannot see: files rustc read that git does not hold, paths build scripts watch outside the tree,
-    /// and environment variables build scripts or `env!` read.
-    fn unseen_inputs(&self) -> io::Result<(Vec<(String, String)>, Vec<(String, Option<String>)>)> {
-        let tracked: BTreeSet<String> = git(&self.git_root, &["ls-files", "-z"])
-            .map(|out| out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
-            .unwrap_or_default();
+    /// What the key cannot see, in every target layout cargo has used: the files the artifacts were built from that
+    /// git does not hold, and the environment variables the build read.
+    fn unseen_inputs(&self, names: &[String]) -> Result<(Vec<(String, String)>, Vec<(String, Option<String>)>), String> {
+        let tracked: std::collections::HashSet<Vec<u8>> = git(&self.git_root, &["ls-files", "-z"])
+            .ok_or("git ls-files failed")?
+            .split(|&b| b == 0)
+            .filter(|p| !p.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect();
+        // Files: cargo's dep-info beside each top-level artifact names every file it was built from, the files build
+        // scripts watch included, by absolute path. An artifact without one cannot be vouched for.
+        let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
+        for name in names {
+            let stem = Path::new(name).file_stem().ok_or("an artifact without a name")?;
+            let mut d = stem.to_os_string();
+            d.push(".d");
+            let text = fs::read_to_string(self.profile_dir.join(&d)).map_err(|e| format!("cargo's dep-info for {name}: {e}"))?;
+            for line in text.lines() {
+                let Some((_, deps)) = line.split_once(": ") else { continue };
+                for dep in split_deps(deps) {
+                    let dep = PathBuf::from(dep);
+                    if dep.is_absolute() {
+                        paths.insert(dep);
+                    } else if self.ws_root.join(&dep).exists() {
+                        paths.insert(self.ws_root.join(dep));
+                    } else {
+                        return Err(format!("{} in cargo's dep-info has no known base", dep.display()));
+                    }
+                }
+            }
+        }
+        // Variables: rustc's dep-info for each unit names those env! and option_env! read (deps/ in cargo's old
+        // layout, build/<package>/<hash>/out/ in the new one); build scripts name theirs with rerun-if-env-changed
+        // (build/<package>-<hash>/output, or build/<package>/<hash>/run/stdout). Names from stale units only make a
+        // replay more careful.
+        let mut env: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let mut keep_var = |name: &str| {
+            // what cargo or flint set comes from the manifests and the key
+            if !name.is_empty() && !name.starts_with("CARGO_") && !name.starts_with("__FLINT_") {
+                env.insert(name.to_string(), std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()));
+            }
+        };
+        let mut dirs = vec![self.profile_dir.clone()];
+        while let Some(dir) = dirs.pop() {
+            for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let Ok(ft) = e.file_type() else { continue };
+                let p = e.path();
+                if ft.is_dir() {
+                    if e.file_name() != "incremental" {
+                        dirs.push(p);
+                    }
+                    continue;
+                }
+                let script = (e.file_name() == "output" || e.file_name() == "stdout") && p.components().any(|c| c.as_os_str() == "build");
+                if !(script || p.extension().is_some_and(|x| x == "d")) {
+                    continue;
+                }
+                let Ok(text) = fs::read_to_string(&p) else { continue };
+                for line in text.lines() {
+                    if let Some(dep) = line.strip_prefix("# env-dep:") {
+                        keep_var(dep.split('=').next().unwrap_or_default());
+                    } else if let Some(name) = line.strip_prefix("cargo::rerun-if-env-changed=").or_else(|| line.strip_prefix("cargo:rerun-if-env-changed=")) {
+                        keep_var(name.trim());
+                    }
+                }
+            }
+        }
         let home = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
+        let target = real_path(&self.target_dir).unwrap_or_else(|| self.target_dir.clone());
         let immutable = |p: &Path| {
-            p.starts_with(&self.target_dir)
+            p.starts_with(&target)
                 || home.as_ref().is_some_and(|h| p.starts_with(h.join("registry")) || p.starts_with(h.join("git")))
                 || (p.components().any(|c| c.as_os_str() == "toolchains") && {
                     let s = p.to_string_lossy();
                     s.contains("/rustup/") || s.contains("/.rustup/")
                 })
         };
-        let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
-        let mut env: BTreeMap<String, Option<String>> = BTreeMap::new();
-        if let Ok(entries) = fs::read_dir(self.profile_dir.join("deps")) {
-            for e in entries.flatten() {
-                let p = e.path();
-                if p.extension().is_none_or(|x| x != "d") || e.metadata().is_ok_and(|m| m.modified().is_ok_and(|t| t < self.start)) {
-                    continue;
-                }
-                let Ok(text) = fs::read_to_string(&p) else { continue };
-                for line in text.lines() {
-                    if let Some(dep) = line.strip_prefix("# env-dep:") {
-                        let name = dep.split('=').next().unwrap_or_default();
-                        // what cargo sets comes from manifests the tree holds
-                        if !name.starts_with("CARGO_") && !name.is_empty() {
-                            env.insert(name.to_string(), std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()));
-                        }
-                    } else if let Some((_, deps)) = line.split_once(": ") {
-                        for d in split_deps(deps) {
-                            paths.insert(PathBuf::from(d));
-                        }
-                    }
-                }
-            }
-        }
-        if let Ok(entries) = fs::read_dir(self.profile_dir.join("build")) {
-            for e in entries.flatten() {
-                let Ok(text) = fs::read_to_string(e.path().join("output")) else { continue };
-                for line in text.lines() {
-                    let line = line.strip_prefix("cargo::").or_else(|| line.strip_prefix("cargo:")).unwrap_or_default();
-                    if let Some(name) = line.strip_prefix("rerun-if-env-changed=") {
-                        env.insert(name.to_string(), std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()));
-                    } else if let Some(path) = line.strip_prefix("rerun-if-changed=") {
-                        if Path::new(path).is_absolute() {
-                            paths.insert(PathBuf::from(path));
-                        }
-                    }
-                }
-            }
-        }
         let mut inputs = Vec::new();
         for p in paths {
-            if !p.is_absolute() || immutable(&p) || p.is_dir() {
+            let p = real_path(&p).unwrap_or(p);
+            if immutable(&p) {
                 continue;
             }
             let name = match p.strip_prefix(&self.git_root) {
-                Ok(rel) if tracked.contains(&rel.to_string_lossy().into_owned()) => continue,
+                Ok(rel) if tracked.contains(rel.as_os_str().as_bytes()) => continue,
                 Ok(rel) => format!("ws:{}", rel.display()),
                 Err(_) => p.to_string_lossy().into_owned(),
             };
-            let sha = file_sha(&p).unwrap_or_else(|_| "-".to_string());
-            inputs.push((name, sha));
+            let value = input_value(&p, &self.target_dir).ok_or_else(|| format!("cannot read {}", p.display()))?;
+            inputs.push((name, value));
         }
         Ok((inputs, env.into_iter().collect()))
     }
+}
+
+/// The artifacts cargo's JSON names in the profile directory (binaries, uplifted libraries; never dep-info).
+fn artifact_names(cargo_json: &str, profile_dir: &Path) -> Vec<String> {
+    let dir = profile_dir.canonicalize().unwrap_or_else(|_| profile_dir.to_path_buf());
+    let mut names = Vec::new();
+    for line in cargo_json.lines().filter(|l| l.contains("\"compiler-artifact\"")) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        for f in v["filenames"].as_array().into_iter().flatten().filter_map(|f| f.as_str()) {
+            let p = Path::new(f);
+            let parent = p.parent().map(|d| d.canonicalize().unwrap_or_else(|_| d.to_path_buf()));
+            if parent.as_deref() == Some(dir.as_path())
+                && let Some(n) = p.file_name().and_then(|n| n.to_str())
+                && !n.ends_with(".d")
+                && !n.starts_with('.')
+                && !names.iter().any(|x: &String| x == n)
+            {
+                names.push(n.to_string());
+            }
+        }
+    }
+    names
+}
+
+/// What an input is now: its content's SHA-256, `dir:` and a digest of everything under it, or `-` when there is
+/// nothing there. `None` when it cannot be read, or is a directory too large to hash on every replay.
+fn input_value(path: &Path, target_dir: &Path) -> Option<String> {
+    match fs::metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some("-".to_string()),
+        Err(_) => None,
+        Ok(md) if md.is_dir() => dir_digest(path, target_dir).map(|d| format!("dir:{d}")),
+        Ok(_) => file_sha(path).ok(),
+    }
+}
+
+/// Every name, link and file content under a directory (but a target directory and `.git`), in one digest.
+fn dir_digest(root: &Path, target_dir: &Path) -> Option<String> {
+    let mut entries: Vec<(PathBuf, String)> = Vec::new();
+    let mut dirs = vec![PathBuf::new()];
+    let mut bytes = 0u64;
+    while let Some(rel) = dirs.pop() {
+        for e in fs::read_dir(root.join(&rel)).ok()? {
+            let e = e.ok()?;
+            let rel = rel.join(e.file_name());
+            let full = root.join(&rel);
+            let ft = e.file_type().ok()?;
+            if ft.is_dir() {
+                if e.file_name() != ".git" && full != target_dir {
+                    dirs.push(rel.clone());
+                    entries.push((rel, "d".to_string()));
+                }
+            } else if ft.is_symlink() {
+                entries.push((rel, format!("l{}", fs::read_link(&full).ok()?.display())));
+            } else {
+                bytes += e.metadata().ok()?.len();
+                entries.push((rel, file_sha(&full).ok()?));
+            }
+            if entries.len() > 20_000 || bytes > 1 << 30 {
+                return None;
+            }
+        }
+    }
+    entries.sort();
+    let mut h = Sha256::new();
+    for (p, v) in &entries {
+        h.field(p.to_string_lossy().as_bytes());
+        h.field(v);
+    }
+    Some(h.hex())
+}
+
+/// A temporary name no other process picks.
+fn nonce() -> u128 {
+    SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
+}
+
+
+/// The replay part of a store, for `flint store verify` and `gc`: every record (where, when last used, size, and the
+/// blobs it names when it parses) and every blob (where, its name, when written, size). Temporary files left by a
+/// crash appear as blobs with an empty name, which no record names.
+pub(crate) struct Kept {
+    pub records: Vec<(PathBuf, SystemTime, u64, Option<Vec<String>>)>,
+    pub blobs: Vec<(PathBuf, String, SystemTime, u64)>,
+}
+
+pub(crate) fn kept(store_root: &Path) -> Kept {
+    let root = store_root.join("replay");
+    let mut kept = Kept { records: Vec::new(), blobs: Vec::new() };
+    let entries = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten().collect::<Vec<_>>();
+    for shard in entries(&root) {
+        let is_blobs = shard.file_name() == "blobs";
+        for sub in entries(&shard.path()) {
+            let files = if is_blobs && sub.file_type().is_ok_and(|t| t.is_dir()) { entries(&sub.path()) } else { vec![sub] };
+            for f in files {
+                let Ok(md) = f.metadata() else { continue };
+                if !md.is_file() {
+                    continue;
+                }
+                let (path, when, len) = (f.path(), md.modified().unwrap_or(SystemTime::UNIX_EPOCH), md.len());
+                let name = f.file_name().to_string_lossy().into_owned();
+                if is_blobs {
+                    kept.blobs.push((path, if crate::store::valid_blob_id(&name) { name } else { String::new() }, when, len));
+                } else if crate::store::valid_blob_id(&name) {
+                    let shas = fs::read_to_string(&path).ok().and_then(|t| Record::parse(&t)).map(|r| r.artifacts.into_iter().map(|a| a.sha).collect());
+                    kept.records.push((path, when, len, shas));
+                } else {
+                    kept.blobs.push((path, String::new(), when, len));
+                }
+            }
+        }
+    }
+    kept
+}
+
+/// Whether a blob still holds the content its name says.
+pub(crate) fn blob_intact(path: &Path, name: &str) -> io::Result<bool> {
+    file_sha(path).map(|sha| sha == name)
 }
 
 /// The paths of one dep-info line's right-hand side (`\ ` is a space inside a path).
@@ -637,12 +790,17 @@ impl Record {
                 ["tree", t] if is_oid(t) => rec.tree = Some(t.to_string()),
                 ["artifact", rel, sha, size, exec] => {
                     let rel = unesc(rel);
-                    if rel.contains('/') || rel.starts_with('.') {
+                    // a name inside the profile directory, and a blob name that cannot lead out of the store
+                    if rel.is_empty() || rel.contains('/') || rel.starts_with('.') || !crate::store::valid_blob_id(sha) {
                         return None;
                     }
                     rec.artifacts.push(Output { rel, sha: sha.to_string(), size: size.parse().ok()?, exec: *exec == "x" })
                 }
-                ["input", path, sha] => rec.inputs.push((unesc(path), sha.to_string())),
+                ["input", path, value]
+                    if *value == "-" || crate::store::valid_blob_id(value) || value.strip_prefix("dir:").is_some_and(crate::store::valid_blob_id) =>
+                {
+                    rec.inputs.push((unesc(path), value.to_string()))
+                }
                 ["env", name, value] => rec.env.push((unesc(name), value.strip_prefix('=').map(unesc))),
                 _ => return None,
             }
@@ -689,8 +847,14 @@ mod tests {
     }
 
     #[test]
-    fn a_record_never_writes_outside_the_profile_directory() {
+    fn a_record_never_writes_outside_the_profile_directory_or_reads_outside_the_store() {
         let text = format!("{FORMAT}\nartifact\t../escape\t{}\t1\tx\n", "ab".repeat(32));
+        assert_eq!(Record::parse(&text), None);
+        let text = format!("{FORMAT}\nartifact\tbin\t../../../../etc/{}\t1\tx\n", "ab".repeat(28));
+        assert_eq!(Record::parse(&text), None);
+        let text = format!("{FORMAT}\nartifact\tbin\t{}\t1\tx\ninput\tws:assets\tdir:{}\n", "ab".repeat(32), "cd".repeat(32));
+        assert!(Record::parse(&text).is_some());
+        let text = format!("{FORMAT}\nartifact\tbin\t{}\t1\tx\ninput\tws:assets\t../x\n", "ab".repeat(32));
         assert_eq!(Record::parse(&text), None);
     }
 
