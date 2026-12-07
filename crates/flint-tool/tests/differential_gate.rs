@@ -19,13 +19,21 @@ fn plugin_path() -> PathBuf {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_flint"));
     let dir = bin.parent().expect("flint binary has parent directory");
     let file = format!("librustc_codegen_flint.{}", env::consts::DLL_EXTENSION);
-    let candidate = dir.join(&file);
-    assert!(
-        candidate.exists(),
-        "backend plugin not found at {} (build `rustc_codegen_flint` with the same profile first)",
-        candidate.display()
+    let mut candidates = vec![dir.join(&file)];
+    if let Some(target_dir) = dir.parent() {
+        // When invoked via `cargo test --workspace` (debug profile), reuse an
+        // already-built release backend plugin if present (faster and avoids
+        // requiring a separate debug build of the dylib).
+        candidates.push(target_dir.join("release").join(&file));
+        candidates.push(target_dir.join("debug").join(&file));
+    }
+    if let Some(found) = candidates.iter().find(|p| p.exists()) {
+        return found.clone();
+    }
+    panic!(
+        "backend plugin not found at {} (build `rustc_codegen_flint` first)",
+        candidates[0].display()
     );
-    candidate
 }
 
 fn rustc_bin() -> String {
