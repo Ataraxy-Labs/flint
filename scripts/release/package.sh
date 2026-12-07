@@ -4,7 +4,7 @@
 #   backend/librustc_codegen_flint.{dylib,so}                       (stable 1.100.1 when STABLE_PLUGIN_DIR is set)
 #   backend/<nightly-toolchain>/librustc_codegen_flint.{dylib,so}   (nightly, when STABLE_PLUGIN_DIR is set)
 #   manifest.json    (version, channel, git sha, rustc toolchain(s), target)
-#   README.md, LICENSE* (when present)
+#   README.md, LICENSE*, THIRD-PARTY-NOTICES (when present)
 #
 #   TAG=v0.1.0 CHANNEL=stable TARGET=aarch64-apple-darwin \
 #   TARGET_DIR=target-release/release STABLE_PLUGIN_DIR=target-release-stable/release \
@@ -58,7 +58,7 @@ else
     PRIMARY_TOOLCHAIN=$NIGHTLY_TOOLCHAIN
     TOOLCHAINS_JSON="[\"$NIGHTLY_TOOLCHAIN\"]"
 fi
-for f in "$ROOT"/README.md "$ROOT"/LICENSE*; do
+for f in "$ROOT"/README.md "$ROOT"/LICENSE* "$ROOT"/THIRD-PARTY-NOTICES; do
     [ -f "$f" ] && cp "$f" "$STAGE/"
 done
 cat > "$STAGE/manifest.json" <<JSON
