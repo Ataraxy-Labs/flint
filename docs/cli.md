@@ -133,14 +133,19 @@ A build is replayed only when
   `--artifact-dir`, `--out-dir`, `-v` or `-Z`, with at most one `--target`, and no cargo configuration sets a target
   directory
 - the git work tree is clean, with no change and no untracked file (ignored files are fine)
+- the workspace has a `Cargo.lock` (an ignored one is part of the key by content)
 - this machine has a record for that key (records are not shared between machines)
+- the target directory has not built this commit already: once it has, every build goes to cargo, which sees edits, variables and ignored files itself
 
 Whether the work tree is clean is read from git's index. The files git cannot trust by their stat data (all of them,
 right after a checkout) are hashed on every core, and the tree they make is compared with the commit's. When the index
 cannot decide (submodules, a sparse or split index, an untracked or ignored file, end-of-line conversion), `git status`
 decides, and files git is told not to look at (`--assume-unchanged`, `--skip-worktree`) mean no replay. Edits never
 replay: a target directory that has already built the current commit skips the check without reading anything.
-`flint store gc` does not remove replay records yet.
+The files and variables a build read come from cargo's own dep-info and build script output, so build scripts must
+name the untracked files and variables they read (`rerun-if-changed`, `rerun-if-env-changed`), as cargo needs to
+rebuild correctly too. `flint store verify` checks replay blobs and records, and `flint store gc` removes records not
+used within `--older-than` (all of them with `--all`) and the blobs no record names.
 
 ## `flint du`
 

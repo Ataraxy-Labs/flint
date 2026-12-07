@@ -2070,6 +2070,27 @@ impl Store {
                 }
             }
         }
+        // Whole-build replay keeps its own records and blobs (see `replay.rs`).
+        // (beside `v1`, in the store's own directory)
+        let kept = crate::replay::kept(self.root.parent().unwrap_or(&self.root));
+        for (path, name, _, _) in &kept.blobs {
+            match crate::replay::blob_intact(path, name) {
+                Ok(true) => report.blobs_ok += 1,
+                Ok(false) => {
+                    report.blobs_bad += 1;
+                    flag(&mut report, path, "replay blob does not match its name");
+                }
+                Err(e) => unreadable(&mut report, path, &e),
+            }
+        }
+        for (path, _, _, shas) in &kept.records {
+            if shas.is_some() {
+                report.units_ok += 1;
+            } else {
+                report.units_bad += 1;
+                flag(&mut report, path, "replay record does not parse");
+            }
+        }
         report
     }
 
@@ -2293,6 +2314,34 @@ impl Store {
                 }
             }
             let _ = fs::remove_dir(&dir);
+        }
+        // Whole-build replay: a record ages from its last use (a replay touches it), and blobs no kept record names
+        // go once they are older than the grace a running build needs to write the record that names them.
+        let store_dir = self.root.parent().unwrap_or(&self.root);
+        let replay = crate::replay::kept(store_dir);
+        let mut named = std::collections::HashSet::new();
+        for (path, used, len, shas) in replay.records {
+            let age = now.duration_since(used).unwrap_or(Duration::ZERO);
+            if (opts.all || shas.is_none() || opts.older_than.is_some_and(|limit| age >= limit)) && fs::remove_file(&path).is_ok() {
+                report.units_removed += 1;
+                report.bytes_freed += len;
+            } else {
+                report.units_kept += 1;
+                report.bytes_left += len;
+                named.extend(shas.unwrap_or_default());
+            }
+        }
+        for (path, name, written, len) in replay.blobs {
+            let age = now.duration_since(written).unwrap_or(Duration::ZERO);
+            if !named.contains(&name) && (opts.all || age >= opts.blob_grace) && fs::remove_file(&path).is_ok() {
+                report.blobs_removed += 1;
+                report.bytes_freed += len;
+            } else {
+                report.bytes_left += len;
+            }
+        }
+        if opts.all {
+            let _ = fs::remove_dir_all(store_dir.join("replay"));
         }
         // Quarantined entries are kept for inspection, as long as old units.
         for entry in root_entries(&self.quarantine_dir()) {
