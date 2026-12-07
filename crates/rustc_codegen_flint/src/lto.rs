@@ -567,10 +567,20 @@ pub(crate) fn role(tcx: TyCtxt<'_>) -> Role {
     // What the boundaries name stays what it is for them: a root of the walk that selects bodies, and never made
     // local. Their objects then find every function and static they reference in the program's one module, and
     // the rest of the program is still optimized whole (one LLVM-compiled dependency used to turn the step off).
-    let boundary_names = if boundaries.is_empty() {
+    // What rustc's `symbols.o` names for an executable (every dependency's C-level and `#[used]` symbols: the
+    // `#[no_mangle]` functions that C or C++ inside an rlib calls, as V8 calls temporal_capi) must be defined,
+    // and global, in the program's one module. One the step pruned or made local sends the linker to the crate's
+    // own object for it, which defines everything else of that object a second time (deno's dcore: libm's statics).
+    let linked: Vec<String> = if dylib || cdylib {
+        Vec::new()
+    } else {
+        let info = rustc_codegen_ssa::CrateInfo::new(tcx, tcx.sess.target.cpu.to_string());
+        info.linked_symbols.get(&crate_type).into_iter().flatten().map(|(n, _)| crate::canonical_symbol_name(tcx, n).to_string()).collect()
+    };
+    let boundary_names = if boundaries.is_empty() && linked.is_empty() {
         None
     } else {
-        let mut names = Vec::new();
+        let mut names = linked;
         for (rlib, name) in &boundaries {
             match undefined_symbols(rlib, tcx.sess.target.is_like_darwin) {
                 Some(found) => names.extend(found),
@@ -589,7 +599,7 @@ pub(crate) fn role(tcx: TyCtxt<'_>) -> Role {
         && tcx.sess.opts.cg.link_dead_code != Some(true)
         && !tcx.sess.opts.unstable_opts.export_executable_symbols
         && tcx.sess.opts.cg.link_args.is_empty();
-    Role::Link { paths: deps, helpers, localize_statics: localize_statics && boundary_names.is_none(), exports: boundary_names }
+    Role::Link { paths: deps, helpers, localize_statics: localize_statics && boundaries.is_empty(), exports: boundary_names }
 }
 
 /// The names the objects of `rlib` reference and do not define (as the module spells them: without Mach-O's
