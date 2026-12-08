@@ -2212,10 +2212,42 @@ fn codegen_inline_asm<'tcx>(
             }
             return;
         }
-        _ => fx.tcx.dcx().span_fatal(
-            span,
-            format!("inline assembly is not supported by rustc_codegen_flint yet (template: `{}`)", text.trim()),
-        ),
+        _ => {
+            let mut preview = String::new();
+            let mut count = 0usize;
+            let mut pending_space = false;
+            let mut truncated = false;
+            for ch in text.trim().chars() {
+                if ch.is_whitespace() {
+                    if !preview.is_empty() {
+                        pending_space = true;
+                    }
+                    continue;
+                }
+                if pending_space {
+                    if count >= 120 {
+                        truncated = true;
+                        break;
+                    }
+                    preview.push(' ');
+                    count += 1;
+                    pending_space = false;
+                }
+                if count >= 120 {
+                    truncated = true;
+                    break;
+                }
+                preview.push(ch);
+                count += 1;
+            }
+            if truncated {
+                preview.push_str("...");
+            }
+            fx.tcx.dcx().span_fatal(
+                span,
+                format!("inline assembly is not supported by rustc_codegen_flint yet (template: `{preview}`)"),
+            )
+        }
     }
     for op in operands {
         match op {

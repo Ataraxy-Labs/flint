@@ -2243,11 +2243,49 @@ fn panic_message(stderr: &str) -> Option<String> {
     Some(format!("{} {msg}", at.trim()).trim_end().to_string())
 }
 
+/// Bound a recorded fallback reason to one concise line so huge diagnostics
+/// (such as multi-kilobyte inline assembly templates) do not flood stderr or
+/// marker files.
+fn truncate_reason(reason: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0usize;
+    let mut pending_space = false;
+    for ch in reason.chars() {
+        if ch.is_whitespace() || ch == '\\' {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if pending_space {
+            if count >= max_chars {
+                out.push_str("...");
+                return out;
+            }
+            out.push(' ');
+            count += 1;
+            pending_space = false;
+        }
+        if count >= max_chars {
+            out.push_str("...");
+            return out;
+        }
+        out.push(ch);
+        count += 1;
+    }
+    out
+}
+
 /// The reason recorded in an LLVM-only marker (`<crate>: <reason>`).
 fn marker_reason(marker: &Path) -> String {
     let text = fs::read_to_string(marker).unwrap_or_default();
     let line = text.lines().next().unwrap_or("");
-    line.split_once(": ").map_or(line, |(_, r)| r).to_string()
+    let reason = line.split_once(": ").map_or(line, |(_, r)| r);
+    if reason.chars().count() > 300 {
+        truncate_reason(reason, 300)
+    } else {
+        reason.to_string()
+    }
 }
 
 /// A unit compiled with flint failed. If the backend is to blame (an
@@ -2278,7 +2316,7 @@ fn note_backend_failure(ctx: &Ctx, inv: &Invocation, marker: &Path, code: Option
     };
     // The assembler's own messages follow on the next lines: the fallback line says which crate and why, not all of it.
     let reason = if reason.contains(ASSEMBLER_FAILED) { "the system assembler rejected its assembly".to_string() } else { reason };
-    let reason = reason.replace(['\t', '\n', '\\'], " ");
+    let reason = truncate_reason(&reason, 300);
     let _ = fs::create_dir_all(marker.parent().unwrap());
     if fs::write(marker, format!("{}: {reason}\n", inv.crate_name)).is_ok() {
         session_log(ctx, "fallback", inv, 0, 0, &reason);
@@ -3862,6 +3900,24 @@ mod tests {
         assert!(reason.starts_with("the backend panicked at crates/flint-opt/src/lib.rs:390:13: flint-opt: pass `jump_thread`"), "{reason}");
         let log = fs::read_to_string(&session).unwrap();
         assert_eq!(log, format!("fallback\tfoo\t0\t0\t{reason}\n"));
+
+        // Large non-panic diagnostics (e.g. huge inline assembly templates) are bounded too.
+        let mut f2 = Fixture::new("long-asm-reason");
+        let session2 = f2.dir.join("session");
+        fs::File::create_new(&session2).unwrap();
+        f2.ctx.session = Some(session2.clone());
+        let cmd2 = f2.cmdline();
+        let inv2 = parse_invocation(&cmd2).unwrap();
+        let marker2 = llvm_only_marker(&f2.ctx, &inv2);
+        let huge_asm = "sub             sp, sp, #64\n".repeat(500);
+        let json_err = format!(
+            "{{\"$message_type\":\"diagnostic\",\"message\":\"inline assembly is not supported by rustc_codegen_flint yet (template: `{}`)\"}}\n",
+            huge_asm.replace('\n', "\\n")
+        );
+        note_backend_failure(&f2.ctx, &inv2, &marker2, Some(1), json_err.as_bytes());
+        let reason2 = marker_reason(&marker2);
+        assert!(reason2.starts_with("inline assembly is not supported by rustc_codegen_flint yet (template: `sub sp, sp, #64"), "{reason2}");
+        assert!(reason2.ends_with("...") && reason2.chars().count() <= 303 && !reason2.contains('\n'), "{reason2}");
     }
 
     #[test]
