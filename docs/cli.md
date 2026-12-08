@@ -12,7 +12,7 @@
 | Cargo command | What `flint` adds |
 |---|---|
 | `build`, `run`, `rustc`, `install` | flint backend, shared store, parallel frontend (`-Zthreads`) |
-| `test`, `bench` | flint backend (`panic=unwind`, so harnesses catch panics), store, parallel frontend |
+| `test`, `bench`, `nextest run\|bench\|list\|archive` | flint backend (`panic=unwind`, so harnesses catch panics), store, parallel frontend |
 | `check`, `clippy` | Store and parallel frontend (no machine code is generated) |
 | `doc`, `rustdoc`, `fix`, `package`, `publish` | Store and parallel frontend (rustdoc's own work is not cached) |
 | everything else: `clean`, `fmt`, `metadata`, `tree`, `add`, `update`, `new`, `vendor`, aliases, `cargo-*` plugins | Passed to `cargo` unchanged |

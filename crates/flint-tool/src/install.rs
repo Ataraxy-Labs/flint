@@ -606,6 +606,7 @@ pub fn run(parsed: &CargoArgs) -> Option<i32> {
     let build = CargoArgs {
         toolchain: parsed.toolchain.clone(),
         subcommand: Some("build".into()),
+        nextest_subcommand: None,
         cargo: plan.build.clone(),
         llvm: parsed.llvm,
         unwind: parsed.unwind,

@@ -43,7 +43,7 @@ use std::process::{Command, ExitCode};
 fn usage() -> ExitCode {
     eprintln!(
         "flint: cargo, with an LLVM-free backend and a shared build store\n\n\
-         usage:\n  flint build | run | test | check | install | doc | clippy ... [cargo args]\n\
+         usage:\n  flint build | run | test | nextest | check | install | doc | clippy ... [cargo args]\n\
          \x20     --llvm       compile with LLVM instead of the flint backend\n\
          \x20     --unwind     compile the units without panic=abort with flint too (the default\n\
          \x20                  unless the profile says panic = \"abort\")\n\

@@ -1208,22 +1208,12 @@ fn mentioned_files<'a>(value: &'a str, cwd: &'a Path) -> impl Iterator<Item = Pa
         .map(|(p, _)| p)
 }
 
-/// A file named by a flag, by content; a library search directory by its listing (name, kind, size and time of each
-/// entry), which changes when a library in it is replaced.
+/// A file named by a flag, by content; a library search directory the way
+/// `-L native=` directories outside the target are keyed: a flat directory of
+/// archives by their bytes, anything else (an SDK, `/opt/homebrew/lib`) left
+/// to rustc on each build instead of read in full on every invocation.
 fn input_sha(path: &Path) -> Option<String> {
-    if !path.is_dir() {
-        return file_sha(path);
-    }
-    let mut entries: Vec<String> = fs::read_dir(path)
-        .ok()?
-        .flatten()
-        .map(|e| {
-            let md = e.metadata().ok();
-            format!("{:?}\t{:?}\t{:?}\t{:?}", e.file_name(), md.as_ref().map(|m| m.is_dir()), md.as_ref().map(|m| m.len()), md.and_then(|m| m.modified().ok()))
-        })
-        .collect();
-    entries.sort();
-    Some(sha256::hex_of(entries.join("\n").as_bytes()))
+    if path.is_dir() { external_archive_dir(path) } else { file_sha(path) }
 }
 
 fn msvc_definition_file(arg: &str) -> Option<&str> {
@@ -2243,11 +2233,49 @@ fn panic_message(stderr: &str) -> Option<String> {
     Some(format!("{} {msg}", at.trim()).trim_end().to_string())
 }
 
+/// Bound a recorded fallback reason to one concise line so huge diagnostics
+/// (such as multi-kilobyte inline assembly templates) do not flood stderr or
+/// marker files.
+fn truncate_reason(reason: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0usize;
+    let mut pending_space = false;
+    for ch in reason.chars() {
+        if ch.is_whitespace() || ch == '\\' {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if pending_space {
+            if count >= max_chars {
+                out.push_str("...");
+                return out;
+            }
+            out.push(' ');
+            count += 1;
+            pending_space = false;
+        }
+        if count >= max_chars {
+            out.push_str("...");
+            return out;
+        }
+        out.push(ch);
+        count += 1;
+    }
+    out
+}
+
 /// The reason recorded in an LLVM-only marker (`<crate>: <reason>`).
 fn marker_reason(marker: &Path) -> String {
     let text = fs::read_to_string(marker).unwrap_or_default();
     let line = text.lines().next().unwrap_or("");
-    line.split_once(": ").map_or(line, |(_, r)| r).to_string()
+    let reason = line.split_once(": ").map_or(line, |(_, r)| r);
+    if reason.chars().count() > 300 {
+        truncate_reason(reason, 300)
+    } else {
+        reason.to_string()
+    }
 }
 
 /// A unit compiled with flint failed. If the backend is to blame (an
@@ -2278,7 +2306,7 @@ fn note_backend_failure(ctx: &Ctx, inv: &Invocation, marker: &Path, code: Option
     };
     // The assembler's own messages follow on the next lines: the fallback line says which crate and why, not all of it.
     let reason = if reason.contains(ASSEMBLER_FAILED) { "the system assembler rejected its assembly".to_string() } else { reason };
-    let reason = reason.replace(['\t', '\n', '\\'], " ");
+    let reason = truncate_reason(&reason, 300);
     let _ = fs::create_dir_all(marker.parent().unwrap());
     if fs::write(marker, format!("{}: {reason}\n", inv.crate_name)).is_ok() {
         session_log(ctx, "fallback", inv, 0, 0, &reason);
@@ -3862,6 +3890,24 @@ mod tests {
         assert!(reason.starts_with("the backend panicked at crates/flint-opt/src/lib.rs:390:13: flint-opt: pass `jump_thread`"), "{reason}");
         let log = fs::read_to_string(&session).unwrap();
         assert_eq!(log, format!("fallback\tfoo\t0\t0\t{reason}\n"));
+
+        // Large non-panic diagnostics (e.g. huge inline assembly templates) are bounded too.
+        let mut f2 = Fixture::new("long-asm-reason");
+        let session2 = f2.dir.join("session");
+        fs::File::create_new(&session2).unwrap();
+        f2.ctx.session = Some(session2.clone());
+        let cmd2 = f2.cmdline();
+        let inv2 = parse_invocation(&cmd2).unwrap();
+        let marker2 = llvm_only_marker(&f2.ctx, &inv2);
+        let huge_asm = "sub             sp, sp, #64\n".repeat(500);
+        let json_err = format!(
+            "{{\"$message_type\":\"diagnostic\",\"message\":\"inline assembly is not supported by rustc_codegen_flint yet (template: `{}`)\"}}\n",
+            huge_asm.replace('\n', "\\n")
+        );
+        note_backend_failure(&f2.ctx, &inv2, &marker2, Some(1), json_err.as_bytes());
+        let reason2 = marker_reason(&marker2);
+        assert!(reason2.starts_with("inline assembly is not supported by rustc_codegen_flint yet (template: `sub sp, sp, #64"), "{reason2}");
+        assert!(reason2.ends_with("...") && reason2.chars().count() <= 303 && !reason2.contains('\n'), "{reason2}");
     }
 
     #[test]
@@ -4594,6 +4640,28 @@ mod tests {
         assert_eq!(extern_id(&dep), raw);
         fs::write(id_file(&dep), format!("1\t{}\tlegacy\t1\n", stamp(&metadata))).unwrap();
         assert_eq!(extern_id(&dep), raw);
+    }
+
+    #[test]
+    fn linker_search_directories_are_keyed_by_library_bytes() {
+        let f = Fixture::new("link-search-dir-bytes");
+        let native = f.dir.join("native");
+        fs::create_dir(&native).unwrap();
+        let library = native.join("libanswer.a");
+        fs::write(&library, b"!<arch>\nold!").unwrap();
+        let cmd = format!("{} -C link-arg=-L{}", f.cmdline(), native.display());
+        let inv = parse_invocation(&cmd).unwrap();
+        let key = || level1_key(&f.ctx, &inv, f.dir.to_str().unwrap(), &f.paths, &f.env, &[], false).0;
+        let original = key();
+
+        // Replacing a library can preserve both fields the directory listing
+        // used to hash. Its new bytes must still select another unit.
+        let mtime = library.metadata().unwrap().modified().unwrap();
+        fs::write(&library, b"!<arch>\nnew!").unwrap();
+        fs::OpenOptions::new().write(true).open(&library).unwrap().set_modified(mtime).unwrap();
+        assert_eq!(library.metadata().unwrap().len(), 12);
+        assert_eq!(library.metadata().unwrap().modified().unwrap(), mtime);
+        assert_ne!(key(), original);
     }
 
     #[test]
