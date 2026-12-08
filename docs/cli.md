@@ -125,7 +125,8 @@ When this machine has already built a commit with `flint build`, building the sa
 record lives in the store under `replay/`, keyed by the commit, the arguments, the toolchain, flint itself, the cargo
 configuration outside the tree and the environment variables that shape a build. What the key cannot see is recorded
 too and checked again before every replay: the files rustc read that git does not hold, the paths and variables build
-scripts watch, and `env!` reads.
+scripts watch, and `env!` reads. A record whose build read a file outside the tree is bound to its checkout: another
+checkout at another path may read another file through the same relative name.
 
 A build is replayed only when
 

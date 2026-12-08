@@ -495,6 +495,11 @@ impl Replay {
             bound |= has_root;
             artifacts.push(out);
         }
+        // An input outside the tree is named by its absolute path. Another checkout at
+        // another path may read another file through the same relative name (an
+        // `include_str!` beside the tree, a path dependency), so the record is only
+        // good where it was made.
+        bound |= inputs.iter().any(|(path, _)| !path.starts_with("ws:") && !path.starts_with("git:"));
         // the commit's tree, which a later checkout's index is compared with
         let tree = self
             .head
@@ -932,6 +937,54 @@ mod tests {
         assert!(Record::parse(&text).is_some());
         let text = format!("{FORMAT}\nartifact\tbin\t{}\t1\tx\ninput\tws:assets\t../x\n", "ab".repeat(32));
         assert_eq!(Record::parse(&text), None);
+    }
+
+    /// A record whose build read a file outside the tree is bound to its checkout: another
+    /// checkout at another path may read another file through the same relative name.
+    #[test]
+    fn a_record_that_read_a_file_outside_the_tree_is_bound_to_its_checkout() {
+        let dir = std::env::temp_dir().join(format!("flint-replay-bound-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git").arg("-C").arg(&repo).args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1")
+                .output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        };
+        git(&["init", "-q", "-b", "main"]);
+        fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
+        let head = String::from_utf8(git(&["rev-parse", "HEAD"])).unwrap().trim().to_string();
+        let profile = repo.join("target/debug");
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(profile.join("app"), b"binary").unwrap();
+        let outside = dir.join("shared.txt");
+        fs::write(&outside, "one").unwrap();
+        let dep = format!("app: {}/src/main.rs {}\n", repo.display(), outside.display());
+        fs::write(profile.join("app.d"), dep).unwrap();
+        let replay = Replay {
+            key: "a".repeat(64),
+            bound_key: "b".repeat(64),
+            store_root: dir.join("store"),
+            git_root: repo.clone(),
+            ws_root: repo.clone(),
+            target_dir: repo.join("target"),
+            profile_dir: profile,
+            profile: "dev".into(),
+            quiet: true,
+            plan_ms: 0.0,
+            clean_note: String::new(),
+            head: Some(head),
+            found: None,
+        };
+        replay.keep(&["app".to_string()]).unwrap();
+        assert!(replay.record_path(&replay.bound_key).exists());
+        assert!(!replay.record_path(&replay.key).exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Two worktrees at one commit stand at the same place for a version script; a new tag, or the branch when a
