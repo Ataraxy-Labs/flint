@@ -135,6 +135,9 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
     let mut out = CargoArgs { profile: "dev".into(), ..CargoArgs::default() };
     let mut args = args;
     let mut install_path = None;
+    // An explicit --profile (or nextest's --cargo-profile) wins over the
+    // default profile of the command.
+    let mut profile_given = false;
     if let Some(t) = args.first().and_then(|a| a.strip_prefix('+')) {
         out.toolchain = Some(t.to_string());
         args = &args[1..];
@@ -210,6 +213,7 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
                         out.profile = "release".into();
                     } else if let Some(p) = value_of("--cargo-profile", &mut i) {
                         out.profile = p;
+                        profile_given = true;
                     } else if let Some(t) = value_of("--target", &mut i) {
                         out.targets.push(t);
                     } else if let Some(j) = value_of("--build-jobs", &mut i) {
@@ -219,6 +223,7 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
                     out.profile = "release".into();
                 } else if let Some(p) = value_of("--profile", &mut i) {
                     out.profile = p;
+                    profile_given = true;
                 } else if let Some(t) = value_of("--target", &mut i) {
                     out.targets.push(t);
                 } else if let Some(j) = value_of("--jobs", &mut i).or_else(|| value_of("-j", &mut i)) {
@@ -237,7 +242,7 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
         }
     }
     if matches!(out.subcommand.as_deref(), Some("install")) {
-        if out.profile == "dev" {
+        if out.profile == "dev" && !profile_given {
             out.profile = "release".into();
         }
         if out.cargo.iter().any(|a| a == "--debug") {
@@ -245,12 +250,13 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
         }
         out.project = install_path;
     }
-    if matches!(out.subcommand.as_deref(), Some("bench")) && out.profile == "dev" {
+    if matches!(out.subcommand.as_deref(), Some("bench")) && out.profile == "dev" && !profile_given {
         out.profile = "bench".into();
     }
     if out.subcommand.as_deref() == Some("nextest")
         && matches!(out.nextest_subcommand.as_deref(), Some("bench" | "b"))
         && out.profile == "dev"
+        && !profile_given
     {
         out.profile = "bench".into();
     }
@@ -3871,6 +3877,24 @@ mod tests {
             assert_eq!(parse(&format!("build {flag}")).project.as_deref(), Some(Path::new("sub")), "{flag}");
         }
         assert_eq!(parse("build --path x").project, None);
+    }
+
+    #[test]
+    fn an_explicit_profile_is_not_replaced_by_a_command_default() {
+        // `cargo install` builds the release profile by default, and
+        // `cargo bench` the bench profile; `--profile` says otherwise.
+        assert_eq!(parse("install ripgrep").profile, "release");
+        assert_eq!(parse("install ripgrep --profile dev").profile, "dev");
+        assert_eq!(parse("install ripgrep --profile=dev").profile, "dev");
+        assert_eq!(parse("install ripgrep --debug").profile, "dev");
+        assert_eq!(parse("bench").profile, "bench");
+        assert_eq!(parse("bench --profile dev").profile, "dev");
+        assert_eq!(parse("bench --profile=dev").profile, "dev");
+        assert_eq!(parse("nextest bench").profile, "bench");
+        assert_eq!(parse("nextest bench --cargo-profile dev").profile, "dev");
+        // nextest's own --profile/-P selects a nextest profile, not a cargo one.
+        assert_eq!(parse("nextest bench --profile dev").profile, "bench");
+        assert_eq!(parse("nextest bench -P dev").profile, "bench");
     }
 
     #[test]
