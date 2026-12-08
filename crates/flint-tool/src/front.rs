@@ -1610,7 +1610,11 @@ fn build_std_args(parsed: &CargoArgs, tc: &Toolchain, targets: &[String]) -> Res
     if !matches!(parsed.subcommand.as_deref(), Some("build" | "b" | "run" | "r")) {
         return Err("only for `build` and `run`".into());
     }
-    if parsed.cargo.iter().any(|a| a.starts_with("-Zbuild-std") || a == "build-std") {
+    // The user's own list decides what is built, whether it is written
+    // `-Zbuild-std=...` or `-Z build-std=...`.
+    if parsed.cargo.iter().any(|a| a.starts_with("-Zbuild-std"))
+        || parsed.cargo.windows(2).any(|w| w[0] == "-Z" && w[1].starts_with("build-std"))
+    {
         return Ok(parsed.cargo.clone());
     }
     let sysroot = tc.rustc.parent().and_then(Path::parent).unwrap_or(Path::new(""));
@@ -3954,6 +3958,10 @@ mod tests {
             "run --target aarch64-apple-darwin -Zbuild-std=std,panic_unwind,panic_abort -- --flag x"
         );
         assert_eq!(args("build -Zbuild-std=core --target x").unwrap(), "build -Zbuild-std=core --target x");
+        // The same list written with a separate `-Z` is the user's too.
+        assert_eq!(args("build -Z build-std=core --target x").unwrap(), "build -Z build-std=core --target x");
+        assert_eq!(args("build -Z build-std=core").unwrap(), "build -Z build-std=core");
+        assert_eq!(args("build -Z build-std --target x").unwrap(), "build -Z build-std --target x");
         let wasm = build_std_args(&parse("build --release"), &tc, &["wasm32-wasip1".into()]).unwrap();
         assert_eq!(wasm.join(" "), "build --release -Zbuild-std=std,panic_abort");
         // No `-Zbuild-std` list fits wasm32 and a native target at once:
