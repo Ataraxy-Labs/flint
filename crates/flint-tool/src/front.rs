@@ -72,6 +72,22 @@ pub fn kind_of(subcommand: &str) -> Kind {
     }
 }
 
+/// How `flint` treats a parsed cargo command line.
+///
+/// `cargo nextest` compiles test/bench targets via Cargo for `run`/`r`,
+/// `bench`/`b`, `list`, and `archive`; its non-building subcommands
+/// (`show-config`, `self`, `help`, `--help`, ...) stay plain pass-throughs.
+pub fn command_kind(parsed: &CargoArgs) -> Kind {
+    match parsed.subcommand.as_deref() {
+        Some("nextest") => match parsed.nextest_subcommand.as_deref() {
+            Some("run" | "r" | "bench" | "b" | "list" | "archive") => Kind::Tests,
+            _ => Kind::Plain,
+        },
+        Some(sub) => kind_of(sub),
+        None => Kind::Plain,
+    }
+}
+
 /// Global options affecting Cargo configuration discovery.
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
 pub struct ConfigArgs {
@@ -86,6 +102,8 @@ pub struct ConfigArgs {
 pub struct CargoArgs {
     pub toolchain: Option<String>,
     pub subcommand: Option<String>,
+    /// For `cargo nextest <subcommand>`, the nested subcommand (`run`, `list`, ...).
+    pub nextest_subcommand: Option<String>,
     /// Everything for cargo, in order, without flint's own flags.
     pub cargo: Vec<String>,
     pub llvm: bool,
@@ -173,6 +191,30 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
                         out.subcommand = Some(a.to_string());
                         out.subcommand_at = out.cargo.len();
                     }
+                } else if out.subcommand.as_deref() == Some("nextest") {
+                    if let Some(m) = value_of("--manifest-path", &mut i) {
+                        out.project = Path::new(&m).parent().map(Path::to_path_buf);
+                    } else if value_of("--profile", &mut i).or_else(|| value_of("-P", &mut i)).is_some()
+                        || value_of("--color", &mut i).is_some()
+                        || value_of("--config-file", &mut i).is_some()
+                        || value_of("--tool-config-file", &mut i).is_some()
+                        || value_of("--user-config-file", &mut i).is_some()
+                    {
+                        // Nextest config options (including `-P`/`--profile`, which selects a
+                        // nextest profile rather than a Cargo build profile).
+                    } else if out.nextest_subcommand.is_none() {
+                        if !a.starts_with('-') {
+                            out.nextest_subcommand = Some(a.to_string());
+                        }
+                    } else if a == "--release" || a == "-r" {
+                        out.profile = "release".into();
+                    } else if let Some(p) = value_of("--cargo-profile", &mut i) {
+                        out.profile = p;
+                    } else if let Some(t) = value_of("--target", &mut i) {
+                        out.targets.push(t);
+                    } else if let Some(j) = value_of("--build-jobs", &mut i) {
+                        out.jobs = Some(j);
+                    }
                 } else if a == "--release" || a == "-r" {
                     out.profile = "release".into();
                 } else if let Some(p) = value_of("--profile", &mut i) {
@@ -204,6 +246,12 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
         out.project = install_path;
     }
     if matches!(out.subcommand.as_deref(), Some("bench")) && out.profile == "dev" {
+        out.profile = "bench".into();
+    }
+    if out.subcommand.as_deref() == Some("nextest")
+        && matches!(out.nextest_subcommand.as_deref(), Some("bench" | "b"))
+        && out.profile == "dev"
+    {
         out.profile = "bench".into();
     }
     out
@@ -1690,7 +1738,7 @@ pub fn cargo(args: &[String]) -> i32 {
 pub fn cargo_with(args: &[String], timings_log: Option<&Path>) -> i32 {
     let mut parsed = parse_cargo_args(args);
     parsed.timings_log = timings_log.map(Path::to_path_buf);
-    let kind = parsed.subcommand.as_deref().map_or(Kind::Plain, kind_of);
+    let kind = command_kind(&parsed);
     if kind == Kind::Plain {
         // Nothing to accelerate: this is exactly `cargo <args>`.
         // (With every argument as given: `--llvm` may mean something to a
@@ -2317,9 +2365,16 @@ pub fn run_cargo(parsed: &CargoArgs, kind: Kind, install_bins: bool) -> CargoRun
         }
     }
     if jobs.forward {
-        // Right after the subcommand: what follows can be the program's.
-        let at = parsed.subcommand_at + 1;
-        cargo_args.splice(at..at, ["-j".to_string(), jobs.count.to_string()]);
+        if parsed.subcommand.as_deref() == Some("nextest") {
+            // `cargo nextest` uses `-j` for test threads; forward build jobs via
+            // Cargo's environment variable so `run`, `bench`, `list`, `archive`,
+            // and `--archive-file` all work.
+            cmd.env("CARGO_BUILD_JOBS", jobs.count.to_string());
+        } else {
+            // Right after the subcommand: what follows can be the program's.
+            let at = parsed.subcommand_at + 1;
+            cargo_args.splice(at..at, ["-j".to_string(), jobs.count.to_string()]);
+        }
     }
     cmd.args(&cargo_args);
     // Workspace crates are shared between checkouts (see `wrapper.rs`,
@@ -2336,7 +2391,7 @@ pub fn run_cargo(parsed: &CargoArgs, kind: Kind, install_bins: bool) -> CargoRun
     if relocate && !parsed.no_store {
         let start = parsed.project.as_ref().map_or_else(|| cwd.clone(), |p| cwd.join(p));
         if let Some(root) = workspace_root(&start) {
-            let builds = matches!(parsed.subcommand.as_deref(), Some("build" | "b" | "run" | "r" | "test" | "t"));
+            let builds = matches!(parsed.subcommand.as_deref(), Some("build" | "b" | "run" | "r" | "test" | "t" | "nextest"));
             let chosen = ["CARGO_INCREMENTAL", "CARGO_BUILD_INCREMENTAL"].iter().any(|v| std::env::var_os(v).is_some());
             if builds && !chosen && cold_target(parsed, &cwd, &root) {
                 cmd.env("__FLINT_COLD_TARGET", "1");
@@ -2372,7 +2427,7 @@ pub fn run_cargo(parsed: &CargoArgs, kind: Kind, install_bins: bool) -> CargoRun
     // The programs `run`, `test` and `bench` start are the user's: there,
     // only the compilers are clamped, by the wrapper.
     let clamp = budget.background && power::can_clamp();
-    let runs_programs = matches!(parsed.subcommand.as_deref(), Some("run" | "r" | "test" | "t" | "bench"));
+    let runs_programs = matches!(parsed.subcommand.as_deref(), Some("run" | "r" | "test" | "t" | "bench" | "nextest"));
     cmd.env_remove("__FLINT_CLAMP");
     if clamp && runs_programs {
         cmd.env("__FLINT_CLAMP", "1");
@@ -3827,6 +3882,49 @@ mod tests {
         for plain in ["fmt", "metadata", "add", "tree", "update", "nextest", "clean", "new", "publish-something"] {
             assert_eq!(kind_of(plain), Kind::Plain, "{plain}");
         }
+        for cmd in [
+            "nextest run",
+            "nextest r -p foo",
+            "nextest bench",
+            "nextest b",
+            "nextest list",
+            "nextest archive --archive-file out.tar.zst",
+            "--llvm nextest -P ci run -p foo",
+        ] {
+            assert_eq!(command_kind(&parse(cmd)), Kind::Tests, "{cmd}");
+        }
+        for cmd in ["nextest show-config", "nextest self update", "nextest --help", "nextest -V"] {
+            assert_eq!(command_kind(&parse(cmd)), Kind::Plain, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn nextest_flags_distinguish_cargo_profile_and_build_jobs() {
+        let a = parse("+1.98.1 --llvm nextest run -P ci --cargo-profile=release -j 8 --build-jobs 4 --target aarch64-apple-darwin -E test(foo) -- --nocapture");
+        assert_eq!(a.toolchain.as_deref(), Some("1.98.1"));
+        assert!(a.llvm);
+        assert_eq!(a.subcommand.as_deref(), Some("nextest"));
+        assert_eq!(a.nextest_subcommand.as_deref(), Some("run"));
+        assert_eq!(command_kind(&a), Kind::Tests);
+        assert_eq!(a.profile, "release");
+        assert_eq!(a.jobs.as_deref(), Some("4"));
+        assert_eq!(a.targets, ["aarch64-apple-darwin"]);
+        assert_eq!(
+            a.cargo.join(" "),
+            "nextest run -P ci --cargo-profile=release -j 8 --build-jobs 4 --target aarch64-apple-darwin -E test(foo) -- --nocapture"
+        );
+
+        // Nextest `-j` is test-threads, not Cargo build jobs, and `-P`/`--profile` is nextest's profile.
+        let a = parse("nextest run -P ci -j 8");
+        assert_eq!(a.profile, "dev");
+        assert_eq!(a.jobs, None);
+
+        // Global nextest options before the subcommand do not shadow `nextest_subcommand`.
+        let a = parse("nextest --profile run --manifest-path sub/Cargo.toml bench");
+        assert_eq!(a.nextest_subcommand.as_deref(), Some("bench"));
+        assert_eq!(command_kind(&a), Kind::Tests);
+        assert_eq!(a.profile, "bench");
+        assert_eq!(a.project.as_deref(), Some(Path::new("sub")));
     }
 
     #[test]
