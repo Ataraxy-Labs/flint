@@ -2369,9 +2369,9 @@ impl HostRecord {
         let text = fs::read_to_string(Self::file(dir, lib)).ok()?;
         let mut lines = text.lines();
         let head: Vec<&str> = lines.next()?.split('\t').collect();
-        let [version, kind, crate_name, marker, len, mtime] = head[..] else { return None };
+        let [version, kind, crate_name, marker, identity] = head[..] else { return None };
         // The marker is a file of this store, whatever the record says.
-        if version != "1" || marker.len() != 64 || !marker.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if version != "2" || marker.len() != 64 || !marker.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let record = HostRecord {
@@ -2383,7 +2383,7 @@ impl HostRecord {
             externs: lines.map(PathBuf::from).collect(),
         };
         let md = fs::metadata(record.artifact()).ok()?;
-        (stamp(&md) == format!("{len}\t{mtime}")).then_some(record)
+        (host_stamp(&md) == identity).then_some(record)
     }
 
     /// The record of the unit that made `artifact` (an `.rlib`, an
@@ -2396,12 +2396,18 @@ impl HostRecord {
     fn write(&self) {
         let Ok(md) = fs::metadata(self.artifact()) else { return };
         let path = Self::file(&self.dir, &self.lib);
-        let mut text = format!("1\t{}\t{}\t{}\t{}\n", if self.proc_macro { "proc-macro" } else { "lib" }, self.crate_name, self.marker, stamp(&md));
+        let mut text = format!("2\t{}\t{}\t{}\t{}\n", if self.proc_macro { "proc-macro" } else { "lib" }, self.crate_name, self.marker, host_stamp(&md));
         for e in &self.externs {
             text += &format!("{}\n", e.display());
         }
         let _ = write_artifact_record(&path, &text);
     }
+}
+
+/// An artifact identity that changes when it is replaced, even by a file of
+/// the same length with its modification time restored.
+fn host_stamp(md: &fs::Metadata) -> String {
+    extern_stamp(md).unwrap_or_else(|| stamp(md).replace('\t', ":"))
 }
 
 /// With the option on, after a unit was compiled or restored. Host code:
@@ -4613,6 +4619,25 @@ mod tests {
         assert!(HostRecord::of_artifact(&dylib).is_none());
         let off = Ctx { host_macros: false, ..f.ctx.clone() };
         assert!(!note_host_failure(&off, &both, None, KILLED, b"", before));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn host_records_detect_mtime_preserving_artifact_replacement() {
+        let mut f = Fixture::new("host-record-stamp");
+        f.ctx.host_macros = true;
+        let cmd = host_cmdline(&f, "four", "proc-macro", &[]);
+        let inv = parse_invocation(&cmd).unwrap();
+        host_unit(&f, &inv);
+        let artifact = inv.out_dir.join(format!("libfour-1.{}", std::env::consts::DLL_EXTENSION));
+        assert!(HostRecord::of_artifact(&artifact).is_some());
+
+        // Another backend can replace the artifact without changing either
+        // field of the old length/mtime stamp.
+        let md = fs::metadata(&artifact).unwrap();
+        fs::write(&artifact, b"LLVM").unwrap();
+        fs::File::options().write(true).open(&artifact).unwrap().set_modified(md.modified().unwrap()).unwrap();
+        assert!(HostRecord::of_artifact(&artifact).is_none());
     }
 
     #[test]
