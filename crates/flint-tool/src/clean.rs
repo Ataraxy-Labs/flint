@@ -4,9 +4,10 @@
 //!
 //! `git status` answers the same question, but right after a checkout every file carries the same second as the index,
 //! so git cannot trust its stat data: it reads and hashes every file again, on one core (land on an M4: 33 ms of a
-//! 35 ms replay). Here the files whose stat data cannot be trusted, by git's own rule, are hashed on every core. The
+//! 35 ms replay). Here stat data is compared at the file system's nanosecond precision, so only files changed after
+//! the index was written are hashed, on every core. The
 //! answer is only ever "clean", "ask git" or "never": anything this reader does not know (another index format, a
-//! split or sparse index, submodules, an untracked or ignored file, a file whose content is not its blob, as with
+//! split or sparse index, a submodule that was set up (one never set up is an empty directory), an untracked or ignored file, a file whose content is not its blob, as with
 //! end-of-line conversion) goes back to `git status`.
 
 use std::collections::HashSet;
@@ -44,7 +45,7 @@ pub fn check(work_tree: &Path, git_dir: &Path, tree: &str, skip: &[Vec<u8>]) -> 
         return (Verdict::Unknown, 0);
     }
     let Ok(mut file) = fs::File::open(git_dir.join("index")) else { return (Verdict::Unknown, 0) };
-    // the timestamp of the very bytes read: git trusts stat data only for files changed before this second
+    // the timestamp of the very bytes read: git trusts stat data only for files changed before it
     let Ok(md) = file.metadata() else { return (Verdict::Unknown, 0) };
     let mut data = Vec::with_capacity(md.len() as usize);
     if file.read_to_end(&mut data).is_err() {
@@ -57,7 +58,7 @@ pub fn check(work_tree: &Path, git_dir: &Path, tree: &str, skip: &[Vec<u8>]) -> 
     if crate::sha256::hex(&tree_id(&entries)) != tree {
         return (Verdict::Unknown, 0);
     }
-    let index_second = md.mtime() as u32;
+    let index_time = (md.mtime() as u32, md.mtime_nsec() as u32);
     let tracked: HashSet<&[u8]> = entries.iter().map(|e| e.path.as_slice()).collect();
     let bad = AtomicBool::new(false);
     let next = AtomicUsize::new(0);
@@ -71,7 +72,7 @@ pub fn check(work_tree: &Path, git_dir: &Path, tree: &str, skip: &[Vec<u8>]) -> 
                 return;
             }
             for e in &entries[start..(start + 32).min(entries.len())] {
-                match unchanged(work_tree, e, index_second, &mut buf) {
+                match unchanged(work_tree, e, index_time, &mut buf) {
                     Some(h) => {
                         if h {
                             hashed.fetch_add(1, Relaxed);
@@ -166,8 +167,8 @@ fn parse(data: &[u8]) -> Result<Vec<Entry>, Verdict> {
             rest[..nul].to_vec()
         };
         let named = (flags & 0xFFF) as usize;
-        if (named < 0xFFF && named != path.len()) || !matches!(stat[6], 0o100644 | 0o100755 | 0o120000) {
-            return Err(Unknown); // submodules, sparse directories
+        if (named < 0xFFF && named != path.len()) || !matches!(stat[6], 0o100644 | 0o100755 | 0o120000 | 0o160000) {
+            return Err(Unknown); // sparse directories
         }
         if path.split(|&b| b == b'/').any(|c| c.is_empty() || c == b"." || c == b".." || c == b".git")
             || entries.last().is_some_and(|e| e.path >= path)
@@ -216,6 +217,7 @@ fn tree_id(entries: &[Entry]) -> [u8; 20] {
                     let mode: &[u8] = match entries[i].mode {
                         0o100755 => b"100755",
                         0o120000 => b"120000",
+                        0o160000 => b"160000",
                         _ => b"100644",
                     };
                     body.extend_from_slice(mode);
@@ -243,9 +245,14 @@ fn tree_id(entries: &[Entry]) -> [u8; 20] {
 }
 
 /// Whether the file is the entry's: `Some(hashed)` when it is, `None` when it is not or cannot be read.
-fn unchanged(root: &Path, e: &Entry, index_second: u32, buf: &mut [u8]) -> Option<bool> {
+fn unchanged(root: &Path, e: &Entry, index_time: (u32, u32), buf: &mut [u8]) -> Option<bool> {
     let path = root.join(OsStr::from_bytes(&e.path));
     let md = fs::symlink_metadata(&path).ok()?;
+    if e.mode == 0o160000 {
+        // a submodule: clean only when it was never set up (an empty directory, as a checkout leaves it, which
+        // `git status` does not report). One that holds anything is its own repository: ask git.
+        return (md.is_dir() && fs::read_dir(&path).ok()?.next().is_none()).then_some(false);
+    }
     let link = e.mode == 0o120000;
     if link != md.file_type().is_symlink() || (!link && !md.is_file()) {
         return None;
@@ -262,8 +269,11 @@ fn unchanged(root: &Path, e: &Entry, index_second: u32, buf: &mut [u8]) -> Optio
         && s[7] == md.uid()
         && s[8] == md.gid()
         && s[9] == md.size() as u32;
-    // git's rule: stat data is trusted only for a file last changed before the second the index was written in
-    if same && s[2] < index_second {
+    // git's rule, at the precision the file system keeps (git built with nanosecond times): stat data is trusted only
+    // for a file last changed before the index was written. A file changed after that has a later time than the index
+    // (the clock only moves forward), so it cannot still match the stat data the index holds. Right after a checkout
+    // every file shares the index's second, and comparing seconds only would hash them all.
+    if same && (s[2], s[3]) < index_time {
         return Some(false);
     }
     let mut h = Sha1::new();
@@ -475,6 +485,30 @@ mod tests {
         assert_eq!(check(&dir, &gd, &tree, &[b"target".to_vec()]).0, Verdict::Unknown);
         git(&dir, &["update-index", "--assume-unchanged", "src/a.rs"]).unwrap();
         assert_eq!(check(&dir, &gd, &tree, &[b"target".to_vec()]).0, Verdict::Never);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A submodule a checkout never set up is an empty directory, and clean; one that holds anything is git's to judge.
+    #[test]
+    fn a_submodule_never_set_up_is_clean() {
+        let git = |dir: &Path, args: &[&str]| {
+            Command::new("git").arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        let dir = std::env::temp_dir().join(format!("flint-clean-sub-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("vendor/sub")).unwrap();
+        if git(&dir, &["init", "-q"]).is_none() {
+            return;
+        }
+        fs::write(dir.join("a.rs"), "").unwrap();
+        git(&dir, &["add", "a.rs"]).unwrap();
+        git(&dir, &["update-index", "--add", "--cacheinfo", "160000,ce013625030ba8dba906f756967f9e9ca394464a,vendor/sub"]).unwrap();
+        git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let tree = String::from_utf8(git(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap().stdout).unwrap().trim().to_string();
+        let gd = dir.join(".git");
+        assert_eq!(check(&dir, &gd, &tree, &[]).0, Verdict::Clean);
+        fs::write(dir.join("vendor/sub/x"), "").unwrap();
+        assert_eq!(check(&dir, &gd, &tree, &[]).0, Verdict::Unknown);
         let _ = fs::remove_dir_all(&dir);
     }
 }
