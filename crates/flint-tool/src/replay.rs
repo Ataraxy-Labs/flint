@@ -27,7 +27,9 @@
 //! the files rustc read that git does not hold (ignored or outside the tree, except the registry, git checkouts and
 //! the toolchain, which the lockfile and the compiler already name), the absolute paths build scripts asked to be
 //! watched (`rerun-if-changed`), and the environment variables build scripts or `env!` read. A record whose artifacts
-//! still contain the checkout's own path is bound to that checkout.
+//! still contain the checkout's own path is bound to that checkout. Watched files inside git's own directories (a
+//! version script watching HEAD, the refs, a worktree's `.git` pointer) are one value instead: the commit, the tags,
+//! and the branch if a build script printed it, so every worktree at that commit replays.
 //!
 //! `FLINT_REPLAY=0` turns replay off.
 
@@ -137,13 +139,7 @@ fn head_commit(start: &Path) -> Option<String> {
     let gitdir = git_dir(start)?;
     let head = fs::read_to_string(gitdir.join("HEAD")).ok()?;
     let Some(name) = head.trim().strip_prefix("ref:").map(str::trim) else { return Some(head.trim().to_string()) };
-    let common = match fs::read_to_string(gitdir.join("commondir")) {
-        Ok(c) => {
-            let p = PathBuf::from(c.trim());
-            if p.is_absolute() { p } else { gitdir.join(p) }
-        }
-        Err(_) => gitdir.clone(),
-    };
+    let common = common_dir(&gitdir);
     for dir in [&gitdir, &common] {
         if let Ok(sha) = fs::read_to_string(dir.join(name)) {
             return Some(sha.trim().to_string());
@@ -151,6 +147,61 @@ fn head_commit(start: &Path) -> Option<String> {
     }
     let packed = fs::read_to_string(common.join("packed-refs")).ok()?;
     packed.lines().find_map(|l| l.split_once(' ').filter(|(_, n)| *n == name).map(|(sha, _)| sha.to_string()))
+}
+
+/// The directory a git directory keeps its refs in: a worktree's `commondir`, or the git directory itself.
+fn common_dir(gitdir: &Path) -> PathBuf {
+    match fs::read_to_string(gitdir.join("commondir")) {
+        Ok(c) => {
+            let p = PathBuf::from(c.trim());
+            if p.is_absolute() { p } else { gitdir.join(p) }
+        }
+        Err(_) => gitdir.to_path_buf(),
+    }
+}
+
+/// The branch HEAD names (`main` for `ref: refs/heads/main`), `None` when HEAD is detached.
+fn head_branch(start: &Path) -> Option<String> {
+    let head = fs::read_to_string(git_dir(start)?.join("HEAD")).ok()?;
+    Some(head.trim().strip_prefix("ref:")?.trim().strip_prefix("refs/heads/")?.to_string())
+}
+
+/// Where a checkout stands, as a build script that reads git (`git describe`, `git log -1`, HEAD and the refs) sees
+/// it: the commit HEAD names, every tag, and the branch when `branch`. Not the paths of git's own files, which differ
+/// in every worktree of one repository: watching them would bind a record to the checkout that made it.
+fn git_state(start: &Path, branch: bool) -> Option<String> {
+    let gitdir = git_dir(start)?;
+    let common = common_dir(&gitdir);
+    let mut h = Sha256::new();
+    h.field("git state v1");
+    h.field(&head_commit(start)?);
+    if branch {
+        h.field(head_branch(start).as_deref().unwrap_or("(detached)"));
+    }
+    // tags: loose ones by name and target, then packed-refs' tag lines and peeled targets
+    let mut loose = Vec::new();
+    let mut dirs = vec![common.join("refs/tags")];
+    while let Some(dir) = dirs.pop() {
+        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                dirs.push(p);
+            } else {
+                let target = fs::read_to_string(&p).unwrap_or_default();
+                loose.push(format!("{} {}", p.strip_prefix(&common).unwrap_or(&p).display(), target.trim()));
+            }
+        }
+    }
+    loose.sort();
+    for l in &loose {
+        h.field(l);
+    }
+    if let Ok(packed) = fs::read_to_string(common.join("packed-refs")) {
+        for l in packed.lines().filter(|l| l.starts_with('^') || l.contains(" refs/tags/")) {
+            h.field(l);
+        }
+    }
+    Some(h.hex())
 }
 
 fn file_sha(path: &Path) -> io::Result<String> {
@@ -340,6 +391,13 @@ impl Replay {
             }
         }
         for (path, recorded) in &rec.inputs {
+            if let Some(what) = path.strip_prefix("git:") {
+                if git_state(&self.git_root, what == "branch").as_ref() != Some(recorded) {
+                    trace("not replayed: git's commit, tags or branch differ from the recorded build");
+                    return None;
+                }
+                continue;
+            }
             let real = match path.strip_prefix("ws:") {
                 Some(rel) => self.git_root.join(rel),
                 None => PathBuf::from(path),
@@ -548,6 +606,8 @@ impl Replay {
                 env.insert(name.to_string(), std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()));
             }
         };
+        let branch = head_branch(&self.git_root);
+        let mut names_branch = false;
         let mut dirs = vec![self.profile_dir.clone()];
         while let Some(dir) = dirs.pop() {
             for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -564,6 +624,10 @@ impl Replay {
                     continue;
                 }
                 let Ok(text) = fs::read_to_string(&p) else { continue };
+                if script && branch.as_deref().is_some_and(|b| text.contains(b)) {
+                    // a build script printed the branch's name: the branch is one of its inputs
+                    names_branch = true;
+                }
                 for line in text.lines() {
                     if let Some(dep) = line.strip_prefix("# env-dep:") {
                         keep_var(dep.split('=').next().unwrap_or_default());
@@ -583,10 +647,19 @@ impl Replay {
                     s.contains("/rustup/") || s.contains("/.rustup/")
                 })
         };
+        // git's own files (the worktree's `.git` pointer, HEAD, refs, packed-refs) stand for where the checkout is,
+        // which one value says the same in every worktree of the repository
+        let dot_git = self.git_root.join(".git");
+        let common = git_dir(&self.git_root).map(|g| common_dir(&g)).and_then(|c| c.canonicalize().ok());
+        let mut reads_git = false;
         let mut inputs = Vec::new();
         for p in paths {
             let p = real_path(&p).unwrap_or(p);
             if immutable(&p) {
+                continue;
+            }
+            if p == dot_git || common.as_ref().is_some_and(|c| p.starts_with(c)) {
+                reads_git = true;
                 continue;
             }
             let name = match p.strip_prefix(&self.git_root) {
@@ -596,6 +669,10 @@ impl Replay {
             };
             let value = input_value(&p, &self.target_dir).ok_or_else(|| format!("cannot read {}", p.display()))?;
             inputs.push((name, value));
+        }
+        if reads_git {
+            let what = if names_branch { "git:branch" } else { "git:" };
+            inputs.push((what.to_string(), git_state(&self.git_root, names_branch).ok_or("cannot read git's state")?));
         }
         Ok((inputs, env.into_iter().collect()))
     }
@@ -855,6 +932,34 @@ mod tests {
         assert!(Record::parse(&text).is_some());
         let text = format!("{FORMAT}\nartifact\tbin\t{}\t1\tx\ninput\tws:assets\t../x\n", "ab".repeat(32));
         assert_eq!(Record::parse(&text), None);
+    }
+
+    /// Two worktrees at one commit stand at the same place for a version script; a new tag, or the branch when a
+    /// script printed it, moves them apart.
+    #[test]
+    fn worktrees_at_one_commit_share_their_git_state() {
+        let git = |dir: &Path, args: &[&str]| {
+            Command::new("git").arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        let dir = std::env::temp_dir().join(format!("flint-replay-git-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let main = dir.join("main");
+        fs::create_dir_all(&main).unwrap();
+        if git(&main, &["init", "-q", "-b", "trunk"]).is_none() {
+            return;
+        }
+        fs::write(main.join("a"), "").unwrap();
+        git(&main, &["add", "a"]).unwrap();
+        git(&main, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let wt = dir.join("wt");
+        git(&main, &["worktree", "add", "-q", "-b", "agent", wt.to_str().unwrap()]).unwrap();
+        assert_eq!(git_state(&main, false), git_state(&wt, false));
+        assert_ne!(git_state(&main, true), git_state(&wt, true));
+        let before = git_state(&wt, false);
+        git(&main, &["tag", "v1"]).unwrap();
+        assert_ne!(git_state(&wt, false), before);
+        assert_eq!(git_state(&main, false), git_state(&wt, false));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
