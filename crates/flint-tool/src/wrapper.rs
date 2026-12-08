@@ -1208,22 +1208,10 @@ fn mentioned_files<'a>(value: &'a str, cwd: &'a Path) -> impl Iterator<Item = Pa
         .map(|(p, _)| p)
 }
 
-/// A file named by a flag, by content; a library search directory by its listing (name, kind, size and time of each
-/// entry), which changes when a library in it is replaced.
+/// A file named by a flag, by content; a library search directory by the
+/// names and contents of every file and link below it.
 fn input_sha(path: &Path) -> Option<String> {
-    if !path.is_dir() {
-        return file_sha(path);
-    }
-    let mut entries: Vec<String> = fs::read_dir(path)
-        .ok()?
-        .flatten()
-        .map(|e| {
-            let md = e.metadata().ok();
-            format!("{:?}\t{:?}\t{:?}\t{:?}", e.file_name(), md.as_ref().map(|m| m.is_dir()), md.as_ref().map(|m| m.len()), md.and_then(|m| m.modified().ok()))
-        })
-        .collect();
-    entries.sort();
-    Some(sha256::hex_of(entries.join("\n").as_bytes()))
+    if path.is_dir() { memoized_tree_hash(path, None) } else { file_sha(path) }
 }
 
 fn msvc_definition_file(arg: &str) -> Option<&str> {
@@ -4594,6 +4582,28 @@ mod tests {
         assert_eq!(extern_id(&dep), raw);
         fs::write(id_file(&dep), format!("1\t{}\tlegacy\t1\n", stamp(&metadata))).unwrap();
         assert_eq!(extern_id(&dep), raw);
+    }
+
+    #[test]
+    fn linker_search_directories_are_keyed_by_library_bytes() {
+        let f = Fixture::new("link-search-dir-bytes");
+        let native = f.dir.join("native");
+        fs::create_dir(&native).unwrap();
+        let library = native.join("libanswer.a");
+        fs::write(&library, b"old!").unwrap();
+        let cmd = format!("{} -C link-arg=-L{}", f.cmdline(), native.display());
+        let inv = parse_invocation(&cmd).unwrap();
+        let key = || level1_key(&f.ctx, &inv, f.dir.to_str().unwrap(), &f.paths, &f.env, &[], false).0;
+        let original = key();
+
+        // Replacing a library can preserve both fields the directory listing
+        // used to hash. Its new bytes must still select another unit.
+        let mtime = library.metadata().unwrap().modified().unwrap();
+        fs::write(&library, b"new!").unwrap();
+        fs::OpenOptions::new().write(true).open(&library).unwrap().set_modified(mtime).unwrap();
+        assert_eq!(library.metadata().unwrap().len(), 4);
+        assert_eq!(library.metadata().unwrap().modified().unwrap(), mtime);
+        assert_ne!(key(), original);
     }
 
     #[test]
