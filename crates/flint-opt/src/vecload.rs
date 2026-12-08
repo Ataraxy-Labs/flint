@@ -312,22 +312,23 @@ mod tests {
     fn joins(barrier: bool) -> bool {
         let mut f = Function::new("join", Signature::default());
         let mut ssa = SsaState::default();
-        let mut b = FunctionBuilder::new(&mut f, &mut ssa);
-        let entry = b.create_block();
-        b.switch_to_block(entry);
-        let p = b.append_block_param(entry, Type::PTR);
-        let lo = b.load(Type::I32, MemFlags::default(), p, 0);
-        if barrier {
-            b.ins(InstData::AtomicLoad { ty: Type::I64, order: AtomicOrdering::Acquire, addr: p }, &[Type::I64]);
+        {
+            let mut b = FunctionBuilder::new(&mut f, &mut ssa);
+            let entry = b.create_block();
+            b.switch_to_block(entry);
+            let p = b.append_block_param(entry, Type::PTR);
+            let lo = b.load(Type::I32, MemFlags::default(), p, 0);
+            if barrier {
+                b.ins(InstData::AtomicLoad { ty: Type::I64, order: AtomicOrdering::Acquire, addr: p }, &[Type::I64]);
+            }
+            let hi = b.load(Type::I32, MemFlags::default(), p, 4);
+            let lo64 = b.unary(UnaryOp::Uext, Type::I64, lo);
+            let hi64 = b.unary(UnaryOp::Uext, Type::I64, hi);
+            let sh = b.iconst(Type::I64, 32);
+            let shifted = b.ishl(hi64, sh);
+            let joined = b.bor(lo64, shifted);
+            b.ret(&[joined]);
         }
-        let hi = b.load(Type::I32, MemFlags::default(), p, 4);
-        let lo64 = b.unary(UnaryOp::Uext, Type::I64, lo);
-        let hi64 = b.unary(UnaryOp::Uext, Type::I64, hi);
-        let sh = b.iconst(Type::I64, 32);
-        let shifted = b.ishl(hi64, sh);
-        let joined = b.bor(lo64, shifted);
-        b.ret(&[joined]);
-        drop(b);
         join_words(&mut f)
     }
 
