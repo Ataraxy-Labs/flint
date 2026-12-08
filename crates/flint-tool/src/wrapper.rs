@@ -1208,10 +1208,12 @@ fn mentioned_files<'a>(value: &'a str, cwd: &'a Path) -> impl Iterator<Item = Pa
         .map(|(p, _)| p)
 }
 
-/// A file named by a flag, by content; a library search directory by the
-/// names and contents of every file and link below it.
+/// A file named by a flag, by content; a library search directory the way
+/// `-L native=` directories outside the target are keyed: a flat directory of
+/// archives by their bytes, anything else (an SDK, `/opt/homebrew/lib`) left
+/// to rustc on each build instead of read in full on every invocation.
 fn input_sha(path: &Path) -> Option<String> {
-    if path.is_dir() { memoized_tree_hash(path, None) } else { file_sha(path) }
+    if path.is_dir() { external_archive_dir(path) } else { file_sha(path) }
 }
 
 fn msvc_definition_file(arg: &str) -> Option<&str> {
@@ -4590,7 +4592,7 @@ mod tests {
         let native = f.dir.join("native");
         fs::create_dir(&native).unwrap();
         let library = native.join("libanswer.a");
-        fs::write(&library, b"old!").unwrap();
+        fs::write(&library, b"!<arch>\nold!").unwrap();
         let cmd = format!("{} -C link-arg=-L{}", f.cmdline(), native.display());
         let inv = parse_invocation(&cmd).unwrap();
         let key = || level1_key(&f.ctx, &inv, f.dir.to_str().unwrap(), &f.paths, &f.env, &[], false).0;
@@ -4599,9 +4601,9 @@ mod tests {
         // Replacing a library can preserve both fields the directory listing
         // used to hash. Its new bytes must still select another unit.
         let mtime = library.metadata().unwrap().modified().unwrap();
-        fs::write(&library, b"new!").unwrap();
+        fs::write(&library, b"!<arch>\nnew!").unwrap();
         fs::OpenOptions::new().write(true).open(&library).unwrap().set_modified(mtime).unwrap();
-        assert_eq!(library.metadata().unwrap().len(), 4);
+        assert_eq!(library.metadata().unwrap().len(), 12);
         assert_eq!(library.metadata().unwrap().modified().unwrap(), mtime);
         assert_ne!(key(), original);
     }
