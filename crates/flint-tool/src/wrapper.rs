@@ -1007,6 +1007,8 @@ pub(super) fn tracks_env(name: &str) -> bool {
     const EXACT: &[&str] = &[
         "CARGO_CRATE_NAME", "CARGO_BIN_NAME", "CARGO_MANIFEST_DIR", "CARGO_MANIFEST_PATH", "CARGO_MANIFEST_LINKS",
         "CARGO_PRIMARY_PACKAGE", "OUT_DIR", "RUSTC_BOOTSTRAP", "SOURCE_DATE_EPOCH", "ZERO_AR_DATE",
+        // where a named custom target is found (`--target NAME`; see `level1_key`)
+        "RUST_TARGET_PATH",
         // what the linker searches and embeds, and which macOS toolchain xcrun picks
         "LIBRARY_PATH", "LD_RUN_PATH", "TOOLCHAINS",
     ];
@@ -1415,6 +1417,25 @@ pub fn level1_key(
                     }
                 }
                 _ => hash_argument(value, false),
+            }
+        }
+        // A target specification is codegen input that no dep-info lists:
+        // the file `--target` names, or the `<target>.json` RUST_TARGET_PATH
+        // holds for a target named without a path.
+        if *flag == "--target" {
+            let mut specs: Vec<PathBuf> = mentioned_files(value, Path::new(cwd)).collect();
+            if specs.is_empty()
+                && !value.contains(['/', '\\'])
+                && let Some(dirs) = env.get("RUST_TARGET_PATH")
+            {
+                specs.extend(
+                    std::env::split_paths(OsStr::new(dirs))
+                        .map(|dir| Path::new(cwd).join(dir).join(format!("{value}.json")))
+                        .filter(|spec| spec.is_file()),
+                );
+            }
+            for spec in specs {
+                hash_inputs(&mut h, input_sha(&spec));
             }
         }
     }
@@ -4680,6 +4701,35 @@ mod tests {
         file.set_modified(mtime).unwrap();
         assert_ne!(key(), original);
         drop(file);
+    }
+
+    #[test]
+    fn target_specifications_are_keyed_by_content() {
+        let f = Fixture::new("target-spec");
+        let direct = f.dir.join("direct.json");
+        fs::write(&direct, r#"{"llvm-target":"x86_64-unknown-linux-gnu"}"#).unwrap();
+        let cmd = format!("{} --target {}", f.cmdline(), direct.display());
+        let inv = parse_invocation(&cmd).unwrap();
+        let key = || level1_key(&f.ctx, &inv, f.dir.to_str().unwrap(), &f.paths, &f.env, &[], true).0;
+        let original = key();
+        fs::write(&direct, r#"{"llvm-target":"aarch64-apple-darwin"}"#).unwrap();
+        assert_ne!(key(), original, "the target specification file is an input");
+
+        // A target named without a path is found in RUST_TARGET_PATH.
+        let specs = f.dir.join("specs");
+        fs::create_dir(&specs).unwrap();
+        let spec = specs.join("foo.json");
+        fs::write(&spec, r#"{"llvm-target":"x86_64-unknown-linux-gnu"}"#).unwrap();
+        let mut env = f.env.clone();
+        env.insert("RUST_TARGET_PATH".into(), specs.to_string_lossy().into_owned());
+        let named = format!("{} --target foo", f.cmdline());
+        let inv = parse_invocation(&named).unwrap();
+        let key = || level1_key(&f.ctx, &inv, f.dir.to_str().unwrap(), &f.paths, &env, &[], true).0;
+        let original = key();
+        fs::write(&spec, r#"{"llvm-target":"aarch64-apple-darwin"}"#).unwrap();
+        assert_ne!(key(), original, "the specification found through RUST_TARGET_PATH is an input");
+        // What puts the file in the key of a real build.
+        assert!(tracks_env("RUST_TARGET_PATH"));
     }
 
     #[test]
