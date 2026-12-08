@@ -204,6 +204,29 @@ fn git_state(start: &Path, branch: bool) -> Option<String> {
     Some(h.hex())
 }
 
+/// One cargo configuration file, and the files it includes (`include = [...]`, resolved from its own directory as
+/// cargo does), by content: an included file shapes the build as much as the one naming it. A file reached twice is
+/// counted once. Inside the tree it is named by where in the tree, outside it by its path.
+fn hash_config(h: &mut Sha256, path: &Path, git_root: &Path, seen: &mut BTreeSet<PathBuf>) {
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(text) = fs::read(&path) else { continue };
+        if !seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())) {
+            continue;
+        }
+        let shown = path.strip_prefix(git_root).map_or_else(|_| path.to_string_lossy().into_owned(), |r| format!("ws:{}", r.display()));
+        h.field(shown.as_bytes());
+        h.update(&text);
+        let Some(doc) = std::str::from_utf8(&text).ok().and_then(|text| toml_edit::Document::parse(text).ok()) else { continue };
+        let Some(includes) = doc.get("include").and_then(|i| i.as_array()) else { continue };
+        // In the order they are named: the stack gives them back last first.
+        let mut nested: Vec<PathBuf> =
+            includes.iter().filter_map(|item| item.as_str()).map(|rel| path.parent().unwrap_or(Path::new(".")).join(rel)).collect();
+        nested.reverse();
+        stack.extend(nested);
+    }
+}
+
 fn file_sha(path: &Path) -> io::Result<String> {
     let mut f = fs::File::open(path)?;
     let mut h = Sha256::new();
@@ -275,16 +298,14 @@ impl Replay {
         // git ignores is not in the commit, so its bytes are.
         h.field("Cargo.lock");
         h.update(&fs::read(ws_root.join("Cargo.lock")).ok()?);
+        let mut seen = BTreeSet::new();
         let mut args = parsed.cargo.iter().map(String::as_str);
         while let Some(arg) = args.next() {
             h.field(arg);
             // `--config <file>`: what the file says, not only its name
             let value = if arg == "--config" { args.clone().next() } else { arg.strip_prefix("--config=") };
-            if let Some(v) = value
-                && let Ok(text) = fs::read(cwd.join(v))
-            {
-                h.field("config file");
-                h.update(&text);
+            if let Some(v) = value {
+                hash_config(&mut h, &cwd.join(v), &git_root, &mut seen);
             }
         }
         h.field(&parsed.profile);
@@ -307,12 +328,7 @@ impl Replay {
         let configs = cwd_real.ancestors().map(|d| d.join(".cargo")).chain(cargo_home.iter().cloned());
         for dir in configs {
             for name in ["config.toml", "config"] {
-                let path = dir.join(name);
-                if let Ok(text) = fs::read(&path) {
-                    let shown = path.strip_prefix(&git_root).map_or_else(|_| path.to_string_lossy().into_owned(), |r| format!("ws:{}", r.display()));
-                    h.field(shown.as_bytes());
-                    h.update(&text);
-                }
+                hash_config(&mut h, &dir.join(name), &git_root, &mut seen);
             }
         }
         h.field(std::env::consts::OS);
@@ -978,5 +994,36 @@ mod tests {
         assert!(replayable_args(&["build".into(), "--release".into(), "--bin".into(), "rg".into()]));
         assert!(!replayable_args(&["build".into(), "--message-format=json".into()]));
         assert!(!replayable_args(&["build".into(), "--timings".into()]));
+    }
+
+    /// A cargo configuration file can include others, and what an included one says shapes the build as much as
+    /// the file naming it: changing it changes the key.
+    #[test]
+    fn an_included_cargo_config_shapes_the_key() {
+        let git = |dir: &Path, args: &[&str]| {
+            Command::new("git").arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        let dir = std::env::temp_dir().join(format!("flint-replay-config-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".cargo")).unwrap();
+        if git(&dir, &["init", "-q"]).is_none() {
+            return; // no git here
+        }
+        fs::write(dir.join("Cargo.toml"), "[package]\nname = \"c\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(dir.join("Cargo.lock"), "").unwrap();
+        fs::write(dir.join(".gitignore"), "target\n.cargo/extra.toml\n").unwrap();
+        fs::write(dir.join(".cargo/config.toml"), "include = [\"extra.toml\"]\n").unwrap();
+        fs::write(dir.join(".cargo/extra.toml"), "[build]\nrustflags = [\"--cfg\", \"a\"]\n").unwrap();
+        git(&dir, &["add", "-A"]).unwrap();
+        git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let parsed = crate::front::parse_cargo_args(&["build".to_string()]);
+        let store = dir.join("store");
+        let key = || {
+            Replay::plan(&parsed, &dir, &store, "config", "rustc 1.0.0 (x)").expect("a clean checkout with a lockfile has a replay").key
+        };
+        let first = key();
+        fs::write(dir.join(".cargo/extra.toml"), "[build]\nrustflags = [\"--cfg\", \"b\"]\n").unwrap();
+        assert_ne!(first, key());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
