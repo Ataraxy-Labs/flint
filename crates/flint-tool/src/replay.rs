@@ -608,6 +608,7 @@ impl Replay {
         };
         let branch = head_branch(&self.git_root);
         let mut names_branch = false;
+        let mut watched: BTreeSet<PathBuf> = BTreeSet::new();
         let mut dirs = vec![self.profile_dir.clone()];
         while let Some(dir) = dirs.pop() {
             for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -627,6 +628,10 @@ impl Replay {
                 if script && branch.as_deref().is_some_and(|b| text.contains(b)) {
                     // a build script printed the branch's name: the branch is one of its inputs
                     names_branch = true;
+                }
+                if script {
+                    // a watched file runs the build script again, and what it then prints can change the artifacts
+                    watched.extend(watched_paths(&p, &text)?);
                 }
                 for line in text.lines() {
                     if let Some(dep) = line.strip_prefix("# env-dep:") {
@@ -653,7 +658,7 @@ impl Replay {
         let common = git_dir(&self.git_root).map(|g| common_dir(&g)).and_then(|c| c.canonicalize().ok());
         let mut reads_git = false;
         let mut inputs = Vec::new();
-        for p in paths {
+        for p in paths.into_iter().chain(watched) {
             let p = real_path(&p).unwrap_or(p);
             if immutable(&p) {
                 continue;
@@ -820,6 +825,87 @@ fn split_deps(deps: &str) -> Vec<String> {
     out
 }
 
+/// What a build script's output watches: `cargo:rerun-if-changed=PATH` (or `cargo::`) names a file or a directory
+/// whose change runs the script again, and what it prints then can change the artifacts. Cargo runs the script in
+/// its package root, which a relative path is relative to.
+fn watched_paths(script: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut root: Option<Option<PathBuf>> = None;
+    for line in text.lines() {
+        let Some(directive) = line.trim_ascii_start().strip_prefix("cargo:") else { continue };
+        let Some(path) = directive.strip_prefix(':').unwrap_or(directive).strip_prefix("rerun-if-changed=") else { continue };
+        let path = path.trim();
+        if path.is_empty() {
+            continue;
+        }
+        let path = Path::new(path);
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            let root = root.get_or_insert_with(|| script_package_root(script));
+            let root = root
+                .as_ref()
+                .ok_or_else(|| format!("cargo:rerun-if-changed={}: cannot place the build script's package", path.display()))?;
+            root.join(path)
+        };
+        if !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    Ok(out)
+}
+
+/// The package root a build script ran in: cargo runs it there, and the script's dep-info names its own sources,
+/// so the manifest nearest above them is the package's. A generated file under the target directory is no source.
+fn script_package_root(script: &Path) -> Option<PathBuf> {
+    let build = script.ancestors().find(|a| a.file_name().and_then(|n| n.to_str()) == Some("build"))?;
+    let profile = build.parent()?;
+    // run/stdout keeps the script's output in its run hash directory, while the script's own dep-info is in the
+    // compile hash directory beside it; an older layout has output and dep-info in one hash directory.
+    let scan = if script.file_name().and_then(|n| n.to_str()) == Some("stdout") { script.parent()?.parent()?.parent()? } else { script.parent()? };
+    let mut roots: BTreeMap<PathBuf, usize> = BTreeMap::new();
+    let mut dirs = vec![(scan.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = dirs.pop() {
+        if depth > 4 {
+            continue;
+        }
+        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                dirs.push((p, depth + 1));
+            } else if p.extension().is_some_and(|x| x == "d") {
+                let Ok(text) = fs::read_to_string(&p) else { continue };
+                for line in text.lines() {
+                    let Some((_, deps)) = line.split_once(": ") else { continue };
+                    for dep in split_deps(deps) {
+                        let dep = Path::new(&dep);
+                        if !dep.is_absolute() || dep.starts_with(profile) {
+                            continue;
+                        }
+                        if let Some(root) = dep.ancestors().find(|a| a.join("Cargo.toml").is_file()) {
+                            *roots.entry(root.to_path_buf()).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut best: Option<(PathBuf, usize)> = None;
+    let mut tie = false;
+    for (root, n) in roots {
+        match &best {
+            Some((_, seen)) if *seen > n => {}
+            Some((_, seen)) if *seen == n => tie = true,
+            _ => {
+                best = Some((root, n));
+                tie = false;
+            }
+        }
+    }
+    if tie { None } else { best.map(|(root, _)| root) }
+}
+
 fn is_oid(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -978,5 +1064,36 @@ mod tests {
         assert!(replayable_args(&["build".into(), "--release".into(), "--bin".into(), "rg".into()]));
         assert!(!replayable_args(&["build".into(), "--message-format=json".into()]));
         assert!(!replayable_args(&["build".into(), "--timings".into()]));
+    }
+
+    /// A build script's `cargo:rerun-if-changed` paths are inputs of the build: cargo runs the script again when
+    /// they change, and what it prints then can change the artifacts. They are relative to the package root,
+    /// which the script's dep-info places, and a directory is kept as one.
+    #[test]
+    fn a_build_scripts_watched_files_are_inputs() {
+        let dir = std::env::temp_dir().join(format!("flint-replay-watched-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let pkg = dir.join("checkout").join("crates").join("app");
+        let hash = dir.join("target").join("debug").join("build").join("app").join("0123456789abcdef");
+        fs::create_dir_all(hash.join("run")).unwrap();
+        fs::create_dir_all(hash.join("out")).unwrap();
+        fs::create_dir_all(pkg.join("c")).unwrap();
+        fs::write(pkg.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(pkg.join("local.env"), "one").unwrap();
+        fs::write(pkg.join("c").join("data.txt"), "x").unwrap();
+        let script = hash.join("out").join("build_script_build");
+        fs::write(hash.join("out").join("build_script_build.d"), format!("{}: {}\n", script.display(), pkg.join("build.rs").display())).unwrap();
+        let stdout = hash.join("run").join("stdout");
+        fs::write(
+            &stdout,
+            "cargo:rerun-if-changed=local.env\ncargo::rerun-if-changed=c\ncargo:rerun-if-env-changed=CC\ncargo:rustc-env=A=b\n",
+        )
+        .unwrap();
+        assert_eq!(watched_paths(&stdout, &fs::read_to_string(&stdout).unwrap()), Ok(vec![pkg.join("local.env"), pkg.join("c")]));
+        // An absolute path needs no package root, and one that cannot be placed is refused rather than dropped.
+        assert_eq!(watched_paths(&stdout, "cargo:rerun-if-changed=/opt/data/x\n"), Ok(vec![PathBuf::from("/opt/data/x")]));
+        fs::remove_file(hash.join("out").join("build_script_build.d")).unwrap();
+        assert!(watched_paths(&stdout, "cargo:rerun-if-changed=local.env\n").is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
