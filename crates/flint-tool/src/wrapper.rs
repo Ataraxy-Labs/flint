@@ -2292,7 +2292,13 @@ fn note_backend_failure(ctx: &Ctx, inv: &Invocation, marker: &Path, code: Option
     // which is stricter than the one in LLVM (comment styles, directives, mnemonics it does not know): what it
     // rejects, the standard backend compiles.
     let blamed = text.lines().find(|l| {
-        l.contains("rustc_codegen_flint") || l.contains("flint failed to compile ") || l.contains(ASSEMBLER_FAILED)
+        l.contains("rustc_codegen_flint")
+            || l.contains("flint failed to compile ")
+            || l.contains(ASSEMBLER_FAILED)
+            // These half-SIMD diagnostics do not name the plugin, but are
+            // backend limitations, not errors in the user's crate.
+            || l.contains("half SIMD casts currently support x86-64 f16 to f32")
+            || l.contains("on half SIMD lanes is not supported")
     });
     let crashed = code.is_none() || text.contains("internal compiler error") || text.contains("the compiler unexpectedly panicked");
     if blamed.is_none() && !crashed {
@@ -3856,6 +3862,22 @@ mod tests {
         let marker = llvm_only_marker(&other.ctx, &inv);
         note_backend_failure(&other.ctx, &inv, &marker, Some(1), b"{\"message\":\"mismatched types\"}\n");
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn unsupported_half_simd_falls_back_to_llvm() {
+        for message in [
+            "half SIMD casts currently support x86-64 f16 to f32",
+            "simd_add on half SIMD lanes is not supported",
+        ] {
+            let f = Fixture::new("half-simd-fallback");
+            let cmd = f.cmdline();
+            let inv = parse_invocation(&cmd).unwrap();
+            let marker = llvm_only_marker(&f.ctx, &inv);
+            let stderr = format!("{{\"$message_type\":\"diagnostic\",\"message\":\"{message}\"}}\n");
+            note_backend_failure(&f.ctx, &inv, &marker, Some(101), stderr.as_bytes());
+            assert_eq!(marker_reason(&marker), message);
+        }
     }
 
     #[test]
