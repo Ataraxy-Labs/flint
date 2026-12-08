@@ -1073,27 +1073,53 @@ mod tests {
     fn a_build_scripts_watched_files_are_inputs() {
         let dir = std::env::temp_dir().join(format!("flint-replay-watched-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let pkg = dir.join("checkout").join("crates").join("app");
-        let hash = dir.join("target").join("debug").join("build").join("app").join("0123456789abcdef");
-        fs::create_dir_all(hash.join("run")).unwrap();
-        fs::create_dir_all(hash.join("out")).unwrap();
-        fs::create_dir_all(pkg.join("c")).unwrap();
-        fs::write(pkg.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.0.0\"\n").unwrap();
-        fs::write(pkg.join("local.env"), "one").unwrap();
-        fs::write(pkg.join("c").join("data.txt"), "x").unwrap();
-        let script = hash.join("out").join("build_script_build");
-        fs::write(hash.join("out").join("build_script_build.d"), format!("{}: {}\n", script.display(), pkg.join("build.rs").display())).unwrap();
-        let stdout = hash.join("run").join("stdout");
+        let repo = dir.join("repo");
+        let build = repo.join("target/debug/build/app/0123456789abcdef");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::create_dir_all(build.join("run")).unwrap();
+        fs::create_dir_all(build.join("out")).unwrap();
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(repo.join(".gitignore"), "target\nlocal.env\n").unwrap();
+        fs::write(repo.join("local.env"), "one").unwrap();
+        fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(build.join("run/stdout"), "cargo:rerun-if-changed=local.env\ncargo:rerun-if-env-changed=CC\n").unwrap();
         fs::write(
-            &stdout,
-            "cargo:rerun-if-changed=local.env\ncargo::rerun-if-changed=c\ncargo:rerun-if-env-changed=CC\ncargo:rustc-env=A=b\n",
+            build.join("out/build_script_build.d"),
+            format!("{}: {}\n", build.join("out/build_script_build").display(), repo.join("build.rs").display()),
         )
         .unwrap();
-        assert_eq!(watched_paths(&stdout, &fs::read_to_string(&stdout).unwrap()), Ok(vec![pkg.join("local.env"), pkg.join("c")]));
-        // An absolute path needs no package root, and one that cannot be placed is refused rather than dropped.
-        assert_eq!(watched_paths(&stdout, "cargo:rerun-if-changed=/opt/data/x\n"), Ok(vec![PathBuf::from("/opt/data/x")]));
-        fs::remove_file(hash.join("out").join("build_script_build.d")).unwrap();
-        assert!(watched_paths(&stdout, "cargo:rerun-if-changed=local.env\n").is_err());
+        fs::write(repo.join("target/debug/app.d"), format!("{}: {}\n", repo.join("target/debug/app").display(), repo.join("src/main.rs").display())).unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git").arg("-C").arg(&repo).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        if git(&["init", "-q"]).is_none() {
+            return; // no git here
+        }
+        git(&["add", "-A"]).unwrap();
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let key = "ab".repeat(32);
+        let replay = Replay {
+            key: key.clone(),
+            bound_key: key,
+            store_root: dir.join("store"),
+            git_root: repo.clone(),
+            ws_root: repo.clone(),
+            target_dir: repo.join("target"),
+            profile_dir: repo.join("target/debug"),
+            profile: "dev".into(),
+            quiet: true,
+            plan_ms: 0.0,
+            clean_note: String::new(),
+            head: None,
+            found: None,
+        };
+        let (inputs, env) = replay.unseen_inputs(&["app".to_string()]).unwrap();
+        assert!(inputs.contains(&("ws:local.env".to_string(), crate::sha256::hex_of(b"one"))), "{inputs:?}");
+        assert!(env.iter().any(|(name, _)| name == "CC"), "{env:?}");
+        // The record checks the watched file's content: changing it changes what a replay compares.
+        fs::write(repo.join("local.env"), "two").unwrap();
+        let (after, _) = replay.unseen_inputs(&["app".to_string()]).unwrap();
+        assert_ne!(inputs, after);
         let _ = fs::remove_dir_all(&dir);
     }
 }
