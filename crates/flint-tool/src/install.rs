@@ -313,7 +313,7 @@ impl Plan {
             force: false,
             no_track: false,
         };
-        let (mut path, mut some_bin) = (None, false);
+        let (mut path, mut some_bin, mut all_bins) = (None, false, false);
         let mut it = cargo_args[1..].iter();
         while let Some(a) = it.next() {
             let (flag, inline) = match a.split_once('=') {
@@ -352,7 +352,7 @@ impl Plan {
                     plan.no_default_features = true;
                     plan.build.push(a.clone());
                 }
-                "--bins" => {}
+                "--bins" => all_bins = true,
                 "--force" | "-f" => plan.force = true,
                 "--no-track" => plan.no_track = true,
                 "--offline" | "-q" | "--quiet" | "-v" | "--verbose" | "-vv" => plan.build.push(a.clone()),
@@ -367,7 +367,8 @@ impl Plan {
         } else {
             plan.build.push(format!("--profile={}", plan.profile));
         }
-        if !some_bin {
+        // An explicit `--bins` selects every binary even beside `--bin`: cargo unions them.
+        if all_bins || !some_bin {
             plan.build.push("--bins".into());
         }
         plan.build.push(format!("--manifest-path={}", plan.path.join("Cargo.toml").display()));
@@ -745,6 +746,20 @@ mod tests {
         for bad in ["-", "+1", "01", "1.", ".5", "1e", "1e+", "--1", "1.2.3", "\"a\u{1}b\"", "\"tab\there\"", "\"\\u+041\"", "{\"n\": -}"] {
             assert_eq!(Json::parse(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn an_explicit_bins_flag_stays_selected_beside_a_named_bin() {
+        // `cargo install --path . --bins --bin x` installs every binary and x: cargo unions the
+        // selections. Dropping `--bins` would install only x.
+        let p = plan("install --path . --bins --bin x").unwrap();
+        assert!(p.build.iter().any(|a| a == "--bins"), "{:?}", p.build);
+        assert!(p.build.iter().any(|a| a == "--bin=x"), "{:?}", p.build);
+        // One selection, or none: what it always was.
+        let p = plan("install --path . --bin x").unwrap();
+        assert!(!p.build.iter().any(|a| a == "--bins"), "{:?}", p.build);
+        let p = plan("install --path .").unwrap();
+        assert!(p.build.iter().any(|a| a == "--bins"), "{:?}", p.build);
     }
 
     #[test]
