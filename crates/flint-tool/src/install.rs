@@ -440,30 +440,19 @@ fn is_file_name(name: &str) -> bool {
 }
 
 fn parse_v1(text: &str) -> Option<BTreeMap<String, BTreeSet<String>>> {
+    // Cargo writes a package's binaries on one line when it has one, and one
+    // per line (with a trailing comma) when it has several: read the file as
+    // TOML, not line by line.
+    let doc = toml_edit::Document::parse(text).ok()?;
     let mut v1 = BTreeMap::new();
-    let mut in_v1 = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') {
-            in_v1 = line == "[v1]";
-            if !in_v1 {
-                return None;
-            }
-            continue;
-        }
-        if !in_v1 {
+    for (section, item) in doc.as_table().iter() {
+        if section != "v1" {
             return None;
         }
-        let (Json::Str(key), rest) = Json::parse_prefix(line)? else { return None };
-        let bins = Json::parse(rest.trim_start().strip_prefix('=')?)?;
-        let Json::Arr(items) = &bins else { return None };
-        if items.iter().any(|j| !matches!(j, Json::Str(_))) {
-            return None;
+        for (key, item) in item.as_table_like()?.iter() {
+            let bins: BTreeSet<String> = item.as_array()?.iter().map(|b| b.as_str().map(str::to_string)).collect::<Option<_>>()?;
+            v1.insert(key.to_string(), bins);
         }
-        v1.insert(key, bins.strings().into_iter().collect());
     }
     Some(v1)
 }
@@ -826,5 +815,16 @@ mod tests {
         assert_eq!(Tracking::parse("[v1]\nkey = 1\n", ""), None);
         assert_eq!(Tracking::parse("[v2]\n", ""), None);
         assert_eq!(Tracking::parse("[v1]\n", "{}"), None);
+    }
+
+    #[test]
+    fn tracking_reads_cargo_s_multiline_arrays() {
+        // Cargo writes one binary per line when a package has more than one:
+        // the same TOML as flint's one line, which Cargo reads as the same list.
+        let line = "[v1]\n\"app 1.0.0 (path+file:///x/app)\" = [\"app\", \"old\"]\n";
+        let multi = "[v1]\n\"app 1.0.0 (path+file:///x/app)\" = [\n    \"app\",\n    \"old\",\n]\n";
+        let t = Tracking::parse(multi, "").unwrap();
+        assert_eq!(t.v1, Tracking::parse(line, "").unwrap().v1);
+        assert_eq!(t.v1_text(), line);
     }
 }
