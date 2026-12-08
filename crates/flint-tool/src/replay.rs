@@ -1073,6 +1073,10 @@ mod tests {
     fn a_build_scripts_watched_files_are_inputs() {
         let dir = std::env::temp_dir().join(format!("flint-replay-watched-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // As the front-end hands it over: a canonical root (the temporary directory is /var/... on macOS, under
+        // /private/var, and the paths in dep-info are resolved).
+        let dir = dir.canonicalize().unwrap();
         let repo = dir.join("repo");
         let build = repo.join("target/debug/build/app/0123456789abcdef");
         fs::create_dir_all(repo.join("src")).unwrap();
