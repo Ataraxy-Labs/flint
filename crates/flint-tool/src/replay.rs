@@ -599,44 +599,8 @@ impl Replay {
         // layout, build/<package>/<hash>/out/ in the new one); build scripts name theirs with rerun-if-env-changed
         // (build/<package>-<hash>/output, or build/<package>/<hash>/run/stdout). Names from stale units only make a
         // replay more careful.
-        let mut env: BTreeMap<String, Option<String>> = BTreeMap::new();
-        let mut keep_var = |name: &str| {
-            // what cargo or flint set comes from the manifests and the key
-            if !name.is_empty() && !name.starts_with("CARGO_") && !name.starts_with("__FLINT_") {
-                env.insert(name.to_string(), std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()));
-            }
-        };
         let branch = head_branch(&self.git_root);
-        let mut names_branch = false;
-        let mut dirs = vec![self.profile_dir.clone()];
-        while let Some(dir) = dirs.pop() {
-            for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
-                let Ok(ft) = e.file_type() else { continue };
-                let p = e.path();
-                if ft.is_dir() {
-                    if e.file_name() != "incremental" {
-                        dirs.push(p);
-                    }
-                    continue;
-                }
-                let script = (e.file_name() == "output" || e.file_name() == "stdout") && p.components().any(|c| c.as_os_str() == "build");
-                if !(script || p.extension().is_some_and(|x| x == "d")) {
-                    continue;
-                }
-                let Ok(text) = fs::read_to_string(&p) else { continue };
-                if script && branch.as_deref().is_some_and(|b| text.contains(b)) {
-                    // a build script printed the branch's name: the branch is one of its inputs
-                    names_branch = true;
-                }
-                for line in text.lines() {
-                    if let Some(dep) = line.strip_prefix("# env-dep:") {
-                        keep_var(dep.split('=').next().unwrap_or_default());
-                    } else if let Some(name) = line.strip_prefix("cargo::rerun-if-env-changed=").or_else(|| line.strip_prefix("cargo:rerun-if-env-changed=")) {
-                        keep_var(name.trim());
-                    }
-                }
-            }
-        }
+        let (env, names_branch) = unseen_from_dirs(&dep_dirs(&self.target_dir, &self.profile_dir), branch.as_deref());
         let home = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
         let target = real_path(&self.target_dir).unwrap_or_else(|| self.target_dir.clone());
         let immutable = |p: &Path| {
@@ -676,6 +640,65 @@ impl Replay {
         }
         Ok((inputs, env.into_iter().collect()))
     }
+}
+
+/// Where cargo writes what a replay reads besides the artifacts: the profile directory, and with `--target` the
+/// host profile directory too. Cargo builds host units (build scripts, proc macros) for the host even when it
+/// builds the workspace for another target, and puts them in `target/<profile>` while the target's own units go
+/// to `target/<target>/<profile>`: what a host unit read (an `env!` in a build script, a file it includes) can
+/// change what the target artifacts contain.
+fn dep_dirs(target_dir: &Path, profile_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![profile_dir.to_path_buf()];
+    if let Some(profile) = profile_dir.file_name() {
+        let host = target_dir.join(profile);
+        if host != profile_dir {
+            dirs.push(host);
+        }
+    }
+    dirs
+}
+
+/// The environment variables rustc or a build script named in every `.d`, `output` and `stdout` file below
+/// `dirs`, and whether a build script printed `branch`'s name.
+fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>) -> (BTreeMap<String, Option<String>>, bool) {
+    let mut env: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut keep_var = |name: &str| {
+        // what cargo or flint set comes from the manifests and the key
+        if !name.is_empty() && !name.starts_with("CARGO_") && !name.starts_with("__FLINT_") {
+            env.insert(name.to_string(), std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()));
+        }
+    };
+    let mut names_branch = false;
+    let mut dirs = dirs.to_vec();
+    while let Some(dir) = dirs.pop() {
+        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            let p = e.path();
+            if ft.is_dir() {
+                if e.file_name() != "incremental" {
+                    dirs.push(p);
+                }
+                continue;
+            }
+            let script = (e.file_name() == "output" || e.file_name() == "stdout") && p.components().any(|c| c.as_os_str() == "build");
+            if !(script || p.extension().is_some_and(|x| x == "d")) {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&p) else { continue };
+            if script && branch.is_some_and(|b| text.contains(b)) {
+                // a build script printed the branch's name: the branch is one of its inputs
+                names_branch = true;
+            }
+            for line in text.lines() {
+                if let Some(dep) = line.strip_prefix("# env-dep:") {
+                    keep_var(dep.split('=').next().unwrap_or_default());
+                } else if let Some(name) = line.strip_prefix("cargo::rerun-if-env-changed=").or_else(|| line.strip_prefix("cargo:rerun-if-env-changed=")) {
+                    keep_var(name.trim());
+                }
+            }
+        }
+    }
+    (env, names_branch)
 }
 
 /// The artifacts cargo's JSON names in the profile directory (binaries, uplifted libraries; never dep-info).
@@ -978,5 +1001,28 @@ mod tests {
         assert!(replayable_args(&["build".into(), "--release".into(), "--bin".into(), "rg".into()]));
         assert!(!replayable_args(&["build".into(), "--message-format=json".into()]));
         assert!(!replayable_args(&["build".into(), "--timings".into()]));
+    }
+
+    /// With `--target`, cargo builds host units (build scripts, proc macros) in `target/<profile>`, beside
+    /// `target/<target>/<profile>`: what they read is an input of the build too.
+    #[test]
+    fn a_target_build_reads_its_host_units_too() {
+        let dir = std::env::temp_dir().join(format!("flint-replay-host-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("target");
+        let profile = target.join("x86_64-unknown-linux-gnu").join("debug");
+        let host = target.join("debug").join("build").join("dep-1");
+        fs::create_dir_all(&profile).unwrap();
+        fs::create_dir_all(&host).unwrap();
+        fs::write(host.join("output"), "cargo:rerun-if-env-changed=FLINT_REPLAY_HOST_TEST\n").unwrap();
+        assert_eq!(dep_dirs(&target, &profile), vec![profile.clone(), target.join("debug")]);
+        let (env, _) = unseen_from_dirs(&dep_dirs(&target, &profile), None);
+        assert!(env.contains_key("FLINT_REPLAY_HOST_TEST"));
+        let (target_only, _) = unseen_from_dirs(std::slice::from_ref(&profile), None);
+        assert!(!target_only.contains_key("FLINT_REPLAY_HOST_TEST"));
+        // A native build has one profile directory: the host's is the same.
+        let native = target.join("debug");
+        assert_eq!(dep_dirs(&target, &native), vec![native.clone()]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
