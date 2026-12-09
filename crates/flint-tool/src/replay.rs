@@ -498,7 +498,9 @@ impl Replay {
         }
         let t = Instant::now();
         let Some(json) = list() else { return trace("not recorded: cargo did not list the artifacts") };
-        let names = artifact_names(&json, &self.profile_dir);
+        let Some(names) = artifact_names(&json, &self.profile_dir) else {
+            return trace("not recorded: cargo named a runnable artifact outside the profile directory");
+        };
         if names.is_empty() {
             return trace("not recorded: cargo named no artifact in the profile directory");
         }
@@ -756,12 +758,21 @@ fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>) -> (BTreeMap<String,
     (env, names_branch)
 }
 
-/// The artifacts cargo's JSON names in the profile directory (binaries, uplifted libraries; never dep-info).
-fn artifact_names(cargo_json: &str, profile_dir: &Path) -> Vec<String> {
+/// The artifacts cargo's JSON names in the profile directory (binaries, uplifted libraries; never dep-info), or
+/// `None` when it names a runnable artifact outside it (`--examples` keeps them in `examples/`, `--tests` in
+/// `deps/`): a record of only some of a build's artifacts would later replay as the whole build, and the rest
+/// would be missing from the target directory while the replay reports success.
+fn artifact_names(cargo_json: &str, profile_dir: &Path) -> Option<Vec<String>> {
     let dir = profile_dir.canonicalize().unwrap_or_else(|_| profile_dir.to_path_buf());
     let mut names = Vec::new();
     for line in cargo_json.lines().filter(|l| l.contains("\"compiler-artifact\"")) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if let Some(exe) = v["executable"].as_str() {
+            let parent = Path::new(exe).parent().map(|d| d.canonicalize().unwrap_or_else(|_| d.to_path_buf()));
+            if parent.as_deref() != Some(dir.as_path()) {
+                return None;
+            }
+        }
         for f in v["filenames"].as_array().into_iter().flatten().filter_map(|f| f.as_str()) {
             let p = Path::new(f);
             let parent = p.parent().map(|d| d.canonicalize().unwrap_or_else(|_| d.to_path_buf()));
@@ -775,7 +786,7 @@ fn artifact_names(cargo_json: &str, profile_dir: &Path) -> Vec<String> {
             }
         }
     }
-    names
+    Some(names)
 }
 
 /// What an input is now: its content's SHA-256, `dir:` and a digest of everything under it, or `-` when there is
@@ -1264,5 +1275,25 @@ mod tests {
         assert_eq!(replay.try_replay(), Some(0));
         assert_eq!(fs::read(replay.profile_dir.join("prog")).unwrap(), content);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A build that puts a runnable artifact outside the profile directory (`--examples`: `examples/`,
+    /// `--tests`: `deps/`) is not recorded: a replay restores only what a record names, and would then
+    /// report the whole build.
+    #[test]
+    fn a_build_is_recorded_only_when_every_runnable_artifact_is_in_the_profile_directory() {
+        let dir = Path::new("/checkout/target/debug");
+        let artifact = |kind: &str, name: &str, exe: &str| {
+            format!("{{\"reason\":\"compiler-artifact\",\"target\":{{\"kind\":[\"{kind}\"],\"name\":\"{name}\"}},\"executable\":\"{exe}\",\"filenames\":[\"{exe}\"]}}")
+        };
+        let bin = artifact("bin", "app", "/checkout/target/debug/app");
+        assert_eq!(artifact_names(&bin, dir), Some(vec!["app".to_string()]));
+        let example = artifact("example", "demo", "/checkout/target/debug/examples/demo");
+        assert_eq!(artifact_names(&format!("{bin}\n{example}"), dir), None);
+        let harness = artifact("bin", "app", "/checkout/target/debug/deps/app-0123456789abcdef");
+        assert_eq!(artifact_names(&format!("{bin}\n{harness}"), dir), None);
+        // A dependency's rlib in `deps/` is no runnable artifact: it does not keep the build from being recorded.
+        let rlib = "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"lib\"],\"name\":\"dep\"},\"executable\":null,\"filenames\":[\"/checkout/target/debug/deps/libdep-1.rlib\"]}";
+        assert_eq!(artifact_names(&format!("{bin}\n{rlib}"), dir), Some(vec!["app".to_string()]));
     }
 }
