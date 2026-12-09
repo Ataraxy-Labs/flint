@@ -1216,6 +1216,32 @@ fn input_sha(path: &Path) -> Option<String> {
     if path.is_dir() { external_archive_dir(path) } else { file_sha(path) }
 }
 
+/// Hash the files a codegen flag (`-C`, `--codegen`, `-Z`) names: a linker script, an object file, a PGO profile,
+/// an MSVC module-definition file. `hash` gets each file's digest, `None` when it cannot be read or is a
+/// directory that cannot be keyed. The unit key and whole-build replay both use it, so a file a flag names is an
+/// input of both.
+pub(crate) fn codegen_inputs(flag: &str, value: &str, cwd: &Path, mut hash: impl FnMut(Option<String>)) {
+    let mut hash_argument = |arg: &str, linker: bool| {
+        if linker && let Some(def) = msvc_definition_file(arg) {
+            hash(file_sha(&cwd.join(def)));
+        } else {
+            for file in mentioned_files(arg, cwd) {
+                hash(input_sha(&file));
+            }
+        }
+    };
+    let (option, arg) = value.split_once('=').unwrap_or((value, ""));
+    match (flag, option) {
+        ("-C" | "--codegen", "link-arg" | "link_arg") | ("-Z", "pre-link-arg" | "pre_link_arg") => hash_argument(arg, true),
+        ("-C" | "--codegen", "link-args" | "link_args") | ("-Z", "pre-link-args" | "pre_link_args") => {
+            for arg in arg.split_whitespace() {
+                hash_argument(arg, true);
+            }
+        }
+        _ => hash_argument(value, false),
+    }
+}
+
 fn msvc_definition_file(arg: &str) -> Option<&str> {
     fn unquote(arg: &str) -> &str {
         arg.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(arg)
@@ -1397,25 +1423,7 @@ pub fn level1_key(
         // A linker script, an object file or a PGO profile named by a flag
         // is an input that no dep-info lists.
         if matches!(*flag, "-C" | "--codegen" | "-Z") {
-            let mut hash_argument = |arg, linker| {
-                if linker && let Some(def) = msvc_definition_file(arg) {
-                    hash_inputs(&mut h, file_sha(&Path::new(cwd).join(def)));
-                } else {
-                    for file in mentioned_files(arg, Path::new(cwd)) {
-                        hash_inputs(&mut h, input_sha(&file));
-                    }
-                }
-            };
-            let (option, arg) = value.split_once('=').unwrap_or((value, ""));
-            match (*flag, option) {
-                ("-C" | "--codegen", "link-arg" | "link_arg") | ("-Z", "pre-link-arg" | "pre_link_arg") => hash_argument(arg, true),
-                ("-C" | "--codegen", "link-args" | "link_args") | ("-Z", "pre-link-args" | "pre_link_args") => {
-                    for arg in arg.split_whitespace() {
-                        hash_argument(arg, true);
-                    }
-                }
-                _ => hash_argument(value, false),
-            }
+            codegen_inputs(flag, value, Path::new(cwd), |digest| hash_inputs(&mut h, digest));
         }
     }
     h.field("extra");

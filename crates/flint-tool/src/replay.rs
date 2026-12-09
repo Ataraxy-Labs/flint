@@ -37,7 +37,7 @@ use crate::clean::Verdict;
 use crate::sha256::Sha256;
 use crate::store::Output;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -218,6 +218,71 @@ fn file_sha(path: &Path) -> io::Result<String> {
     Ok(h.hex())
 }
 
+/// Hash the files codegen flags in `flags` name, as the unit key does: `flags` is `RUSTFLAGS` (split on whitespace)
+/// or `CARGO_ENCODED_RUSTFLAGS` (split on the 0x1f separator). `None` when a named file cannot be read: no replay.
+fn hash_codegen_files(h: &mut Sha256, flags: &str, separator: char, cwd: &Path) -> Option<()> {
+    let tokens: Vec<&str> = if separator == '\x1f' {
+        flags.split(separator).filter(|t| !t.is_empty()).collect()
+    } else {
+        flags.split_whitespace().collect()
+    };
+    let mut i = 0;
+    let mut readable = true;
+    while i < tokens.len() {
+        let token = tokens[i];
+        i += 1;
+        let (flag, value) = match token {
+            "-C" | "--codegen" | "-Z" => {
+                let value = tokens.get(i)?;
+                i += 1;
+                (token, *value)
+            }
+            _ => match token.strip_prefix("--codegen=") {
+                Some(value) => ("--codegen", value),
+                None => match token.strip_prefix("-C") {
+                    Some(value) => ("-C", value),
+                    None => match token.strip_prefix("-Z") {
+                        Some(value) => ("-Z", value),
+                        None => continue,
+                    },
+                },
+            },
+        };
+        crate::wrapper::codegen_inputs(flag, value, cwd, |digest| match digest {
+            Some(digest) => h.field(digest),
+            None => readable = false,
+        });
+        if !readable {
+            return None;
+        }
+    }
+    Some(())
+}
+
+/// Hash the files the rustflags a cargo configuration document sets name: `build.rustflags` and each
+/// `target.<cfg>.rustflags`, as text or as the list of arguments cargo passes.
+fn hash_config_codegen(h: &mut Sha256, text: &str, cwd: &Path) -> Option<()> {
+    let Ok(doc) = toml_edit::Document::parse(text) else { return Some(()) };
+    let mut flags = Vec::new();
+    let mut take = |item: Option<&toml_edit::Item>| {
+        match item.and_then(toml_edit::Item::as_value) {
+            Some(toml_edit::Value::String(s)) => flags.push(s.value().clone()),
+            Some(toml_edit::Value::Array(a)) => flags.push(a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ")),
+            _ => {}
+        }
+    };
+    take(doc.get("build").and_then(|b| b.get("rustflags")));
+    if let Some(targets) = doc.get("target").and_then(|t| t.as_table_like()) {
+        for (_, target) in targets.iter() {
+            take(target.get("rustflags"));
+        }
+    }
+    for flags in flags {
+        hash_codegen_files(h, &flags, ' ', cwd)?;
+    }
+    Some(())
+}
+
 /// The directory cargo writes this profile's artifacts to, when flint can know it without asking cargo: no config file
 /// may name a target directory.
 fn profile_dir(target_dir: &Path, profile: &str, targets: &[String]) -> Option<PathBuf> {
@@ -280,11 +345,15 @@ impl Replay {
             h.field(arg);
             // `--config <file>`: what the file says, not only its name
             let value = if arg == "--config" { args.clone().next() } else { arg.strip_prefix("--config=") };
-            if let Some(v) = value
-                && let Ok(text) = fs::read(cwd.join(v))
-            {
-                h.field("config file");
-                h.update(&text);
+            if let Some(v) = value {
+                if let Ok(text) = fs::read(cwd.join(v)) {
+                    h.field("config file");
+                    h.update(&text);
+                    hash_config_codegen(&mut h, &String::from_utf8_lossy(&text), &ws_root)?;
+                } else if let Some((key, value)) = v.split_once('=') {
+                    // an inline override (`--config KEY=VALUE`): its own text, and the files it names
+                    hash_config_codegen(&mut h, &format!("{key} = {value}"), &ws_root)?;
+                }
             }
         }
         h.field(&parsed.profile);
@@ -300,6 +369,15 @@ impl Replay {
         for (k, v) in &env {
             h.field(k.to_string_lossy().as_bytes());
             h.field(v.to_string_lossy().as_bytes());
+            // Codegen flags in these name files (a linker script, a PGO profile): hash them as the unit key does.
+            // A value that is not text cannot be split into flags: build instead.
+            let separator = match k.to_str() {
+                // Cargo reads the encoded variable instead when it is set.
+                Some("RUSTFLAGS") if !env.contains_key(OsStr::new("CARGO_ENCODED_RUSTFLAGS")) => ' ',
+                Some("CARGO_ENCODED_RUSTFLAGS") => '\x1f',
+                _ => continue,
+            };
+            hash_codegen_files(&mut h, v.to_str()?, separator, &ws_root)?;
         }
         let cargo_home = var("CARGO_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
         // Cargo's configuration from the invocation directory up and in $CARGO_HOME, by content (a file git ignores is
@@ -312,6 +390,7 @@ impl Replay {
                     let shown = path.strip_prefix(&git_root).map_or_else(|_| path.to_string_lossy().into_owned(), |r| format!("ws:{}", r.display()));
                     h.field(shown.as_bytes());
                     h.update(&text);
+                    hash_config_codegen(&mut h, &String::from_utf8_lossy(&text), &ws_root)?;
                 }
             }
         }
@@ -911,6 +990,9 @@ fn unesc(s: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Tests that change the process environment, or read it while another does.
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn a_record_reads_back_as_written() {
         let rec = Record {
@@ -978,5 +1060,83 @@ mod tests {
         assert!(replayable_args(&["build".into(), "--release".into(), "--bin".into(), "rg".into()]));
         assert!(!replayable_args(&["build".into(), "--message-format=json".into()]));
         assert!(!replayable_args(&["build".into(), "--timings".into()]));
+    }
+
+    /// A file a codegen flag in `RUSTFLAGS` names (a linker script, a PGO profile) is an input of the build:
+    /// changing it changes the key, so a record of the old build is not replayed.
+    #[test]
+    fn files_named_by_codegen_flags_shape_the_key() {
+        let git = |dir: &Path, args: &[&str]| {
+            Command::new("git").arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        let dir = std::env::temp_dir().join(format!("flint-replay-codegen-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        if git(&repo, &["init", "-q"]).is_none() {
+            return; // no git here
+        }
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = \"c\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(repo.join("Cargo.lock"), "").unwrap();
+        git(&repo, &["add", "-A"]).unwrap();
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let script = dir.join("link.ld");
+        fs::write(&script, "SECTIONS {}").unwrap();
+        let parsed = crate::front::parse_cargo_args(&["build".to_string()]);
+        let store = dir.join("store");
+        let key = || {
+            Replay::plan(&parsed, &repo, &store, "config", "rustc 1.0.0 (x)").expect("a clean checkout with a lockfile has a replay").key
+        };
+        // The environment is the process's: one test at a time, and put it back.
+        let _guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let old = std::env::var_os("RUSTFLAGS");
+        let flags = format!("-C link-arg=-Wl,-T,{}", script.display());
+        unsafe { std::env::set_var("RUSTFLAGS", &flags) };
+        let first = key();
+        fs::write(&script, "SECTIONS { . = 0x1000; }").unwrap();
+        let second = key();
+        unsafe {
+            match old {
+                Some(value) => std::env::set_var("RUSTFLAGS", value),
+                None => std::env::remove_var("RUSTFLAGS"),
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+        assert_ne!(first, second);
+    }
+
+    /// Rustflags in a cargo configuration file can name files too (a linker script, a PGO profile): changing one
+    /// changes the key.
+    #[test]
+    fn rustflags_in_a_cargo_config_shape_the_key() {
+        let git = |dir: &Path, args: &[&str]| {
+            Command::new("git").arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        let dir = std::env::temp_dir().join(format!("flint-replay-config-codegen-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        fs::create_dir_all(repo.join(".cargo")).unwrap();
+        if git(&repo, &["init", "-q"]).is_none() {
+            return; // no git here
+        }
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = \"c\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(repo.join("Cargo.lock"), "").unwrap();
+        let script = dir.join("link.ld");
+        fs::write(&script, "SECTIONS {}").unwrap();
+        fs::write(repo.join(".cargo/config.toml"), format!("[build]\nrustflags = [\"-C\", \"link-arg=-Wl,-T,{}\"]\n", script.display())).unwrap();
+        git(&repo, &["add", "-A"]).unwrap();
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let parsed = crate::front::parse_cargo_args(&["build".to_string()]);
+        let store = dir.join("store");
+        let key = || {
+            Replay::plan(&parsed, &repo, &store, "config", "rustc 1.0.0 (x)").expect("a clean checkout with a lockfile has a replay").key
+        };
+        // Stable while another test sets RUSTFLAGS.
+        let _guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let first = key();
+        fs::write(&script, "SECTIONS { . = 0x1000; }").unwrap();
+        let second = key();
+        let _ = fs::remove_dir_all(&dir);
+        assert_ne!(first, second);
     }
 }
