@@ -1003,6 +1003,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flint-replay-config-target-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".cargo")).unwrap();
+        // The front-end hands the replay a canonical path; on macOS the
+        // temporary directory is under `/var`, a link to `/private/var`.
+        let dir = dir.canonicalize().unwrap();
         fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\nversion = \"0.1.0\"\n").unwrap();
         fs::write(dir.join("Cargo.lock"), "").unwrap();
         fs::write(dir.join(".cargo/config.toml"), "[build]\ntarget = \"x86_64-unknown-linux-gnu\"\n").unwrap();
