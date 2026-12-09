@@ -346,7 +346,15 @@ impl Replay {
             Some(dir) => cwd.join(dir),
             None => ws_root.join("target"),
         };
-        let profile_dir = profile_dir(&target_dir, &parsed.profile, &parsed.targets)?;
+        // `--target` on the command line, else Cargo's configuration (`[build]
+        // target`, `CARGO_BUILD_TARGET`): Cargo writes the artifacts under the
+        // target's directory either way, and a replay that looked in
+        // `target/<profile>` would never find them.
+        let mut targets = parsed.targets.clone();
+        if targets.is_empty() {
+            targets = crate::front::configured_targets(parsed).unwrap_or_default();
+        }
+        let profile_dir = profile_dir(&target_dir, &parsed.profile, &targets)?;
         // A target directory that has built this commit goes to cargo, whatever it holds: an edit loop, a changed
         // variable or a changed ignored file is cargo's to see, and cargo tracks them all. Replay is for a target that
         // has not built this commit (a new checkout, `rm -rf target`, HEAD moved). No git process runs.
@@ -384,7 +392,7 @@ impl Replay {
             }
         }
         h.field(&parsed.profile);
-        for t in &parsed.targets {
+        for t in &targets {
             h.field(t);
         }
         h.field(rustc_version);
@@ -1708,5 +1716,46 @@ mod tests {
         let second = key();
         let _ = fs::remove_dir_all(&dir);
         assert_ne!(first, second);
+    }
+
+    /// A target named by Cargo's configuration (`[build] target`, or
+    /// `CARGO_BUILD_TARGET`) puts the artifacts under
+    /// `target/<target>/<profile>`: the replay has to look where Cargo wrote,
+    /// not in `target/<profile>`.
+    #[test]
+    fn a_target_named_by_the_configuration_is_where_cargo_puts_its_artifacts() {
+        if std::env::var_os("CARGO_BUILD_TARGET").is_some() {
+            return; // another target in the environment: not this test's setup
+        }
+        let git = |dir: &Path, args: &[&str]| {
+            Command::new("git").arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        let dir = std::env::temp_dir().join(format!("flint-replay-config-target-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".cargo")).unwrap();
+        // The front-end hands the replay a canonical path; on macOS the
+        // temporary directory is under `/var`, a link to `/private/var`.
+        let dir = dir.canonicalize().unwrap();
+        fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\nversion = \"0.1.0\"\n").unwrap();
+        fs::write(dir.join("Cargo.lock"), "").unwrap();
+        fs::write(dir.join(".cargo/config.toml"), "[build]\ntarget = \"x86_64-unknown-linux-gnu\"\n").unwrap();
+        if git(&dir, &["init", "-q"]).is_none() {
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+        git(&dir, &["add", "-A"]).unwrap();
+        git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let args = || {
+            crate::front::parse_cargo_args(&["-C".to_string(), dir.to_string_lossy().into_owned(), "build".to_string()])
+        };
+        let store = dir.join("store");
+        let replay = Replay::plan(&args(), &dir, &store, "config-id", "rustc 1.102.0-nightly").unwrap();
+        assert_eq!(replay.profile_dir, dir.join("target/x86_64-unknown-linux-gnu/debug"));
+        // Without a configuration, Cargo writes straight into `target/<profile>`.
+        git(&dir, &["rm", "-q", ".cargo/config.toml"]).unwrap();
+        git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "no config"]).unwrap();
+        let replay = Replay::plan(&args(), &dir, &store, "config-id", "rustc 1.102.0-nightly").unwrap();
+        assert_eq!(replay.profile_dir, dir.join("target/debug"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
