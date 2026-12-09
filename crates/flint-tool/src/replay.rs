@@ -25,8 +25,9 @@
 //! The artifacts cargo wrote into the profile directory (binaries and uplifted libraries; not dep-info, which names
 //! the checkout's paths), each kept in the store by content. Also what the key cannot see, compared on every replay:
 //! the files rustc read that git does not hold (ignored or outside the tree, except the registry, git checkouts and
-//! the toolchain, which the lockfile and the compiler already name), the absolute paths build scripts asked to be
-//! watched (`rerun-if-changed`), and the environment variables build scripts or `env!` read. A record whose artifacts
+//! the toolchain, which the lockfile and the compiler already name), the manifest above each of them (a path
+//! dependency's features are not in the lockfile), the absolute paths build scripts asked to be watched
+//! (`rerun-if-changed`), and the environment variables build scripts or `env!` read. A record whose artifacts
 //! still contain the checkout's own path is bound to that checkout. Watched files inside git's own directories (a
 //! version script watching HEAD, the refs, a worktree's `.git` pointer) are one value instead: the commit, the tags,
 //! and the branch if a build script printed it, so every worktree at that commit replays.
@@ -653,6 +654,7 @@ impl Replay {
         let common = git_dir(&self.git_root).map(|g| common_dir(&g)).and_then(|c| c.canonicalize().ok());
         let mut reads_git = false;
         let mut inputs = Vec::new();
+        let mut read: BTreeSet<PathBuf> = BTreeSet::new();
         for p in paths {
             let p = real_path(&p).unwrap_or(p);
             if immutable(&p) {
@@ -668,6 +670,32 @@ impl Replay {
                 Err(_) => p.to_string_lossy().into_owned(),
             };
             let value = input_value(&p, &self.target_dir).ok_or_else(|| format!("cannot read {}", p.display()))?;
+            read.insert(p);
+            inputs.push((name, value));
+        }
+        // The manifest of a package chooses the features, dependencies and cfg its sources are
+        // compiled with. rustc's dep-info names the sources and not it, and Cargo.lock names
+        // versions, not feature sets: a path dependency's default features can change with no
+        // lockfile change. The nearest manifest above a file the build read is an input too,
+        // unless git or the store already names it.
+        let manifests: BTreeSet<PathBuf> = read
+            .iter()
+            .filter_map(|p| p.ancestors().map(|d| d.join("Cargo.toml")).find(|m| m.is_file()))
+            .collect();
+        for manifest in manifests {
+            let manifest = real_path(&manifest).unwrap_or(manifest);
+            if immutable(&manifest) {
+                continue;
+            }
+            let name = match manifest.strip_prefix(&self.git_root) {
+                Ok(rel) if tracked.contains(rel.as_os_str().as_bytes()) => continue,
+                Ok(rel) => format!("ws:{}", rel.display()),
+                Err(_) => manifest.to_string_lossy().into_owned(),
+            };
+            if inputs.iter().any(|(n, _)| n == &name) {
+                continue;
+            }
+            let value = input_value(&manifest, &self.target_dir).ok_or_else(|| format!("cannot read {}", manifest.display()))?;
             inputs.push((name, value));
         }
         if reads_git {
@@ -959,6 +987,64 @@ mod tests {
         git(&main, &["tag", "v1"]).unwrap();
         assert_ne!(git_state(&wt, false), before);
         assert_eq!(git_state(&main, false), git_state(&wt, false));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A path dependency's manifest chooses the features its sources are compiled with, and
+    /// Cargo.lock names versions but not feature sets: changing a default feature is another
+    /// build with the same sources. The manifest above a file the build read is an input.
+    #[test]
+    fn a_path_dependencies_manifest_is_an_input() {
+        let dir = std::env::temp_dir().join(format!("flint-replay-manifest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let repo = dir.join("repo");
+        let dep = dir.join("dep");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::create_dir_all(dep.join("src")).unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git").arg("-C").arg(&repo).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        if git(&["init", "-q"]).is_none() {
+            return; // no git here
+        }
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let manifest_text = |features: &str| format!("[package]\nname = \"dep\"\nversion = \"0.0.0\"\n\n[features]\n{features}");
+        fs::write(dep.join("Cargo.toml"), manifest_text("default = [\"a\"]\na = []\n")).unwrap();
+        fs::write(dep.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+        git(&["add", "-A"]).unwrap();
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let profile = repo.join("target/debug");
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(profile.join("app"), b"binary").unwrap();
+        fs::write(profile.join("app.d"), format!("app: {}/src/main.rs {}/src/lib.rs\n", repo.display(), dep.display())).unwrap();
+        let key = "ab".repeat(32);
+        let replay = Replay {
+            key: key.clone(),
+            bound_key: key,
+            store_root: dir.join("store"),
+            git_root: repo.clone(),
+            ws_root: repo.clone(),
+            target_dir: repo.join("target"),
+            profile_dir: profile,
+            profile: "dev".into(),
+            quiet: true,
+            plan_ms: 0.0,
+            clean_note: String::new(),
+            head: None,
+            found: None,
+        };
+        let manifest = dep.join("Cargo.toml");
+        let name = manifest.to_string_lossy().into_owned();
+        let recorded = |inputs: &[(String, String)]| inputs.iter().find(|(n, _)| n == &name).map(|(_, value)| value.clone());
+        let (inputs, _) = replay.unseen_inputs(&["app".to_string()]).unwrap();
+        assert_eq!(recorded(&inputs), Some(crate::sha256::hex_of(manifest_text("default = [\"a\"]\na = []\n").as_bytes())));
+        // The same sources under another default feature compare differently.
+        fs::write(&manifest, manifest_text("default = []\na = []\n")).unwrap();
+        let (after, _) = replay.unseen_inputs(&["app".to_string()]).unwrap();
+        assert_ne!(recorded(&inputs), recorded(&after));
         let _ = fs::remove_dir_all(&dir);
     }
 
