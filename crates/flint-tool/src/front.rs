@@ -277,17 +277,29 @@ fn profile_settings<'a>(manifest: Option<&'a toml_edit::Document<impl AsRef<str>
     for _ in 0..8 {
         release = release.or(match name {
             "release" | "bench" => Some(true),
-            "dev" | "test" => Some(false),
+            "dev" | "test" | "debug" => Some(false),
             _ => None,
         });
-        let Some(profile) = profiles.and_then(|p| p.get(name)) else { break };
-        settings.panic = settings.panic.or_else(|| profile.get("panic").and_then(|v| v.as_str()));
-        settings.lto = settings.lto.or_else(|| {
-            let lto = profile.get("lto")?;
-            lto.as_str().or_else(|| lto.as_bool().map(|b| if b { "true" } else { "false" }))
-        });
-        let Some(parent) = profile.get("inherits").and_then(|v| v.as_str()) else { break };
-        name = parent;
+        if let Some(profile) = profiles.and_then(|p| p.get(name)) {
+            settings.panic = settings.panic.or_else(|| profile.get("panic").and_then(|v| v.as_str()));
+            settings.lto = settings.lto.or_else(|| {
+                let lto = profile.get("lto")?;
+                lto.as_str().or_else(|| lto.as_bool().map(|b| if b { "true" } else { "false" }))
+            });
+            if let Some(parent) = profile.get("inherits").and_then(|v| v.as_str()) {
+                name = parent;
+                continue;
+            }
+        }
+        // Cargo's built-in profiles inherit too, whether or not the manifest
+        // names them: `test` and `debug` from `dev`, `bench` from `release`
+        // (the Cargo book, "Default profiles"). A custom profile has no such
+        // parent; Cargo refuses one without `inherits`.
+        name = match name {
+            "test" | "debug" => "dev",
+            "bench" => "release",
+            _ => break,
+        };
     }
     settings.release = release.unwrap_or(false);
     settings
@@ -4075,16 +4087,18 @@ mod tests {
             [profile.release]\npanic = 'abort' # no unwinding\nlto = true\n\
             [profile.'ci']\ninherits = 'release'\nlto = false\n\
             [profile.ship]\ninherits = 'release'\n\
-            [profile.dev]\npanic = 'unwind'\n\
+            [profile.dev]\npanic = 'unwind'\nlto = 'thin'\n\
             [profile.fast]\ninherits = 'dev'\npanic = 'abort'\nlto = 'off'\n").unwrap();
         for (name, panic, lto, release) in [
             ("release", Some("abort"), Some("true"), true),
             ("ci", Some("abort"), Some("false"), true),
             ("ship", Some("abort"), Some("true"), true),
-            ("dev", Some("unwind"), None, false),
+            ("dev", Some("unwind"), Some("thin"), false),
             ("fast", Some("abort"), Some("off"), false),
-            ("bench", None, None, true),
-            ("test", None, None, false),
+            // The built-in profiles inherit even when the manifest does not name them.
+            ("bench", Some("abort"), Some("true"), true),
+            ("test", Some("unwind"), Some("thin"), false),
+            ("debug", Some("unwind"), Some("thin"), false),
             ("unknown", None, None, false),
         ] {
             let profile = profile_settings(Some(&manifest), name);
