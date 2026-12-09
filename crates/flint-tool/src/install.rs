@@ -286,6 +286,9 @@ pub struct Plan {
     /// The `cargo build` that produces the binaries.
     pub build: Vec<String>,
     pub profile: String,
+    /// `--debug` was given: the dev profile is built, and Cargo names it
+    /// "debug" in `.crates2.json` (an explicit `--profile dev` is "dev").
+    debug: bool,
     pub target: Option<String>,
     pub features: BTreeSet<String>,
     pub all_features: bool,
@@ -306,6 +309,7 @@ impl Plan {
             root: None,
             build: vec!["build".into()],
             profile: "release".into(),
+            debug: false,
             target: None,
             features: BTreeSet::new(),
             all_features: false,
@@ -314,6 +318,7 @@ impl Plan {
             no_track: false,
         };
         let (mut path, mut some_bin, mut all_bins) = (None, false, false);
+        let mut profile_flag = false;
         let mut it = cargo_args[1..].iter();
         while let Some(a) = it.next() {
             let (flag, inline) = match a.split_once('=') {
@@ -330,8 +335,17 @@ impl Plan {
                     plan.target = Some(t);
                 }
                 "--target-dir" => plan.build.push(format!("--target-dir={}", value()?)),
-                "--profile" => plan.profile = value()?,
-                "--debug" => plan.profile = "dev".into(),
+                "--profile" if !plan.debug => {
+                    profile_flag = true;
+                    plan.profile = value()?;
+                }
+                // Cargo refuses --debug with --profile: let it say so.
+                "--profile" => return None,
+                "--debug" if !profile_flag => {
+                    plan.debug = true;
+                    plan.profile = "dev".into();
+                }
+                "--debug" => return None,
                 "--features" | "-F" => {
                     let v = value()?;
                     plan.features.extend(v.split([',', ' ']).filter(|f| !f.is_empty()).map(str::to_string));
@@ -374,6 +388,12 @@ impl Plan {
         plan.build.push(format!("--manifest-path={}", plan.path.join("Cargo.toml").display()));
         plan.build.push("--message-format=json-render-diagnostics".into());
         Some(plan)
+    }
+
+    /// The profile Cargo writes in `.crates2.json`: `--debug` is "debug"
+    /// there, though it builds the dev profile (`--profile dev` is "dev").
+    fn tracked_profile(&self) -> &str {
+        if self.debug { "debug" } else { &self.profile }
     }
 
     /// Finish the build selection, or leave this install to Cargo.
@@ -488,20 +508,30 @@ impl Tracking {
 
     /// Records `key` as the owner of `bins`. Returns the binaries of the
     /// packages it replaces (`replaced`) that it does not provide itself.
-    fn record(&mut self, key: &str, bins: &BTreeSet<String>, info: Json, replaced: &[String]) -> Vec<String> {
+    fn record(&mut self, key: &str, bins: &BTreeSet<String>, mut info: Json, replaced: &[String]) -> Vec<String> {
+        // Cargo adds to what this package has installed: reinstalling a
+        // subset of its binaries must not forget the others, which are
+        // still on disk and still belong to it.
+        let mut installed = self.v1.remove(key).unwrap_or_default();
+        installed.extend(bins.iter().cloned());
         let mut stale = Vec::new();
         for old in replaced {
             if let Some(old_bins) = self.v1.remove(old) {
                 // The list is a file on disk: only ever remove from `bin/` itself.
-                stale.extend(old_bins.into_iter().filter(|b| !bins.contains(b) && is_file_name(b)));
+                stale.extend(old_bins.into_iter().filter(|b| !installed.contains(b) && is_file_name(b)));
             }
         }
         // A binary taken over from another package (`--force`).
         for owned in self.v1.values_mut() {
-            owned.retain(|b| !bins.contains(b));
+            owned.retain(|b| !installed.contains(b));
         }
         self.v1.retain(|_, owned| !owned.is_empty());
-        self.v1.insert(key.to_string(), bins.clone());
+        self.v1.insert(key.to_string(), installed.clone());
+        if let Json::Obj(fields) = &mut info
+            && let Some(f) = fields.iter_mut().find(|f| f.0 == "bins")
+        {
+            f.1 = Json::Arr(installed.iter().cloned().map(Json::Str).collect());
+        }
         let v1 = self.v1.clone();
         let installs = self.installs();
         installs.retain_mut(|(k, entry)| {
@@ -686,7 +716,10 @@ fn install(plan: &Plan, root: &Path, messages: &str, rustc_version: &str, quiet:
             ("features".into(), list(&plan.features)),
             ("all_features".into(), Json::Bool(plan.all_features)),
             ("no_default_features".into(), Json::Bool(plan.no_default_features)),
-            ("profile".into(), Json::Str(plan.profile.clone())),
+            (
+                "profile".into(),
+                Json::Str(plan.tracked_profile().to_string()),
+            ),
             ("target".into(), target.map_or(Json::Null, Json::Str)),
             ("rustc".into(), Json::Str(rustc_version.to_string())),
         ]);
@@ -784,6 +817,64 @@ mod tests {
     }
 
     #[test]
+    fn a_debug_install_is_tracked_as_cargo_tracks_it() {
+        let dir = crate::store::test_dir("install-debug-tracking");
+        let _ = fs::remove_dir_all(&dir);
+        let pkg = dir.join("pkg");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(
+            pkg.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(pkg.join("app"), "binary").unwrap();
+        let manifest = fs::canonicalize(pkg.join("Cargo.toml")).unwrap();
+        let messages = format!(
+            "{{\"$message_type\":\"compiler-artifact\",\"package_id\":\"path+file://{}#app@0.1.0\",\"manifest_path\":\"{}\",\"target\":{{\"kind\":[\"bin\"]}},\"executable\":\"{}\"}}\n",
+            pkg.display(),
+            manifest.display(),
+            pkg.join("app").display()
+        );
+        let args = |flags: &str| {
+            format!("install --path {} {flags}", pkg.display())
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let rustc = "rustc 1.0.0\nhost: x86_64-unknown-linux-gnu\n";
+        // The profile Cargo records for this install, as `.crates2.json` has it.
+        let tracked = |flags: &str, root: &Path| {
+            let plan = Plan::new(&args(flags)).unwrap();
+            install(&plan, root, &messages, rustc, true).unwrap();
+            let text = fs::read_to_string(root.join(".crates2.json")).unwrap();
+            let info = Json::parse(&text).unwrap();
+            let key = format!("app 0.1.0 (path+file://{})", pkg.display());
+            info.get("installs")
+                .unwrap()
+                .get(&key)
+                .and_then(|entry| entry.str("profile"))
+                .map(str::to_string)
+        };
+        // `--debug` builds the dev profile, which Cargo records as "debug";
+        // an explicit `--profile dev` is recorded as "dev".
+        let debug = Plan::new(&args("--debug")).unwrap();
+        assert_eq!(debug.profile, "dev");
+        assert!(debug.build.iter().any(|a| a == "--profile=dev"));
+        assert_eq!(
+            tracked("--debug", &dir.join("root-debug")).as_deref(),
+            Some("debug")
+        );
+        assert_eq!(
+            tracked("--profile dev", &dir.join("root-dev")).as_deref(),
+            Some("dev")
+        );
+        // Cargo refuses the two flags together, and its message says why.
+        assert_eq!(Plan::new(&args("--debug --profile release")), None);
+        assert_eq!(Plan::new(&args("--profile release --debug")), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn package_ids() {
         let p = |s: &str| package_of(s).map(|(n, v, s)| format!("{n} {v} ({s})"));
         assert_eq!(p("path+file:///x/realworld#0.1.0").as_deref(), Some("realworld 0.1.0 (path+file:///x/realworld)"));
@@ -841,5 +932,21 @@ mod tests {
         let t = Tracking::parse(multi, "").unwrap();
         assert_eq!(t.v1, Tracking::parse(line, "").unwrap().v1);
         assert_eq!(t.v1_text(), line);
+    }
+
+    #[test]
+    fn a_reinstall_keeps_what_the_package_installed_before() {
+        let key = "app 1.0.0 (path+file:///x/app)";
+        let v1 = format!("[v1]\n\"{key}\" = [\"app\", \"helper\"]\n");
+        let v2 = format!(r#"{{"installs":{{"{key}":{{"bins":["app","helper"],"profile":"release"}}}}}}"#);
+        let mut t = Tracking::parse(&v1, &v2).unwrap();
+        let bins: BTreeSet<String> = ["app".to_string()].into();
+        let info = Json::parse(r#"{"bins":["app"],"profile":"release"}"#).unwrap();
+        // Cargo adds a reinstall to the package's entry: `helper` was not
+        // built again, but it is still installed and still this package's.
+        assert!(t.record(key, &bins, info, &[key.to_string()]).is_empty());
+        assert_eq!(t.v1_text(), v1);
+        assert_eq!(t.owner("helper").map(String::as_str), Some(key));
+        assert_eq!(t.v2_text(), v2);
     }
 }

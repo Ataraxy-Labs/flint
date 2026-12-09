@@ -1421,6 +1421,19 @@ impl Marker {
     }
 }
 
+/// The targets Cargo builds for when plain configuration files name them:
+/// `[build] target` from the invocation directory up, or
+/// `CARGO_BUILD_TARGET`. `None` when only Cargo could say (`--config`
+/// overrides, included files, an ambiguous list): callers then fall back to
+/// what the command line says.
+pub(crate) fn configured_targets(args: &CargoArgs) -> Option<Vec<String>> {
+    let place = ConfigPlace::of(args).ok()?;
+    if !args.config_args.overrides.is_empty() {
+        return None;
+    }
+    read_targets(place.dirs(), std::env::var_os("CARGO_BUILD_TARGET").as_deref()).ok().flatten()
+}
+
 /// Cargo resolves config from its invocation directory, regardless of --manifest-path.
 /// Read simple target settings in-process. Cargo handles merged arrays, includes
 /// and --config overrides, which can themselves be paths or TOML expressions.
