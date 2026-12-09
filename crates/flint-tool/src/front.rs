@@ -135,6 +135,9 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
     let mut out = CargoArgs { profile: "dev".into(), ..CargoArgs::default() };
     let mut args = args;
     let mut install_path = None;
+    // An explicit --profile (or nextest's --cargo-profile) wins over the
+    // default profile of the command.
+    let mut profile_given = false;
     if let Some(t) = args.first().and_then(|a| a.strip_prefix('+')) {
         out.toolchain = Some(t.to_string());
         args = &args[1..];
@@ -210,6 +213,7 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
                         out.profile = "release".into();
                     } else if let Some(p) = value_of("--cargo-profile", &mut i) {
                         out.profile = p;
+                        profile_given = true;
                     } else if let Some(t) = value_of("--target", &mut i) {
                         out.targets.push(t);
                     } else if let Some(j) = value_of("--build-jobs", &mut i) {
@@ -219,6 +223,7 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
                     out.profile = "release".into();
                 } else if let Some(p) = value_of("--profile", &mut i) {
                     out.profile = p;
+                    profile_given = true;
                 } else if let Some(t) = value_of("--target", &mut i) {
                     out.targets.push(t);
                 } else if let Some(j) = value_of("--jobs", &mut i).or_else(|| value_of("-j", &mut i)) {
@@ -237,7 +242,7 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
         }
     }
     if matches!(out.subcommand.as_deref(), Some("install")) {
-        if out.profile == "dev" {
+        if out.profile == "dev" && !profile_given {
             out.profile = "release".into();
         }
         if out.cargo.iter().any(|a| a == "--debug") {
@@ -245,12 +250,13 @@ pub fn parse_cargo_args(args: &[String]) -> CargoArgs {
         }
         out.project = install_path;
     }
-    if matches!(out.subcommand.as_deref(), Some("bench")) && out.profile == "dev" {
+    if matches!(out.subcommand.as_deref(), Some("bench")) && out.profile == "dev" && !profile_given {
         out.profile = "bench".into();
     }
     if out.subcommand.as_deref() == Some("nextest")
         && matches!(out.nextest_subcommand.as_deref(), Some("bench" | "b"))
         && out.profile == "dev"
+        && !profile_given
     {
         out.profile = "bench".into();
     }
@@ -1610,7 +1616,11 @@ fn build_std_args(parsed: &CargoArgs, tc: &Toolchain, targets: &[String]) -> Res
     if !matches!(parsed.subcommand.as_deref(), Some("build" | "b" | "run" | "r")) {
         return Err("only for `build` and `run`".into());
     }
-    if parsed.cargo.iter().any(|a| a.starts_with("-Zbuild-std") || a == "build-std") {
+    // The user's own list decides what is built, whether it is written
+    // `-Zbuild-std=...` or `-Z build-std=...`.
+    if parsed.cargo.iter().any(|a| a.starts_with("-Zbuild-std"))
+        || parsed.cargo.windows(2).any(|w| w[0] == "-Z" && w[1].starts_with("build-std"))
+    {
         return Ok(parsed.cargo.clone());
     }
     let sysroot = tc.rustc.parent().and_then(Path::parent).unwrap_or(Path::new(""));
@@ -3874,6 +3884,24 @@ mod tests {
     }
 
     #[test]
+    fn an_explicit_profile_is_not_replaced_by_a_command_default() {
+        // `cargo install` builds the release profile by default, and
+        // `cargo bench` the bench profile; `--profile` says otherwise.
+        assert_eq!(parse("install ripgrep").profile, "release");
+        assert_eq!(parse("install ripgrep --profile dev").profile, "dev");
+        assert_eq!(parse("install ripgrep --profile=dev").profile, "dev");
+        assert_eq!(parse("install ripgrep --debug").profile, "dev");
+        assert_eq!(parse("bench").profile, "bench");
+        assert_eq!(parse("bench --profile dev").profile, "dev");
+        assert_eq!(parse("bench --profile=dev").profile, "dev");
+        assert_eq!(parse("nextest bench").profile, "bench");
+        assert_eq!(parse("nextest bench --cargo-profile dev").profile, "dev");
+        // nextest's own --profile/-P selects a nextest profile, not a cargo one.
+        assert_eq!(parse("nextest bench --profile dev").profile, "bench");
+        assert_eq!(parse("nextest bench -P dev").profile, "bench");
+    }
+
+    #[test]
     fn every_command_has_a_kind_and_unknown_ones_pass_through() {
         assert_eq!(kind_of("build"), Kind::Codegen);
         assert_eq!(kind_of("r"), Kind::Codegen);
@@ -3954,6 +3982,10 @@ mod tests {
             "run --target aarch64-apple-darwin -Zbuild-std=std,panic_unwind,panic_abort -- --flag x"
         );
         assert_eq!(args("build -Zbuild-std=core --target x").unwrap(), "build -Zbuild-std=core --target x");
+        // The same list written with a separate `-Z` is the user's too.
+        assert_eq!(args("build -Z build-std=core --target x").unwrap(), "build -Z build-std=core --target x");
+        assert_eq!(args("build -Z build-std=core").unwrap(), "build -Z build-std=core");
+        assert_eq!(args("build -Z build-std --target x").unwrap(), "build -Z build-std --target x");
         let wasm = build_std_args(&parse("build --release"), &tc, &["wasm32-wasip1".into()]).unwrap();
         assert_eq!(wasm.join(" "), "build --release -Zbuild-std=std,panic_abort");
         // No `-Zbuild-std` list fits wasm32 and a native target at once:

@@ -292,10 +292,56 @@ fn find_halves(f: &Function, b: Block, k: usize) -> Option<(Value, i32, MemFlags
         let pos_l = insts[start..k].iter().position(|&i| i == il)?;
         let pos_h = insts[start..k].iter().position(|&i| i == ih)?;
         let first = start + pos_l.min(pos_h);
-        if insts[first..k].iter().any(|&i| f.inst(i).writes_memory()) {
+        // A write, or an acquire load / fence that may publish a write or a
+        // free from another thread: the wide load reads both halves here, after it.
+        if insts[first..k].iter().any(|&i| f.inst(i).may_clobber_memory()) {
             return None;
         }
         return Some((pl, ol, fl.common(fh).widened()));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flint_ir::builder::{FunctionBuilder, SsaState};
+
+    /// The two u32 halves of a u64 at `p`, `lo | hi << 32`, with an acquire
+    /// load of `p` between them when `barrier`: does `join_words` make one load?
+    fn joins(barrier: bool) -> bool {
+        let mut f = Function::new("join", Signature::default());
+        let mut ssa = SsaState::default();
+        {
+            let mut b = FunctionBuilder::new(&mut f, &mut ssa);
+            let entry = b.create_block();
+            b.switch_to_block(entry);
+            let p = b.append_block_param(entry, Type::PTR);
+            let lo = b.load(Type::I32, MemFlags::default(), p, 0);
+            if barrier {
+                b.ins(InstData::AtomicLoad { ty: Type::I64, order: AtomicOrdering::Acquire, addr: p }, &[Type::I64]);
+            }
+            let hi = b.load(Type::I32, MemFlags::default(), p, 4);
+            let lo64 = b.unary(UnaryOp::Uext, Type::I64, lo);
+            let hi64 = b.unary(UnaryOp::Uext, Type::I64, hi);
+            let sh = b.iconst(Type::I64, 32);
+            let shifted = b.ishl(hi64, sh);
+            let joined = b.bor(lo64, shifted);
+            b.ret(&[joined]);
+        }
+        join_words(&mut f)
+    }
+
+    #[test]
+    fn halves_of_a_word_are_joined() {
+        assert!(joins(false));
+    }
+
+    /// Not across a synchronization barrier: the wide load would read the low
+    /// half after it, where the acquire may have published a write or a free
+    /// from another thread that the first load could not see.
+    #[test]
+    fn halves_are_not_joined_across_a_sync_barrier() {
+        assert!(!joins(true), "the halves were joined across an acquire load");
+    }
 }

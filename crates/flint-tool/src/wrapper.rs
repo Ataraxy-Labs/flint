@@ -1007,6 +1007,8 @@ pub(super) fn tracks_env(name: &str) -> bool {
     const EXACT: &[&str] = &[
         "CARGO_CRATE_NAME", "CARGO_BIN_NAME", "CARGO_MANIFEST_DIR", "CARGO_MANIFEST_PATH", "CARGO_MANIFEST_LINKS",
         "CARGO_PRIMARY_PACKAGE", "OUT_DIR", "RUSTC_BOOTSTRAP", "SOURCE_DATE_EPOCH", "ZERO_AR_DATE",
+        // where a named custom target is found (`--target NAME`; see `level1_key`)
+        "RUST_TARGET_PATH",
         // what the linker searches and embeds, and which macOS toolchain xcrun picks
         "LIBRARY_PATH", "LD_RUN_PATH", "TOOLCHAINS",
     ];
@@ -1415,6 +1417,25 @@ pub fn level1_key(
                     }
                 }
                 _ => hash_argument(value, false),
+            }
+        }
+        // A target specification is codegen input that no dep-info lists:
+        // the file `--target` names, or the `<target>.json` RUST_TARGET_PATH
+        // holds for a target named without a path.
+        if *flag == "--target" {
+            let mut specs: Vec<PathBuf> = mentioned_files(value, Path::new(cwd)).collect();
+            if specs.is_empty()
+                && !value.contains(['/', '\\'])
+                && let Some(dirs) = env.get("RUST_TARGET_PATH")
+            {
+                specs.extend(
+                    std::env::split_paths(OsStr::new(dirs))
+                        .map(|dir| Path::new(cwd).join(dir).join(format!("{value}.json")))
+                        .filter(|spec| spec.is_file()),
+                );
+            }
+            for spec in specs {
+                hash_inputs(&mut h, input_sha(&spec));
             }
         }
     }
@@ -2292,7 +2313,13 @@ fn note_backend_failure(ctx: &Ctx, inv: &Invocation, marker: &Path, code: Option
     // which is stricter than the one in LLVM (comment styles, directives, mnemonics it does not know): what it
     // rejects, the standard backend compiles.
     let blamed = text.lines().find(|l| {
-        l.contains("rustc_codegen_flint") || l.contains("flint failed to compile ") || l.contains(ASSEMBLER_FAILED)
+        l.contains("rustc_codegen_flint")
+            || l.contains("flint failed to compile ")
+            || l.contains(ASSEMBLER_FAILED)
+            // These half-SIMD diagnostics do not name the plugin, but are
+            // backend limitations, not errors in the user's crate.
+            || l.contains("half SIMD casts currently support x86-64 f16 to f32")
+            || l.contains("on half SIMD lanes is not supported")
     });
     let crashed = code.is_none() || text.contains("internal compiler error") || text.contains("the compiler unexpectedly panicked");
     if blamed.is_none() && !crashed {
@@ -2369,9 +2396,9 @@ impl HostRecord {
         let text = fs::read_to_string(Self::file(dir, lib)).ok()?;
         let mut lines = text.lines();
         let head: Vec<&str> = lines.next()?.split('\t').collect();
-        let [version, kind, crate_name, marker, len, mtime] = head[..] else { return None };
+        let [version, kind, crate_name, marker, identity] = head[..] else { return None };
         // The marker is a file of this store, whatever the record says.
-        if version != "1" || marker.len() != 64 || !marker.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if version != "2" || marker.len() != 64 || !marker.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let record = HostRecord {
@@ -2383,7 +2410,7 @@ impl HostRecord {
             externs: lines.map(PathBuf::from).collect(),
         };
         let md = fs::metadata(record.artifact()).ok()?;
-        (stamp(&md) == format!("{len}\t{mtime}")).then_some(record)
+        (host_stamp(&md) == identity).then_some(record)
     }
 
     /// The record of the unit that made `artifact` (an `.rlib`, an
@@ -2396,12 +2423,18 @@ impl HostRecord {
     fn write(&self) {
         let Ok(md) = fs::metadata(self.artifact()) else { return };
         let path = Self::file(&self.dir, &self.lib);
-        let mut text = format!("1\t{}\t{}\t{}\t{}\n", if self.proc_macro { "proc-macro" } else { "lib" }, self.crate_name, self.marker, stamp(&md));
+        let mut text = format!("2\t{}\t{}\t{}\t{}\n", if self.proc_macro { "proc-macro" } else { "lib" }, self.crate_name, self.marker, host_stamp(&md));
         for e in &self.externs {
             text += &format!("{}\n", e.display());
         }
         let _ = write_artifact_record(&path, &text);
     }
+}
+
+/// An artifact identity that changes when it is replaced, even by a file of
+/// the same length with its modification time restored.
+fn host_stamp(md: &fs::Metadata) -> String {
+    extern_stamp(md).unwrap_or_else(|| stamp(md).replace('\t', ":"))
 }
 
 /// With the option on, after a unit was compiled or restored. Host code:
@@ -3859,6 +3892,22 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_half_simd_falls_back_to_llvm() {
+        for message in [
+            "half SIMD casts currently support x86-64 f16 to f32",
+            "simd_add on half SIMD lanes is not supported",
+        ] {
+            let f = Fixture::new("half-simd-fallback");
+            let cmd = f.cmdline();
+            let inv = parse_invocation(&cmd).unwrap();
+            let marker = llvm_only_marker(&f.ctx, &inv);
+            let stderr = format!("{{\"$message_type\":\"diagnostic\",\"message\":\"{message}\"}}\n");
+            note_backend_failure(&f.ctx, &inv, &marker, Some(101), stderr.as_bytes());
+            assert_eq!(marker_reason(&marker), message);
+        }
+    }
+
+    #[test]
     fn the_first_panic_of_the_plugin_is_the_reason_of_a_fallback() {
         let stderr = "{\"$message_type\":\"diagnostic\",\"message\":\"unused\"}\n\
             \nthread '<unnamed>' (139184714) panicked at crates/flint-opt/src/lib.rs:390:13:\n\
@@ -4615,6 +4664,25 @@ mod tests {
         assert!(!note_host_failure(&off, &both, None, KILLED, b"", before));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn host_records_detect_mtime_preserving_artifact_replacement() {
+        let mut f = Fixture::new("host-record-stamp");
+        f.ctx.host_macros = true;
+        let cmd = host_cmdline(&f, "four", "proc-macro", &[]);
+        let inv = parse_invocation(&cmd).unwrap();
+        host_unit(&f, &inv);
+        let artifact = inv.out_dir.join(format!("libfour-1.{}", std::env::consts::DLL_EXTENSION));
+        assert!(HostRecord::of_artifact(&artifact).is_some());
+
+        // Another backend can replace the artifact without changing either
+        // field of the old length/mtime stamp.
+        let md = fs::metadata(&artifact).unwrap();
+        fs::write(&artifact, b"LLVM").unwrap();
+        fs::File::options().write(true).open(&artifact).unwrap().set_modified(md.modified().unwrap()).unwrap();
+        assert!(HostRecord::of_artifact(&artifact).is_none());
+    }
+
     #[test]
     fn full_length_library_names_keep_their_transitive_identity() {
         let f = Fixture::new("long-extern");
@@ -4680,6 +4748,35 @@ mod tests {
         file.set_modified(mtime).unwrap();
         assert_ne!(key(), original);
         drop(file);
+    }
+
+    #[test]
+    fn target_specifications_are_keyed_by_content() {
+        let f = Fixture::new("target-spec");
+        let direct = f.dir.join("direct.json");
+        fs::write(&direct, r#"{"llvm-target":"x86_64-unknown-linux-gnu"}"#).unwrap();
+        let cmd = format!("{} --target {}", f.cmdline(), direct.display());
+        let inv = parse_invocation(&cmd).unwrap();
+        let key = || level1_key(&f.ctx, &inv, f.dir.to_str().unwrap(), &f.paths, &f.env, &[], true).0;
+        let original = key();
+        fs::write(&direct, r#"{"llvm-target":"aarch64-apple-darwin"}"#).unwrap();
+        assert_ne!(key(), original, "the target specification file is an input");
+
+        // A target named without a path is found in RUST_TARGET_PATH.
+        let specs = f.dir.join("specs");
+        fs::create_dir(&specs).unwrap();
+        let spec = specs.join("foo.json");
+        fs::write(&spec, r#"{"llvm-target":"x86_64-unknown-linux-gnu"}"#).unwrap();
+        let mut env = f.env.clone();
+        env.insert("RUST_TARGET_PATH".into(), specs.to_string_lossy().into_owned());
+        let named = format!("{} --target foo", f.cmdline());
+        let inv = parse_invocation(&named).unwrap();
+        let key = || level1_key(&f.ctx, &inv, f.dir.to_str().unwrap(), &f.paths, &env, &[], true).0;
+        let original = key();
+        fs::write(&spec, r#"{"llvm-target":"aarch64-apple-darwin"}"#).unwrap();
+        assert_ne!(key(), original, "the specification found through RUST_TARGET_PATH is an input");
+        // What puts the file in the key of a real build.
+        assert!(tracks_env("RUST_TARGET_PATH"));
     }
 
     #[test]

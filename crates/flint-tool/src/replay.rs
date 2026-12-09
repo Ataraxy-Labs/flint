@@ -25,8 +25,9 @@
 //! The artifacts cargo wrote into the profile directory (binaries and uplifted libraries; not dep-info, which names
 //! the checkout's paths), each kept in the store by content. Also what the key cannot see, compared on every replay:
 //! the files rustc read that git does not hold (ignored or outside the tree, except the registry, git checkouts and
-//! the toolchain, which the lockfile and the compiler already name), the absolute paths build scripts asked to be
-//! watched (`rerun-if-changed`), and the environment variables build scripts or `env!` read. A record whose artifacts
+//! the toolchain, which the lockfile and the compiler already name), the manifest above each of them (a path
+//! dependency's features are not in the lockfile), the absolute paths build scripts asked to be watched
+//! (`rerun-if-changed`), and the environment variables build scripts or `env!` read. A record whose artifacts
 //! still contain the checkout's own path is bound to that checkout. Watched files inside git's own directories (a
 //! version script watching HEAD, the refs, a worktree's `.git` pointer) are one value instead: the commit, the tags,
 //! and the branch if a build script printed it, so every worktree at that commit replays.
@@ -204,6 +205,29 @@ fn git_state(start: &Path, branch: bool) -> Option<String> {
     Some(h.hex())
 }
 
+/// One cargo configuration file, and the files it includes (`include = [...]`, resolved from its own directory as
+/// cargo does), by content: an included file shapes the build as much as the one naming it. A file reached twice is
+/// counted once. Inside the tree it is named by where in the tree, outside it by its path.
+fn hash_config(h: &mut Sha256, path: &Path, git_root: &Path, seen: &mut BTreeSet<PathBuf>) {
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(text) = fs::read(&path) else { continue };
+        if !seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())) {
+            continue;
+        }
+        let shown = path.strip_prefix(git_root).map_or_else(|_| path.to_string_lossy().into_owned(), |r| format!("ws:{}", r.display()));
+        h.field(shown.as_bytes());
+        h.update(&text);
+        let Some(doc) = std::str::from_utf8(&text).ok().and_then(|text| toml_edit::Document::parse(text).ok()) else { continue };
+        let Some(includes) = doc.get("include").and_then(|i| i.as_array()) else { continue };
+        // In the order they are named: the stack gives them back last first.
+        let mut nested: Vec<PathBuf> =
+            includes.iter().filter_map(|item| item.as_str()).map(|rel| path.parent().unwrap_or(Path::new(".")).join(rel)).collect();
+        nested.reverse();
+        stack.extend(nested);
+    }
+}
+
 fn file_sha(path: &Path) -> io::Result<String> {
     let mut f = fs::File::open(path)?;
     let mut h = Sha256::new();
@@ -275,16 +299,14 @@ impl Replay {
         // git ignores is not in the commit, so its bytes are.
         h.field("Cargo.lock");
         h.update(&fs::read(ws_root.join("Cargo.lock")).ok()?);
+        let mut seen = BTreeSet::new();
         let mut args = parsed.cargo.iter().map(String::as_str);
         while let Some(arg) = args.next() {
             h.field(arg);
             // `--config <file>`: what the file says, not only its name
             let value = if arg == "--config" { args.clone().next() } else { arg.strip_prefix("--config=") };
-            if let Some(v) = value
-                && let Ok(text) = fs::read(cwd.join(v))
-            {
-                h.field("config file");
-                h.update(&text);
+            if let Some(v) = value {
+                hash_config(&mut h, &cwd.join(v), &git_root, &mut seen);
             }
         }
         h.field(&parsed.profile);
@@ -307,12 +329,7 @@ impl Replay {
         let configs = cwd_real.ancestors().map(|d| d.join(".cargo")).chain(cargo_home.iter().cloned());
         for dir in configs {
             for name in ["config.toml", "config"] {
-                let path = dir.join(name);
-                if let Ok(text) = fs::read(&path) {
-                    let shown = path.strip_prefix(&git_root).map_or_else(|_| path.to_string_lossy().into_owned(), |r| format!("ws:{}", r.display()));
-                    h.field(shown.as_bytes());
-                    h.update(&text);
-                }
+                hash_config(&mut h, &dir.join(name), &git_root, &mut seen);
             }
         }
         h.field(std::env::consts::OS);
@@ -495,6 +512,11 @@ impl Replay {
             bound |= has_root;
             artifacts.push(out);
         }
+        // An input outside the tree is named by its absolute path. Another checkout at
+        // another path may read another file through the same relative name (an
+        // `include_str!` beside the tree, a path dependency), so the record is only
+        // good where it was made.
+        bound |= inputs.iter().any(|(path, _)| !path.starts_with("ws:") && !path.starts_with("git:"));
         // the commit's tree, which a later checkout's index is compared with
         let tree = self
             .head
@@ -653,6 +675,7 @@ impl Replay {
         let common = git_dir(&self.git_root).map(|g| common_dir(&g)).and_then(|c| c.canonicalize().ok());
         let mut reads_git = false;
         let mut inputs = Vec::new();
+        let mut read: BTreeSet<PathBuf> = BTreeSet::new();
         for p in paths {
             let p = real_path(&p).unwrap_or(p);
             if immutable(&p) {
@@ -668,6 +691,32 @@ impl Replay {
                 Err(_) => p.to_string_lossy().into_owned(),
             };
             let value = input_value(&p, &self.target_dir).ok_or_else(|| format!("cannot read {}", p.display()))?;
+            read.insert(p);
+            inputs.push((name, value));
+        }
+        // The manifest of a package chooses the features, dependencies and cfg its sources are
+        // compiled with. rustc's dep-info names the sources and not it, and Cargo.lock names
+        // versions, not feature sets: a path dependency's default features can change with no
+        // lockfile change. The nearest manifest above a file the build read is an input too,
+        // unless git or the store already names it.
+        let manifests: BTreeSet<PathBuf> = read
+            .iter()
+            .filter_map(|p| p.ancestors().map(|d| d.join("Cargo.toml")).find(|m| m.is_file()))
+            .collect();
+        for manifest in manifests {
+            let manifest = real_path(&manifest).unwrap_or(manifest);
+            if immutable(&manifest) {
+                continue;
+            }
+            let name = match manifest.strip_prefix(&self.git_root) {
+                Ok(rel) if tracked.contains(rel.as_os_str().as_bytes()) => continue,
+                Ok(rel) => format!("ws:{}", rel.display()),
+                Err(_) => manifest.to_string_lossy().into_owned(),
+            };
+            if inputs.iter().any(|(n, _)| n == &name) {
+                continue;
+            }
+            let value = input_value(&manifest, &self.target_dir).ok_or_else(|| format!("cannot read {}", manifest.display()))?;
             inputs.push((name, value));
         }
         if reads_git {
@@ -934,6 +983,54 @@ mod tests {
         assert_eq!(Record::parse(&text), None);
     }
 
+    /// A record whose build read a file outside the tree is bound to its checkout: another
+    /// checkout at another path may read another file through the same relative name.
+    #[test]
+    fn a_record_that_read_a_file_outside_the_tree_is_bound_to_its_checkout() {
+        let dir = std::env::temp_dir().join(format!("flint-replay-bound-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git").arg("-C").arg(&repo).args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1")
+                .output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        };
+        git(&["init", "-q", "-b", "main"]);
+        fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
+        let head = String::from_utf8(git(&["rev-parse", "HEAD"])).unwrap().trim().to_string();
+        let profile = repo.join("target/debug");
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(profile.join("app"), b"binary").unwrap();
+        let outside = dir.join("shared.txt");
+        fs::write(&outside, "one").unwrap();
+        let dep = format!("app: {}/src/main.rs {}\n", repo.display(), outside.display());
+        fs::write(profile.join("app.d"), dep).unwrap();
+        let replay = Replay {
+            key: "a".repeat(64),
+            bound_key: "b".repeat(64),
+            store_root: dir.join("store"),
+            git_root: repo.clone(),
+            ws_root: repo.clone(),
+            target_dir: repo.join("target"),
+            profile_dir: profile,
+            profile: "dev".into(),
+            quiet: true,
+            plan_ms: 0.0,
+            clean_note: String::new(),
+            head: Some(head),
+            found: None,
+        };
+        replay.keep(&["app".to_string()]).unwrap();
+        assert!(replay.record_path(&replay.bound_key).exists());
+        assert!(!replay.record_path(&replay.key).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// Two worktrees at one commit stand at the same place for a version script; a new tag, or the branch when a
     /// script printed it, moves them apart.
     #[test]
@@ -962,6 +1059,64 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A path dependency's manifest chooses the features its sources are compiled with, and
+    /// Cargo.lock names versions but not feature sets: changing a default feature is another
+    /// build with the same sources. The manifest above a file the build read is an input.
+    #[test]
+    fn a_path_dependencies_manifest_is_an_input() {
+        let dir = std::env::temp_dir().join(format!("flint-replay-manifest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let repo = dir.join("repo");
+        let dep = dir.join("dep");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::create_dir_all(dep.join("src")).unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git").arg("-C").arg(&repo).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        if git(&["init", "-q"]).is_none() {
+            return; // no git here
+        }
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let manifest_text = |features: &str| format!("[package]\nname = \"dep\"\nversion = \"0.0.0\"\n\n[features]\n{features}");
+        fs::write(dep.join("Cargo.toml"), manifest_text("default = [\"a\"]\na = []\n")).unwrap();
+        fs::write(dep.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+        git(&["add", "-A"]).unwrap();
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let profile = repo.join("target/debug");
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(profile.join("app"), b"binary").unwrap();
+        fs::write(profile.join("app.d"), format!("app: {}/src/main.rs {}/src/lib.rs\n", repo.display(), dep.display())).unwrap();
+        let key = "ab".repeat(32);
+        let replay = Replay {
+            key: key.clone(),
+            bound_key: key,
+            store_root: dir.join("store"),
+            git_root: repo.clone(),
+            ws_root: repo.clone(),
+            target_dir: repo.join("target"),
+            profile_dir: profile,
+            profile: "dev".into(),
+            quiet: true,
+            plan_ms: 0.0,
+            clean_note: String::new(),
+            head: None,
+            found: None,
+        };
+        let manifest = dep.join("Cargo.toml");
+        let name = manifest.to_string_lossy().into_owned();
+        let recorded = |inputs: &[(String, String)]| inputs.iter().find(|(n, _)| n == &name).map(|(_, value)| value.clone());
+        let (inputs, _) = replay.unseen_inputs(&["app".to_string()]).unwrap();
+        assert_eq!(recorded(&inputs), Some(crate::sha256::hex_of(manifest_text("default = [\"a\"]\na = []\n").as_bytes())));
+        // The same sources under another default feature compare differently.
+        fs::write(&manifest, manifest_text("default = []\na = []\n")).unwrap();
+        let (after, _) = replay.unseen_inputs(&["app".to_string()]).unwrap();
+        assert_ne!(recorded(&inputs), recorded(&after));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn dep_info_paths_keep_their_escaped_spaces() {
         assert_eq!(split_deps("/a/b.rs /c/with\\ space.rs  /d.rs"), vec!["/a/b.rs", "/c/with space.rs", "/d.rs"]);
@@ -978,5 +1133,36 @@ mod tests {
         assert!(replayable_args(&["build".into(), "--release".into(), "--bin".into(), "rg".into()]));
         assert!(!replayable_args(&["build".into(), "--message-format=json".into()]));
         assert!(!replayable_args(&["build".into(), "--timings".into()]));
+    }
+
+    /// A cargo configuration file can include others, and what an included one says shapes the build as much as
+    /// the file naming it: changing it changes the key.
+    #[test]
+    fn an_included_cargo_config_shapes_the_key() {
+        let git = |dir: &Path, args: &[&str]| {
+            Command::new("git").arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        let dir = std::env::temp_dir().join(format!("flint-replay-config-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".cargo")).unwrap();
+        if git(&dir, &["init", "-q"]).is_none() {
+            return; // no git here
+        }
+        fs::write(dir.join("Cargo.toml"), "[package]\nname = \"c\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(dir.join("Cargo.lock"), "").unwrap();
+        fs::write(dir.join(".gitignore"), "target\n.cargo/extra.toml\n").unwrap();
+        fs::write(dir.join(".cargo/config.toml"), "include = [\"extra.toml\"]\n").unwrap();
+        fs::write(dir.join(".cargo/extra.toml"), "[build]\nrustflags = [\"--cfg\", \"a\"]\n").unwrap();
+        git(&dir, &["add", "-A"]).unwrap();
+        git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let parsed = crate::front::parse_cargo_args(&["build".to_string()]);
+        let store = dir.join("store");
+        let key = || {
+            Replay::plan(&parsed, &dir, &store, "config", "rustc 1.0.0 (x)").expect("a clean checkout with a lockfile has a replay").key
+        };
+        let first = key();
+        fs::write(dir.join(".cargo/extra.toml"), "[build]\nrustflags = [\"--cfg\", \"b\"]\n").unwrap();
+        assert_ne!(first, key());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
