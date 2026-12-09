@@ -630,7 +630,7 @@ impl Replay {
         // (build/<package>-<hash>/output, or build/<package>/<hash>/run/stdout). Names from stale units only make a
         // replay more careful.
         let branch = head_branch(&self.git_root);
-        let (env, names_branch) = unseen_from_dirs(&dep_dirs(&self.target_dir, &self.profile_dir), branch.as_deref());
+        let (env, names_branch, watched) = unseen_from_dirs(&dep_dirs(&self.target_dir, &self.profile_dir), branch.as_deref())?;
         let home = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
         let target = real_path(&self.target_dir).unwrap_or_else(|| self.target_dir.clone());
         let immutable = |p: &Path| {
@@ -648,7 +648,7 @@ impl Replay {
         let mut reads_git = false;
         let mut inputs = Vec::new();
         let mut read: BTreeSet<PathBuf> = BTreeSet::new();
-        for p in paths {
+        for p in paths.into_iter().chain(watched) {
             let p = real_path(&p).unwrap_or(p);
             if immutable(&p) {
                 continue;
@@ -716,8 +716,10 @@ fn dep_dirs(target_dir: &Path, profile_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The environment variables rustc or a build script named in every `.d`, `output` and `stdout` file below
-/// `dirs`, and whether a build script printed `branch`'s name.
-fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>) -> (BTreeMap<String, Option<String>>, bool) {
+/// `dirs`, whether a build script printed `branch`'s name, and the files build scripts watch with
+/// `rerun-if-changed`.
+#[allow(clippy::type_complexity)]
+fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>) -> Result<(BTreeMap<String, Option<String>>, bool, BTreeSet<PathBuf>), String> {
     let mut env: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut keep_var = |name: &str| {
         // what cargo or flint set comes from the manifests and the key
@@ -726,6 +728,7 @@ fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>) -> (BTreeMap<String,
         }
     };
     let mut names_branch = false;
+    let mut watched: BTreeSet<PathBuf> = BTreeSet::new();
     let mut dirs = dirs.to_vec();
     while let Some(dir) = dirs.pop() {
         for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -746,6 +749,10 @@ fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>) -> (BTreeMap<String,
                 // a build script printed the branch's name: the branch is one of its inputs
                 names_branch = true;
             }
+            if script {
+                // a watched file runs the build script again, and what it then prints can change the artifacts
+                watched.extend(watched_paths(&p, &text)?);
+            }
             for line in text.lines() {
                 if let Some(dep) = line.strip_prefix("# env-dep:") {
                     keep_var(dep.split('=').next().unwrap_or_default());
@@ -755,7 +762,7 @@ fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>) -> (BTreeMap<String,
             }
         }
     }
-    (env, names_branch)
+    Ok((env, names_branch, watched))
 }
 
 /// The artifacts cargo's JSON names in the profile directory (binaries, uplifted libraries; never dep-info), or
@@ -907,6 +914,87 @@ fn split_deps(deps: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+/// What a build script's output watches: `cargo:rerun-if-changed=PATH` (or `cargo::`) names a file or a directory
+/// whose change runs the script again, and what it prints then can change the artifacts. Cargo runs the script in
+/// its package root, which a relative path is relative to.
+fn watched_paths(script: &Path, text: &str) -> Result<Vec<PathBuf>, String> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut root: Option<Option<PathBuf>> = None;
+    for line in text.lines() {
+        let Some(directive) = line.trim_ascii_start().strip_prefix("cargo:") else { continue };
+        let Some(path) = directive.strip_prefix(':').unwrap_or(directive).strip_prefix("rerun-if-changed=") else { continue };
+        let path = path.trim();
+        if path.is_empty() {
+            continue;
+        }
+        let path = Path::new(path);
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            let root = root.get_or_insert_with(|| script_package_root(script));
+            let root = root
+                .as_ref()
+                .ok_or_else(|| format!("cargo:rerun-if-changed={}: cannot place the build script's package", path.display()))?;
+            root.join(path)
+        };
+        if !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    Ok(out)
+}
+
+/// The package root a build script ran in: cargo runs it there, and the script's dep-info names its own sources,
+/// so the manifest nearest above them is the package's. A generated file under the target directory is no source.
+fn script_package_root(script: &Path) -> Option<PathBuf> {
+    let build = script.ancestors().find(|a| a.file_name().and_then(|n| n.to_str()) == Some("build"))?;
+    let profile = build.parent()?;
+    // run/stdout keeps the script's output in its run hash directory, while the script's own dep-info is in the
+    // compile hash directory beside it; an older layout has output and dep-info in one hash directory.
+    let scan = if script.file_name().and_then(|n| n.to_str()) == Some("stdout") { script.parent()?.parent()?.parent()? } else { script.parent()? };
+    let mut roots: BTreeMap<PathBuf, usize> = BTreeMap::new();
+    let mut dirs = vec![(scan.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = dirs.pop() {
+        if depth > 4 {
+            continue;
+        }
+        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                dirs.push((p, depth + 1));
+            } else if p.extension().is_some_and(|x| x == "d") {
+                let Ok(text) = fs::read_to_string(&p) else { continue };
+                for line in text.lines() {
+                    let Some((_, deps)) = line.split_once(": ") else { continue };
+                    for dep in split_deps(deps) {
+                        let dep = Path::new(&dep);
+                        if !dep.is_absolute() || dep.starts_with(profile) {
+                            continue;
+                        }
+                        if let Some(root) = dep.ancestors().find(|a| a.join("Cargo.toml").is_file()) {
+                            *roots.entry(root.to_path_buf()).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut best: Option<(PathBuf, usize)> = None;
+    let mut tie = false;
+    for (root, n) in roots {
+        match &best {
+            Some((_, seen)) if *seen > n => {}
+            Some((_, seen)) if *seen == n => tie = true,
+            _ => {
+                best = Some((root, n));
+                tie = false;
+            }
+        }
+    }
+    if tie { None } else { best.map(|(root, _)| root) }
 }
 
 fn is_oid(s: &str) -> bool {
@@ -1219,9 +1307,9 @@ mod tests {
         fs::create_dir_all(&host).unwrap();
         fs::write(host.join("output"), "cargo:rerun-if-env-changed=FLINT_REPLAY_HOST_TEST\n").unwrap();
         assert_eq!(dep_dirs(&target, &profile), vec![profile.clone(), target.join("debug")]);
-        let (env, _) = unseen_from_dirs(&dep_dirs(&target, &profile), None);
+        let (env, _, _) = unseen_from_dirs(&dep_dirs(&target, &profile), None).unwrap();
         assert!(env.contains_key("FLINT_REPLAY_HOST_TEST"));
-        let (target_only, _) = unseen_from_dirs(std::slice::from_ref(&profile), None);
+        let (target_only, _, _) = unseen_from_dirs(std::slice::from_ref(&profile), None).unwrap();
         assert!(!target_only.contains_key("FLINT_REPLAY_HOST_TEST"));
         // A native build has one profile directory: the host's is the same.
         let native = target.join("debug");
@@ -1295,5 +1383,66 @@ mod tests {
         // A dependency's rlib in `deps/` is no runnable artifact: it does not keep the build from being recorded.
         let rlib = "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"lib\"],\"name\":\"dep\"},\"executable\":null,\"filenames\":[\"/checkout/target/debug/deps/libdep-1.rlib\"]}";
         assert_eq!(artifact_names(&format!("{bin}\n{rlib}"), dir), Some(vec!["app".to_string()]));
+    }
+
+    /// A build script's `cargo:rerun-if-changed` paths are inputs of the build: cargo runs the script again when
+    /// they change, and what it prints then can change the artifacts. They are relative to the package root,
+    /// which the script's dep-info places, and a directory is kept as one.
+    #[test]
+    fn a_build_scripts_watched_files_are_inputs() {
+        let dir = std::env::temp_dir().join(format!("flint-replay-watched-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // As the front-end hands it over: a canonical root (the temporary directory is /var/... on macOS, under
+        // /private/var, and the paths in dep-info are resolved).
+        let dir = dir.canonicalize().unwrap();
+        let repo = dir.join("repo");
+        let build = repo.join("target/debug/build/app/0123456789abcdef");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::create_dir_all(build.join("run")).unwrap();
+        fs::create_dir_all(build.join("out")).unwrap();
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(repo.join(".gitignore"), "target\nlocal.env\n").unwrap();
+        fs::write(repo.join("local.env"), "one").unwrap();
+        fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(build.join("run/stdout"), "cargo:rerun-if-changed=local.env\ncargo:rerun-if-env-changed=CC\n").unwrap();
+        fs::write(
+            build.join("out/build_script_build.d"),
+            format!("{}: {}\n", build.join("out/build_script_build").display(), repo.join("build.rs").display()),
+        )
+        .unwrap();
+        fs::write(repo.join("target/debug/app.d"), format!("{}: {}\n", repo.join("target/debug/app").display(), repo.join("src/main.rs").display())).unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git").arg("-C").arg(&repo).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        if git(&["init", "-q"]).is_none() {
+            return; // no git here
+        }
+        git(&["add", "-A"]).unwrap();
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let key = "ab".repeat(32);
+        let replay = Replay {
+            key: key.clone(),
+            bound_key: key,
+            store_root: dir.join("store"),
+            git_root: repo.clone(),
+            ws_root: repo.clone(),
+            target_dir: repo.join("target"),
+            profile_dir: repo.join("target/debug"),
+            profile: "dev".into(),
+            quiet: true,
+            plan_ms: 0.0,
+            clean_note: String::new(),
+            head: None,
+            found: None,
+        };
+        let (inputs, env) = replay.unseen_inputs(&["app".to_string()]).unwrap();
+        assert!(inputs.contains(&("ws:local.env".to_string(), crate::sha256::hex_of(b"one"))), "{inputs:?}");
+        assert!(env.iter().any(|(name, _)| name == "CC"), "{env:?}");
+        // The record checks the watched file's content: changing it changes what a replay compares.
+        fs::write(repo.join("local.env"), "two").unwrap();
+        let (after, _) = replay.unseen_inputs(&["app".to_string()]).unwrap();
+        assert_ne!(inputs, after);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
