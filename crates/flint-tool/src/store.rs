@@ -1387,8 +1387,14 @@ impl Store {
     /// creates them private when it needs them. The configured root itself
     /// may be a link (a store on another volume).
     fn check_dirs(&self, dir: &Path) -> io::Result<()> {
-        let rel = dir.strip_prefix(&self.root).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path outside the store"))?;
-        let mut current = self.root.clone();
+        self.check_from(&self.root, dir)
+    }
+
+    /// [`Store::check_dirs`] from `base`: `dir` must be under it, and every directory between the two (both
+    /// included) a real directory.
+    fn check_from(&self, base: &Path, dir: &Path) -> io::Result<()> {
+        let rel = dir.strip_prefix(base).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path outside the store"))?;
+        let mut current = base.to_path_buf();
         for part in std::iter::once(None).chain(rel.components().map(Some)) {
             match part {
                 None => {}
@@ -1634,7 +1640,15 @@ impl Store {
     pub fn quarantine(&self, path: &Path) -> io::Result<PathBuf> {
         // Neither where the entry is nor where it goes may lead out of the
         // store (the entry itself may be a link: `rename` moves the link).
-        self.check_parent(path)?;
+        // Whole-build replay records and legacy blobs live beside `v1`
+        // (`<store>/replay/`), so those are checked from the store root.
+        let parent = path.parent().unwrap_or(&self.root);
+        let replay = self.store_dir().join("replay");
+        if parent.starts_with(&replay) && parent != replay {
+            self.check_from(self.store_dir(), parent)?;
+        } else {
+            self.check_dirs(parent)?;
+        }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         loop {
             let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -2966,6 +2980,38 @@ mod tests {
         let opts = GcOpts { older_than: None, max_bytes: None, all: true, blob_grace: Duration::ZERO };
         store.gc(&opts);
         assert!(!store.quarantine_dir().exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Whole-build replay records and legacy replay blobs live beside `v1` (`<store>/replay/`): `verify` flags a
+    /// damaged one, and it is quarantined like any other store entry.
+    #[test]
+    fn verify_quarantines_damaged_replay_entries() {
+        let dir = test_dir("store-verify-replay");
+        let store = Store::open(&dir.join("store")).unwrap();
+        // A record that names a blob the store does not hold.
+        let key = "ab".repeat(32);
+        let record = dir.join("store/replay").join(&key[..2]).join(&key);
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        fs::write(&record, format!("flint-replay-v2\nartifact\tbin\t{}\t1\tx\n", "cd".repeat(32))).unwrap();
+        // A legacy replay blob whose content is not its name.
+        let old = dir.join("store/replay/blobs").join("ef").join("ef".repeat(32));
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, b"not what the name says").unwrap();
+
+        let dry = store.verify(true);
+        assert!(dry.problems.iter().any(|p| p.contains("replay record")), "{:?}", dry.problems);
+        assert!(dry.problems.iter().any(|p| p.contains("replay blob does not match its name")), "{:?}", dry.problems);
+        assert_eq!(dry.quarantined, 0);
+        assert!(record.exists() && old.exists());
+
+        let report = store.verify(false);
+        assert_eq!(report.quarantined, 2, "{:?}", report.problems);
+        assert_eq!(report.not_moved, 0, "{:?}", report.problems);
+        assert!(!record.exists() && !old.exists());
+        assert_eq!(fs::read_dir(store.quarantine_dir()).unwrap().count(), 2);
+        let after = store.verify(true);
+        assert!(after.problems.is_empty(), "{:?}", after.problems);
         fs::remove_dir_all(dir).unwrap();
     }
 
