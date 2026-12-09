@@ -66,6 +66,8 @@ target/release/flint setup
 flint doctor
 ```
 
+flint is inspired by projects like [forge](https://github.com/0xtlt/forge) and [mr boxington](https://github.com/jdx/mr-boxington).
+
 ## License
 
 MIT; see `LICENSE`.
