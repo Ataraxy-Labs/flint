@@ -709,7 +709,14 @@ fn install(plan: &Plan, root: &Path, messages: &str, rustc_version: &str, quiet:
     }
     if let (Some(mut tracking), Some((mut f1, mut f2))) = (tracking, files) {
         let list = |items: &BTreeSet<String>| Json::Arr(items.iter().cloned().map(Json::Str).collect());
-        let target = plan.target.clone().or_else(|| rustc_version.lines().find_map(|l| l.strip_prefix("host: ")).map(str::to_string));
+        // `--target host-tuple` is Cargo's name for the machine it builds on:
+        // Cargo records the triple, not the word.
+        let host = || rustc_version.lines().find_map(|l| l.strip_prefix("host: ")).map(str::to_string);
+        let target = match plan.target.as_deref() {
+            Some("host-tuple") => host(),
+            Some(t) => Some(t.to_string()),
+            None => host(),
+        };
         let info = Json::Obj(vec![
             ("version_req".into(), Json::Null),
             ("bins".into(), list(&names)),
@@ -871,6 +878,59 @@ mod tests {
         // Cargo refuses the two flags together, and its message says why.
         assert_eq!(Plan::new(&args("--debug --profile release")), None);
         assert_eq!(Plan::new(&args("--profile release --debug")), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_host_tuple_target_is_tracked_as_the_host_triple() {
+        let dir = crate::store::test_dir("install-host-tuple");
+        let _ = fs::remove_dir_all(&dir);
+        let pkg = dir.join("pkg");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(pkg.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n").unwrap();
+        fs::write(pkg.join("app"), "binary").unwrap();
+        let manifest = fs::canonicalize(pkg.join("Cargo.toml")).unwrap();
+        let messages = format!(
+            "{{\"$message_type\":\"compiler-artifact\",\"package_id\":\"path+file://{}#app@0.1.0\",\"manifest_path\":\"{}\",\"target\":{{\"kind\":[\"bin\"]}},\"executable\":\"{}\"}}\n",
+            pkg.display(),
+            manifest.display(),
+            pkg.join("app").display()
+        );
+        let args = |flags: &str| {
+            format!("install --path {} {flags}", pkg.display())
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let rustc = "rustc 1.0.0\nhost: x86_64-unknown-linux-gnu\n";
+        // The target Cargo records for this install, as `.crates2.json` has it.
+        let tracked = |flags: &str, root: &Path| {
+            let plan = Plan::new(&args(flags)).unwrap();
+            install(&plan, root, &messages, rustc, true).unwrap();
+            let text = fs::read_to_string(root.join(".crates2.json")).unwrap();
+            let info = Json::parse(&text).unwrap();
+            let key = format!("app 0.1.0 (path+file://{})", pkg.display());
+            info.get("installs")
+                .unwrap()
+                .get(&key)
+                .and_then(|entry| entry.str("target"))
+                .map(str::to_string)
+        };
+        // `--target host-tuple` is Cargo's name for the machine it builds on:
+        // Cargo records the triple, not the word.
+        assert_eq!(
+            tracked("--target host-tuple", &dir.join("root-host")).as_deref(),
+            Some("x86_64-unknown-linux-gnu")
+        );
+        // An explicit triple is recorded as it is, and no target is the host.
+        assert_eq!(
+            tracked("--target aarch64-apple-darwin", &dir.join("root-cross")).as_deref(),
+            Some("aarch64-apple-darwin")
+        );
+        assert_eq!(
+            tracked("", &dir.join("root-none")).as_deref(),
+            Some("x86_64-unknown-linux-gnu")
+        );
         let _ = fs::remove_dir_all(dir);
     }
 

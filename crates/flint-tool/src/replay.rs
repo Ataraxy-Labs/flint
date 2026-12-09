@@ -829,9 +829,11 @@ fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>, ws_root: &Path) -> R
     let mut watched: BTreeSet<PathBuf> = BTreeSet::new();
     let mut dirs = dirs.to_vec();
     while let Some(dir) = dirs.pop() {
-        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let Ok(ft) = e.file_type() else { continue };
+        let entries = fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for e in entries {
+            let e = e.map_err(|e| format!("{}: {e}", dir.display()))?;
             let p = e.path();
+            let ft = e.file_type().map_err(|e| format!("{}: {e}", p.display()))?;
             if ft.is_dir() {
                 if e.file_name() != "incremental" {
                     dirs.push(p);
@@ -842,8 +844,26 @@ fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>, ws_root: &Path) -> R
             if !(script || p.extension().is_some_and(|x| x == "d")) {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(&p) else { continue };
-            if script && branch.is_some_and(|b| text.contains(b)) {
+            // Bytes, not text: a path or a value cargo printed need not be UTF-8, and one that is not
+            // must not make the whole file unreadable. A line that is not UTF-8 is ignored unless it is
+            // a directive read here, which then declines the record: an input that cannot be compared
+            // must not replay. A file that cannot be read is not skipped either.
+            let data = fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let mut text = String::with_capacity(data.len());
+            for line in data.split(|&b| b == b'\n') {
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
+                match std::str::from_utf8(line) {
+                    Ok(line) => {
+                        text.push_str(line);
+                        text.push('\n');
+                    }
+                    Err(_) if line.starts_with(b"cargo:") || line.starts_with(b"# env-dep:") => {
+                        return Err(format!("{}: a directive that is not UTF-8", p.display()));
+                    }
+                    Err(_) => {}
+                }
+            }
+            if script && branch.is_some_and(|b| memchr::memmem::find(&data, b.as_bytes()).is_some()) {
                 // a build script printed the branch's name: the branch is one of its inputs
                 names_branch = true;
             }
@@ -1395,6 +1415,48 @@ mod tests {
             assert_ne!(shaped(name, "/one"), shaped(name, "/two"), "{name} is part of the key");
         }
         assert!(shaped("TERM", "xterm").is_empty());
+    }
+
+    /// A build script's output can hold bytes that are not UTF-8 (a path printed as it is). The
+    /// directives beside them are still read; a directive that cannot be spelled, or a file that
+    /// cannot be read, declines the record instead of dropping what it holds.
+    #[test]
+    fn a_build_scripts_output_is_read_as_bytes() {
+        let dir = std::env::temp_dir().join(format!("flint-replay-bytes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let repo = dir.join("repo");
+        let build = repo.join("target/debug/build/app/0123456789abcdef");
+        fs::create_dir_all(build.join("run")).unwrap();
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git").arg("-C").arg(&repo).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        if git(&["init", "-q"]).is_none() {
+            return; // no git here
+        }
+        git(&["add", "-A"]).unwrap();
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        fs::create_dir_all(repo.join("target/debug")).unwrap();
+        fs::write(repo.join("target/debug/app.d"), format!("{}: {}\n", repo.join("target/debug/app").display(), repo.join("src/main.rs").display())).unwrap();
+        let debug = repo.join("target/debug");
+        let stdout = build.join("run/stdout");
+        // A directive next to a line with raw bytes: the variable is still an input.
+        fs::write(&stdout, b"cargo:rerun-if-env-changed=FLINT_REPLAY_RAW_TEST\npath: \xff\xfe\n").unwrap();
+        let (env, _, watched) = unseen_from_dirs(std::slice::from_ref(&debug), None, &repo).unwrap();
+        assert!(env.iter().any(|(name, _)| name == "FLINT_REPLAY_RAW_TEST"), "{env:?}");
+        assert!(watched.is_empty(), "{watched:?}");
+        // A directive whose bytes are not UTF-8 cannot be compared: no record.
+        fs::write(&stdout, b"# env-dep:\xff\n").unwrap();
+        assert!(unseen_from_dirs(std::slice::from_ref(&debug), None, &repo).is_err());
+        // A file that cannot be read is not skipped either.
+        fs::remove_file(&stdout).unwrap();
+        std::os::unix::fs::symlink("missing", &stdout).unwrap();
+        assert!(unseen_from_dirs(std::slice::from_ref(&debug), None, &repo).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
