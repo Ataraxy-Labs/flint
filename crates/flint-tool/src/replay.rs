@@ -630,7 +630,7 @@ impl Replay {
         // (build/<package>-<hash>/output, or build/<package>/<hash>/run/stdout). Names from stale units only make a
         // replay more careful.
         let branch = head_branch(&self.git_root);
-        let (env, names_branch, watched) = unseen_from_dirs(&dep_dirs(&self.target_dir, &self.profile_dir), branch.as_deref())?;
+        let (env, names_branch, watched) = unseen_from_dirs(&dep_dirs(&self.target_dir, &self.profile_dir), branch.as_deref(), &self.ws_root)?;
         let home = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
         let target = real_path(&self.target_dir).unwrap_or_else(|| self.target_dir.clone());
         let immutable = |p: &Path| {
@@ -716,10 +716,11 @@ fn dep_dirs(target_dir: &Path, profile_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The environment variables rustc or a build script named in every `.d`, `output` and `stdout` file below
-/// `dirs`, whether a build script printed `branch`'s name, and the files build scripts watch with
-/// `rerun-if-changed`.
+/// `dirs`, whether a build script printed `branch`'s name, and the paths build scripts make inputs: the files
+/// they watch with `rerun-if-changed` and the directories they tell the linker to search (a relative one is
+/// `ws_root`'s).
 #[allow(clippy::type_complexity)]
-fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>) -> Result<(BTreeMap<String, Option<String>>, bool, BTreeSet<PathBuf>), String> {
+fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>, ws_root: &Path) -> Result<(BTreeMap<String, Option<String>>, bool, BTreeSet<PathBuf>), String> {
     let mut env: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut keep_var = |name: &str| {
         // what cargo or flint set comes from the manifests and the key
@@ -752,6 +753,8 @@ fn unseen_from_dirs(dirs: &[PathBuf], branch: Option<&str>) -> Result<(BTreeMap<
             if script {
                 // a watched file runs the build script again, and what it then prints can change the artifacts
                 watched.extend(watched_paths(&p, &text)?);
+                // what the linker finds in a search directory is part of the artifact, and no dep-info lists it
+                watched.extend(link_search_paths(&text, ws_root));
             }
             for line in text.lines() {
                 if let Some(dep) = line.strip_prefix("# env-dep:") {
@@ -912,6 +915,32 @@ fn split_deps(deps: &str) -> Vec<String> {
     }
     if !cur.is_empty() {
         out.push(cur);
+    }
+    out
+}
+
+/// The link search directories a build script's output names,
+/// `cargo:rustc-link-search=[KIND=]PATH` (`cargo::` too). The linker resolves
+/// libraries there, so their content is part of the artifact, and no dep-info
+/// lists it. A relative path is the workspace root's, where rustc runs.
+fn link_search_paths(text: &str, ws_root: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for line in text.lines() {
+        let Some(directive) = line.trim_ascii_start().strip_prefix("cargo:") else { continue };
+        let Some(arg) = directive.strip_prefix(':').unwrap_or(directive).strip_prefix("rustc-link-search=") else { continue };
+        let arg = arg.trim();
+        let path = match arg.split_once('=') {
+            Some(("all" | "native" | "dependency" | "crate" | "framework", path)) => path,
+            _ => arg,
+        };
+        let path = path.trim();
+        if path.is_empty() {
+            continue;
+        }
+        let path = if Path::new(path).is_absolute() { PathBuf::from(path) } else { ws_root.join(path) };
+        if !out.contains(&path) {
+            out.push(path);
+        }
     }
     out
 }
@@ -1307,9 +1336,9 @@ mod tests {
         fs::create_dir_all(&host).unwrap();
         fs::write(host.join("output"), "cargo:rerun-if-env-changed=FLINT_REPLAY_HOST_TEST\n").unwrap();
         assert_eq!(dep_dirs(&target, &profile), vec![profile.clone(), target.join("debug")]);
-        let (env, _, _) = unseen_from_dirs(&dep_dirs(&target, &profile), None).unwrap();
+        let (env, _, _) = unseen_from_dirs(&dep_dirs(&target, &profile), None, &dir).unwrap();
         assert!(env.contains_key("FLINT_REPLAY_HOST_TEST"));
-        let (target_only, _, _) = unseen_from_dirs(std::slice::from_ref(&profile), None).unwrap();
+        let (target_only, _, _) = unseen_from_dirs(std::slice::from_ref(&profile), None, &dir).unwrap();
         assert!(!target_only.contains_key("FLINT_REPLAY_HOST_TEST"));
         // A native build has one profile directory: the host's is the same.
         let native = target.join("debug");
@@ -1441,6 +1470,77 @@ mod tests {
         assert!(env.iter().any(|(name, _)| name == "CC"), "{env:?}");
         // The record checks the watched file's content: changing it changes what a replay compares.
         fs::write(repo.join("local.env"), "two").unwrap();
+        let (after, _) = replay.unseen_inputs(&["app".to_string()]).unwrap();
+        assert_ne!(inputs, after);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A build script's `cargo:rustc-link-search` directories are inputs of the build: the linker resolves
+    /// libraries there, and no dep-info lists them. A relative path is the workspace root's, where rustc runs,
+    /// and a `dependency=` directory under the target is not read again.
+    #[test]
+    fn a_build_scripts_link_search_directories_are_inputs() {
+        let dir = std::env::temp_dir().join(format!("flint-replay-link-search-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // As the front-end hands it over: a canonical root (the temporary directory is /var/... on macOS, under
+        // /private/var, and the paths in dep-info are resolved).
+        let dir = dir.canonicalize().unwrap();
+        let repo = dir.join("repo");
+        let build = repo.join("target/debug/build/app/0123456789abcdef");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::create_dir_all(repo.join("native")).unwrap();
+        fs::create_dir_all(build.join("run")).unwrap();
+        fs::create_dir_all(build.join("out")).unwrap();
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.0.0\"\n").unwrap();
+        fs::write(repo.join(".gitignore"), "target\nnative/libfoo.a\n").unwrap();
+        fs::write(repo.join("native/libfoo.a"), "one").unwrap();
+        fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let script = format!(
+            "cargo:rustc-link-search=native=native\ncargo::rustc-link-search={}\ncargo:rustc-link-search=dependency={}/target/debug/deps\n",
+            repo.join("native").display(),
+            repo.display()
+        );
+        fs::write(build.join("run/stdout"), script).unwrap();
+        fs::write(
+            build.join("out/build_script_build.d"),
+            format!("{}: {}\n", build.join("out/build_script_build").display(), repo.join("build.rs").display()),
+        )
+        .unwrap();
+        fs::write(repo.join("target/debug/app.d"), format!("{}: {}\n", repo.join("target/debug/app").display(), repo.join("src/main.rs").display())).unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git").arg("-C").arg(&repo).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").output().ok().filter(|o| o.status.success())
+        };
+        if git(&["init", "-q"]).is_none() {
+            return; // no git here
+        }
+        git(&["add", "-A"]).unwrap();
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]).unwrap();
+        let key = "ab".repeat(32);
+        let replay = Replay {
+            key: key.clone(),
+            bound_key: key,
+            store_root: dir.join("store"),
+            git_root: repo.clone(),
+            ws_root: repo.clone(),
+            target_dir: repo.join("target"),
+            profile_dir: repo.join("target/debug"),
+            profile: "dev".into(),
+            quiet: true,
+            plan_ms: 0.0,
+            clean_note: String::new(),
+            head: None,
+            found: None,
+        };
+        let (inputs, _) = replay.unseen_inputs(&["app".to_string()]).unwrap();
+        // The relative directive and the absolute spelling name the same directory, once.
+        let named: Vec<_> = inputs.iter().filter(|(path, _)| path == "ws:native").collect();
+        assert_eq!(named.len(), 1, "{inputs:?}");
+        assert!(named[0].1.starts_with("dir:"), "{inputs:?}");
+        // The target directory is cargo's, not re-read on every replay.
+        assert!(inputs.iter().all(|(path, _)| !path.contains("/deps")), "{inputs:?}");
+        // The record checks what is below it: changing a library changes what a replay compares.
+        fs::write(repo.join("native/libfoo.a"), "two").unwrap();
         let (after, _) = replay.unseen_inputs(&["app".to_string()]).unwrap();
         assert_ne!(inputs, after);
         let _ = fs::remove_dir_all(&dir);
