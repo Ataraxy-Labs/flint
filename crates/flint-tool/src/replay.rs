@@ -424,13 +424,10 @@ impl Replay {
                 return None;
             }
         }
-        // A blob that is not the size it was kept at is not the build's: build instead (`FLINT_STORE_VERIFY=1` also
-        // checks the content, as for the rest of the store).
+        // A blob that is not the size it was kept at is not the build's: build instead.
         for a in &rec.artifacts {
             let blob = self.blob_path(&a.sha);
-            if fs::metadata(&blob).map(|m| m.len()).ok() != Some(a.size)
-                || (crate::store::verify_on_read() && file_sha(&blob).ok().as_deref() != Some(a.sha.as_str()))
-            {
+            if fs::metadata(&blob).map(|m| m.len()).ok() != Some(a.size) {
                 trace(&format!("not replayed: {} is damaged", blob.display()));
                 return None;
             }
@@ -448,6 +445,15 @@ impl Replay {
             // for every other checkout on the machine.
             use std::os::unix::fs::PermissionsExt;
             crate::store::clone_or_copy(&blob, &tmp).ok()?;
+            // What reaches target/ is checked like a unit restore: a blob whose
+            // content is not what its name says (bit rot, a same-size overwrite)
+            // is not the build's, whatever FLINT_STORE_VERIFY says about
+            // quarantining it.
+            if file_sha(&tmp).ok().as_deref() != Some(a.sha.as_str()) {
+                let _ = fs::remove_file(&tmp);
+                trace(&format!("not replayed: {} is damaged", blob.display()));
+                return None;
+            }
             if fs::set_permissions(&tmp, fs::Permissions::from_mode(if a.exec { 0o755 } else { 0o644 })).is_err() {
                 let _ = fs::remove_file(&tmp);
                 return None;
@@ -1210,5 +1216,53 @@ mod tests {
         let native = target.join("debug");
         assert_eq!(dep_dirs(&target, &native), vec![native.clone()]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A blob whose content is not what its name says is not replayed, even
+    /// when its size still matches: what reaches target/ is verified like a
+    /// unit restore.
+    #[test]
+    fn a_replay_restores_only_blobs_that_match_their_name() {
+        let dir = crate::store::test_dir("replay-verify-blob");
+        let content = b"the build artifact".to_vec();
+        let sha = crate::sha256::hex_of(&content);
+        let rec = Record {
+            tree: None,
+            artifacts: vec![Output { rel: "prog".into(), sha: sha.clone(), size: content.len() as u64, exec: true }],
+            inputs: vec![],
+            env: vec![],
+        };
+        let key = "ab".repeat(32);
+        let record_path = dir.join("store/replay").join(&key[..2]).join(&key);
+        fs::create_dir_all(record_path.parent().unwrap()).unwrap();
+        fs::write(&record_path, rec.to_text()).unwrap();
+        let target = dir.join("target");
+        let replay = Replay {
+            key: key.clone(),
+            bound_key: key,
+            store_root: dir.join("store"),
+            git_root: dir.clone(),
+            ws_root: dir.clone(),
+            target_dir: target.clone(),
+            profile_dir: target.join("debug"),
+            profile: "dev".into(),
+            quiet: true,
+            plan_ms: 0.0,
+            clean_note: String::new(),
+            head: None,
+            found: Some((record_path, rec)),
+        };
+        let blob = replay.blob_path(&sha);
+        fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        let damaged = b"the DREAM artifact".to_vec();
+        assert_eq!(damaged.len(), content.len(), "the damage keeps the size");
+        fs::write(&blob, &damaged).unwrap();
+        assert_eq!(replay.try_replay(), None);
+        assert!(!replay.profile_dir.join("prog").exists());
+        // The same record with the blob it names replays, and puts it back.
+        fs::write(&blob, &content).unwrap();
+        assert_eq!(replay.try_replay(), Some(0));
+        assert_eq!(fs::read(replay.profile_dir.join("prog")).unwrap(), content);
+        let _ = fs::remove_dir_all(dir);
     }
 }
