@@ -52,7 +52,7 @@ const FORMAT: &str = "flint-replay-v2";
 fn shapes_build(name: &str) -> bool {
     const EXACT: &[&str] = &[
         "PATH", "RUSTFLAGS", "RUSTDOCFLAGS", "RUSTC", "RUSTDOC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTUP_TOOLCHAIN",
-        "CC", "CXX", "AR", "LD", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "SOURCE_DATE_EPOCH", "SDKROOT", "LIBRARY_PATH",
+        "CC", "CXX", "AR", "LD", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "SOURCE_DATE_EPOCH", "ZERO_AR_DATE", "SDKROOT", "LIBRARY_PATH",
         "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "MACOSX_DEPLOYMENT_TARGET", "OPENSSL_DIR", "OPENSSL_STATIC", "LD_RUN_PATH", "TOOLCHAINS",
     ];
     const PREFIX: &[&str] = &["CARGO_", "RUSTC_", "RUST_", "PKG_CONFIG", "CC_", "CXX_", "AR_", "CFLAGS_", "CXXFLAGS_", "TARGET_", "HOST_", "FLINT_"];
@@ -61,7 +61,13 @@ fn shapes_build(name: &str) -> bool {
         "CARGO_TERM_COLOR", "CARGO_TERM_PROGRESS_WHEN", "CARGO_TERM_PROGRESS_WIDTH",
         "CARGO_TERM_VERBOSE", "CARGO_TERM_QUIET", "RUST_LOG", "RUST_BACKTRACE", "RUST_LIB_BACKTRACE",
     ];
-    !NOT.contains(&name) && (EXACT.contains(&name) || PREFIX.iter().any(|p| name.starts_with(p)))
+    !NOT.contains(&name)
+        && (EXACT.contains(&name) || crate::wrapper::APPLE_TOOL_ENV.contains(&name) || PREFIX.iter().any(|p| name.starts_with(p)))
+}
+
+/// The environment that shapes a build, as the key takes it.
+fn shaped_env(vars: impl Iterator<Item = (OsString, OsString)>) -> BTreeMap<OsString, OsString> {
+    vars.filter(|(k, _)| k.to_str().is_some_and(shapes_build)).collect()
 }
 
 /// Arguments that change what cargo prints or where it writes in ways a replay does not reproduce.
@@ -296,7 +302,7 @@ impl Replay {
         let exe = std::env::current_exe().ok()?;
         let md = fs::metadata(&exe).ok()?;
         h.field(&format!("{} {} {:?}", exe.display(), md.len(), md.modified().ok()));
-        let env: BTreeMap<OsString, OsString> = std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(shapes_build)).collect();
+        let env = shaped_env(std::env::vars_os());
         for (k, v) in &env {
             h.field(k.to_string_lossy().as_bytes());
             h.field(v.to_string_lossy().as_bytes());
@@ -971,6 +977,18 @@ mod tests {
     fn only_what_shapes_a_build_is_in_the_key() {
         assert!(shapes_build("RUSTFLAGS") && shapes_build("CARGO_PROFILE_RELEASE_LTO") && shapes_build("CC_x86_64_unknown_linux_gnu"));
         assert!(!shapes_build("PWD") && !shapes_build("TERM") && !shapes_build("CARGO_TERM_COLOR") && !shapes_build("FLINT_TIMINGS_LOG"));
+    }
+
+    /// The environment the per-unit key already tracks shapes the whole-build key too: switching Xcode
+    /// (`DEVELOPER_DIR`), a deployment target or archive timestamps between two builds must not replay.
+    #[test]
+    fn the_toolchain_environment_shapes_the_key() {
+        let shaped = |name: &str, value: &str| shaped_env([(OsString::from(name), OsString::from(value))].into_iter());
+        for name in crate::wrapper::APPLE_TOOL_ENV.iter().copied().chain(["ZERO_AR_DATE"]) {
+            assert!(shaped(name, "/one").contains_key(&OsString::from(name)), "{name} changes what a build produces");
+            assert_ne!(shaped(name, "/one"), shaped(name, "/two"), "{name} is part of the key");
+        }
+        assert!(shaped("TERM", "xterm").is_empty());
     }
 
     #[test]
