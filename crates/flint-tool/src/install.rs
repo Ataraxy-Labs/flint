@@ -508,20 +508,30 @@ impl Tracking {
 
     /// Records `key` as the owner of `bins`. Returns the binaries of the
     /// packages it replaces (`replaced`) that it does not provide itself.
-    fn record(&mut self, key: &str, bins: &BTreeSet<String>, info: Json, replaced: &[String]) -> Vec<String> {
+    fn record(&mut self, key: &str, bins: &BTreeSet<String>, mut info: Json, replaced: &[String]) -> Vec<String> {
+        // Cargo adds to what this package has installed: reinstalling a
+        // subset of its binaries must not forget the others, which are
+        // still on disk and still belong to it.
+        let mut installed = self.v1.remove(key).unwrap_or_default();
+        installed.extend(bins.iter().cloned());
         let mut stale = Vec::new();
         for old in replaced {
             if let Some(old_bins) = self.v1.remove(old) {
                 // The list is a file on disk: only ever remove from `bin/` itself.
-                stale.extend(old_bins.into_iter().filter(|b| !bins.contains(b) && is_file_name(b)));
+                stale.extend(old_bins.into_iter().filter(|b| !installed.contains(b) && is_file_name(b)));
             }
         }
         // A binary taken over from another package (`--force`).
         for owned in self.v1.values_mut() {
-            owned.retain(|b| !bins.contains(b));
+            owned.retain(|b| !installed.contains(b));
         }
         self.v1.retain(|_, owned| !owned.is_empty());
-        self.v1.insert(key.to_string(), bins.clone());
+        self.v1.insert(key.to_string(), installed.clone());
+        if let Json::Obj(fields) = &mut info
+            && let Some(f) = fields.iter_mut().find(|f| f.0 == "bins")
+        {
+            f.1 = Json::Arr(installed.iter().cloned().map(Json::Str).collect());
+        }
         let v1 = self.v1.clone();
         let installs = self.installs();
         installs.retain_mut(|(k, entry)| {
@@ -922,5 +932,21 @@ mod tests {
         let t = Tracking::parse(multi, "").unwrap();
         assert_eq!(t.v1, Tracking::parse(line, "").unwrap().v1);
         assert_eq!(t.v1_text(), line);
+    }
+
+    #[test]
+    fn a_reinstall_keeps_what_the_package_installed_before() {
+        let key = "app 1.0.0 (path+file:///x/app)";
+        let v1 = format!("[v1]\n\"{key}\" = [\"app\", \"helper\"]\n");
+        let v2 = format!(r#"{{"installs":{{"{key}":{{"bins":["app","helper"],"profile":"release"}}}}}}"#);
+        let mut t = Tracking::parse(&v1, &v2).unwrap();
+        let bins: BTreeSet<String> = ["app".to_string()].into();
+        let info = Json::parse(r#"{"bins":["app"],"profile":"release"}"#).unwrap();
+        // Cargo adds a reinstall to the package's entry: `helper` was not
+        // built again, but it is still installed and still this package's.
+        assert!(t.record(key, &bins, info, &[key.to_string()]).is_empty());
+        assert_eq!(t.v1_text(), v1);
+        assert_eq!(t.owner("helper").map(String::as_str), Some(key));
+        assert_eq!(t.v2_text(), v2);
     }
 }
