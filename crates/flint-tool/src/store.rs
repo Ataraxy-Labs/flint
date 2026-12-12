@@ -2376,23 +2376,65 @@ impl Store {
             }
         }
         if let Some(max) = opts.max_bytes {
-            // Evict units and whole-program objects in the same LRU order.
-            let mut refs: HashMap<String, (u64, u64)> = HashMap::new();
-            let sizes: HashMap<String, u64> =
-                self.all_blobs().filter_map(|e| Some((e.file_name().into_string().ok()?, entry_size(&e)?))).collect();
+            // Evict units and whole-program objects in clone-aware LRU order:
+            // entries whose blobs have private (unshared) extents are evicted first
+            // so GC reclaims real disk space instead of unlinking blobs that still
+            // share APFS/reflink blocks with active target directories.
+            let mut refs: HashMap<String, (u64, u64, u64)> = HashMap::new();
+            let blob_info: HashMap<String, (u64, u64)> = self
+                .all_blobs()
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().ok()?;
+                    let sz = entry_size(&e)?;
+                    let path = e.path();
+                    let priv_b = private_size(&path).unwrap_or(sz).min(sz);
+                    Some((name, (sz, priv_b)))
+                })
+                .collect();
             for (_, _, _, blobs) in &kept {
                 for sha in blobs {
-                    refs.entry(sha.clone()).or_insert((0, sizes.get(sha).copied().unwrap_or(0))).0 += 1;
+                    let (sz, priv_b) = blob_info.get(sha).copied().unwrap_or((0, 0));
+                    refs.entry(sha.clone()).or_insert((0, sz, priv_b)).0 += 1;
                 }
             }
             let mut total = refs.values().map(|r| r.1).sum::<u64>() + report.bytes_left;
-            lto.sort_by_key(|entry| entry.2);
-            kept.sort_by_key(|entry| entry.1);
-            let mut objects = lto.into_iter().peekable();
-            let mut units = std::mem::take(&mut kept).into_iter().peekable();
+            // (shared_only, mtime): false (private/unshared) sorts before true (shared with clones).
+            // Only apply clone-aware priority to entries at least one 4 KiB filesystem block so
+            // tiny sub-block blobs keep strict LRU ordering.
+            const CLONE_PRIORITY_MIN_BYTES: u64 = 4096;
+            let mut lto_ranked: Vec<(bool, PathBuf, u64, SystemTime)> = lto
+                .into_iter()
+                .map(|(path, len, mtime)| {
+                    let shared_only =
+                        private_size(&path).is_some_and(|priv_b| len >= CLONE_PRIORITY_MIN_BYTES && priv_b * 2 < len);
+                    (shared_only, path, len, mtime)
+                })
+                .collect();
+            lto_ranked.sort_by_key(|entry| (entry.0, entry.3));
+            let mut kept_ranked: Vec<(bool, PathBuf, SystemTime, u64, Vec<String>)> = std::mem::take(&mut kept)
+                .into_iter()
+                .map(|(path, mtime, len, blobs)| {
+                    let mut unit_total = 0u64;
+                    let mut unit_priv = 0u64;
+                    for sha in &blobs {
+                        if let Some(&(_, sz, priv_b)) = refs.get(sha) {
+                            unit_total += sz;
+                            unit_priv += priv_b;
+                        }
+                    }
+                    let shared_only = unit_total >= CLONE_PRIORITY_MIN_BYTES && unit_priv * 2 < unit_total;
+                    (shared_only, path, mtime, len, blobs)
+                })
+                .collect();
+            kept_ranked.sort_by_key(|entry| (entry.0, entry.2));
+            let mut objects = lto_ranked.into_iter().peekable();
+            let mut units = kept_ranked.into_iter().peekable();
             while total > max {
-                if objects.peek().is_some_and(|object| units.peek().is_none_or(|unit| object.2 <= unit.1)) {
-                    let (path, len, _) = objects.next().unwrap();
+                if objects
+                    .peek()
+                    .is_some_and(|object| units.peek().is_none_or(|unit| (object.0, object.3) <= (unit.0, unit.2)))
+                {
+                    let (_, path, len, _) = objects.next().unwrap();
                     if fs::remove_file(&path).is_ok() {
                         total -= len;
                         report.bytes_left -= len;
@@ -2401,7 +2443,7 @@ impl Store {
                     }
                     continue;
                 }
-                let Some((path, mtime, len, blobs)) = units.next() else { break };
+                let Some((_, path, mtime, len, blobs)) = units.next() else { break };
                 if fs::remove_file(&path).is_err() {
                     kept.push((path, mtime, len, blobs));
                     continue;
@@ -2418,7 +2460,7 @@ impl Store {
                 }
                 report.units_removed += 1;
             }
-            kept.extend(units);
+            kept.extend(units.map(|(_, path, mtime, len, blobs)| (path, mtime, len, blobs)));
         }
         // Whole-build replay: a record ages from its last use (a replay touches it), and its blobs live in the
         // unified `v1/blobs/` pool so live replay SHAs stay protected during the single blob sweep below.
@@ -3935,6 +3977,64 @@ mod tests {
         };
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert!(!local.blob_path(&bad_sha).exists(), "tampered upstream blob must never enter local store");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn gc_max_size_prefers_evicting_unshared_over_cloned_blobs() {
+        let dir = test_dir("gc-clone-aware");
+        let store = Store::open(&dir.join("store")).unwrap();
+        let empty = store.ingest_bytes(b"").unwrap();
+
+        // Two 128 KiB blobs (well above 4 KiB block size so clone sharing is distinct).
+        let shared_payload = vec![0x11u8; 128 * 1024];
+        let private_payload = vec![0x22u8; 128 * 1024];
+        let shared_sha = store.ingest_bytes(&shared_payload).unwrap();
+        let private_sha = store.ingest_bytes(&private_payload).unwrap();
+
+        // Clone `shared_sha` into a simulated active target dir so its store blob has private_size == 0.
+        let target_clone = dir.join("active-target.rlib");
+        let method = clone_or_copy(&store.blob_path(&shared_sha), &target_clone).unwrap();
+        if method != Method::Clone || private_size(&store.blob_path(&shared_sha)) != Some(0) {
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+
+        let mk_manifest = |name: &str, sha: &str, sz: u64| Manifest {
+            crate_name: name.into(),
+            outputs: vec![Output { rel: format!("lib{name}.rlib"), sha: sha.into(), size: sz, exec: false }],
+            stderr: empty.clone(),
+            stdout: empty.clone(),
+            ..Manifest::default()
+        };
+        let k_shared = sha256::hex_of(b"shared-unit");
+        let k_priv = sha256::hex_of(b"private-unit");
+        store.write_manifest(&k_shared, &k_shared, &mk_manifest("shared_crate", &shared_sha, shared_payload.len() as u64)).unwrap();
+        store.write_manifest(&k_priv, &k_priv, &mk_manifest("private_crate", &private_sha, private_payload.len() as u64)).unwrap();
+        let m_shared = store.manifest_entries().find(|e| e.path().to_string_lossy().contains(&k_shared)).unwrap().path();
+        let m_priv = store.manifest_entries().find(|e| e.path().to_string_lossy().contains(&k_priv)).unwrap().path();
+
+        // Make the shared unit OLDER than the private unit; clone-aware GC must still evict the newer private unit first.
+        let now = SystemTime::now();
+        let older = now - Duration::from_secs(3 * 86400);
+        let newer = now - Duration::from_secs(86400);
+        fs::File::options().write(true).open(&m_shared).unwrap().set_modified(older).unwrap();
+        fs::File::options().write(true).open(&m_priv).unwrap().set_modified(newer).unwrap();
+
+        let opts = GcOpts {
+            older_than: None,
+            max_bytes: Some(150 * 1024), // Room for 1 of the 2 units (128 KiB each)
+            all: false,
+            blob_grace: Duration::ZERO,
+        };
+        let report = store.gc(&opts);
+        assert_eq!(report.units_removed, 1);
+        assert!(m_shared.exists(), "older cloned unit should be kept over newer unshared unit");
+        assert!(!m_priv.exists(), "newer unshared unit should be evicted first to free real disk blocks");
+        assert!(!store.blob_path(&private_sha).exists(), "evicted unshared blob should be deleted");
+        assert!(store.blob_path(&shared_sha).exists(), "kept cloned blob should remain in store");
 
         let _ = fs::remove_dir_all(&dir);
     }
