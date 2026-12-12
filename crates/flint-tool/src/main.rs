@@ -33,6 +33,7 @@ mod scheduler;
 mod self_update;
 mod sha256;
 mod store;
+mod sweep;
 mod timings;
 mod wrapper;
 
@@ -54,8 +55,10 @@ fn usage() -> ExitCode {
          \x20     --power auto|eco|max  how much of the machine to use (also FLINT_POWER): auto leaves\n\
          \x20                  4 cores free, and is eco on battery: half the P-cores, low clocks\n\
          \x20 flint <any other cargo command>   (passed to cargo unchanged)\n\
-         \x20 flint store status | gc [--older-than DAYS] [--max-size N[K|M|G]] [--all] | verify [--dry-run] | serve [--addr HOST:PORT] | path\n\
+         \x20 flint store status | gc [--older-than DAYS] [--max-size N[K|M|G]] [--sweep-targets] [--all] | verify [--dry-run] | serve [--addr HOST:PORT] | path\n\
          \x20 flint store config [set [--project [DIR]] PATH | unset [--project [DIR]]]\n\
+         \x20 flint sweep [--keep-hashes N] [--keep-hours H] [--dry-run] [--all] [DIR ...]\n\
+         \x20                                    prune old duplicate crate hashes & stale incremental sessions\n\
          \x20 flint du [DIR]                     real disk use of a target dir\n\
          \x20 flint setup [--backend PATH]       install the plugin and flint under ~/.flint\n\
          \x20 flint doctor                       check the installation (exits with 1 if it is broken)\n\
@@ -69,6 +72,7 @@ fn usage() -> ExitCode {
          \x20 share the CPU budget with the other builds of the machine),\n\
          \x20 FLINT_BUILD_STD=1 (build and run: compile std with flint too, once per toolchain and flags)\n\
          \x20 FLINT_NATIVE_CACHE=0 (do not cache C/C++ objects; 1: without ccache even if it is installed),\n\
+         \x20 FLINT_AUTO_SWEEP=0 (disable automatic throttled stale-hash sweeping of target dirs),\n\
          \x20 FLINT_STORE_VERIFY=1 (quarantine store entries that fail verification, and say so),\n\
          \x20 FLINT_ALLOW_UNTRUSTED_BACKEND=1 (load a plugin that other users could have replaced)"
     );
@@ -138,6 +142,7 @@ fn main() -> ExitCode {
         None | Some("-h" | "--help") => return usage(),
         Some("help") if argv.len() == 1 => return usage(),
         Some("store") => return child_exit_code(front::store_cmd(&argv[1..])),
+        Some("sweep") => child_exit_code(sweep::cmd(&argv[1..])),
         Some("du") => return child_exit_code(front::du_cmd(&argv[1..])),
         Some("doctor") => return child_exit_code(doctor::run(&argv[1..])),
         Some("self-update") => return child_exit_code(self_update::cmd(&argv[1..])),

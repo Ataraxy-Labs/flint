@@ -2657,6 +2657,12 @@ pub fn run_cargo(parsed: &CargoArgs, kind: Kind, install_bins: bool) -> CargoRun
     }
     link_tools.remove();
     drop(scheduled);
+    // Record the target dir and opportunistically sweep stale duplicate hashes
+    // (throttled to once per 6h per target dir; disabled via FLINT_AUTO_SWEEP=0).
+    if status.as_ref().is_ok_and(|s| s.success()) && !parsed.no_store && temp_target.is_none() {
+        let target_dir = project_target_dir(&project_dir);
+        crate::sweep::maybe_auto_sweep(&store_root, &target_dir);
+    }
     // The store keeps what was compiled; dropping the directory removes it.
     drop(temp_target);
     CargoRun { code: finish(status), stdout, rustc_version: tc.version }
@@ -2894,7 +2900,7 @@ pub fn store_cmd(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("-h" | "--help") => {
             println!(
-                "usage: flint store status | gc [--older-than DAYS] [--max-size N[K|M|G]] [--all] | verify [--dry-run] | path | config [set [--project [DIR]] PATH | unset [--project [DIR]]]"
+                "usage: flint store status | gc [--older-than DAYS] [--max-size N[K|M|G]] [--sweep-targets] [--all] | verify [--dry-run] | path | config [set [--project [DIR]] PATH | unset [--project [DIR]]]"
             );
             return 0;
         }
@@ -2938,6 +2944,7 @@ pub fn store_cmd(args: &[String]) -> i32 {
         }
         Some("gc") => {
             let mut opts = GcOpts { older_than: Some(Duration::from_secs(30 * 86400)), max_bytes: None, all: false, blob_grace: Duration::from_secs(3600) };
+            let mut sweep_targets = false;
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 let ok = match a.as_str() {
@@ -2945,14 +2952,28 @@ pub fn store_cmd(args: &[String]) -> i32 {
                         opts.all = true;
                         true
                     }
+                    "--sweep-targets" => {
+                        sweep_targets = true;
+                        true
+                    }
                     "--older-than" => it.next().and_then(|s| parse_age(s)).map(|age| opts.older_than = Some(age)).is_some(),
                     "--max-size" => it.next().and_then(|s| parse_size(s)).map(|b| opts.max_bytes = Some(b)).is_some(),
                     _ => false,
                 };
                 if !ok {
-                    eprintln!("usage: flint store gc [--older-than DAYS] [--max-size N[K|M|G]] [--all]");
+                    eprintln!("usage: flint store gc [--older-than DAYS] [--max-size N[K|M|G]] [--sweep-targets] [--all]");
                     return 2;
                 }
+            }
+            if sweep_targets {
+                let (dirs, sw) = crate::sweep::sweep_recorded_targets(&root, &crate::sweep::SweepOpts::default());
+                println!(
+                    "swept {} target dir(s): removed {} files and {} dirs ({})",
+                    dirs,
+                    sw.files_removed,
+                    sw.dirs_removed,
+                    human(sw.bytes_freed)
+                );
             }
             let Ok(store) = open() else { return 1 };
             let r = store.gc(&opts);
