@@ -1768,12 +1768,136 @@ pub fn cargo(args: &[String]) -> i32 {
     cargo_with(args, None)
 }
 
+/// Split a Cargo string alias into tokens, respecting single/double quotes and backslash escapes.
+fn split_alias_str(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut escape = false;
+    for ch in raw.chars() {
+        if escape {
+            cur.push(ch);
+            escape = false;
+            continue;
+        }
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    cur.push(ch);
+                }
+            }
+            Some('"') => {
+                if ch == '"' {
+                    quote = None;
+                } else if ch == '\\' {
+                    escape = true;
+                } else {
+                    cur.push(ch);
+                }
+            }
+            None => {
+                if ch == '\\' {
+                    escape = true;
+                } else if ch == '\'' || ch == '"' {
+                    quote = Some(ch);
+                } else if ch.is_ascii_whitespace() {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                } else {
+                    cur.push(ch);
+                }
+            }
+            Some(_) => unreachable!(),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Load `[alias]` entries across Cargo config directories (nearest wins).
+fn load_cargo_aliases(place: &ConfigPlace) -> HashMap<String, Vec<String>> {
+    let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
+    for dir in place.dirs() {
+        let cfg_path = config_file(&dir);
+        let Ok(text) = fs::read_to_string(&cfg_path) else { continue };
+        let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else { continue };
+        let Some(table) = doc.get("alias").and_then(|v| v.as_table_like()) else { continue };
+        for (k, item) in table.iter() {
+            if aliases.contains_key(k) {
+                continue;
+            }
+            let toks = if let Some(s) = item.as_str() {
+                split_alias_str(s)
+            } else if let Some(arr) = item.as_array() {
+                arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+            } else {
+                continue;
+            };
+            if !toks.is_empty() {
+                aliases.insert(k.to_owned(), toks);
+            }
+        }
+    }
+    aliases
+}
+
+/// Expand a Cargo `[alias]` subcommand (if any) in `parsed`, returning the
+/// re-parsed `CargoArgs` when the expanded command is a build/check/test kind.
+fn expand_cargo_alias(parsed: &CargoArgs, place: &ConfigPlace) -> Option<(CargoArgs, Kind)> {
+    let sub = parsed.subcommand.as_deref()?;
+    let aliases = load_cargo_aliases(place);
+    if !aliases.contains_key(sub) {
+        return None;
+    }
+    let mut expanded: Vec<String> = vec![sub.to_owned()];
+    let mut seen: HashSet<String> = HashSet::new();
+    while let Some(head) = expanded.first().cloned() {
+        if !aliases.contains_key(&head) || !seen.insert(head.clone()) || seen.len() > 8 {
+            break;
+        }
+        let mut next = aliases[&head].clone();
+        next.extend(expanded.drain(1..));
+        expanded = next;
+    }
+    let at = parsed.subcommand_at;
+    if at >= parsed.cargo.len() {
+        return None;
+    }
+    let mut rebuilt: Vec<String> = Vec::with_capacity(parsed.cargo.len() + expanded.len());
+    rebuilt.extend(parsed.cargo[..at].iter().cloned());
+    rebuilt.extend(expanded);
+    rebuilt.extend(parsed.cargo[at + 1..].iter().cloned());
+
+    let mut new_parsed = parse_cargo_args(&rebuilt);
+    new_parsed.toolchain = parsed.toolchain.clone();
+    new_parsed.llvm = parsed.llvm;
+    new_parsed.unwind = parsed.unwind;
+    new_parsed.no_store = parsed.no_store;
+    new_parsed.host_macros = parsed.host_macros;
+    new_parsed.power = parsed.power.clone();
+    new_parsed.timings_log = parsed.timings_log.clone();
+    let kind = command_kind(&new_parsed);
+    (kind != Kind::Plain).then_some((new_parsed, kind))
+}
+
 /// [`cargo`], with `FLINT_TIMINGS_LOG` set to `timings_log` in the
 /// environment of cargo (and so of every process it starts).
 pub fn cargo_with(args: &[String], timings_log: Option<&Path>) -> i32 {
     let mut parsed = parse_cargo_args(args);
     parsed.timings_log = timings_log.map(Path::to_path_buf);
-    let kind = command_kind(&parsed);
+    let mut kind = command_kind(&parsed);
+    if kind == Kind::Plain
+        && let Ok(place) = ConfigPlace::of(&parsed)
+        && let Some((expanded, expanded_kind)) = expand_cargo_alias(&parsed, &place)
+    {
+        parsed = expanded;
+        kind = expanded_kind;
+    }
     if kind == Kind::Plain {
         // Nothing to accelerate: this is exactly `cargo <args>`.
         // (With every argument as given: `--llvm` may mean something to a
@@ -4182,5 +4306,51 @@ mod tests {
         let summary = summarize(log).expect("expected summary");
         assert!(summary.contains("1 unit from the store"), "{summary}");
         assert!(summary.contains("1 compiled (1 added to the store)"), "{summary}");
+    }
+
+    #[test]
+    fn cargo_alias_expansion_handles_strings_arrays_chains_and_plain_aliases() {
+        let dir = store::test_dir("cargo-alias-expand");
+        let cargo_dir = dir.join(".cargo");
+        let fake_home = dir.join("cargo-home");
+        fs::create_dir_all(&cargo_dir).unwrap();
+        fs::create_dir_all(&fake_home).unwrap();
+        fs::write(
+            cargo_dir.join("config.toml"),
+            concat!(
+                "[alias]\n",
+                "xtask = \"run --package my-xtask --\"\n",
+                "tlib = [\"test\", \"--lib\"]\n",
+                "chain = \"xtask codegen\"\n",
+                "wipe = \"clean\"\n",
+                "loop_a = \"loop_b\"\n",
+                "loop_b = \"loop_a\"\n",
+            ),
+        )
+        .unwrap();
+        let place = ConfigPlace { cwd: dir.clone(), cargo_home: fake_home, start: Some(dir.clone()) };
+
+        let parsed = parse("+1.98.1 --llvm xtask abi");
+        assert_eq!(command_kind(&parsed), Kind::Plain);
+        let (exp, kind) = expand_cargo_alias(&parsed, &place).expect("xtask should expand");
+        assert_eq!(kind, Kind::Codegen);
+        assert_eq!(exp.toolchain.as_deref(), Some("1.98.1"));
+        assert!(exp.llvm);
+        assert_eq!(exp.subcommand.as_deref(), Some("run"));
+        assert_eq!(exp.cargo, vec!["run", "--package", "my-xtask", "--", "abi"]);
+
+        let (exp_arr, kind_arr) = expand_cargo_alias(&parse("tlib --nocapture"), &place).expect("array alias");
+        assert_eq!(kind_arr, Kind::Tests);
+        assert_eq!(exp_arr.cargo, vec!["test", "--lib", "--nocapture"]);
+
+        let (exp_chain, kind_chain) = expand_cargo_alias(&parse("chain extra"), &place).expect("chained alias");
+        assert_eq!(kind_chain, Kind::Codegen);
+        assert_eq!(exp_chain.cargo, vec!["run", "--package", "my-xtask", "--", "codegen", "extra"]);
+
+        // Non-building alias (`clean`) and cycles stay Plain (None).
+        assert!(expand_cargo_alias(&parse("wipe"), &place).is_none());
+        assert!(expand_cargo_alias(&parse("loop_a"), &place).is_none());
+
+        let _ = fs::remove_dir_all(dir);
     }
 }
