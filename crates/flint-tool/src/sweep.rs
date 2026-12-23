@@ -1,11 +1,20 @@
 //! Target-directory stale-artifact sweeper and target registry.
 //!
-//! Cargo never deletes superseded crate hashes from `target/<profile>/deps/`
-//! (which with `-C split-debuginfo=unpacked` accumulates hundreds of thousands
-//! of `.rcgu.o` files and duplicate `.rlib`/test binaries) or old `incremental/`
-//! session directories. Keeping the newest `keep_hashes` per crate plus every
-//! hash touched within `keep_age` preserves unchanged third-party dependencies
-//! and hot incremental builds while reclaiming dead hashes.
+//! Cargo never deletes superseded units from a profile dir (`deps/`,
+//! `.fingerprint/`, `build/<crate>-<hash>` and Cargo 1.98+
+//! `build/<crate>/<hash>/`), which with `-C split-debuginfo=unpacked`
+//! accumulates hundreds of thousands of `.rcgu.o` files, or old `incremental/`
+//! session directories.
+//!
+//! A unit is kept when it is one of the newest `keep_hashes` of its group
+//! (crate plus unit kinds, so a library, its build script and the build-script
+//! run do not compete), was touched within `keep_age`, or is a dependency of a
+//! kept unit according to Cargo's fingerprints. The last rule matters because
+//! Cargo never touches a fresh unit: a dependency in use by the current build
+//! can be days older than a check-mode or other-feature variant of the same crate.
+//!
+//! A profile is swept only while this process holds all of its Cargo locks, so
+//! a running build never loses a unit it has already judged fresh.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -19,6 +28,8 @@ const TARGETS_FILE: &str = "targets.txt";
 const MAX_RECORDED_TARGETS: usize = 256;
 const LAST_SWEEP_MARKER: &str = ".flint-last-sweep";
 const AUTO_SWEEP_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+/// The locks Cargo takes in a profile dir (`target/<profile>` and `target/<triple>/<profile>`).
+const CARGO_LOCKS: [&str; 3] = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
 
 #[derive(Debug, Clone)]
 pub struct SweepOpts {
@@ -42,6 +53,7 @@ pub struct SweepReport {
     pub files_removed: u64,
     pub dirs_removed: u64,
     pub bytes_freed: u64,
+    /// At least one profile was skipped because a Cargo process holds one of its locks.
     pub skipped_busy: bool,
     pub skipped_not_target: bool,
 }
@@ -55,14 +67,11 @@ fn is_cargo_target_dir(dir: &Path) -> bool {
         || dir.parent().is_some_and(|p| p.join("Cargo.toml").is_file())
 }
 
-/// Non-blocking check that Cargo does not hold `.cargo-lock` in `target_dir`.
-/// Returns `Some(guard)` when unlocked (holding a shared/exclusive probe lock
-/// dropped immediately after check or held for the duration of the sweep).
 #[cfg(unix)]
-struct TargetLockGuard(fs::File);
+struct LockGuard(fs::File);
 
 #[cfg(unix)]
-impl Drop for TargetLockGuard {
+impl Drop for LockGuard {
     fn drop(&mut self) {
         use std::os::fd::AsRawFd;
         // SAFETY: `self.0` is an open file descriptor owned by this guard.
@@ -72,26 +81,32 @@ impl Drop for TargetLockGuard {
     }
 }
 
+/// Takes every Cargo lock of `profile` without blocking (Cargo locks with
+/// `flock`). `None` while a Cargo process holds one: it may already have judged
+/// the units this sweep would remove fresh. A Cargo that starts meanwhile
+/// waits for the guards to drop.
 #[cfg(unix)]
-fn try_lock_target(target_dir: &Path) -> Option<Option<TargetLockGuard>> {
+fn try_lock_profile(profile: &Path) -> Option<Vec<LockGuard>> {
     use std::os::fd::AsRawFd;
-    let lock_path = target_dir.join(".cargo-lock");
-    if !lock_path.exists() {
-        return Some(None);
+    let mut guards = Vec::new();
+    for name in CARGO_LOCKS {
+        let file = match fs::OpenOptions::new().read(true).write(true).open(profile.join(name)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        // SAFETY: `file` is a valid open file descriptor.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return None;
+        }
+        guards.push(LockGuard(file));
     }
-    let file = fs::OpenOptions::new().read(true).write(true).open(&lock_path).ok()?;
-    // SAFETY: `file` is a valid open file descriptor.
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc == 0 {
-        Some(Some(TargetLockGuard(file)))
-    } else {
-        None
-    }
+    Some(guards)
 }
 
 #[cfg(not(unix))]
-fn try_lock_target(_target_dir: &Path) -> Option<Option<()>> {
-    Some(None)
+fn try_lock_profile(_profile: &Path) -> Option<()> {
+    Some(())
 }
 
 /// Parse `<prefix>-<16-hex-hash><rest>` returning `(normalized_crate, hash16)`.
@@ -120,33 +135,73 @@ pub(crate) fn parse_cargo_hashed_name(name: &str) -> Option<(&str, &str)> {
     None
 }
 
+fn is_hex16(s: &str) -> bool {
+    s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// Cargo stores a fingerprint as the hex of its little-endian bytes; its JSON
+/// `deps` list the same value as a number.
+pub(crate) fn parse_fingerprint_hash(hex: &str) -> Option<u64> {
+    (hex.len() == 16).then(|| u64::from_str_radix(hex, 16).ok().map(u64::swap_bytes)).flatten()
+}
+
+/// Extract the crate prefix from a Cargo `incremental/<crate>-<base36-hash>[-<suffix>]` dir name.
+fn parse_incremental_crate(name: &str) -> Option<&str> {
+    let parts: Vec<&str> = name.split('-').collect();
+    // Try matching either `<crate>-<hash>` or `<crate>-<hash>-<suffix>`
+    let hash_idx = if parts.len() >= 2 && (10..=16).contains(&parts[parts.len() - 1].len())
+        && parts[parts.len() - 1].bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    {
+        parts.len() - 1
+    } else if parts.len() >= 3 && (10..=16).contains(&parts[parts.len() - 2].len())
+        && parts[parts.len() - 2].bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    {
+        parts.len() - 2
+    } else {
+        return None;
+    };
+    let end = parts[..hash_idx].iter().map(|p| p.len()).sum::<usize>() + hash_idx.saturating_sub(1);
+    (end > 0).then(|| &name[..end])
+}
+
+fn has_profile_subdirs(p: &Path) -> bool {
+    p.join("deps").is_dir() || p.join("build").is_dir() || p.join("incremental").is_dir()
+}
+
 fn find_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
     let mut profiles = Vec::new();
-    let Ok(rd) = fs::read_dir(target_dir) else { return profiles };
-    for entry in rd.flatten() {
-        let path = entry.path();
-        let Ok(ft) = entry.file_type() else { continue };
-        if !ft.is_dir() || ft.is_symlink() {
+    for (entry, ft) in entries(target_dir) {
+        if !ft.is_dir() {
             continue;
         }
-        if path.join("deps").is_dir() || path.join("incremental").is_dir() {
+        let path = entry.path();
+        if has_profile_subdirs(&path) {
             profiles.push(path);
         } else if entry.file_name().to_str().is_some_and(|n| n.contains('-')) {
             // Target triple dir, e.g. `aarch64-apple-ios-sim/debug`.
-            if let Ok(sub_rd) = fs::read_dir(&path) {
-                for sub in sub_rd.flatten() {
-                    let sp = sub.path();
-                    if sub.file_type().is_ok_and(|sft| sft.is_dir() && !sft.is_symlink())
-                        && (sp.join("deps").is_dir() || sp.join("incremental").is_dir())
-                    {
-                        profiles.push(sp);
-                    }
-                }
-            }
+            profiles.extend(entries(&path).filter(|(_, sft)| sft.is_dir()).map(|(sub, _)| sub.path()).filter(|sp| has_profile_subdirs(sp)));
         }
     }
     profiles.sort();
     profiles
+}
+
+/// The entries of `dir` that are not symlinks; none when `dir` itself is a symlink.
+fn entries(dir: &Path) -> impl Iterator<Item = (fs::DirEntry, fs::FileType)> {
+    let real = fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir());
+    real.then(|| fs::read_dir(dir).ok())
+        .flatten()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let ft = e.file_type().ok()?;
+            (!ft.is_symlink()).then_some((e, ft))
+        })
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    fs::symlink_metadata(p).ok()?.modified().ok()
 }
 
 #[cfg(unix)]
@@ -160,163 +215,224 @@ fn file_blocks_bytes(md: &fs::Metadata) -> u64 {
     md.len()
 }
 
-type DepFile = (PathBuf, SystemTime, u64);
-type CrateHashGroups = HashMap<String, HashMap<String, Vec<DepFile>>>;
-type RankedHash = (String, SystemTime, Vec<DepFile>);
-
-pub fn sweep_target(target_dir: &Path, opts: &SweepOpts) -> SweepReport {
-    sweep_target_at(target_dir, opts, SystemTime::now())
+/// One Cargo unit of a profile, keyed by its 16-hex metadata hash: its files in
+/// `deps/`, its fingerprint and build dirs, and its fingerprint edges.
+struct Unit {
+    group: String,
+    latest: SystemTime,
+    files: Vec<(PathBuf, u64)>,
+    dirs: Vec<PathBuf>,
+    /// Fingerprints of this unit's targets.
+    own: Vec<u64>,
+    /// Fingerprints of the units it depends on.
+    deps: Vec<u64>,
 }
 
-pub(crate) fn sweep_target_at(target_dir: &Path, opts: &SweepOpts, now: SystemTime) -> SweepReport {
-    let mut report = SweepReport::default();
-    if !is_cargo_target_dir(target_dir) {
-        report.skipped_not_target = true;
-        return report;
-    }
-    let _lock = match try_lock_target(target_dir) {
-        Some(guard) => guard,
-        None => {
-            report.skipped_busy = true;
-            return report;
-        }
-    };
+fn unit<'a>(units: &'a mut HashMap<String, Unit>, hash16: &str, krate: &str) -> &'a mut Unit {
+    units.entry(hash16.to_owned()).or_insert_with(|| Unit {
+        group: krate.replace('-', "_"),
+        latest: SystemTime::UNIX_EPOCH,
+        files: Vec::new(),
+        dirs: Vec::new(),
+        own: Vec::new(),
+        deps: Vec::new(),
+    })
+}
 
+/// Read the `<kind>-<target>` fingerprints in `dir` into `unit`, grouping it by
+/// crate and unit kinds.
+fn read_fingerprints(dir: &Path, krate: &str, unit: &mut Unit) {
+    let mut kinds = Vec::new();
+    for (entry, ft) in entries(dir) {
+        if !ft.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if let Some(t) = entry.metadata().ok().and_then(|m| m.modified().ok()) {
+            unit.latest = unit.latest.max(t);
+        }
+        let Some(stem) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else { continue };
+        if let Some(own) = fs::read_to_string(dir.join(stem)).ok().and_then(|h| parse_fingerprint_hash(h.trim())) {
+            unit.own.push(own);
+        }
+        if let Ok(text) = fs::read(&path)
+            && let Ok(json) = serde_json::from_slice::<serde_json::Value>(&text)
+            && let Some(deps) = json.get("deps").and_then(|d| d.as_array())
+        {
+            unit.deps.extend(deps.iter().filter_map(|d| d.get(3)?.as_u64()));
+        }
+        kinds.push(stem.to_owned());
+    }
+    if !kinds.is_empty() {
+        kinds.sort();
+        unit.group = format!("{}:{}", krate.replace('-', "_"), kinds.join(","));
+    }
+}
+
+fn collect_units(profile: &Path) -> HashMap<String, Unit> {
+    let mut units = HashMap::new();
+    for (entry, ft) in entries(&profile.join("deps")) {
+        let name = entry.file_name();
+        let Some((krate, hash16)) = name.to_str().and_then(parse_cargo_hashed_name) else { continue };
+        let Ok(md) = entry.metadata() else { continue };
+        if !ft.is_file() {
+            continue;
+        }
+        let u = unit(&mut units, hash16, krate);
+        u.latest = u.latest.max(md.modified().unwrap_or(SystemTime::UNIX_EPOCH));
+        u.files.push((entry.path(), file_blocks_bytes(&md)));
+    }
+    for (entry, ft) in entries(&profile.join(".fingerprint")) {
+        let name = entry.file_name();
+        let Some((krate, hash16)) = name.to_str().and_then(parse_cargo_hashed_name).filter(|(_, h)| name.to_str().is_some_and(|n| n.ends_with(h))) else {
+            continue;
+        };
+        if !ft.is_dir() {
+            continue;
+        }
+        let u = unit(&mut units, hash16, krate);
+        u.dirs.push(entry.path());
+        read_fingerprints(&entry.path(), krate, u);
+    }
+    // Legacy `build/<crate>-<hash>` and Cargo 1.98+ `build/<crate>/<hash>/{fingerprint,out}`.
+    for (entry, ft) in entries(&profile.join("build")) {
+        if !ft.is_dir() {
+            continue;
+        }
+        let ep = entry.path();
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if let Some((krate, hash16)) = parse_cargo_hashed_name(name)
+            && name.ends_with(hash16)
+        {
+            let u = unit(&mut units, hash16, krate);
+            u.latest = u.latest.max(mtime(&ep).unwrap_or(SystemTime::UNIX_EPOCH));
+            u.dirs.push(ep);
+            continue;
+        }
+        for (hentry, hft) in entries(&ep) {
+            let hname = hentry.file_name();
+            let Some(hash16) = hname.to_str().filter(|h| is_hex16(h)) else { continue };
+            if !hft.is_dir() {
+                continue;
+            }
+            let hp = hentry.path();
+            let u = unit(&mut units, hash16, name);
+            for p in [hp.clone(), hp.join("fingerprint"), hp.join("out")] {
+                u.latest = u.latest.max(mtime(&p).unwrap_or(SystemTime::UNIX_EPOCH));
+            }
+            read_fingerprints(&hp.join("fingerprint"), name, u);
+            u.dirs.push(hp);
+        }
+    }
+    units
+}
+
+#[derive(Default)]
+struct Plan {
+    files: Vec<(PathBuf, u64)>,
+    dirs: Vec<PathBuf>,
+}
+
+/// Plan the removal of every unit that is neither recent in its group nor a
+/// (transitive) dependency of one that is.
+fn plan_units(mut units: HashMap<String, Unit>, opts: &SweepOpts, now: SystemTime, plan: &mut Plan) {
+    let mut groups: HashMap<&str, Vec<(&str, SystemTime)>> = HashMap::new();
+    for (hash16, u) in &units {
+        groups.entry(u.group.as_str()).or_default().push((hash16.as_str(), u.latest));
+    }
+    let mut live: HashSet<&str> = HashSet::new();
+    let mut stack = Vec::new();
+    for (_, mut members) in groups {
+        members.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        for (idx, (hash16, latest)) in members.into_iter().enumerate() {
+            if (idx < opts.keep_hashes || now.duration_since(latest).unwrap_or(Duration::ZERO) < opts.keep_age) && live.insert(hash16) {
+                stack.push(hash16);
+            }
+        }
+    }
+    let owner: HashMap<u64, &str> = units.iter().flat_map(|(h, u)| u.own.iter().map(move |f| (*f, h.as_str()))).collect();
+    while let Some(hash16) = stack.pop() {
+        for dep in &units[hash16].deps {
+            if let Some(&d) = owner.get(dep)
+                && live.insert(d)
+            {
+                stack.push(d);
+            }
+        }
+    }
+    let dead: Vec<String> = units.keys().filter(|h| !live.contains(h.as_str())).cloned().collect();
+    for hash16 in dead {
+        if let Some(u) = units.remove(&hash16) {
+            plan.files.extend(u.files);
+            plan.dirs.extend(u.dirs);
+        }
+    }
+}
+
+/// Plan the removal of stale `incremental/<crate>-<hash>[-suffix]` duplicate hashes and `s-*` sessions.
+fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mut Plan) {
+    type IncrEntry = (PathBuf, SystemTime, Vec<(PathBuf, SystemTime)>);
     let dead_incr_age = (opts.keep_age * 3).max(Duration::from_secs(72 * 3600));
-    let mut files_to_unlink: Vec<(PathBuf, u64)> = Vec::new();
-    let mut dirs_to_remove: Vec<PathBuf> = Vec::new();
-
-    for profile in find_profile_dirs(target_dir) {
-        let mut evicted_hashes: HashSet<String> = HashSet::new();
-        let deps_dir = profile.join("deps");
-        if deps_dir.is_dir() && fs::symlink_metadata(&deps_dir).is_ok_and(|m| !m.file_type().is_symlink()) {
-            // crate -> hash16 -> Vec<(path, mtime, bytes)>
-            let mut groups: CrateHashGroups = HashMap::new();
-            if let Ok(rd) = fs::read_dir(&deps_dir) {
-                for entry in rd.flatten() {
-                    let Ok(ft) = entry.file_type() else { continue };
-                    if !ft.is_file() || ft.is_symlink() {
-                        continue;
-                    }
-                    let fname = entry.file_name();
-                    let Some(name_str) = fname.to_str() else { continue };
-                    let Some((crate_name, hash16)) = parse_cargo_hashed_name(name_str) else { continue };
-                    let Ok(md) = entry.metadata() else { continue };
-                    let mtime = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                    let bytes = file_blocks_bytes(&md);
-                    groups
-                        .entry(crate_name.to_owned())
-                        .or_default()
-                        .entry(hash16.to_owned())
-                        .or_default()
-                        .push((entry.path(), mtime, bytes));
-                }
-            }
-
-            for (_crate, hmap) in groups {
-                let mut ranked: Vec<RankedHash> = hmap
-                    .into_iter()
-                    .map(|(h, flist)| {
-                        let latest = flist.iter().map(|x| x.1).max().unwrap_or(SystemTime::UNIX_EPOCH);
-                        (h, latest, flist)
-                    })
-                    .collect();
-                ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-                for (idx, (h16, latest, flist)) in ranked.into_iter().enumerate() {
-                    let age = now.duration_since(latest).unwrap_or(Duration::ZERO);
-                    if idx < opts.keep_hashes || age < opts.keep_age {
-                        continue;
-                    }
-                    evicted_hashes.insert(h16);
-                    for (fp, _, sz) in flist {
-                        files_to_unlink.push((fp, sz));
-                    }
-                }
-            }
+    let mut incr_groups: HashMap<String, Vec<IncrEntry>> = HashMap::new();
+    for (entry, ft) in entries(&profile.join("incremental")) {
+        if !ft.is_dir() {
+            continue;
         }
-
-        // Remove matching .fingerprint/<crate>-<hash> dirs for evicted hashes.
-        let fp_dir = profile.join(".fingerprint");
-        if !evicted_hashes.is_empty()
-            && fp_dir.is_dir()
-            && fs::symlink_metadata(&fp_dir).is_ok_and(|m| !m.file_type().is_symlink())
-            && let Ok(rd) = fs::read_dir(&fp_dir)
-        {
-            for entry in rd.flatten() {
-                if !entry.file_type().is_ok_and(|ft| ft.is_dir() && !ft.is_symlink()) {
-                    continue;
-                }
-                let fname = entry.file_name();
-                if let Some(name_str) = fname.to_str()
-                    && let Some((_, h16)) = parse_cargo_hashed_name(name_str)
-                    && evicted_hashes.contains(h16)
-                {
-                    dirs_to_remove.push(entry.path());
-                }
-            }
+        let ep = entry.path();
+        let mut sessions: Vec<(PathBuf, SystemTime)> = entries(&ep)
+            .filter(|(se, sft)| sft.is_dir() && se.file_name().to_str().is_some_and(|n| n.starts_with("s-")))
+            .map(|(se, _)| (se.path(), se.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH)))
+            .collect();
+        sessions.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let latest = sessions.first().map(|s| s.1).unwrap_or_else(|| mtime(&ep).unwrap_or(SystemTime::UNIX_EPOCH));
+        if now.duration_since(latest).unwrap_or(Duration::ZERO) >= dead_incr_age {
+            plan.dirs.push(ep);
+            continue;
         }
-
-        // Sweep stale incremental/<crate>-<hash>/s-* session dirs.
-        let incr_dir = profile.join("incremental");
-        if incr_dir.is_dir()
-            && fs::symlink_metadata(&incr_dir).is_ok_and(|m| !m.file_type().is_symlink())
-            && let Ok(rd) = fs::read_dir(&incr_dir)
-        {
-            for entry in rd.flatten() {
-                if !entry.file_type().is_ok_and(|ft| ft.is_dir() && !ft.is_symlink()) {
-                    continue;
-                }
-                let ep = entry.path();
-                let mut sessions: Vec<(PathBuf, SystemTime)> = Vec::new();
-                if let Ok(srd) = fs::read_dir(&ep) {
-                    for se in srd.flatten() {
-                        if se.file_type().is_ok_and(|ft| ft.is_dir() && !ft.is_symlink())
-                            && se.file_name().to_str().is_some_and(|n| n.starts_with("s-"))
-                        {
-                            let mt = se.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-                            sessions.push((se.path(), mt));
+        let fname = entry.file_name();
+        let key = fname
+            .to_str()
+            .and_then(parse_incremental_crate)
+            .map(str::to_owned)
+            .unwrap_or_else(|| fname.to_string_lossy().into_owned());
+        incr_groups.entry(key).or_default().push((ep, latest, sessions));
+    }
+    for (_crate, mut group) in incr_groups {
+        group.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        for (idx, (ep, latest, sessions)) in group.into_iter().enumerate() {
+            if idx >= opts.keep_hashes && now.duration_since(latest).unwrap_or(Duration::ZERO) >= opts.keep_age {
+                plan.dirs.push(ep);
+                continue;
+            }
+            for (sidx, (sp, smt)) in sessions.into_iter().enumerate() {
+                if sidx >= 1 && now.duration_since(smt).unwrap_or(Duration::ZERO) >= opts.keep_age {
+                    if let Some(sname) = sp.file_name().and_then(|n| n.to_str()) {
+                        let lock_f = ep.join(format!("{sname}.lock"));
+                        if lock_f.is_file() {
+                            plan.files.push((lock_f, 0));
                         }
                     }
-                }
-                if sessions.is_empty() {
-                    let mt = entry.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-                    if now.duration_since(mt).unwrap_or(Duration::ZERO) >= dead_incr_age {
-                        dirs_to_remove.push(ep);
-                    }
-                    continue;
-                }
-                sessions.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-                if now.duration_since(sessions[0].1).unwrap_or(Duration::ZERO) >= dead_incr_age {
-                    dirs_to_remove.push(ep);
-                    continue;
-                }
-                for (sidx, (sp, smt)) in sessions.into_iter().enumerate() {
-                    if sidx >= 1 && now.duration_since(smt).unwrap_or(Duration::ZERO) >= opts.keep_age {
-                        if let Some(sname) = sp.file_name().and_then(|n| n.to_str()) {
-                            let lock_f = ep.join(format!("{sname}.lock"));
-                            if lock_f.is_file() {
-                                files_to_unlink.push((lock_f, 0));
-                            }
-                        }
-                        dirs_to_remove.push(sp);
-                    }
+                    plan.dirs.push(sp);
                 }
             }
         }
     }
+}
 
-    if opts.dry_run {
-        report.files_removed = files_to_unlink.len() as u64;
-        report.dirs_removed = dirs_to_remove.len() as u64;
-        report.bytes_freed = files_to_unlink.iter().map(|x| x.1).sum::<u64>()
-            + dirs_to_remove.iter().map(|d| dir_bytes_shallow(d)).sum::<u64>();
-        return report;
-    }
+/// The dir under a profile that swept dirs move into while its locks are held.
+const TRASH_DIR: &str = ".flint-trash";
 
+/// Under the profile's locks: unlink the planned files and move the planned
+/// dirs into `<profile>/.flint-trash` (one rename each), so the recursive
+/// deletion runs after the locks are released and a waiting build resumes
+/// sooner. Returns the trash dir to delete then, leftovers of an interrupted
+/// sweep included.
+fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> PathBuf {
+    let Plan { files, dirs } = plan;
     // Limit concurrent unlinks per directory on macOS APFS to avoid parent-dir lock contention.
     let workers = if cfg!(target_os = "macos") { 2 } else { 4 };
-    if files_to_unlink.len() >= 256 {
+    if files.len() >= 256 {
         let next = AtomicUsize::new(0);
         let removed = AtomicU64::new(0);
         let freed = AtomicU64::new(0);
@@ -324,13 +440,13 @@ pub(crate) fn sweep_target_at(target_dir: &Path, opts: &SweepOpts, now: SystemTi
             for _ in 0..workers {
                 s.spawn(|| loop {
                     let start = next.fetch_add(256, Relaxed);
-                    if start >= files_to_unlink.len() {
+                    if start >= files.len() {
                         break;
                     }
-                    let end = (start + 256).min(files_to_unlink.len());
+                    let end = (start + 256).min(files.len());
                     let mut loc_cnt = 0u64;
                     let mut loc_bytes = 0u64;
-                    for (fp, sz) in &files_to_unlink[start..end] {
+                    for (fp, sz) in &files[start..end] {
                         if fs::remove_file(fp).is_ok() {
                             loc_cnt += 1;
                             loc_bytes += *sz;
@@ -344,22 +460,59 @@ pub(crate) fn sweep_target_at(target_dir: &Path, opts: &SweepOpts, now: SystemTi
         report.files_removed += removed.load(Relaxed);
         report.bytes_freed += freed.load(Relaxed);
     } else {
-        for (fp, sz) in &files_to_unlink {
+        for (fp, sz) in &files {
             if fs::remove_file(fp).is_ok() {
                 report.files_removed += 1;
                 report.bytes_freed += *sz;
             }
         }
     }
-
-    for dir in &dirs_to_remove {
-        let dir_bytes = dir_bytes_shallow(dir);
-        if fs::remove_dir_all(dir).is_ok() {
+    let trash = profile.join(TRASH_DIR);
+    let _ = fs::create_dir_all(&trash);
+    let stamp = format!("{}-{}", std::process::id(), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos());
+    for (i, dir) in dirs.iter().enumerate() {
+        if fs::rename(dir, trash.join(format!("{stamp}-{i}"))).is_ok() {
             report.dirs_removed += 1;
-            report.bytes_freed += dir_bytes;
+        } else {
+            let dir_bytes = dir_bytes_shallow(dir);
+            if fs::remove_dir_all(dir).is_ok() {
+                report.dirs_removed += 1;
+                report.bytes_freed += dir_bytes;
+            }
         }
     }
+    trash
+}
 
+pub fn sweep_target(target_dir: &Path, opts: &SweepOpts) -> SweepReport {
+    sweep_target_at(target_dir, opts, SystemTime::now())
+}
+
+pub(crate) fn sweep_target_at(target_dir: &Path, opts: &SweepOpts, now: SystemTime) -> SweepReport {
+    let mut report = SweepReport::default();
+    if !is_cargo_target_dir(target_dir) {
+        report.skipped_not_target = true;
+        return report;
+    }
+    for profile in find_profile_dirs(target_dir) {
+        let Some(locks) = try_lock_profile(&profile) else {
+            report.skipped_busy = true;
+            continue;
+        };
+        let mut plan = Plan::default();
+        plan_units(collect_units(&profile), opts, now, &mut plan);
+        plan_incremental(&profile, opts, now, &mut plan);
+        if opts.dry_run {
+            report.files_removed += plan.files.len() as u64;
+            report.dirs_removed += plan.dirs.len() as u64;
+            report.bytes_freed += plan.files.iter().map(|x| x.1).sum::<u64>() + plan.dirs.iter().map(|d| dir_bytes_shallow(d)).sum::<u64>();
+            continue;
+        }
+        let trash = execute(&profile, plan, &mut report);
+        drop(locks);
+        report.bytes_freed += dir_bytes_shallow(&trash);
+        let _ = fs::remove_dir_all(&trash);
+    }
     report
 }
 
@@ -444,10 +597,10 @@ pub fn maybe_auto_sweep(store_root: &Path, target_dir: &Path) {
     {
         return;
     }
-    let report = sweep_target_at(target_dir, &SweepOpts::default(), now);
-    if !report.skipped_busy && !report.skipped_not_target {
-        let _ = fs::write(&marker, b"");
-    }
+    // Claim the interval first: builds that finish during a long sweep must not
+    // start their own. Profiles a running build holds wait for the next interval.
+    let _ = fs::write(&marker, b"");
+    sweep_target_at(target_dir, &SweepOpts::default(), now);
 }
 
 /// Sweep all recorded targets under `store_root`, returning aggregate report.
@@ -457,7 +610,7 @@ pub fn sweep_recorded_targets(store_root: &Path, opts: &SweepOpts) -> (usize, Sw
     let mut swept_dirs = 0usize;
     for dir in &targets {
         let r = sweep_target(dir, opts);
-        if !r.skipped_busy && !r.skipped_not_target {
+        if !r.skipped_not_target {
             swept_dirs += 1;
             total.files_removed += r.files_removed;
             total.dirs_removed += r.dirs_removed;
@@ -525,8 +678,7 @@ pub fn cmd(args: &[String]) -> i32 {
             continue;
         }
         if r.skipped_busy {
-            eprintln!("flint sweep: skipping {} (active Cargo build holds .cargo-lock)", dir.display());
-            continue;
+            eprintln!("flint sweep: {}: skipped the profiles a running Cargo build holds", dir.display());
         }
         grand_files += r.files_removed;
         grand_dirs += r.dirs_removed;
@@ -555,120 +707,4 @@ pub fn cmd(args: &[String]) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn set_mtime(path: &Path, time: SystemTime) {
-        if path.is_file() {
-            let f = fs::OpenOptions::new().write(true).open(path).unwrap();
-            f.set_modified(time).unwrap();
-        } else {
-            #[cfg(unix)]
-            {
-                use std::ffi::CString;
-                use std::os::unix::ffi::OsStrExt;
-                let secs = time.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() as libc::time_t;
-                let tv = [
-                    libc::timeval { tv_sec: secs, tv_usec: 0 },
-                    libc::timeval { tv_sec: secs, tv_usec: 0 },
-                ];
-                let c = CString::new(path.as_os_str().as_bytes()).unwrap();
-                // SAFETY: `c` is NUL-terminated and `tv` has 2 valid timevals.
-                unsafe {
-                    libc::utimes(c.as_ptr(), tv.as_ptr());
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn parses_cargo_hashed_filenames() {
-        assert_eq!(parse_cargo_hashed_name("libnativeview_ui-bf9b1064dbb3ee34.rlib"), Some(("nativeview_ui", "bf9b1064dbb3ee34")));
-        assert_eq!(parse_cargo_hashed_name("nativeview_ui-bf9b1064dbb3ee34.4abc12.rcgu.o"), Some(("nativeview_ui", "bf9b1064dbb3ee34")));
-        assert_eq!(parse_cargo_hashed_name("my_test_bin-0123456789abcdef"), Some(("my_test_bin", "0123456789abcdef")));
-        assert_eq!(parse_cargo_hashed_name("not-a-hash.o"), None);
-        assert_eq!(parse_cargo_hashed_name("UPPER-0123456789ABCDEF.rlib"), None);
-    }
-
-    #[test]
-    fn sweep_evicts_old_duplicate_hashes_and_keeps_unchanged_deps_and_hot_builds() {
-        let root = store::test_dir("sweep-hashes");
-        let target = root.join("target");
-        let deps = target.join("debug").join("deps");
-        let fp = target.join("debug").join(".fingerprint");
-        let incr = target.join("debug").join("incremental").join("mycrate-1111111111111111");
-        fs::create_dir_all(&deps).unwrap();
-        fs::create_dir_all(fp.join("mycrate-aaaaaaaaaaaaaaaa")).unwrap();
-        fs::create_dir_all(fp.join("mycrate-bbbbbbbbbbbbbbbb")).unwrap();
-        fs::create_dir_all(incr.join("s-old")).unwrap();
-        fs::create_dir_all(incr.join("s-new")).unwrap();
-        fs::write(target.join("CACHEDIR.TAG"), b"Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
-
-        let now = SystemTime::now();
-        let old = now - Duration::from_secs(5 * 86400);
-        let mid = now - Duration::from_secs(3 * 86400);
-        let fresh = now - Duration::from_secs(2 * 3600);
-
-        // Unchanged third-party dep compiled 5 days ago (only 1 hash -> MUST be kept).
-        let dep_rlib = deps.join("libskia-1234567890abcdef.rlib");
-        fs::write(&dep_rlib, vec![b'a'; 8192]).unwrap();
-        set_mtime(&dep_rlib, old);
-
-        // Workspace crate with 3 hashes: aaaa (5d -> evict), bbbb (3d -> keep 2nd newest), cccc (2h -> keep).
-        let evict_o = deps.join("mycrate-aaaaaaaaaaaaaaaa.cgu0.rcgu.o");
-        let evict_rlib = deps.join("libmycrate-aaaaaaaaaaaaaaaa.rlib");
-        let keep2_rlib = deps.join("libmycrate-bbbbbbbbbbbbbbbb.rlib");
-        let keep1_rlib = deps.join("libmycrate-cccccccccccccccc.rlib");
-        for (p, t) in [(&evict_o, old), (&evict_rlib, old), (&keep2_rlib, mid), (&keep1_rlib, fresh)] {
-            fs::write(p, vec![b'b'; 8192]).unwrap();
-            set_mtime(p, t);
-        }
-        set_mtime(&incr.join("s-old"), old);
-        set_mtime(&incr.join("s-new"), fresh);
-
-        // Dry run removes nothing.
-        let dry = sweep_target_at(&target, &SweepOpts { dry_run: true, ..SweepOpts::default() }, now);
-        assert_eq!(dry.files_removed, 2);
-        assert_eq!(dry.dirs_removed, 2); // fp/mycrate-aaaa + incr/s-old
-        assert!(evict_o.exists());
-
-        // Real run removes only superseded hashes + stale incremental session.
-        let real = sweep_target_at(&target, &SweepOpts::default(), now);
-        assert!(!real.skipped_busy && !real.skipped_not_target);
-        assert_eq!(real.files_removed, 2);
-        assert_eq!(real.dirs_removed, 2);
-        assert!(dep_rlib.exists(), "unchanged single-hash dep must survive");
-        assert!(keep1_rlib.exists(), "newest hash must survive");
-        assert!(keep2_rlib.exists(), "2nd newest hash must survive");
-        assert!(!evict_o.exists(), "3rd older .o must be evicted");
-        assert!(!evict_rlib.exists(), "3rd older .rlib must be evicted");
-        assert!(!fp.join("mycrate-aaaaaaaaaaaaaaaa").exists(), "evicted fingerprint must be removed");
-        assert!(fp.join("mycrate-bbbbbbbbbbbbbbbb").exists(), "kept fingerprint must survive");
-        assert!(!incr.join("s-old").exists(), "stale incremental session must be removed");
-        assert!(incr.join("s-new").exists(), "newest incremental session must survive");
-
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn record_and_list_targets_deduplicates_and_skips_non_targets() {
-        let root = store::test_dir("sweep-registry");
-        let store_dir = root.join("store");
-        let real_target = root.join("proj").join("target");
-        let fake_dir = root.join("not-a-target");
-        fs::create_dir_all(&real_target).unwrap();
-        fs::create_dir_all(&fake_dir).unwrap();
-        fs::write(root.join("proj").join("Cargo.toml"), b"[package]\nname='x'\n").unwrap();
-
-        record_target(&store_dir, &fake_dir);
-        assert!(recorded_targets(&store_dir).is_empty());
-
-        record_target(&store_dir, &real_target);
-        record_target(&store_dir, &real_target);
-        let list = recorded_targets(&store_dir);
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0], fs::canonicalize(&real_target).unwrap());
-
-        fs::remove_dir_all(root).unwrap();
-    }
-}
+mod tests;
