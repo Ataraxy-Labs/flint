@@ -4,20 +4,28 @@
 //! `.fingerprint/`, `build/<crate>-<hash>` and Cargo 1.98+
 //! `build/<crate>/<hash>/`), which with `-C split-debuginfo=unpacked`
 //! accumulates hundreds of thousands of `.rcgu.o` files, or old `incremental/`
-//! session directories.
+//! crate-hash directories.
 //!
-//! A unit is kept when it is one of the newest `keep_hashes` of its group
-//! (crate plus unit kinds, so a library, its build script and the build-script
-//! run do not compete), was touched within `keep_age`, or is a dependency of a
-//! kept unit according to Cargo's fingerprints. The last rule matters because
-//! Cargo never touches a fresh unit: a dependency in use by the current build
-//! can be days older than a check-mode or other-feature variant of the same crate.
+//! Both unit hashes and `incremental/` crate-hash directories share a single
+//! `partition_newest_per_group` retention path:
+//! - A build/deps unit is kept when it is one of the newest `keep_hashes` of
+//!   its `(crate, unit kinds)` group, was touched within `keep_age`, or is a
+//!   dependency of a kept unit according to Cargo's fingerprints. The last rule
+//!   matters because Cargo never touches a fresh unit: a dependency in use by
+//!   the current build can be days older than a check-mode or other-feature
+//!   variant of the same crate.
+//! - An `incremental/<crate>-<hash>[-<suffix>]` directory is kept when it is
+//!   one of the newest `keep_hashes` of its `(crate, suffix)` group by session
+//!   mtime (regardless of age) or when any rustc session `.lock` file inside it
+//!   is currently held.
 //!
 //! A profile is swept only while this process holds all of its Cargo locks, so
 //! a running build never loses a unit it has already judged fresh.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::hash::Hash;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, SystemTime};
@@ -67,17 +75,118 @@ fn is_cargo_target_dir(dir: &Path) -> bool {
         || dir.parent().is_some_and(|p| p.join("Cargo.toml").is_file())
 }
 
-#[cfg(unix)]
-struct LockGuard(fs::File);
+fn is_nested_cargo_target_dir(dir: &Path) -> bool {
+    if !dir.is_dir() || fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return false;
+    }
+    dir.join("CACHEDIR.TAG").is_file()
+        || dir.join(".rustc_info.json").is_file()
+        || (dir.file_name().and_then(|n| n.to_str()) == Some("target")
+            && dir.parent().is_some_and(|p| p.join("Cargo.toml").is_file()))
+}
+
+struct LockGuard {
+    #[allow(dead_code)]
+    file: fs::File,
+    #[cfg(unix)]
+    flocked: bool,
+}
 
 #[cfg(unix)]
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        use std::os::fd::AsRawFd;
-        // SAFETY: `self.0` is an open file descriptor owned by this guard.
-        unsafe {
-            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
+        if self.flocked {
+            use std::os::fd::AsRawFd;
+            // SAFETY: `self.file` is an open file descriptor owned by this guard.
+            unsafe {
+                libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+            }
         }
+    }
+}
+
+enum FileLock {
+    /// Lock file did not exist.
+    Missing,
+    /// Acquired an exclusive non-blocking lock; released when dropped.
+    Acquired(LockGuard),
+    /// Held by another process (or unreadable/unopenable: fail closed).
+    Busy,
+}
+
+/// Non-blocking exclusive lock probe/acquisition for Cargo profile locks and
+/// rustc incremental session `.lock` files.
+///
+/// Modern rustc locks session `.lock` files via `File::try_lock`/`try_lock_shared`
+/// (`flock(2)` on Unix, `LockFileEx` on Windows), falling back to POSIX
+/// `fcntl(F_SETLK)` where `flock` is unsupported (and older rustc used `fcntl`
+/// directly on Unix). Checking both ensures a running rustc's lock is never
+/// missed.
+#[cfg(unix)]
+fn try_lock_exclusive(path: &Path) -> FileLock {
+    use std::os::fd::AsRawFd;
+    let file = match fs::OpenOptions::new().read(true).write(true).open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return FileLock::Missing,
+        Err(_) => return FileLock::Busy,
+    };
+    let fd = file.as_raw_fd();
+
+    // Probe for another process's POSIX `fcntl` lock first (handles older rustc
+    // and filesystems where rustc falls back to `fcntl(F_SETLK)`). `F_GETLK`
+    // never modifies locks or conflicts with locks owned by this process.
+    // SAFETY: zero-initializing `libc::flock` is valid on all Unix targets.
+    let mut fl: libc::flock = unsafe { std::mem::zeroed() };
+    fl.l_type = libc::F_WRLCK as _;
+    fl.l_whence = libc::SEEK_SET as _;
+    fl.l_start = 0;
+    fl.l_len = 0;
+    // SAFETY: `fd` is a valid open file descriptor and `fl` is initialized.
+    if unsafe { libc::fcntl(fd, libc::F_GETLK, &mut fl) } == 0
+        && i32::from(fl.l_type) != i32::from(libc::F_UNLCK)
+    {
+        return FileLock::Busy;
+    }
+
+    // Acquire a non-blocking exclusive `flock(2)` lock (the primary mechanism
+    // used by Cargo and modern rustc's `File::try_lock`/`try_lock_shared`).
+    // SAFETY: `fd` is a valid open file descriptor.
+    if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return FileLock::Acquired(LockGuard { file, flocked: true });
+    }
+    let err = io::Error::last_os_error();
+    let unsupported = matches!(
+        err.raw_os_error(),
+        Some(libc::EOPNOTSUPP | libc::ENOLCK | libc::ENOSYS)
+    );
+    if !unsupported {
+        return FileLock::Busy;
+    }
+
+    // Mirror `rustc_data_structures::flock`: fall back to `fcntl(F_SETLK)` only
+    // when `flock(2)` is unsupported on this filesystem.
+    fl.l_type = libc::F_WRLCK as _;
+    fl.l_whence = libc::SEEK_SET as _;
+    fl.l_start = 0;
+    fl.l_len = 0;
+    // SAFETY: `fd` is a valid open file descriptor and `fl` is initialized.
+    if unsafe { libc::fcntl(fd, libc::F_SETLK, &fl) } == 0 {
+        FileLock::Acquired(LockGuard { file, flocked: false })
+    } else {
+        FileLock::Busy
+    }
+}
+
+#[cfg(not(unix))]
+fn try_lock_exclusive(path: &Path) -> FileLock {
+    let file = match fs::OpenOptions::new().read(true).write(true).open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return FileLock::Missing,
+        Err(_) => return FileLock::Busy,
+    };
+    match file.try_lock() {
+        Ok(()) => FileLock::Acquired(LockGuard { file }),
+        Err(_) => FileLock::Busy,
     }
 }
 
@@ -85,28 +194,16 @@ impl Drop for LockGuard {
 /// `flock`). `None` while a Cargo process holds one: it may already have judged
 /// the units this sweep would remove fresh. A Cargo that starts meanwhile
 /// waits for the guards to drop.
-#[cfg(unix)]
 fn try_lock_profile(profile: &Path) -> Option<Vec<LockGuard>> {
-    use std::os::fd::AsRawFd;
     let mut guards = Vec::new();
     for name in CARGO_LOCKS {
-        let file = match fs::OpenOptions::new().read(true).write(true).open(profile.join(name)) {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return None,
-        };
-        // SAFETY: `file` is a valid open file descriptor.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return None;
+        match try_lock_exclusive(&profile.join(name)) {
+            FileLock::Missing => continue,
+            FileLock::Acquired(guard) => guards.push(guard),
+            FileLock::Busy => return None,
         }
-        guards.push(LockGuard(file));
     }
     Some(guards)
-}
-
-#[cfg(not(unix))]
-fn try_lock_profile(_profile: &Path) -> Option<()> {
-    Some(())
 }
 
 /// Parse `<prefix>-<16-hex-hash><rest>` returning `(normalized_crate, hash16)`.
@@ -145,32 +242,49 @@ pub(crate) fn parse_fingerprint_hash(hex: &str) -> Option<u64> {
     (hex.len() == 16).then(|| u64::from_str_radix(hex, 16).ok().map(u64::swap_bytes)).flatten()
 }
 
-/// Extract the crate prefix from a Cargo `incremental/<crate>-<base36-hash>[-<suffix>]` dir name.
-fn parse_incremental_crate(name: &str) -> Option<&str> {
-    let parts: Vec<&str> = name.split('-').collect();
-    // Try matching either `<crate>-<hash>` or `<crate>-<hash>-<suffix>`
-    let hash_idx = if parts.len() >= 2 && (10..=16).contains(&parts[parts.len() - 1].len())
-        && parts[parts.len() - 1].bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-    {
-        parts.len() - 1
-    } else if parts.len() >= 3 && (10..=16).contains(&parts[parts.len() - 2].len())
-        && parts[parts.len() - 2].bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-    {
-        parts.len() - 2
-    } else {
-        return None;
+/// Parse a rustc incremental directory name of the form
+/// `<crate>-<base36-hash>` or `<crate>-<base36-hash>-<suffix>` into
+/// `(crate_name, suffix)`.
+///
+/// Rustc names incremental directories `{crate_name}-{stable_crate_id}-{suffix}`
+/// (see `rustc_incremental::persist::fs::crate_path`), where `stable_crate_id`
+/// is a base-36 `u64` (13 chars zero-padded in current rustc, 10–16 chars
+/// historically) and `suffix` separates compilation phases (`"main"` for normal
+/// compilation, `"lto"` for thin-LTO incremental sessions; older rustc omitted
+/// the suffix, returned here as `""`).
+///
+/// Grouping by `(crate_name, suffix)` mirrors `plan_units`'s `(crate, kinds)`
+/// grouping: a crate's `-main` and `-lto` caches belong to the same build and
+/// must not evict each other from the `keep_hashes` budget, while distinct
+/// `stable_crate_id` hashes for the same `(crate_name, suffix)` (e.g. different
+/// feature sets or cfg flags) compete for the same `keep_hashes` slots.
+pub(crate) fn parse_incremental_group(name: &str) -> Option<(&str, &str)> {
+    // A 13-char fixed-length base-36 u64 (`u64::MAX == 3w5e11264sgsf`) always
+    // starts with `0`..=`3`, so requiring at least one ASCII digit rejects
+    // plain lowercase words like `not-incremental` with zero false negatives
+    // on rustc hashes.
+    let is_hash = |s: &str| {
+        (10..=16).contains(&s.len())
+            && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && s.bytes().any(|b| b.is_ascii_digit())
     };
-    let end = parts[..hash_idx].iter().map(|p| p.len()).sum::<usize>() + hash_idx.saturating_sub(1);
-    (end > 0).then(|| &name[..end])
+    let (prefix, last) = name.rsplit_once('-')?;
+    if is_hash(last) && !prefix.is_empty() {
+        return Some((prefix, ""));
+    }
+    let (crate_name, hash) = prefix.rsplit_once('-')?;
+    if is_hash(hash) && !crate_name.is_empty() && !last.is_empty() {
+        return Some((crate_name, last));
+    }
+    None
 }
 
 fn has_profile_subdirs(p: &Path) -> bool {
     p.join("deps").is_dir() || p.join("build").is_dir() || p.join("incremental").is_dir()
 }
 
-fn find_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
-    let mut profiles = Vec::new();
-    for (entry, ft) in entries(target_dir) {
+fn collect_profiles_in_target_root(root: &Path, profiles: &mut Vec<PathBuf>) {
+    for (entry, ft) in entries(root) {
         if !ft.is_dir() {
             continue;
         }
@@ -178,11 +292,56 @@ fn find_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
         if has_profile_subdirs(&path) {
             profiles.push(path);
         } else if entry.file_name().to_str().is_some_and(|n| n.contains('-')) {
-            // Target triple dir, e.g. `aarch64-apple-ios-sim/debug`.
-            profiles.extend(entries(&path).filter(|(_, sft)| sft.is_dir()).map(|(sub, _)| sub.path()).filter(|sp| has_profile_subdirs(sp)));
+            // Target triple dir, e.g. `aarch64-apple-ios-sim/debug` or `wasm32-unknown-unknown/debug`.
+            profiles.extend(
+                entries(&path)
+                    .filter(|(_, sft)| sft.is_dir())
+                    .map(|(sub, _)| sub.path())
+                    .filter(|sp| has_profile_subdirs(sp)),
+            );
         }
     }
+}
+
+/// Find nested Cargo target roots inside `dir` (such as `target/ra/`,
+/// `target/clippy/`, or `target/<subproj>/target/`) without descending into
+/// profile artifact directories or arbitrary non-Cargo scratch trees.
+fn collect_nested_target_roots(dir: &Path, depth: usize, roots: &mut Vec<PathBuf>) {
+    const MAX_NESTED_DEPTH: usize = 3;
+    if depth >= MAX_NESTED_DEPTH {
+        return;
+    }
+    for (entry, ft) in entries(dir) {
+        if !ft.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        if matches!(
+            name.to_str(),
+            Some("deps" | "build" | ".fingerprint" | "incremental" | "examples" | "doc" | "tmp" | TRASH_DIR)
+        ) {
+            continue;
+        }
+        let path = entry.path();
+        if has_profile_subdirs(&path) {
+            continue;
+        }
+        if is_nested_cargo_target_dir(&path) {
+            roots.push(path.clone());
+        }
+        collect_nested_target_roots(&path, depth + 1, roots);
+    }
+}
+
+fn find_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![target_dir.to_path_buf()];
+    collect_nested_target_roots(target_dir, 0, &mut roots);
+    let mut profiles = Vec::new();
+    for root in roots {
+        collect_profiles_in_target_root(&root, &mut profiles);
+    }
     profiles.sort();
+    profiles.dedup();
     profiles
 }
 
@@ -332,90 +491,228 @@ fn collect_units(profile: &Path) -> HashMap<String, Unit> {
 struct Plan {
     files: Vec<(PathBuf, u64)>,
     dirs: Vec<PathBuf>,
+    /// Rustc incremental session lock guards held while evicted dirs/sessions are moved to trash.
+    locks: Vec<LockGuard>,
+}
+
+/// Group `items` by key, sort each group newest-first (breaking mtime ties
+/// deterministically by `tie_of`), and split into `(kept, evicted)` where an
+/// item is kept if its 0-based rank in its group is `< keep_newest` or
+/// `always_keep(&item)` returns `true`.
+///
+/// Shared by `plan_units` (build/deps/.fingerprint hashes) and
+/// `plan_incremental` (incremental crate-hash dirs and inner `s-*` sessions).
+fn partition_newest_per_group<T, K, B>(
+    items: impl IntoIterator<Item = T>,
+    keep_newest: usize,
+    mut group_of: impl FnMut(&T) -> K,
+    mut latest_of: impl FnMut(&T) -> SystemTime,
+    mut tie_of: impl FnMut(&T) -> B,
+    mut always_keep: impl FnMut(&T) -> bool,
+) -> (Vec<T>, Vec<T>)
+where
+    K: Eq + Hash,
+    B: Ord,
+{
+    let mut groups: HashMap<K, Vec<(SystemTime, B, T)>> = HashMap::new();
+    for item in items {
+        let key = group_of(&item);
+        let latest = latest_of(&item);
+        let tie = tie_of(&item);
+        groups.entry(key).or_default().push((latest, tie, item));
+    }
+    let mut kept = Vec::new();
+    let mut evicted = Vec::new();
+    for (_, mut members) in groups {
+        members.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        for (idx, (_, _, item)) in members.into_iter().enumerate() {
+            if idx < keep_newest || always_keep(&item) {
+                kept.push(item);
+            } else {
+                evicted.push(item);
+            }
+        }
+    }
+    (kept, evicted)
 }
 
 /// Plan the removal of every unit that is neither recent in its group nor a
 /// (transitive) dependency of one that is.
 fn plan_units(mut units: HashMap<String, Unit>, opts: &SweepOpts, now: SystemTime, plan: &mut Plan) {
-    let mut groups: HashMap<&str, Vec<(&str, SystemTime)>> = HashMap::new();
-    for (hash16, u) in &units {
-        groups.entry(u.group.as_str()).or_default().push((hash16.as_str(), u.latest));
-    }
-    let mut live: HashSet<&str> = HashSet::new();
-    let mut stack = Vec::new();
-    for (_, mut members) in groups {
-        members.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-        for (idx, (hash16, latest)) in members.into_iter().enumerate() {
-            if (idx < opts.keep_hashes || now.duration_since(latest).unwrap_or(Duration::ZERO) < opts.keep_age) && live.insert(hash16) {
-                stack.push(hash16);
-            }
-        }
-    }
-    let owner: HashMap<u64, &str> = units.iter().flat_map(|(h, u)| u.own.iter().map(move |f| (*f, h.as_str()))).collect();
+    let (roots, candidates) = partition_newest_per_group(
+        units.keys().cloned(),
+        opts.keep_hashes,
+        |h| units[h].group.clone(),
+        |h| units[h].latest,
+        |h| h.clone(),
+        |h| now.duration_since(units[h].latest).unwrap_or(Duration::ZERO) < opts.keep_age,
+    );
+    let mut live: HashSet<String> = roots.iter().cloned().collect();
+    let mut stack = roots;
+    let owner: HashMap<u64, String> = units
+        .iter()
+        .flat_map(|(h, u)| u.own.iter().map(move |f| (*f, h.clone())))
+        .collect();
     while let Some(hash16) = stack.pop() {
-        for dep in &units[hash16].deps {
-            if let Some(&d) = owner.get(dep)
-                && live.insert(d)
+        for dep in &units[&hash16].deps {
+            if let Some(d) = owner.get(dep)
+                && live.insert(d.clone())
             {
-                stack.push(d);
+                stack.push(d.clone());
             }
         }
     }
-    let dead: Vec<String> = units.keys().filter(|h| !live.contains(h.as_str())).cloned().collect();
-    for hash16 in dead {
-        if let Some(u) = units.remove(&hash16) {
+    for hash16 in candidates {
+        if !live.contains(&hash16)
+            && let Some(u) = units.remove(&hash16)
+        {
             plan.files.extend(u.files);
             plan.dirs.extend(u.dirs);
         }
     }
 }
 
-/// Plan the removal of stale `incremental/<crate>-<hash>[-suffix]` duplicate hashes and `s-*` sessions.
+/// Return the rustc lock file name candidates corresponding to an `s-*` session dir.
+/// Rustc names the lock `s-<ts>-<rand>.lock` for `s-<ts>-<rand>-{working,final}`
+/// (see `rustc_incremental::persist::fs::lock_file_path`); also accept `<sname>.lock`
+/// for simpler/synthetic names.
+fn session_lock_names(sname: &str) -> [Option<String>; 2] {
+    let stripped = sname
+        .strip_suffix("-final")
+        .or_else(|| sname.strip_suffix("-working"))
+        .map(|base| format!("{base}.lock"));
+    [stripped, Some(format!("{sname}.lock"))]
+}
+
+struct IncrSession {
+    path: PathBuf,
+    mtime: SystemTime,
+    locked: bool,
+    lock_file: Option<PathBuf>,
+    lock_guard: Option<LockGuard>,
+}
+
+struct IncrCrateDir {
+    group: (String, String),
+    path: PathBuf,
+    latest: SystemTime,
+    locked: bool,
+    sessions: Vec<IncrSession>,
+    /// Extra `.lock` guards acquired for lock files in this crate dir that did
+    /// not match a specific `s-*` session dir (e.g. a newly created lock file
+    /// before its session dir exists).
+    extra_locks: Vec<LockGuard>,
+}
+
+/// Plan the removal of excess `incremental/<crate>-<hash>[-<suffix>]` dirs
+/// (keeping the newest `keep_hashes` per `(crate, suffix)` group regardless of
+/// age, plus any dir with a locked rustc session) and stale inner `s-*` sessions.
 fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mut Plan) {
-    type IncrEntry = (PathBuf, SystemTime, Vec<(PathBuf, SystemTime)>);
-    let dead_incr_age = (opts.keep_age * 3).max(Duration::from_secs(72 * 3600));
-    let mut incr_groups: HashMap<String, Vec<IncrEntry>> = HashMap::new();
+    let mut incr_dirs = Vec::new();
     for (entry, ft) in entries(&profile.join("incremental")) {
         if !ft.is_dir() {
             continue;
         }
+        let fname = entry.file_name();
+        let Some((krate, suffix)) = fname.to_str().and_then(parse_incremental_group) else {
+            continue;
+        };
         let ep = entry.path();
-        let mut sessions: Vec<(PathBuf, SystemTime)> = entries(&ep)
-            .filter(|(se, sft)| sft.is_dir() && se.file_name().to_str().is_some_and(|n| n.starts_with("s-")))
-            .map(|(se, _)| (se.path(), se.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH)))
-            .collect();
-        sessions.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        let latest = sessions.first().map(|s| s.1).unwrap_or_else(|| mtime(&ep).unwrap_or(SystemTime::UNIX_EPOCH));
-        if now.duration_since(latest).unwrap_or(Duration::ZERO) >= dead_incr_age {
-            plan.dirs.push(ep);
+        let mut dir_locked = false;
+        let mut busy_locks: HashSet<String> = HashSet::new();
+        let mut acquired_locks: HashMap<String, (PathBuf, LockGuard)> = HashMap::new();
+        let mut raw_sessions: Vec<(PathBuf, String, SystemTime)> = Vec::new();
+
+        for (se, sft) in entries(&ep) {
+            let sname = se.file_name();
+            let Some(sname_str) = sname.to_str() else { continue };
+            if sft.is_file() && sname_str.ends_with(".lock") {
+                let lp = se.path();
+                match try_lock_exclusive(&lp) {
+                    FileLock::Missing => {}
+                    FileLock::Acquired(guard) => {
+                        acquired_locks.insert(sname_str.to_owned(), (lp, guard));
+                    }
+                    FileLock::Busy => {
+                        dir_locked = true;
+                        busy_locks.insert(sname_str.to_owned());
+                    }
+                }
+            } else if sft.is_dir() && sname_str.starts_with("s-") {
+                let smt = se.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+                raw_sessions.push((se.path(), sname_str.to_owned(), smt));
+            }
+        }
+
+        let mut sessions = Vec::with_capacity(raw_sessions.len());
+        for (sp, sname_str, smt) in raw_sessions {
+            let candidates = session_lock_names(&sname_str);
+            let locked = candidates.iter().flatten().any(|c| busy_locks.contains(c));
+            let matched = candidates.iter().flatten().find_map(|c| acquired_locks.remove(c));
+            let (lock_file, lock_guard) = match matched {
+                Some((lp, g)) => (Some(lp), Some(g)),
+                None => (None, None),
+            };
+            sessions.push(IncrSession { path: sp, mtime: smt, locked, lock_file, lock_guard });
+        }
+
+        let latest = sessions
+            .iter()
+            .map(|s| s.mtime)
+            .max()
+            .unwrap_or_else(|| mtime(&ep).unwrap_or(SystemTime::UNIX_EPOCH));
+
+        incr_dirs.push(IncrCrateDir {
+            group: (krate.to_owned(), suffix.to_owned()),
+            path: ep,
+            latest,
+            locked: dir_locked,
+            sessions,
+            extra_locks: acquired_locks.into_values().map(|(_, g)| g).collect(),
+        });
+    }
+
+    let (kept_dirs, evicted_dirs) = partition_newest_per_group(
+        incr_dirs,
+        opts.keep_hashes,
+        |d| d.group.clone(),
+        |d| d.latest,
+        |d| d.path.clone(),
+        |d| d.locked,
+    );
+
+    for d in evicted_dirs {
+        plan.dirs.push(d.path);
+        plan.locks.extend(d.extra_locks);
+        plan.locks.extend(d.sessions.into_iter().filter_map(|s| s.lock_guard));
+    }
+
+    for d in kept_dirs {
+        // If any `.lock` file in this crate dir is currently held, a rustc is
+        // actively using it (and may be between locking its new `-working`
+        // session and acquiring a shared lock on the prior `-final` session).
+        // Leave its inner sessions completely untouched.
+        if d.locked {
             continue;
         }
-        let fname = entry.file_name();
-        let key = fname
-            .to_str()
-            .and_then(parse_incremental_crate)
-            .map(str::to_owned)
-            .unwrap_or_else(|| fname.to_string_lossy().into_owned());
-        incr_groups.entry(key).or_default().push((ep, latest, sessions));
-    }
-    for (_crate, mut group) in incr_groups {
-        group.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        for (idx, (ep, latest, sessions)) in group.into_iter().enumerate() {
-            if idx >= opts.keep_hashes && now.duration_since(latest).unwrap_or(Duration::ZERO) >= opts.keep_age {
-                plan.dirs.push(ep);
-                continue;
+        // Inside an idle kept crate dir, retain the newest session plus any
+        // recent session, and prune older sessions along with their `.lock` files.
+        let (_kept_sessions, evicted_sessions) = partition_newest_per_group(
+            d.sessions,
+            1,
+            |_| (),
+            |s| s.mtime,
+            |s| s.path.clone(),
+            |s| s.locked || now.duration_since(s.mtime).unwrap_or(Duration::ZERO) < opts.keep_age,
+        );
+        for s in evicted_sessions {
+            if let Some(lp) = s.lock_file {
+                plan.files.push((lp, 0));
             }
-            for (sidx, (sp, smt)) in sessions.into_iter().enumerate() {
-                if sidx >= 1 && now.duration_since(smt).unwrap_or(Duration::ZERO) >= opts.keep_age {
-                    if let Some(sname) = sp.file_name().and_then(|n| n.to_str()) {
-                        let lock_f = ep.join(format!("{sname}.lock"));
-                        if lock_f.is_file() {
-                            plan.files.push((lock_f, 0));
-                        }
-                    }
-                    plan.dirs.push(sp);
-                }
+            if let Some(g) = s.lock_guard {
+                plan.locks.push(g);
             }
+            plan.dirs.push(s.path);
         }
     }
 }
@@ -429,7 +726,9 @@ const TRASH_DIR: &str = ".flint-trash";
 /// sooner. Returns the trash dir to delete then, leftovers of an interrupted
 /// sweep included.
 fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> PathBuf {
-    let Plan { files, dirs } = plan;
+    let Plan { files, dirs, locks: _session_locks } = plan;
+    #[cfg(not(unix))]
+    drop(_session_locks);
     // Limit concurrent unlinks per directory on macOS APFS to avoid parent-dir lock contention.
     let workers = if cfg!(target_os = "macos") { 2 } else { 4 };
     if files.len() >= 256 {
@@ -615,12 +914,18 @@ pub fn sweep_recorded_targets(store_root: &Path, opts: &SweepOpts) -> (usize, Sw
             total.files_removed += r.files_removed;
             total.dirs_removed += r.dirs_removed;
             total.bytes_freed += r.bytes_freed;
+            total.skipped_busy |= r.skipped_busy;
         }
     }
     (swept_dirs, total)
 }
 
 pub fn cmd(args: &[String]) -> i32 {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    run_cmd(args, &cwd, None)
+}
+
+pub(crate) fn run_cmd(args: &[String], cwd: &Path, store_root: Option<&Path>) -> i32 {
     let mut opts = SweepOpts::default();
     let mut all_recorded = false;
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -656,9 +961,8 @@ pub fn cmd(args: &[String]) -> i32 {
             other => dirs.push(PathBuf::from(other)),
         }
     }
-    let cwd = std::env::current_dir().unwrap_or_default();
     if all_recorded {
-        let root = Store::resolve_root(&cwd).path;
+        let root = store_root.map(Path::to_path_buf).unwrap_or_else(|| Store::resolve_root(cwd).path);
         dirs.extend(recorded_targets(&root));
     } else if dirs.is_empty() {
         dirs.push(cwd.join("target"));
