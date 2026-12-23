@@ -775,15 +775,31 @@ fn sweep_ignores_swiftpm_xcode_skips_empty_trash_and_reaps_dead_pid_trash() {
     let release = target.join("release");
     let rel_keep = write_incr_dir(&release, "app-0000000000001-main", &[("s-hpcv1-1111111-final", hours(2), 4096)], hours(2));
 
-    // 4. Per-run `.flint-trash/<stamp>-<pid>/`: dead PID reaped, live PID preserved.
+    // 4. Per-run `.flint-trash/<stamp>-<pid>/`: unlocked orphan reaped (even with PID 1 / EPERM),
+    //    locked `.flint-trash/<stamp>-<pid>/.lock` preserved (even with a dead PID), and malformed
+    //    `-12345` reaped.
     let debug = target.join("debug");
     let _dbg_keep = write_incr_dir(&debug, "app-0000000000001-main", &[("s-hpcv1-1111111-final", hours(2), 4096)], hours(2));
-    let dead_trash = debug.join(".flint-trash/1000-999999999");
-    let live_trash = debug.join(format!(".flint-trash/1000-{}", std::process::id()));
-    fs::create_dir_all(&dead_trash).unwrap();
-    fs::write(dead_trash.join("stale"), b"x").unwrap();
-    fs::create_dir_all(&live_trash).unwrap();
-    fs::write(live_trash.join("active"), b"y").unwrap();
+    let orphan_pid1 = debug.join(".flint-trash/1000-1");
+    let locked_trash = debug.join(".flint-trash/1000-999999999");
+    let malformed_trash = debug.join(format!(".flint-trash/-{}", std::process::id()));
+    fs::create_dir_all(&orphan_pid1).unwrap();
+    fs::write(orphan_pid1.join(".lock"), b"").unwrap();
+    fs::write(orphan_pid1.join("stale"), b"x").unwrap();
+    fs::create_dir_all(&locked_trash).unwrap();
+    fs::write(locked_trash.join(".lock"), b"").unwrap();
+    fs::write(locked_trash.join("active"), b"y").unwrap();
+    fs::create_dir_all(&malformed_trash).unwrap();
+    fs::write(malformed_trash.join("junk"), b"z").unwrap();
+
+    #[cfg(unix)]
+    let trash_lock_guard = {
+        use std::os::fd::AsRawFd;
+        let f = fs::OpenOptions::new().read(true).write(true).open(locked_trash.join(".lock")).unwrap();
+        // SAFETY: `f` is a valid open file descriptor.
+        assert_eq!(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        f
+    };
 
     let report = sweep_target_at(&target, &SweepOpts::default(), now);
     assert_eq!(report.dirs_removed, 0);
@@ -792,8 +808,16 @@ fn sweep_ignores_swiftpm_xcode_skips_empty_trash_and_reaps_dead_pid_trash() {
     assert!(!xcode_root.join(".flint-trash").exists(), "Xcode dir must not get .flint-trash");
     assert!(rel_keep.exists());
     assert!(!release.join(".flint-trash").exists(), "empty sweep must not create .flint-trash");
-    assert!(!dead_trash.exists(), "orphaned trash subdir of dead PID must be reaped");
-    assert!(live_trash.exists(), "in-flight trash subdir of live PID must NOT be deleted");
+    assert!(!orphan_pid1.exists(), "unlocked orphan trash subdir (even PID 1) must be reaped");
+    assert!(!malformed_trash.exists(), "malformed `-<pid>` trash entry must be reaped");
+    #[cfg(unix)]
+    {
+        assert!(locked_trash.exists(), "trash subdir with held `.lock` must survive");
+        drop(trash_lock_guard);
+        let _ = sweep_target_at(&target, &SweepOpts::default(), now);
+        assert!(!locked_trash.exists(), "trash subdir must be reaped once `.lock` is released");
+        assert!(!debug.join(".flint-trash").exists(), "empty .flint-trash must be removed");
+    }
 
     fs::remove_dir_all(root).unwrap();
 }
@@ -822,7 +846,7 @@ fn sweep_incremental_toctou_new_session_between_plan_and_execute_is_spared() {
 
     let mut report = SweepReport::default();
     let exec = execute(&debug, plan, &mut report);
-    finalize_trash(&debug, exec, &mut report);
+    finalize_trash(&debug, exec, now, &mut report);
 
     assert!(d1.exists(), "dir where a new .lock appeared after planning must survive");
     assert!(d2.exists(), "dir where a new -working dir appeared after planning must survive");
@@ -832,29 +856,29 @@ fn sweep_incremental_toctou_new_session_between_plan_and_execute_is_spared() {
     // if a lock becomes held on a `.lock` file inside the moved inode before deletion.
     use std::os::fd::AsRawFd;
     let d5 = write_incr_dir(&debug, "restore_me-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
-    let moved_trash = debug.join(".flint-trash/test-restore/incr-0");
-    fs::create_dir_all(moved_trash.parent().unwrap()).unwrap();
+    let run_trash = debug.join(".flint-trash/3000-restore");
+    let moved_trash = run_trash.join("incr-0");
+    fs::create_dir_all(&run_trash).unwrap();
     fs::rename(&d5, &moved_trash).unwrap();
     let lock = fs::OpenOptions::new().read(true).write(true).open(moved_trash.join("s-hpcv1-1111111.lock")).unwrap();
     // SAFETY: `lock` is a valid open descriptor.
     assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
-    let moved = MovedIncrDir {
-        orig_path: d5.clone(),
-        trashed_path: moved_trash.clone(),
-        known_locks: [OsString::from("s-hpcv1-1111111.lock")].into_iter().collect(),
-        known_working: HashSet::new(),
-    };
-    let mut r2 = SweepReport { dirs_removed: 1, ..SweepReport::default() };
+    let known: HashSet<OsString> = [OsString::from("s-hpcv1-1111111.lock")].into_iter().collect();
+    let confirmed_idle = verify_or_restore_trashed_incr(&moved_trash, &d5, &known, &HashSet::new());
+    let mut r2 = SweepReport::default();
+    let trash_lock = try_lock_create_exclusive(&run_trash.join(TRASH_LOCK_FILE));
     finalize_trash(
         &debug,
         ExecResult {
-            run_trash: Some(debug.join(".flint-trash/test-restore")),
-            moved_incr_dirs: vec![moved],
-            moved_incr_sessions: Vec::new(),
+            run_trash: Some(run_trash),
+            run_trash_lock: trash_lock,
+            deletable_trash: Vec::new(),
         },
+        now,
         &mut r2,
     );
     drop(lock);
+    assert!(!confirmed_idle);
     assert!(d5.exists(), "trashed incremental dir that became locked must be moved back before deletion");
     assert!(!moved_trash.exists());
     assert_eq!(r2.dirs_removed, 0);
@@ -930,6 +954,172 @@ fn sweep_incremental_low_rlimit_nofile_and_unreadable_dir_fail_closed() {
     fs::set_permissions(&u_old, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(u_old.exists(), "dir whose read_dir fails must fail closed and survive");
     assert_eq!(r.dirs_removed, 1, "only dirs[0] (now unlocked) should be evicted, not u_old");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// P1-A: Restoring a busy trashed dir must NEVER overwrite a recreated `orig_path`
+/// (even an empty dir) and must NOT delete the busy trashed dir when cleaning up `run_trash`.
+#[cfg(unix)]
+#[test]
+fn sweep_p1_a_restore_never_overwrites_recreated_orig_and_keeps_busy_trash() {
+    use std::os::fd::AsRawFd;
+
+    let (root, target) = new_target("sweep-p1-a-restore");
+    let debug = target.join("debug");
+    let now = SystemTime::now();
+    let hours = |h: u64| now - Duration::from_secs(h * 3600);
+
+    // Move a busy incremental dir and a confirmed-idle dir into the same `run_trash`,
+    // lock the busy dir, and recreate an empty dir at `orig_path`.
+    let orig = write_incr_dir(&debug, "recreated-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
+    let run_trash = debug.join(".flint-trash/2000-12345");
+    let busy_trashed = run_trash.join("incr-0");
+    let idle_trashed = run_trash.join("incr-1");
+    fs::create_dir_all(&idle_trashed).unwrap();
+    fs::write(idle_trashed.join("dead.o"), b"dead").unwrap();
+    fs::rename(&orig, &busy_trashed).unwrap();
+    // Recreate empty `orig` (simulating rustc calling create_dir_all after our rename).
+    fs::create_dir_all(&orig).unwrap();
+
+    let lock = fs::OpenOptions::new().read(true).write(true).open(busy_trashed.join("s-hpcv1-1111111.lock")).unwrap();
+    // SAFETY: `lock` is a valid open descriptor.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+
+    let known: HashSet<OsString> = [OsString::from("s-hpcv1-1111111.lock")].into_iter().collect();
+    let confirmed_idle = verify_or_restore_trashed_incr(&busy_trashed, &orig, &known, &HashSet::new());
+    assert!(!confirmed_idle);
+
+    let trash_lock = try_lock_create_exclusive(&run_trash.join(TRASH_LOCK_FILE));
+    let mut r = SweepReport { dirs_removed: 1, ..SweepReport::default() };
+    finalize_trash(
+        &debug,
+        ExecResult {
+            run_trash: Some(run_trash.clone()),
+            run_trash_lock: trash_lock,
+            deletable_trash: vec![idle_trashed.clone()],
+        },
+        now,
+        &mut r,
+    );
+
+    // Recreated `orig` must remain empty (NOT overwritten by `busy_trashed`),
+    // `busy_trashed` must survive inside `.flint-trash` while locked,
+    // and `idle_trashed` must be deleted!
+    assert!(orig.is_dir(), "recreated orig_path must remain");
+    assert!(fs::read_dir(&orig).unwrap().next().is_none(), "recreated empty orig_path must NOT be replaced by restore");
+    assert!(busy_trashed.join("s-hpcv1-1111111-final").exists(), "busy trashed dir must NOT be deleted when restore cannot overwrite orig");
+    assert!(!idle_trashed.exists(), "confirmed-idle sibling in run_trash must be deleted individually");
+    assert_eq!(r.dirs_removed, 1);
+
+    // A subsequent sweep must STILL not reap `busy_trashed` while rustc holds its lock.
+    let _ = sweep_target_at(&target, &SweepOpts::default(), now);
+    assert!(busy_trashed.join("s-hpcv1-1111111-final").exists(), "orphaned trash reaper must also spare busy incremental dir");
+
+    // Once rustc drops its lock, the next sweep reaps `busy_trashed` and removes empty `.flint-trash`.
+    drop(lock);
+    let _ = sweep_target_at(&target, &SweepOpts::default(), now);
+    assert!(!busy_trashed.exists(), "once unlocked, previously unrestored trash entry must be reaped");
+    assert!(!debug.join(".flint-trash").exists(), "empty .flint-trash must be removed");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// P1-B: Inner session eviction snapshots `known_locks`/`known_working` and unlinks
+/// `evict.lock_file` inside `execute()` while Cargo's profile locks are still held.
+#[cfg(unix)]
+#[test]
+fn sweep_p1_b_inner_session_snapshots_and_unlinks_lock_inside_execute() {
+    let (root, target) = new_target("sweep-p1-b-session");
+    let debug = target.join("debug");
+    let now = SystemTime::now();
+    let old_5d = now - Duration::from_secs(5 * 86400);
+    let age_2h = now - Duration::from_secs(2 * 3600);
+
+    // 1. New `.lock` appearing in kept crate dir between plan and execute must abort inner session eviction.
+    let c1 = write_incr_dir(
+        &debug,
+        "sess_race-0000000000001-main",
+        &[("s-hpcv1-1111111-final", old_5d, 4096), ("s-hpcv2-2222222-final", age_2h, 4096)],
+        age_2h,
+    );
+    // 2. Idle kept crate dir: `execute()` itself must unlink `s-hpcv1-1111111.lock` before returning.
+    let c2 = write_incr_dir(
+        &debug,
+        "sess_idle-0000000000001-main",
+        &[("s-hpcv1-1111111-final", old_5d, 4096), ("s-hpcv2-2222222-final", age_2h, 4096)],
+        age_2h,
+    );
+
+    let mut plan = Plan::default();
+    plan_incremental(&debug, &SweepOpts::default(), now, &mut plan);
+
+    // Concurrent rustc starts a new session in c1 after planning.
+    fs::write(c1.join("s-new999-aaaaaaa.lock"), b"").unwrap();
+
+    let mut report = SweepReport::default();
+    let exec = execute(&debug, plan, &mut report);
+
+    // Before finalize_trash runs (while profile locks would still be held):
+    assert!(c1.join("s-hpcv1-1111111-final").exists(), "c1 old session must survive when new .lock appeared");
+    assert!(c1.join("s-hpcv1-1111111.lock").exists(), "c1 old lock must survive when new .lock appeared");
+    assert!(!c2.join("s-hpcv1-1111111-final").exists(), "c2 old session must be moved inside execute()");
+    assert!(!c2.join("s-hpcv1-1111111.lock").exists(), "c2 old lock must already be unlinked inside execute()");
+    assert_eq!(report.dirs_removed, 1);
+    assert_eq!(report.files_removed, 1);
+
+    finalize_trash(&debug, exec, now, &mut report);
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// P3-D: Non-cargo CACHEDIR.TAG beside Cargo.toml is rejected; non-Cargo `deps`/`incremental`
+/// dirs are not treated as profiles; huge `--keep-hours` / `keep_age` do not panic; symlinks fail closed.
+#[test]
+fn sweep_p3_d_strict_cargo_markers_huge_hours_and_symlink_fail_closed() {
+    let root = store::test_dir("sweep-p3-d");
+
+    // 1. SwiftPM `.build` sitting beside a workspace `Cargo.toml` must be rejected by `is_cargo_target_dir`.
+    fs::write(root.join("Cargo.toml"), b"[package]\nname = \"ws\"\n").unwrap();
+    let swift_build = root.join(".build");
+    fs::create_dir_all(&swift_build).unwrap();
+    fs::write(swift_build.join("CACHEDIR.TAG"), SWIFTPM_CACHEDIR_TAG).unwrap();
+    assert!(!is_cargo_target_dir(&swift_build), "non-cargo CACHEDIR.TAG must be rejected even beside Cargo.toml");
+    let r_swift = sweep_target(&swift_build, &SweepOpts::default());
+    assert!(r_swift.skipped_not_target);
+
+    // 2. Non-Cargo dirs with `deps/` or `incremental/` lacking Cargo locks or Cargo-shaped entries.
+    let target = root.join("target");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(target.join("CACHEDIR.TAG"), CARGO_CACHEDIR_TAG).unwrap();
+    let fake_profile = target.join("custom-tool");
+    fs::create_dir_all(fake_profile.join("deps")).unwrap();
+    fs::write(fake_profile.join("deps/notes.txt"), b"not cargo").unwrap();
+    fs::create_dir_all(fake_profile.join("incremental/random_dir")).unwrap();
+    assert!(!has_profile_subdirs(&fake_profile), "non-Cargo deps/incremental without Cargo entries must not match");
+
+    // 3. Huge `--keep-hours` exits with code 2 cleanly (no panic); huge `keep_age` saturates without overflow.
+    let huge_args: Vec<String> = ["--keep-hours", "1e308", "--dry-run"].into_iter().map(str::to_owned).collect();
+    assert_eq!(run_cmd(&huge_args, &root, None), 2);
+    let debug = target.join("debug");
+    let now = SystemTime::now();
+    let hours = |h: u64| now - Duration::from_secs(h * 3600);
+    let _d = write_incr_dir(&debug, "app-0000000000001-main", &[("s-hpcv1-1111111-final", hours(2), 512)], hours(2));
+    let _ = sweep_target_at(&target, &SweepOpts { keep_age: Duration::MAX, ..SweepOpts::default() }, now);
+
+    // 4. Symlink replacement between planning and execute must fail closed.
+    #[cfg(unix)]
+    {
+        let victim = root.join("victim_dir");
+        fs::create_dir_all(&victim).unwrap();
+        fs::write(victim.join("important.txt"), b"keep").unwrap();
+        let sym = debug.join("incremental/sym_crate-0000000000001-main");
+        std::os::unix::fs::symlink(&victim, &sym).unwrap();
+        assert!(
+            lock_incr_dir_if_still_idle(&sym, &HashSet::new(), &HashSet::new()).is_none(),
+            "symlink must fail closed in lock_incr_dir_if_still_idle"
+        );
+        assert!(victim.join("important.txt").exists());
+    }
 
     fs::remove_dir_all(root).unwrap();
 }

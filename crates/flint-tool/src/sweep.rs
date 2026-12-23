@@ -74,6 +74,9 @@ pub struct SweepReport {
 
 const HOT_INCR_GRACE_CAP: Duration = Duration::from_secs(3600);
 const MIN_DEAD_INCR_AGE: Duration = Duration::from_secs(72 * 3600);
+/// Grace window before reaping a 2-part `<stamp>-<pid>` trash dir with no `.lock`
+/// file yet (covers the brief window between `create_dir_all` and `.lock` creation).
+const UNLOCKED_TRASH_GRACE: Duration = Duration::from_secs(60);
 
 fn has_cargo_cachedir_tag(dir: &Path) -> bool {
     let Ok(text) = fs::read_to_string(dir.join("CACHEDIR.TAG")) else {
@@ -90,6 +93,9 @@ fn is_cargo_target_dir(dir: &Path) -> bool {
     if !dir.is_dir() || fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
         return false;
     }
+    if has_non_cargo_cachedir_tag(dir) {
+        return false;
+    }
     has_cargo_cachedir_tag(dir)
         || dir.join(".rustc_info.json").is_file()
         || dir.parent().is_some_and(|p| p.join("Cargo.toml").is_file())
@@ -97,6 +103,9 @@ fn is_cargo_target_dir(dir: &Path) -> bool {
 
 fn is_nested_cargo_target_dir(dir: &Path) -> bool {
     if !dir.is_dir() || fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return false;
+    }
+    if has_non_cargo_cachedir_tag(dir) {
         return false;
     }
     has_cargo_cachedir_tag(dir)
@@ -134,22 +143,9 @@ enum FileLock {
     Busy,
 }
 
-/// Non-blocking exclusive lock probe/acquisition for Cargo profile locks and
-/// rustc incremental session `.lock` files.
-///
-/// Modern rustc locks session `.lock` files via `File::try_lock`/`try_lock_shared`
-/// (`flock(2)` on Unix, `LockFileEx` on Windows), falling back to POSIX
-/// `fcntl(F_SETLK)` where `flock` is unsupported (and older rustc used `fcntl`
-/// directly on Unix). Checking both ensures a running rustc's lock is never
-/// missed.
 #[cfg(unix)]
-fn try_lock_exclusive(path: &Path) -> FileLock {
+fn lock_open_file_exclusive(file: fs::File) -> FileLock {
     use std::os::fd::AsRawFd;
-    let file = match fs::OpenOptions::new().read(true).write(true).open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return FileLock::Missing,
-        Err(_) => return FileLock::Busy,
-    };
     let fd = file.as_raw_fd();
 
     // Probe for another process's POSIX `fcntl` lock first (handles older rustc
@@ -198,15 +194,30 @@ fn try_lock_exclusive(path: &Path) -> FileLock {
 }
 
 #[cfg(not(unix))]
+fn lock_open_file_exclusive(file: fs::File) -> FileLock {
+    match file.try_lock() {
+        Ok(()) => FileLock::Acquired(LockGuard { file }),
+        Err(_) => FileLock::Busy,
+    }
+}
+
+/// Non-blocking exclusive lock probe/acquisition for Cargo profile locks,
+/// rustc incremental session `.lock` files, and per-run `.flint-trash` locks.
 fn try_lock_exclusive(path: &Path) -> FileLock {
     let file = match fs::OpenOptions::new().read(true).write(true).open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return FileLock::Missing,
         Err(_) => return FileLock::Busy,
     };
-    match file.try_lock() {
-        Ok(()) => FileLock::Acquired(LockGuard { file }),
-        Err(_) => FileLock::Busy,
+    lock_open_file_exclusive(file)
+}
+
+/// Create (if needed) and exclusively lock `path` without blocking.
+fn try_lock_create_exclusive(path: &Path) -> Option<LockGuard> {
+    let file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).ok()?;
+    match lock_open_file_exclusive(file) {
+        FileLock::Acquired(g) => Some(g),
+        FileLock::Busy | FileLock::Missing => None,
     }
 }
 
@@ -328,9 +339,36 @@ fn has_cargo_build_entries(build_dir: &Path) -> bool {
     false
 }
 
+fn has_cargo_deps_entries(deps_dir: &Path) -> bool {
+    read_entries_strict(deps_dir).is_ok_and(|ents| {
+        ents.iter()
+            .any(|(e, ft)| ft.is_file() && e.file_name().to_str().and_then(parse_cargo_hashed_name).is_some())
+    })
+}
+
+fn has_cargo_fingerprint_entries(fp_dir: &Path) -> bool {
+    read_entries_strict(fp_dir).is_ok_and(|ents| {
+        ents.iter().any(|(e, ft)| {
+            ft.is_dir()
+                && e.file_name().to_str().is_some_and(|n| {
+                    parse_cargo_hashed_name(n).is_some_and(|(_, h)| n.ends_with(h))
+                })
+        })
+    })
+}
+
+fn has_cargo_incremental_entries(incr_dir: &Path) -> bool {
+    read_entries_strict(incr_dir).is_ok_and(|ents| {
+        ents.iter()
+            .any(|(e, ft)| ft.is_dir() && e.file_name().to_str().and_then(parse_incremental_group).is_some())
+    })
+}
+
 /// Detect a Cargo profile dir using exact-case `read_dir` names (preventing
-/// case-insensitive APFS from matching Xcode DerivedData's `Build/` as `build`)
-/// and rejecting directories tagged by non-Cargo tools such as SwiftPM.
+/// case-insensitive APFS from matching Xcode DerivedData's `Build/` as `build`),
+/// rejecting directories tagged by non-Cargo tools such as SwiftPM, and
+/// requiring either a Cargo lock file or Cargo-shaped content inside
+/// `deps`/`.fingerprint`/`incremental`/`build`.
 fn has_profile_subdirs(p: &Path) -> bool {
     if has_non_cargo_cachedir_tag(p) {
         return false;
@@ -338,7 +376,10 @@ fn has_profile_subdirs(p: &Path) -> bool {
     let Ok(ents) = read_entries_strict(p) else {
         return false;
     };
-    let mut exact_build: Option<PathBuf> = None;
+    let mut deps = None;
+    let mut fp = None;
+    let mut incr = None;
+    let mut build = None;
     for (entry, ft) in ents {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else { continue };
@@ -347,13 +388,18 @@ fn has_profile_subdirs(p: &Path) -> bool {
         }
         if ft.is_dir() {
             match name_str {
-                "deps" | ".fingerprint" | "incremental" => return true,
-                "build" => exact_build = Some(entry.path()),
+                "deps" => deps = Some(entry.path()),
+                ".fingerprint" => fp = Some(entry.path()),
+                "incremental" => incr = Some(entry.path()),
+                "build" => build = Some(entry.path()),
                 _ => {}
             }
         }
     }
-    exact_build.is_some_and(|b| has_cargo_build_entries(&b))
+    deps.is_some_and(|d| has_cargo_deps_entries(&d))
+        || fp.is_some_and(|d| has_cargo_fingerprint_entries(&d))
+        || incr.is_some_and(|d| has_cargo_incremental_entries(&d))
+        || build.is_some_and(|d| has_cargo_build_entries(&d))
 }
 
 fn collect_profiles_in_target_root(root: &Path, profiles: &mut Vec<PathBuf>) {
@@ -422,12 +468,13 @@ fn find_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
     profiles
 }
 
-/// Read non-symlink entries of `dir`, returning `Err` on any `read_dir` or
-/// entry-iteration I/O error (e.g. `EMFILE`, `EACCES`) so callers fail closed.
+/// Read non-symlink entries of `dir`, returning `Err` on any `read_dir`,
+/// symlink/non-directory, or entry-iteration I/O error (e.g. `EMFILE`, `EACCES`)
+/// so callers fail closed.
 fn read_entries_strict(dir: &Path) -> io::Result<Vec<(fs::DirEntry, fs::FileType)>> {
     let md = fs::symlink_metadata(dir)?;
-    if !md.is_dir() {
-        return Ok(Vec::new());
+    if !md.file_type().is_dir() {
+        return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a real directory"));
     }
     let mut out = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -592,6 +639,8 @@ struct IncrEvictSession {
     crate_dir: PathBuf,
     session_path: PathBuf,
     lock_file: Option<PathBuf>,
+    known_locks: HashSet<OsString>,
+    known_working: HashSet<OsString>,
 }
 
 #[derive(Default)]
@@ -741,7 +790,7 @@ fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mu
     };
 
     let hot_grace = opts.keep_age.min(HOT_INCR_GRACE_CAP);
-    let dead_incr_age = (opts.keep_age * 3).max(MIN_DEAD_INCR_AGE);
+    let dead_incr_age = opts.keep_age.saturating_mul(3).max(MIN_DEAD_INCR_AGE);
     let mut incr_dirs = Vec::new();
 
     for (entry, ft) in top_entries {
@@ -868,6 +917,8 @@ fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mu
                 crate_dir: d.path.clone(),
                 session_path: s.path,
                 lock_file: s.lock_file,
+                known_locks: d.known_locks.clone(),
+                known_working: d.known_working.clone(),
             });
         }
     }
@@ -875,32 +926,50 @@ fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mu
 
 /// The dir under a profile that swept dirs move into while its locks are held.
 const TRASH_DIR: &str = ".flint-trash";
-
-struct MovedIncrDir {
-    orig_path: PathBuf,
-    trashed_path: PathBuf,
-    known_locks: HashSet<OsString>,
-    known_working: HashSet<OsString>,
-}
-
-struct MovedIncrSession {
-    orig_session: PathBuf,
-    trashed_session: PathBuf,
-    lock_file: Option<PathBuf>,
-}
+const TRASH_LOCK_FILE: &str = ".lock";
 
 struct ExecResult {
     /// Per-run trash subdir (`<profile>/.flint-trash/<stamp>-<pid>/`), created
     /// lazily only when at least one directory is moved.
     run_trash: Option<PathBuf>,
-    moved_incr_dirs: Vec<MovedIncrDir>,
-    moved_incr_sessions: Vec<MovedIncrSession>,
+    /// Exclusive lock held on `<run_trash>/.lock` across `execute()` and
+    /// `finalize_trash()` so concurrent sweeps never reap an active run's trash.
+    run_trash_lock: Option<LockGuard>,
+    /// Confirmed-idle entries inside `run_trash` safe to delete individually
+    /// after releasing Cargo's profile locks. Any busy/unrestorable entry is
+    /// excluded so `finalize_trash` never deletes a live rustc session.
+    deletable_trash: Vec<PathBuf>,
+}
+
+/// Rename `from` to `to` without replacing an existing `to` (including an empty
+/// freshly-created directory). Uses atomic `renamex_np(RENAME_EXCL)` on macOS.
+#[cfg(target_os = "macos")]
+fn rename_no_replace(from: &Path, to: &Path) -> bool {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let (Ok(src), Ok(dst)) = (
+        CString::new(from.as_os_str().as_bytes()),
+        CString::new(to.as_os_str().as_bytes()),
+    ) else {
+        return false;
+    };
+    // SAFETY: `src` and `dst` are valid NUL-terminated C strings.
+    unsafe { libc::renamex_np(src.as_ptr(), dst.as_ptr(), libc::RENAME_EXCL) == 0 }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn rename_no_replace(from: &Path, to: &Path) -> bool {
+    if fs::symlink_metadata(to).is_ok() {
+        return false;
+    }
+    fs::rename(from, to).is_ok()
 }
 
 /// Re-scan an incremental crate dir immediately before renaming (or after
 /// moving into trash) and acquire exclusive locks on every `.lock` inside it.
-/// Returns `None` if `read_dir` fails, a new `.lock` or `*-working` session
-/// appeared since planning, or any enumerated `.lock` is held or vanished.
+/// Returns `None` if `dir` became a symlink, `read_dir` fails, a new `.lock` or
+/// `*-working` session appeared since planning, or any enumerated `.lock` is
+/// held or vanished.
 fn lock_incr_dir_if_still_idle(
     dir: &Path,
     known_locks: &HashSet<OsString>,
@@ -926,12 +995,58 @@ fn lock_incr_dir_if_still_idle(
     Some(guards)
 }
 
+/// Check that no new `.lock` or `*-working` entry appeared in `dir` while we
+/// already hold exclusive locks on every `known_locks` file.
+fn has_no_new_session_entries(
+    dir: &Path,
+    known_locks: &HashSet<OsString>,
+    known_working: &HashSet<OsString>,
+) -> bool {
+    let Ok(ents) = read_entries_strict(dir) else {
+        return false;
+    };
+    for (se, sft) in ents {
+        let name = se.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if sft.is_file() && name_str.ends_with(".lock") && !known_locks.contains(&name) {
+            return false;
+        }
+        if sft.is_dir() && name_str.ends_with("-working") && !known_working.contains(&name) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Immediate post-rename TOCTOU check on a moved incremental crate dir.
+/// Returns `true` if confirmed idle (safe to delete in `finalize_trash`).
+/// If a concurrent rustc opened/locked inside the moved inode, tries to restore
+/// back to `orig_path` without overwriting any recreated `orig_path` and returns
+/// `false` so the caller NEVER deletes `trashed_path`.
+fn verify_or_restore_trashed_incr(
+    trashed_path: &Path,
+    orig_path: &Path,
+    known_locks: &HashSet<OsString>,
+    known_working: &HashSet<OsString>,
+) -> bool {
+    if let Some(guards) = lock_incr_dir_if_still_idle(trashed_path, known_locks, known_working) {
+        drop(guards);
+        return true;
+    }
+    let _restored = rename_no_replace(trashed_path, orig_path);
+    false
+}
+
 /// Under the profile's locks:
-/// 1. Lock-and-rename evicted incremental dirs and sessions one at a time (O(1)
-///    FDs, with pre-rename TOCTOU re-scan), before unlinking `plan.files`.
-/// 2. Unlink planned `deps/` files.
-/// 3. Move planned unit dirs into the lazily created per-run trash subdir
-///    `<profile>/.flint-trash/<stamp>-<pid>/`.
+/// 1. Lock-and-rename evicted incremental dirs one at a time (O(1) FDs), with
+///    immediate post-rename recheck/restore while Cargo's profile locks are
+///    still held and before unlinking `plan.files`.
+/// 2. Lock-and-rename evicted inner incremental sessions one at a time,
+///    verifying `known_locks`/`known_working` and unlinking `evict.lock_file`
+///    while still holding the session lock + profile locks.
+/// 3. Unlink planned `deps/` files.
+/// 4. Move planned unit dirs into the lazily created, `.lock`-protected per-run
+///    trash subdir `<profile>/.flint-trash/<stamp>-<pid>/`.
 fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> ExecResult {
     let Plan { incr_dirs, incr_sessions, files, dirs } = plan;
     let stamp = SystemTime::now()
@@ -940,79 +1055,88 @@ fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> ExecResult {
         .as_nanos();
     let run_trash_path = profile.join(TRASH_DIR).join(format!("{stamp}-{}", std::process::id()));
     let mut run_trash: Option<PathBuf> = None;
-    fn ensure_trash<'a>(slot: &'a mut Option<PathBuf>, target: &Path) -> Option<&'a Path> {
-        if slot.is_none() && fs::create_dir_all(target).is_ok() {
+    let mut run_trash_lock: Option<LockGuard> = None;
+    let mut deletable_trash: Vec<PathBuf> = Vec::new();
+
+    fn ensure_trash<'a>(
+        slot: &'a mut Option<PathBuf>,
+        lock_slot: &mut Option<LockGuard>,
+        target: &Path,
+    ) -> Option<&'a Path> {
+        if slot.is_none() {
+            fs::create_dir_all(target).ok()?;
+            let guard = try_lock_create_exclusive(&target.join(TRASH_LOCK_FILE))?;
+            *lock_slot = Some(guard);
             *slot = Some(target.to_path_buf());
         }
         slot.as_deref()
     }
 
-    let mut moved_incr_dirs = Vec::new();
-    let mut moved_incr_sessions = Vec::new();
-
-    // 1. Rename evicted incremental crate dirs first (one at a time: O(1) FDs).
+    // 1. Rename evicted incremental crate dirs first (one at a time: O(1) FDs)
+    //    and immediately verify/restore while Cargo's profile locks are still held.
     for (i, evict) in incr_dirs.into_iter().enumerate() {
         let Some(guards) = lock_incr_dir_if_still_idle(&evict.path, &evict.known_locks, &evict.known_working) else {
             continue;
         };
         #[cfg(not(unix))]
         drop(guards);
-        let Some(trash) = ensure_trash(&mut run_trash, &run_trash_path) else {
+        let Some(trash) = ensure_trash(&mut run_trash, &mut run_trash_lock, &run_trash_path) else {
             #[cfg(unix)]
             drop(guards);
             continue;
         };
         let trashed_path = trash.join(format!("incr-{i}"));
-        if fs::rename(&evict.path, &trashed_path).is_ok() {
-            report.dirs_removed += 1;
-            moved_incr_dirs.push(MovedIncrDir {
-                orig_path: evict.path,
-                trashed_path,
-                known_locks: evict.known_locks,
-                known_working: evict.known_working,
-            });
-        }
+        let renamed = fs::rename(&evict.path, &trashed_path).is_ok();
         #[cfg(unix)]
         drop(guards);
+        if renamed
+            && verify_or_restore_trashed_incr(
+                &trashed_path,
+                &evict.path,
+                &evict.known_locks,
+                &evict.known_working,
+            )
+        {
+            report.dirs_removed += 1;
+            deletable_trash.push(trashed_path);
+        }
     }
 
-    // 2. Rename evicted inner incremental sessions (one at a time, after checking crate dir is idle).
+    // 2. Rename evicted inner incremental sessions (one at a time) while holding
+    //    the crate dir's locks + Cargo's profile locks, and unlink `evict.lock_file`
+    //    before releasing them.
     for (i, evict) in incr_sessions.into_iter().enumerate() {
-        // Re-check that no lock in the crate dir is currently held.
-        let Ok(crate_ents) = read_entries_strict(&evict.crate_dir) else { continue };
-        let crate_busy = crate_ents.iter().any(|(se, sft)| {
-            sft.is_file()
-                && se.file_name().to_str().is_some_and(|n| n.ends_with(".lock"))
-                && is_enumerated_lock_busy(&se.path())
-        });
-        if crate_busy {
+        let Some(crate_guards) =
+            lock_incr_dir_if_still_idle(&evict.crate_dir, &evict.known_locks, &evict.known_working)
+        else {
             continue;
-        }
-        let session_guard = match &evict.lock_file {
-            Some(lp) => match try_lock_exclusive(lp) {
-                FileLock::Acquired(g) => Some(g),
-                FileLock::Busy | FileLock::Missing => continue,
-            },
-            None => None,
         };
         #[cfg(not(unix))]
-        drop(session_guard);
-        let Some(trash) = ensure_trash(&mut run_trash, &run_trash_path) else {
+        drop(crate_guards);
+        let Some(trash) = ensure_trash(&mut run_trash, &mut run_trash_lock, &run_trash_path) else {
             #[cfg(unix)]
-            drop(session_guard);
+            drop(crate_guards);
             continue;
         };
         let trashed_session = trash.join(format!("sess-{i}"));
         if fs::rename(&evict.session_path, &trashed_session).is_ok() {
-            report.dirs_removed += 1;
-            moved_incr_sessions.push(MovedIncrSession {
-                orig_session: evict.session_path,
-                trashed_session,
-                lock_file: evict.lock_file,
-            });
+            if has_no_new_session_entries(&evict.crate_dir, &evict.known_locks, &evict.known_working) {
+                if let Some(lp) = &evict.lock_file
+                    && fs::remove_file(lp).is_ok()
+                {
+                    report.files_removed += 1;
+                }
+                report.dirs_removed += 1;
+                deletable_trash.push(trashed_session);
+            } else {
+                #[cfg(unix)]
+                drop(crate_guards);
+                let _restored = rename_no_replace(&trashed_session, &evict.session_path);
+                continue;
+            }
         }
         #[cfg(unix)]
-        drop(session_guard);
+        drop(crate_guards);
     }
 
     // 3. Unlink planned `deps/` files.
@@ -1056,7 +1180,7 @@ fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> ExecResult {
 
     // 4. Move planned build/.fingerprint unit dirs into the per-run trash subdir.
     for (i, dir) in dirs.iter().enumerate() {
-        let Some(trash) = ensure_trash(&mut run_trash, &run_trash_path) else {
+        let Some(trash) = ensure_trash(&mut run_trash, &mut run_trash_lock, &run_trash_path) else {
             let dir_bytes = dir_bytes_shallow(dir);
             if fs::remove_dir_all(dir).is_ok() {
                 report.dirs_removed += 1;
@@ -1064,8 +1188,10 @@ fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> ExecResult {
             }
             continue;
         };
-        if fs::rename(dir, trash.join(format!("unit-{i}"))).is_ok() {
+        let trashed_unit = trash.join(format!("unit-{i}"));
+        if fs::rename(dir, &trashed_unit).is_ok() {
             report.dirs_removed += 1;
+            deletable_trash.push(trashed_unit);
         } else {
             let dir_bytes = dir_bytes_shallow(dir);
             if fs::remove_dir_all(dir).is_ok() {
@@ -1075,50 +1201,72 @@ fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> ExecResult {
         }
     }
 
-    ExecResult { run_trash, moved_incr_dirs, moved_incr_sessions }
+    ExecResult { run_trash, run_trash_lock, deletable_trash }
 }
 
-/// Post-rename TOCTOU check: if a rustc opened the crate dir just before our
-/// rename and created/locked a session inside the moved inode, restore the dir
-/// back to its original path before deleting trash.
-fn recheck_and_restore_trashed_incr(moved: &MovedIncrDir) -> bool {
-    let still_idle = lock_incr_dir_if_still_idle(
-        &moved.trashed_path,
-        &moved.known_locks,
-        &moved.known_working,
-    )
-    .is_some();
-    if !still_idle {
-        let _ = fs::rename(&moved.trashed_path, &moved.orig_path);
-        return false;
-    }
-    true
-}
-
-#[cfg(unix)]
-fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    if pid == std::process::id() {
+/// Check whether `dir` (an entry inside `.flint-trash`) contains any currently
+/// held rustc `.lock` file so orphaned trash reaping never deletes an
+/// unrestored live incremental directory.
+fn dir_has_busy_lock(dir: &Path) -> bool {
+    let Ok(ents) = read_entries_strict(dir) else {
         return true;
-    }
-    let Ok(pid_i32) = i32::try_from(pid) else {
+    };
+    ents.iter().any(|(se, sft)| {
+        sft.is_file()
+            && se.file_name().to_str().is_some_and(|n| n.ends_with(".lock"))
+            && is_enumerated_lock_busy(&se.path())
+    })
+}
+
+fn is_per_run_trash_name(name: &str) -> bool {
+    let mut parts = name.split('-');
+    let (Some(stamp), Some(pid), None) = (parts.next(), parts.next(), parts.next()) else {
         return false;
     };
-    // SAFETY: `kill(pid, 0)` performs only an existence/permission check.
-    let rc = unsafe { libc::kill(pid_i32, 0) };
-    rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    !stamp.is_empty()
+        && stamp.bytes().all(|b| b.is_ascii_digit())
+        && !pid.is_empty()
+        && pid.bytes().all(|b| b.is_ascii_digit())
 }
 
-#[cfg(not(unix))]
-fn is_pid_alive(pid: u32) -> bool {
-    pid == std::process::id()
+/// Remove all idle children of a trash subdir `dir`, keeping any unrestored
+/// child that still holds an active rustc `.lock`. Returns `true` if no
+/// non-`.lock` children remain.
+fn reap_trash_subdir_children(dir: &Path, report: &mut SweepReport) -> bool {
+    let Ok(ents) = read_entries_strict(dir) else {
+        return false;
+    };
+    let mut all_gone = true;
+    for (entry, ft) in ents {
+        if entry.file_name() == TRASH_LOCK_FILE {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
+            if dir_has_busy_lock(&path) {
+                all_gone = false;
+                continue;
+            }
+            report.bytes_freed += dir_bytes_shallow(&path);
+            if fs::remove_dir_all(&path).is_err() {
+                all_gone = false;
+            }
+        } else if ft.is_file() {
+            if let Ok(md) = entry.metadata() {
+                report.bytes_freed += file_blocks_bytes(&md);
+            }
+            if fs::remove_file(&path).is_err() {
+                all_gone = false;
+            }
+        }
+    }
+    all_gone
 }
 
-/// Reap orphaned `.flint-trash` entries left by dead PIDs (or legacy flat entries)
-/// without disturbing another live sweep's `<stamp>-<live_pid>/` subdir.
-fn reap_orphaned_trash(profile: &Path, report: &mut SweepReport) {
+/// Reap orphaned `.flint-trash` entries whose `.lock` can be acquired (or that
+/// lack `.lock` and are older than `UNLOCKED_TRASH_GRACE` / legacy format)
+/// without disturbing any live sweep holding its `<stamp>-<pid>/.lock`.
+fn reap_orphaned_trash(profile: &Path, now: SystemTime, report: &mut SweepReport) {
     let trash_root = profile.join(TRASH_DIR);
     let Ok(ents) = read_entries_strict(&trash_root) else {
         return;
@@ -1127,17 +1275,40 @@ fn reap_orphaned_trash(profile: &Path, report: &mut SweepReport) {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else { continue };
         let path = entry.path();
-        // Per-run subdirs are named `<stamp>-<pid>` (2 dash-separated numbers).
-        let parts: Vec<&str> = name_str.split('-').collect();
-        let owned_by_live_pid = parts.len() == 2
-            && parts[0].bytes().all(|b| b.is_ascii_digit())
-            && parts[1].parse::<u32>().ok().is_some_and(is_pid_alive);
-        if owned_by_live_pid {
-            continue;
-        }
         if ft.is_dir() {
-            report.bytes_freed += dir_bytes_shallow(&path);
-            let _ = fs::remove_dir_all(&path);
+            let lock_path = path.join(TRASH_LOCK_FILE);
+            match try_lock_exclusive(&lock_path) {
+                FileLock::Busy => continue,
+                FileLock::Acquired(guard) => {
+                    if reap_trash_subdir_children(&path, report) {
+                        #[cfg(unix)]
+                        {
+                            let _ = fs::remove_file(&lock_path);
+                            drop(guard);
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            drop(guard);
+                            let _ = fs::remove_file(&lock_path);
+                        }
+                        let _ = fs::remove_dir(&path);
+                    } else {
+                        drop(guard);
+                    }
+                }
+                FileLock::Missing => {
+                    if is_per_run_trash_name(name_str)
+                        && mtime(&path).is_some_and(|mt| {
+                            now.duration_since(mt).unwrap_or(Duration::ZERO) < UNLOCKED_TRASH_GRACE
+                        })
+                    {
+                        continue;
+                    }
+                    if reap_trash_subdir_children(&path, report) {
+                        let _ = fs::remove_dir(&path);
+                    }
+                }
+            }
         } else if ft.is_file() {
             if let Ok(md) = entry.metadata() {
                 report.bytes_freed += file_blocks_bytes(&md);
@@ -1149,29 +1320,40 @@ fn reap_orphaned_trash(profile: &Path, report: &mut SweepReport) {
     let _ = fs::remove_dir(&trash_root);
 }
 
-fn finalize_trash(profile: &Path, exec: ExecResult, report: &mut SweepReport) {
-    for moved in &exec.moved_incr_dirs {
-        if !recheck_and_restore_trashed_incr(moved) {
-            report.dirs_removed = report.dirs_removed.saturating_sub(1);
-        }
+/// Delete only the confirmed-idle entries individually, then remove `run_trash`
+/// only when empty (preserving any unrestored busy dir left behind), and reap
+/// any orphaned trash subdirs from dead sweeps.
+fn finalize_trash(profile: &Path, exec: ExecResult, now: SystemTime, report: &mut SweepReport) {
+    let ExecResult { run_trash, run_trash_lock, deletable_trash } = exec;
+    for path in deletable_trash {
+        report.bytes_freed += dir_bytes_shallow(&path);
+        let _ = fs::remove_dir_all(&path);
     }
-    for moved in &exec.moved_incr_sessions {
-        if let Some(lp) = &moved.lock_file {
-            if is_enumerated_lock_busy(lp) {
-                let _ = fs::rename(&moved.trashed_session, &moved.orig_session);
-                report.dirs_removed = report.dirs_removed.saturating_sub(1);
-                continue;
+    if let Some(trash_dir) = run_trash {
+        let only_lock_remains = read_entries_strict(&trash_dir)
+            .is_ok_and(|ents| ents.iter().all(|(e, _)| e.file_name() == TRASH_LOCK_FILE));
+        let lock_path = trash_dir.join(TRASH_LOCK_FILE);
+        if only_lock_remains {
+            #[cfg(unix)]
+            {
+                let _ = fs::remove_file(&lock_path);
+                drop(run_trash_lock);
             }
-            if fs::remove_file(lp).is_ok() {
-                report.files_removed += 1;
+            #[cfg(not(unix))]
+            {
+                drop(run_trash_lock);
+                let _ = fs::remove_file(&lock_path);
             }
+            let _ = fs::remove_dir(&trash_dir);
+        } else {
+            // Unrestored busy entries remain inside `trash_dir`: release our
+            // run lock so a later sweep can reap them once rustc finishes.
+            drop(run_trash_lock);
         }
+    } else {
+        drop(run_trash_lock);
     }
-    if let Some(run_trash) = exec.run_trash {
-        report.bytes_freed += dir_bytes_shallow(&run_trash);
-        let _ = fs::remove_dir_all(&run_trash);
-    }
-    reap_orphaned_trash(profile, report);
+    reap_orphaned_trash(profile, now, report);
 }
 
 pub fn sweep_target(target_dir: &Path, opts: &SweepOpts) -> SweepReport {
@@ -1211,7 +1393,7 @@ pub(crate) fn sweep_target_at(target_dir: &Path, opts: &SweepOpts, now: SystemTi
         plan_incremental(&profile, opts, now, &mut plan);
         let exec = execute(&profile, plan, &mut report);
         drop(locks);
-        finalize_trash(&profile, exec, &mut report);
+        finalize_trash(&profile, exec, now, &mut report);
     }
     report
 }
@@ -1356,11 +1538,15 @@ pub(crate) fn run_cmd(args: &[String], cwd: &Path, store_root: Option<&Path>) ->
                 opts.keep_hashes = n;
             }
             "--keep-hours" => {
-                let Some(h) = it.next().and_then(|s| s.parse::<f64>().ok()).filter(|h| h.is_finite() && *h >= 0.0) else {
-                    eprintln!("flint sweep: --keep-hours expects a non-negative number");
+                let Some(age) = it
+                    .next()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .and_then(|h| Duration::try_from_secs_f64(h * 3600.0).ok())
+                else {
+                    eprintln!("flint sweep: --keep-hours expects a non-negative finite number");
                     return 2;
                 };
-                opts.keep_age = Duration::from_secs_f64(h * 3600.0);
+                opts.keep_age = age;
             }
             s if s.starts_with('-') => {
                 eprintln!("usage: flint sweep [--keep-hashes N] [--keep-hours H] [--dry-run] [--all] [DIR ...]");
