@@ -15,14 +15,20 @@
 //!   the current build can be days older than a check-mode or other-feature
 //!   variant of the same crate.
 //! - An `incremental/<crate>-<hash>[-<suffix>]` directory is kept when it is
-//!   one of the newest `keep_hashes` of its `(crate, suffix)` group by session
-//!   mtime (regardless of age) or when any rustc session `.lock` file inside it
-//!   is currently held.
+//!   one of the newest `keep_hashes` of its `(crate, main|lto|"")` group by
+//!   session mtime, was touched within the hot-grace floor
+//!   `min(keep_age, 1h)`, or has any held rustc session `.lock` file. Unlocked
+//!   orphaned crate dirs older than `max(3 * keep_age, 72h)` are reaped even
+//!   when `<= keep_hashes`.
 //!
 //! A profile is swept only while this process holds all of its Cargo locks, so
-//! a running build never loses a unit it has already judged fresh.
+//! a running build never loses a unit it has already judged fresh. Incremental
+//! lock probes are O(1) in open file descriptors (probe-and-drop during
+//! planning, lock-and-rename one dir at a time in `execute()`, with pre- and
+//! post-rename re-checks and fail-closed `read_dir` error handling).
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::hash::Hash;
 use std::io;
@@ -66,11 +72,25 @@ pub struct SweepReport {
     pub skipped_not_target: bool,
 }
 
+const HOT_INCR_GRACE_CAP: Duration = Duration::from_secs(3600);
+const MIN_DEAD_INCR_AGE: Duration = Duration::from_secs(72 * 3600);
+
+fn has_cargo_cachedir_tag(dir: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(dir.join("CACHEDIR.TAG")) else {
+        return false;
+    };
+    text.to_ascii_lowercase().contains("cargo")
+}
+
+fn has_non_cargo_cachedir_tag(dir: &Path) -> bool {
+    dir.join("CACHEDIR.TAG").is_file() && !has_cargo_cachedir_tag(dir)
+}
+
 fn is_cargo_target_dir(dir: &Path) -> bool {
     if !dir.is_dir() || fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
         return false;
     }
-    dir.join("CACHEDIR.TAG").is_file()
+    has_cargo_cachedir_tag(dir)
         || dir.join(".rustc_info.json").is_file()
         || dir.parent().is_some_and(|p| p.join("Cargo.toml").is_file())
 }
@@ -79,7 +99,7 @@ fn is_nested_cargo_target_dir(dir: &Path) -> bool {
     if !dir.is_dir() || fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
         return false;
     }
-    dir.join("CACHEDIR.TAG").is_file()
+    has_cargo_cachedir_tag(dir)
         || dir.join(".rustc_info.json").is_file()
         || (dir.file_name().and_then(|n| n.to_str()) == Some("target")
             && dir.parent().is_some_and(|p| p.join("Cargo.toml").is_file()))
@@ -262,7 +282,8 @@ pub(crate) fn parse_incremental_group(name: &str) -> Option<(&str, &str)> {
     // A 13-char fixed-length base-36 u64 (`u64::MAX == 3w5e11264sgsf`) always
     // starts with `0`..=`3`, so requiring at least one ASCII digit rejects
     // plain lowercase words like `not-incremental` with zero false negatives
-    // on rustc hashes.
+    // on rustc hashes. Non-empty suffixes are restricted to rustc's actual
+    // phase suffixes (`main` | `lto`) so arbitrary hyphenated dirs are ignored.
     let is_hash = |s: &str| {
         (10..=16).contains(&s.len())
             && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
@@ -273,14 +294,66 @@ pub(crate) fn parse_incremental_group(name: &str) -> Option<(&str, &str)> {
         return Some((prefix, ""));
     }
     let (crate_name, hash) = prefix.rsplit_once('-')?;
-    if is_hash(hash) && !crate_name.is_empty() && !last.is_empty() {
+    if is_hash(hash) && !crate_name.is_empty() && matches!(last, "main" | "lto") {
         return Some((crate_name, last));
     }
     None
 }
 
+/// Check whether `build_dir` contains at least one Cargo-shaped unit dir
+/// (`<crate>-<16-hex>` or `<crate>/<16-hex>`).
+fn has_cargo_build_entries(build_dir: &Path) -> bool {
+    let Ok(ents) = read_entries_strict(build_dir) else {
+        return false;
+    };
+    for (entry, ft) in ents {
+        if !ft.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if let Some((_, hash16)) = parse_cargo_hashed_name(name_str)
+            && name_str.ends_with(hash16)
+        {
+            return true;
+        }
+        if let Ok(sub_ents) = read_entries_strict(&entry.path())
+            && sub_ents.iter().any(|(he, hft)| {
+                hft.is_dir() && he.file_name().to_str().is_some_and(is_hex16)
+            })
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Detect a Cargo profile dir using exact-case `read_dir` names (preventing
+/// case-insensitive APFS from matching Xcode DerivedData's `Build/` as `build`)
+/// and rejecting directories tagged by non-Cargo tools such as SwiftPM.
 fn has_profile_subdirs(p: &Path) -> bool {
-    p.join("deps").is_dir() || p.join("build").is_dir() || p.join("incremental").is_dir()
+    if has_non_cargo_cachedir_tag(p) {
+        return false;
+    }
+    let Ok(ents) = read_entries_strict(p) else {
+        return false;
+    };
+    let mut exact_build: Option<PathBuf> = None;
+    for (entry, ft) in ents {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if ft.is_file() && CARGO_LOCKS.contains(&name_str) {
+            return true;
+        }
+        if ft.is_dir() {
+            match name_str {
+                "deps" | ".fingerprint" | "incremental" => return true,
+                "build" => exact_build = Some(entry.path()),
+                _ => {}
+            }
+        }
+    }
+    exact_build.is_some_and(|b| has_cargo_build_entries(&b))
 }
 
 fn collect_profiles_in_target_root(root: &Path, profiles: &mut Vec<PathBuf>) {
@@ -289,6 +362,9 @@ fn collect_profiles_in_target_root(root: &Path, profiles: &mut Vec<PathBuf>) {
             continue;
         }
         let path = entry.path();
+        if has_non_cargo_cachedir_tag(&path) {
+            continue;
+        }
         if has_profile_subdirs(&path) {
             profiles.push(path);
         } else if entry.file_name().to_str().is_some_and(|n| n.contains('-')) {
@@ -305,7 +381,8 @@ fn collect_profiles_in_target_root(root: &Path, profiles: &mut Vec<PathBuf>) {
 
 /// Find nested Cargo target roots inside `dir` (such as `target/ra/`,
 /// `target/clippy/`, or `target/<subproj>/target/`) without descending into
-/// profile artifact directories or arbitrary non-Cargo scratch trees.
+/// profile artifact directories, non-Cargo `CACHEDIR.TAG` trees (e.g. SwiftPM),
+/// or arbitrary scratch trees.
 fn collect_nested_target_roots(dir: &Path, depth: usize, roots: &mut Vec<PathBuf>) {
     const MAX_NESTED_DEPTH: usize = 3;
     if depth >= MAX_NESTED_DEPTH {
@@ -318,12 +395,12 @@ fn collect_nested_target_roots(dir: &Path, depth: usize, roots: &mut Vec<PathBuf
         let name = entry.file_name();
         if matches!(
             name.to_str(),
-            Some("deps" | "build" | ".fingerprint" | "incremental" | "examples" | "doc" | "tmp" | TRASH_DIR)
+            Some("deps" | "build" | "Build" | ".fingerprint" | "incremental" | "examples" | "doc" | "tmp" | TRASH_DIR)
         ) {
             continue;
         }
         let path = entry.path();
-        if has_profile_subdirs(&path) {
+        if has_non_cargo_cachedir_tag(&path) || has_profile_subdirs(&path) {
             continue;
         }
         if is_nested_cargo_target_dir(&path) {
@@ -343,6 +420,24 @@ fn find_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
     profiles.sort();
     profiles.dedup();
     profiles
+}
+
+/// Read non-symlink entries of `dir`, returning `Err` on any `read_dir` or
+/// entry-iteration I/O error (e.g. `EMFILE`, `EACCES`) so callers fail closed.
+fn read_entries_strict(dir: &Path) -> io::Result<Vec<(fs::DirEntry, fs::FileType)>> {
+    let md = fs::symlink_metadata(dir)?;
+    if !md.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let ft = entry.file_type()?;
+        if !ft.is_symlink() {
+            out.push((entry, ft));
+        }
+    }
+    Ok(out)
 }
 
 /// The entries of `dir` that are not symlinks; none when `dir` itself is a symlink.
@@ -487,12 +582,24 @@ fn collect_units(profile: &Path) -> HashMap<String, Unit> {
     units
 }
 
+struct IncrEvictDir {
+    path: PathBuf,
+    known_locks: HashSet<OsString>,
+    known_working: HashSet<OsString>,
+}
+
+struct IncrEvictSession {
+    crate_dir: PathBuf,
+    session_path: PathBuf,
+    lock_file: Option<PathBuf>,
+}
+
 #[derive(Default)]
 struct Plan {
+    incr_dirs: Vec<IncrEvictDir>,
+    incr_sessions: Vec<IncrEvictSession>,
     files: Vec<(PathBuf, u64)>,
     dirs: Vec<PathBuf>,
-    /// Rustc incremental session lock guards held while evicted dirs/sessions are moved to trash.
-    locks: Vec<LockGuard>,
 }
 
 /// Group `items` by key, sort each group newest-first (breaking mtime ties
@@ -573,15 +680,16 @@ fn plan_units(mut units: HashMap<String, Unit>, opts: &SweepOpts, now: SystemTim
 }
 
 /// Return the rustc lock file name candidates corresponding to an `s-*` session dir.
-/// Rustc names the lock `s-<ts>-<rand>.lock` for `s-<ts>-<rand>-{working,final}`
-/// (see `rustc_incremental::persist::fs::lock_file_path`); also accept `<sname>.lock`
-/// for simpler/synthetic names.
-fn session_lock_names(sname: &str) -> [Option<String>; 2] {
-    let stripped = sname
-        .strip_suffix("-final")
-        .or_else(|| sname.strip_suffix("-working"))
-        .map(|base| format!("{base}.lock"));
-    [stripped, Some(format!("{sname}.lock"))]
+///
+/// Mirrors `rustc_incremental::persist::fs::lock_file_path`: for names starting
+/// with `s-` that have 3 dashes (`s-<ts>-<rand>-<working|final|25-char-hash>`),
+/// strip after the last dash and append `.lock`. Also check `<sname>.lock` for
+/// simpler synthetic names without 3 dashes.
+pub(crate) fn session_lock_names(sname: &str) -> [Option<String>; 2] {
+    let rustc_lock = (sname.starts_with("s-") && sname.bytes().filter(|&b| b == b'-').count() == 3)
+        .then(|| sname.rsplit_once('-').map(|(base, _)| format!("{base}.lock")))
+        .flatten();
+    [rustc_lock, Some(format!("{sname}.lock"))]
 }
 
 struct IncrSession {
@@ -589,7 +697,6 @@ struct IncrSession {
     mtime: SystemTime,
     locked: bool,
     lock_file: Option<PathBuf>,
-    lock_guard: Option<LockGuard>,
 }
 
 struct IncrCrateDir {
@@ -597,19 +704,47 @@ struct IncrCrateDir {
     path: PathBuf,
     latest: SystemTime,
     locked: bool,
+    known_locks: HashSet<OsString>,
+    known_working: HashSet<OsString>,
     sessions: Vec<IncrSession>,
-    /// Extra `.lock` guards acquired for lock files in this crate dir that did
-    /// not match a specific `s-*` session dir (e.g. a newly created lock file
-    /// before its session dir exists).
-    extra_locks: Vec<LockGuard>,
 }
 
-/// Plan the removal of excess `incremental/<crate>-<hash>[-<suffix>]` dirs
-/// (keeping the newest `keep_hashes` per `(crate, suffix)` group regardless of
-/// age, plus any dir with a locked rustc session) and stale inner `s-*` sessions.
+/// Probe an enumerated `.lock` file without holding its fd open.
+/// Returns `true` if busy or if the enumerated file vanished concurrently (`Missing`).
+fn is_enumerated_lock_busy(path: &Path) -> bool {
+    match try_lock_exclusive(path) {
+        FileLock::Acquired(guard) => {
+            drop(guard);
+            false
+        }
+        FileLock::Busy | FileLock::Missing => true,
+    }
+}
+
+/// Plan the removal of excess `incremental/<crate>-<hash>[-<suffix>]` dirs and
+/// stale inner `s-*` sessions using O(1) open FDs (probe-and-drop).
+///
+/// Retention:
+/// - Any dir with a held/missing enumerated `.lock` or unreadable `read_dir`
+///   fails closed and survives with its inner sessions untouched.
+/// - Unlocked dirs older than `max(3 * keep_age, 72h)` are reaped even when
+///   `<= keep_hashes` (so orphaned/renamed crates do not linger forever).
+/// - Remaining dirs are grouped by `(crate_name, main|lto|"")` and keep the
+///   newest `keep_hashes` plus any dir touched within `min(keep_age, 1h)`
+///   (hot-grace floor protecting active edit/check/test loops).
 fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mut Plan) {
+    let incr_root = profile.join("incremental");
+    let top_entries = match read_entries_strict(&incr_root) {
+        Ok(ents) => ents,
+        // Fail closed on I/O errors (e.g. EMFILE/EACCES); NotFound simply means no incremental/.
+        Err(_) => return,
+    };
+
+    let hot_grace = opts.keep_age.min(HOT_INCR_GRACE_CAP);
+    let dead_incr_age = (opts.keep_age * 3).max(MIN_DEAD_INCR_AGE);
     let mut incr_dirs = Vec::new();
-    for (entry, ft) in entries(&profile.join("incremental")) {
+
+    for (entry, ft) in top_entries {
         if !ft.is_dir() {
             continue;
         }
@@ -618,27 +753,46 @@ fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mu
             continue;
         };
         let ep = entry.path();
+        let sub_entries = match read_entries_strict(&ep) {
+            Ok(ents) => ents,
+            Err(_) => {
+                // Fail closed: cannot read crate incremental dir (EMFILE/EACCES), treat as locked.
+                incr_dirs.push(IncrCrateDir {
+                    group: (krate.to_owned(), suffix.to_owned()),
+                    path: ep.clone(),
+                    latest: mtime(&ep).unwrap_or(SystemTime::UNIX_EPOCH),
+                    locked: true,
+                    known_locks: HashSet::new(),
+                    known_working: HashSet::new(),
+                    sessions: Vec::new(),
+                });
+                continue;
+            }
+        };
+
         let mut dir_locked = false;
         let mut busy_locks: HashSet<String> = HashSet::new();
-        let mut acquired_locks: HashMap<String, (PathBuf, LockGuard)> = HashMap::new();
+        let mut free_locks: HashMap<String, PathBuf> = HashMap::new();
+        let mut known_locks: HashSet<OsString> = HashSet::new();
+        let mut known_working: HashSet<OsString> = HashSet::new();
         let mut raw_sessions: Vec<(PathBuf, String, SystemTime)> = Vec::new();
 
-        for (se, sft) in entries(&ep) {
+        for (se, sft) in sub_entries {
             let sname = se.file_name();
             let Some(sname_str) = sname.to_str() else { continue };
             if sft.is_file() && sname_str.ends_with(".lock") {
+                known_locks.insert(sname.clone());
                 let lp = se.path();
-                match try_lock_exclusive(&lp) {
-                    FileLock::Missing => {}
-                    FileLock::Acquired(guard) => {
-                        acquired_locks.insert(sname_str.to_owned(), (lp, guard));
-                    }
-                    FileLock::Busy => {
-                        dir_locked = true;
-                        busy_locks.insert(sname_str.to_owned());
-                    }
+                if is_enumerated_lock_busy(&lp) {
+                    dir_locked = true;
+                    busy_locks.insert(sname_str.to_owned());
+                } else {
+                    free_locks.insert(sname_str.to_owned(), lp);
                 }
             } else if sft.is_dir() && sname_str.starts_with("s-") {
+                if sname_str.ends_with("-working") {
+                    known_working.insert(sname.clone());
+                }
                 let smt = se.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
                 raw_sessions.push((se.path(), sname_str.to_owned(), smt));
             }
@@ -648,12 +802,8 @@ fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mu
         for (sp, sname_str, smt) in raw_sessions {
             let candidates = session_lock_names(&sname_str);
             let locked = candidates.iter().flatten().any(|c| busy_locks.contains(c));
-            let matched = candidates.iter().flatten().find_map(|c| acquired_locks.remove(c));
-            let (lock_file, lock_guard) = match matched {
-                Some((lp, g)) => (Some(lp), Some(g)),
-                None => (None, None),
-            };
-            sessions.push(IncrSession { path: sp, mtime: smt, locked, lock_file, lock_guard });
+            let lock_file = candidates.iter().flatten().find_map(|c| free_locks.remove(c));
+            sessions.push(IncrSession { path: sp, mtime: smt, locked, lock_file });
         }
 
         let latest = sessions
@@ -662,13 +812,19 @@ fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mu
             .max()
             .unwrap_or_else(|| mtime(&ep).unwrap_or(SystemTime::UNIX_EPOCH));
 
+        if !dir_locked && now.duration_since(latest).unwrap_or(Duration::ZERO) >= dead_incr_age {
+            plan.incr_dirs.push(IncrEvictDir { path: ep, known_locks, known_working });
+            continue;
+        }
+
         incr_dirs.push(IncrCrateDir {
             group: (krate.to_owned(), suffix.to_owned()),
             path: ep,
             latest,
             locked: dir_locked,
+            known_locks,
+            known_working,
             sessions,
-            extra_locks: acquired_locks.into_values().map(|(_, g)| g).collect(),
         });
     }
 
@@ -678,13 +834,15 @@ fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mu
         |d| d.group.clone(),
         |d| d.latest,
         |d| d.path.clone(),
-        |d| d.locked,
+        |d| d.locked || now.duration_since(d.latest).unwrap_or(Duration::ZERO) < hot_grace,
     );
 
     for d in evicted_dirs {
-        plan.dirs.push(d.path);
-        plan.locks.extend(d.extra_locks);
-        plan.locks.extend(d.sessions.into_iter().filter_map(|s| s.lock_guard));
+        plan.incr_dirs.push(IncrEvictDir {
+            path: d.path,
+            known_locks: d.known_locks,
+            known_working: d.known_working,
+        });
     }
 
     for d in kept_dirs {
@@ -706,13 +864,11 @@ fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mu
             |s| s.locked || now.duration_since(s.mtime).unwrap_or(Duration::ZERO) < opts.keep_age,
         );
         for s in evicted_sessions {
-            if let Some(lp) = s.lock_file {
-                plan.files.push((lp, 0));
-            }
-            if let Some(g) = s.lock_guard {
-                plan.locks.push(g);
-            }
-            plan.dirs.push(s.path);
+            plan.incr_sessions.push(IncrEvictSession {
+                crate_dir: d.path.clone(),
+                session_path: s.path,
+                lock_file: s.lock_file,
+            });
         }
     }
 }
@@ -720,15 +876,146 @@ fn plan_incremental(profile: &Path, opts: &SweepOpts, now: SystemTime, plan: &mu
 /// The dir under a profile that swept dirs move into while its locks are held.
 const TRASH_DIR: &str = ".flint-trash";
 
-/// Under the profile's locks: unlink the planned files and move the planned
-/// dirs into `<profile>/.flint-trash` (one rename each), so the recursive
-/// deletion runs after the locks are released and a waiting build resumes
-/// sooner. Returns the trash dir to delete then, leftovers of an interrupted
-/// sweep included.
-fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> PathBuf {
-    let Plan { files, dirs, locks: _session_locks } = plan;
-    #[cfg(not(unix))]
-    drop(_session_locks);
+struct MovedIncrDir {
+    orig_path: PathBuf,
+    trashed_path: PathBuf,
+    known_locks: HashSet<OsString>,
+    known_working: HashSet<OsString>,
+}
+
+struct MovedIncrSession {
+    orig_session: PathBuf,
+    trashed_session: PathBuf,
+    lock_file: Option<PathBuf>,
+}
+
+struct ExecResult {
+    /// Per-run trash subdir (`<profile>/.flint-trash/<stamp>-<pid>/`), created
+    /// lazily only when at least one directory is moved.
+    run_trash: Option<PathBuf>,
+    moved_incr_dirs: Vec<MovedIncrDir>,
+    moved_incr_sessions: Vec<MovedIncrSession>,
+}
+
+/// Re-scan an incremental crate dir immediately before renaming (or after
+/// moving into trash) and acquire exclusive locks on every `.lock` inside it.
+/// Returns `None` if `read_dir` fails, a new `.lock` or `*-working` session
+/// appeared since planning, or any enumerated `.lock` is held or vanished.
+fn lock_incr_dir_if_still_idle(
+    dir: &Path,
+    known_locks: &HashSet<OsString>,
+    known_working: &HashSet<OsString>,
+) -> Option<Vec<LockGuard>> {
+    let ents = read_entries_strict(dir).ok()?;
+    let mut guards = Vec::new();
+    for (se, sft) in ents {
+        let name = se.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if sft.is_file() && name_str.ends_with(".lock") {
+            if !known_locks.contains(&name) {
+                return None;
+            }
+            match try_lock_exclusive(&se.path()) {
+                FileLock::Acquired(g) => guards.push(g),
+                FileLock::Busy | FileLock::Missing => return None,
+            }
+        } else if sft.is_dir() && name_str.ends_with("-working") && !known_working.contains(&name) {
+            return None;
+        }
+    }
+    Some(guards)
+}
+
+/// Under the profile's locks:
+/// 1. Lock-and-rename evicted incremental dirs and sessions one at a time (O(1)
+///    FDs, with pre-rename TOCTOU re-scan), before unlinking `plan.files`.
+/// 2. Unlink planned `deps/` files.
+/// 3. Move planned unit dirs into the lazily created per-run trash subdir
+///    `<profile>/.flint-trash/<stamp>-<pid>/`.
+fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> ExecResult {
+    let Plan { incr_dirs, incr_sessions, files, dirs } = plan;
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let run_trash_path = profile.join(TRASH_DIR).join(format!("{stamp}-{}", std::process::id()));
+    let mut run_trash: Option<PathBuf> = None;
+    fn ensure_trash<'a>(slot: &'a mut Option<PathBuf>, target: &Path) -> Option<&'a Path> {
+        if slot.is_none() && fs::create_dir_all(target).is_ok() {
+            *slot = Some(target.to_path_buf());
+        }
+        slot.as_deref()
+    }
+
+    let mut moved_incr_dirs = Vec::new();
+    let mut moved_incr_sessions = Vec::new();
+
+    // 1. Rename evicted incremental crate dirs first (one at a time: O(1) FDs).
+    for (i, evict) in incr_dirs.into_iter().enumerate() {
+        let Some(guards) = lock_incr_dir_if_still_idle(&evict.path, &evict.known_locks, &evict.known_working) else {
+            continue;
+        };
+        #[cfg(not(unix))]
+        drop(guards);
+        let Some(trash) = ensure_trash(&mut run_trash, &run_trash_path) else {
+            #[cfg(unix)]
+            drop(guards);
+            continue;
+        };
+        let trashed_path = trash.join(format!("incr-{i}"));
+        if fs::rename(&evict.path, &trashed_path).is_ok() {
+            report.dirs_removed += 1;
+            moved_incr_dirs.push(MovedIncrDir {
+                orig_path: evict.path,
+                trashed_path,
+                known_locks: evict.known_locks,
+                known_working: evict.known_working,
+            });
+        }
+        #[cfg(unix)]
+        drop(guards);
+    }
+
+    // 2. Rename evicted inner incremental sessions (one at a time, after checking crate dir is idle).
+    for (i, evict) in incr_sessions.into_iter().enumerate() {
+        // Re-check that no lock in the crate dir is currently held.
+        let Ok(crate_ents) = read_entries_strict(&evict.crate_dir) else { continue };
+        let crate_busy = crate_ents.iter().any(|(se, sft)| {
+            sft.is_file()
+                && se.file_name().to_str().is_some_and(|n| n.ends_with(".lock"))
+                && is_enumerated_lock_busy(&se.path())
+        });
+        if crate_busy {
+            continue;
+        }
+        let session_guard = match &evict.lock_file {
+            Some(lp) => match try_lock_exclusive(lp) {
+                FileLock::Acquired(g) => Some(g),
+                FileLock::Busy | FileLock::Missing => continue,
+            },
+            None => None,
+        };
+        #[cfg(not(unix))]
+        drop(session_guard);
+        let Some(trash) = ensure_trash(&mut run_trash, &run_trash_path) else {
+            #[cfg(unix)]
+            drop(session_guard);
+            continue;
+        };
+        let trashed_session = trash.join(format!("sess-{i}"));
+        if fs::rename(&evict.session_path, &trashed_session).is_ok() {
+            report.dirs_removed += 1;
+            moved_incr_sessions.push(MovedIncrSession {
+                orig_session: evict.session_path,
+                trashed_session,
+                lock_file: evict.lock_file,
+            });
+        }
+        #[cfg(unix)]
+        drop(session_guard);
+    }
+
+    // 3. Unlink planned `deps/` files.
     // Limit concurrent unlinks per directory on macOS APFS to avoid parent-dir lock contention.
     let workers = if cfg!(target_os = "macos") { 2 } else { 4 };
     if files.len() >= 256 {
@@ -766,11 +1053,18 @@ fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> PathBuf {
             }
         }
     }
-    let trash = profile.join(TRASH_DIR);
-    let _ = fs::create_dir_all(&trash);
-    let stamp = format!("{}-{}", std::process::id(), SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos());
+
+    // 4. Move planned build/.fingerprint unit dirs into the per-run trash subdir.
     for (i, dir) in dirs.iter().enumerate() {
-        if fs::rename(dir, trash.join(format!("{stamp}-{i}"))).is_ok() {
+        let Some(trash) = ensure_trash(&mut run_trash, &run_trash_path) else {
+            let dir_bytes = dir_bytes_shallow(dir);
+            if fs::remove_dir_all(dir).is_ok() {
+                report.dirs_removed += 1;
+                report.bytes_freed += dir_bytes;
+            }
+            continue;
+        };
+        if fs::rename(dir, trash.join(format!("unit-{i}"))).is_ok() {
             report.dirs_removed += 1;
         } else {
             let dir_bytes = dir_bytes_shallow(dir);
@@ -780,7 +1074,104 @@ fn execute(profile: &Path, plan: Plan, report: &mut SweepReport) -> PathBuf {
             }
         }
     }
-    trash
+
+    ExecResult { run_trash, moved_incr_dirs, moved_incr_sessions }
+}
+
+/// Post-rename TOCTOU check: if a rustc opened the crate dir just before our
+/// rename and created/locked a session inside the moved inode, restore the dir
+/// back to its original path before deleting trash.
+fn recheck_and_restore_trashed_incr(moved: &MovedIncrDir) -> bool {
+    let still_idle = lock_incr_dir_if_still_idle(
+        &moved.trashed_path,
+        &moved.known_locks,
+        &moved.known_working,
+    )
+    .is_some();
+    if !still_idle {
+        let _ = fs::rename(&moved.trashed_path, &moved.orig_path);
+        return false;
+    }
+    true
+}
+
+#[cfg(unix)]
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    if pid == std::process::id() {
+        return true;
+    }
+    let Ok(pid_i32) = i32::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: `kill(pid, 0)` performs only an existence/permission check.
+    let rc = unsafe { libc::kill(pid_i32, 0) };
+    rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn is_pid_alive(pid: u32) -> bool {
+    pid == std::process::id()
+}
+
+/// Reap orphaned `.flint-trash` entries left by dead PIDs (or legacy flat entries)
+/// without disturbing another live sweep's `<stamp>-<live_pid>/` subdir.
+fn reap_orphaned_trash(profile: &Path, report: &mut SweepReport) {
+    let trash_root = profile.join(TRASH_DIR);
+    let Ok(ents) = read_entries_strict(&trash_root) else {
+        return;
+    };
+    for (entry, ft) in ents {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        let path = entry.path();
+        // Per-run subdirs are named `<stamp>-<pid>` (2 dash-separated numbers).
+        let parts: Vec<&str> = name_str.split('-').collect();
+        let owned_by_live_pid = parts.len() == 2
+            && parts[0].bytes().all(|b| b.is_ascii_digit())
+            && parts[1].parse::<u32>().ok().is_some_and(is_pid_alive);
+        if owned_by_live_pid {
+            continue;
+        }
+        if ft.is_dir() {
+            report.bytes_freed += dir_bytes_shallow(&path);
+            let _ = fs::remove_dir_all(&path);
+        } else if ft.is_file() {
+            if let Ok(md) = entry.metadata() {
+                report.bytes_freed += file_blocks_bytes(&md);
+            }
+            let _ = fs::remove_file(&path);
+        }
+    }
+    // Remove `.flint-trash` itself only when completely empty.
+    let _ = fs::remove_dir(&trash_root);
+}
+
+fn finalize_trash(profile: &Path, exec: ExecResult, report: &mut SweepReport) {
+    for moved in &exec.moved_incr_dirs {
+        if !recheck_and_restore_trashed_incr(moved) {
+            report.dirs_removed = report.dirs_removed.saturating_sub(1);
+        }
+    }
+    for moved in &exec.moved_incr_sessions {
+        if let Some(lp) = &moved.lock_file {
+            if is_enumerated_lock_busy(lp) {
+                let _ = fs::rename(&moved.trashed_session, &moved.orig_session);
+                report.dirs_removed = report.dirs_removed.saturating_sub(1);
+                continue;
+            }
+            if fs::remove_file(lp).is_ok() {
+                report.files_removed += 1;
+            }
+        }
+    }
+    if let Some(run_trash) = exec.run_trash {
+        report.bytes_freed += dir_bytes_shallow(&run_trash);
+        let _ = fs::remove_dir_all(&run_trash);
+    }
+    reap_orphaned_trash(profile, report);
 }
 
 pub fn sweep_target(target_dir: &Path, opts: &SweepOpts) -> SweepReport {
@@ -798,19 +1189,29 @@ pub(crate) fn sweep_target_at(target_dir: &Path, opts: &SweepOpts, now: SystemTi
             report.skipped_busy = true;
             continue;
         };
+        if opts.dry_run {
+            // Probe-and-drop: never hold exclusive Cargo profile locks while
+            // scanning or measuring bytes during `--dry-run`.
+            drop(locks);
+            let mut plan = Plan::default();
+            plan_units(collect_units(&profile), opts, now, &mut plan);
+            plan_incremental(&profile, opts, now, &mut plan);
+            let session_lock_files = plan.incr_sessions.iter().filter(|s| s.lock_file.is_some()).count() as u64;
+            report.files_removed += plan.files.len() as u64 + session_lock_files;
+            report.dirs_removed +=
+                (plan.dirs.len() + plan.incr_dirs.len() + plan.incr_sessions.len()) as u64;
+            report.bytes_freed += plan.files.iter().map(|x| x.1).sum::<u64>()
+                + plan.dirs.iter().map(|d| dir_bytes_shallow(d)).sum::<u64>()
+                + plan.incr_dirs.iter().map(|d| dir_bytes_shallow(&d.path)).sum::<u64>()
+                + plan.incr_sessions.iter().map(|s| dir_bytes_shallow(&s.session_path)).sum::<u64>();
+            continue;
+        }
         let mut plan = Plan::default();
         plan_units(collect_units(&profile), opts, now, &mut plan);
         plan_incremental(&profile, opts, now, &mut plan);
-        if opts.dry_run {
-            report.files_removed += plan.files.len() as u64;
-            report.dirs_removed += plan.dirs.len() as u64;
-            report.bytes_freed += plan.files.iter().map(|x| x.1).sum::<u64>() + plan.dirs.iter().map(|d| dir_bytes_shallow(d)).sum::<u64>();
-            continue;
-        }
-        let trash = execute(&profile, plan, &mut report);
+        let exec = execute(&profile, plan, &mut report);
         drop(locks);
-        report.bytes_freed += dir_bytes_shallow(&trash);
-        let _ = fs::remove_dir_all(&trash);
+        finalize_trash(&profile, exec, &mut report);
     }
     report
 }
@@ -934,7 +1335,14 @@ pub(crate) fn run_cmd(args: &[String], cwd: &Path, store_root: Option<&Path>) ->
         match a.as_str() {
             "-h" | "--help" => {
                 println!(
-                    "usage: flint sweep [--keep-hashes N] [--keep-hours H] [--dry-run] [--all] [DIR ...]"
+                    "usage: flint sweep [--keep-hashes N] [--keep-hours H] [--dry-run] [--all] [DIR ...]\n\n\
+                     Retention:\n\
+                     \x20 build/deps units: keep newest N per (crate, unit kinds) group, any unit\n\
+                     \x20   touched within --keep-hours, and transitive fingerprint dependencies.\n\
+                     \x20 incremental dirs: keep newest N per (crate, main|lto) group plus any dir\n\
+                     \x20   touched within min(--keep-hours, 1h) (hot grace) or held by a rustc\n\
+                     \x20   session lock; reap unlocked dirs older than max(3 * --keep-hours, 72h)\n\
+                     \x20   even when <= N."
                 );
                 return 0;
             }

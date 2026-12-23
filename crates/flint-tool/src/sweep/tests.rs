@@ -23,11 +23,17 @@ fn set_mtime(path: &Path, time: SystemTime) {
     }
 }
 
+const CARGO_CACHEDIR_TAG: &[u8] =
+    b"Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
+
+const SWIFTPM_CACHEDIR_TAG: &[u8] =
+    b"Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by (Swift Package Manager).\n";
+
 fn new_target(name: &str) -> (PathBuf, PathBuf) {
     let root = store::test_dir(name);
     let target = root.join("target");
     fs::create_dir_all(&target).unwrap();
-    fs::write(target.join("CACHEDIR.TAG"), b"Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+    fs::write(target.join("CACHEDIR.TAG"), CARGO_CACHEDIR_TAG).unwrap();
     (root, target)
 }
 
@@ -299,11 +305,12 @@ fn write_incr_dir(
             fs::write(&obj, vec![b'z'; payload_bytes]).unwrap();
             set_mtime(&obj, stime);
         }
-        let lock_name = sname
-            .strip_suffix("-final")
-            .or_else(|| sname.strip_suffix("-working"))
-            .map(|base| format!("{base}.lock"))
-            .unwrap_or_else(|| format!("{sname}.lock"));
+        let lock_name = if sname.starts_with("s-") && sname.bytes().filter(|&b| b == b'-').count() == 3 {
+            let (base, _) = sname.rsplit_once('-').unwrap();
+            format!("{base}.lock")
+        } else {
+            format!("{sname}.lock")
+        };
         let lock_path = dir.join(lock_name);
         fs::write(&lock_path, b"").unwrap();
         set_mtime(&lock_path, stime);
@@ -314,57 +321,82 @@ fn write_incr_dir(
 }
 
 #[test]
-fn sweep_caps_fresh_incremental_dirs_regardless_of_age() {
+fn sweep_caps_incremental_dirs_past_hot_grace_and_protects_hot_dirs() {
     let (root, target) = new_target("sweep-incr-cap-fresh");
     let debug = target.join("debug");
     let now = SystemTime::now();
     let mins = |m: u64| now - Duration::from_secs(m * 60);
+    let hours = |h: u64| now - Duration::from_secs(h * 3600);
 
-    // All 5 dirs were touched within the last 5 minutes (well inside default 24h keep_age).
-    let d1 = write_incr_dir(&debug, "nativeview_ui-0000000000001-main", &[("s-hpcv1-1111111-final", mins(5), 8192)], mins(5));
-    let d2 = write_incr_dir(&debug, "nativeview_ui-0000000000002-main", &[("s-hpcv2-2222222-final", mins(4), 8192)], mins(4));
-    let d3 = write_incr_dir(&debug, "nativeview_ui-0000000000003-main", &[("s-hpcv3-3333333-final", mins(3), 8192)], mins(3));
-    let d4 = write_incr_dir(&debug, "nativeview_ui-0000000000004-main", &[("s-hpcv4-4444444-final", mins(2), 8192)], mins(2));
-    let d5 = write_incr_dir(&debug, "nativeview_ui-0000000000005-main", &[("s-hpcv5-5555555-final", mins(1), 8192)], mins(1));
+    // 5 dirs touched 2h-6h ago (past the 1h hot-grace floor, still well inside 24h --keep-hours).
+    let d1 = write_incr_dir(&debug, "nativeview_ui-0000000000001-main", &[("s-hpcv1-1111111-final", hours(6), 8192)], hours(6));
+    let d2 = write_incr_dir(&debug, "nativeview_ui-0000000000002-main", &[("s-hpcv2-2222222-final", hours(5), 8192)], hours(5));
+    let d3 = write_incr_dir(&debug, "nativeview_ui-0000000000003-main", &[("s-hpcv3-3333333-final", hours(4), 8192)], hours(4));
+    let d4 = write_incr_dir(&debug, "nativeview_ui-0000000000004-main", &[("s-hpcv4-4444444-final", hours(3), 8192)], hours(3));
+    let d5 = write_incr_dir(&debug, "nativeview_ui-0000000000005-main", &[("s-hpcv5-5555555-final", hours(2), 8192)], hours(2));
+
+    // 5 hot dirs touched 5-25 min ago (inside 1h hot-grace floor): all must survive default 24h sweep!
+    let h1 = write_incr_dir(&debug, "hot_loop-0000000000001-main", &[("s-hpcv1-1111111-final", mins(25), 8192)], mins(25));
+    let h2 = write_incr_dir(&debug, "hot_loop-0000000000002-main", &[("s-hpcv2-2222222-final", mins(20), 8192)], mins(20));
+    let h3 = write_incr_dir(&debug, "hot_loop-0000000000003-main", &[("s-hpcv3-3333333-final", mins(15), 8192)], mins(15));
+    let h4 = write_incr_dir(&debug, "hot_loop-0000000000004-main", &[("s-hpcv4-4444444-final", mins(10), 8192)], mins(10));
+    let h5 = write_incr_dir(&debug, "hot_loop-0000000000005-main", &[("s-hpcv5-5555555-final", mins(5), 8192)], mins(5));
 
     let dry = sweep_target_at(&target, &SweepOpts { dry_run: true, ..SweepOpts::default() }, now);
-    assert_eq!(dry.dirs_removed, 3, "dry-run must report 3 excess fresh incremental dirs");
+    assert_eq!(dry.dirs_removed, 3, "dry-run must report 3 excess dirs past hot grace and spare hot_loop");
     assert!(dry.bytes_freed >= 3 * 4096, "dry-run must report bytes of evicted sessions");
     assert!(d1.exists() && d2.exists() && d3.exists() && d4.exists() && d5.exists());
 
     let real = sweep_target_at(&target, &SweepOpts::default(), now);
     assert_eq!(real.dirs_removed, 3);
     assert_eq!(real.bytes_freed, dry.bytes_freed);
-    assert!(!d1.exists() && !d2.exists() && !d3.exists(), "3 oldest fresh dirs must be evicted");
-    assert!(d4.exists() && d5.exists(), "2 newest fresh dirs must survive");
+    assert!(!d1.exists() && !d2.exists() && !d3.exists(), "3 oldest dirs past hot grace must be evicted");
+    assert!(d4.exists() && d5.exists(), "2 newest dirs must survive");
+    assert!(h1.exists() && h2.exists() && h3.exists() && h4.exists() && h5.exists(), "dirs within 1h hot grace must survive");
+
+    // With --keep-hours 0.25 (15m hot grace): h1 (25m) and h2 (20m) are past 15m and beyond keep_hashes=2 -> evicted;
+    // h3 (15m -> past 15m) is 3rd newest -> evicted; h4 (10m) and h5 (5m) survive.
+    let short_grace = sweep_target_at(
+        &target,
+        &SweepOpts { keep_age: Duration::from_secs(15 * 60), ..SweepOpts::default() },
+        now,
+    );
+    assert_eq!(short_grace.dirs_removed, 3);
+    assert!(!h1.exists() && !h2.exists() && !h3.exists());
+    assert!(h4.exists() && h5.exists());
 
     fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
-fn sweep_incremental_edge_cases_fewer_exact_and_mtime_ties() {
+fn sweep_incremental_edge_cases_fewer_exact_orphan_and_mtime_ties() {
     let (root, target) = new_target("sweep-incr-edge-cases");
     let debug = target.join("debug");
     let now = SystemTime::now();
-    let old_5d = now - Duration::from_secs(5 * 86400);
-    let tied_t = now - Duration::from_secs(600);
+    let age_36h = now - Duration::from_secs(36 * 3600);
+    let age_5d = now - Duration::from_secs(5 * 86400);
+    let tied_t = now - Duration::from_secs(2 * 3600);
 
-    // Fewer than N (1 dir), even though older than keep_age and 72h: must survive.
-    let few = write_incr_dir(&debug, "few_crate-0000000000001-main", &[("s-hpcv1-1111111-final", old_5d, 4096)], old_5d);
+    // Fewer than N (1 dir), 36h old (< 72h orphan cutoff): must survive.
+    let few = write_incr_dir(&debug, "few_crate-0000000000001-main", &[("s-hpcv1-1111111-final", age_36h, 4096)], age_36h);
 
-    // Exactly N (2 dirs), both old: both must survive.
-    let exact1 = write_incr_dir(&debug, "exact_crate-0000000000001-main", &[("s-hpcv1-1111111-final", old_5d, 4096)], old_5d);
-    let exact2 = write_incr_dir(&debug, "exact_crate-0000000000002-main", &[("s-hpcv2-2222222-final", old_5d, 4096)], old_5d);
+    // Exactly N (2 dirs), 36h old (< 72h orphan cutoff): both must survive.
+    let exact1 = write_incr_dir(&debug, "exact_crate-0000000000001-main", &[("s-hpcv1-1111111-final", age_36h, 4096)], age_36h);
+    let exact2 = write_incr_dir(&debug, "exact_crate-0000000000002-main", &[("s-hpcv2-2222222-final", age_36h, 4096)], age_36h);
 
-    // Ties in mtime: deterministic tie-breaker keeps 2 and evicts 1.
+    // Orphaned single crate dir (5 days old >= 72h): must be reaped even when <= keep_hashes.
+    let orphan = write_incr_dir(&debug, "orphan_crate-0000000000001-main", &[("s-hpcv1-1111111-final", age_5d, 4096)], age_5d);
+
+    // Ties in mtime (2h ago, past hot grace): deterministic tie-breaker keeps 2 and evicts 1.
     let tie_a = write_incr_dir(&debug, "tied_crate-0000000000aaa-main", &[("s-hpcv1-1111111-final", tied_t, 4096)], tied_t);
     let tie_b = write_incr_dir(&debug, "tied_crate-0000000000bbb-main", &[("s-hpcv2-2222222-final", tied_t, 4096)], tied_t);
     let tie_c = write_incr_dir(&debug, "tied_crate-0000000000ccc-main", &[("s-hpcv3-3333333-final", tied_t, 4096)], tied_t);
 
     let report = sweep_target_at(&target, &SweepOpts::default(), now);
-    assert_eq!(report.dirs_removed, 1);
-    assert!(few.exists(), "single incremental dir (< N) must survive regardless of age");
-    assert!(exact1.exists() && exact2.exists(), "exactly N incremental dirs must survive regardless of age");
+    assert_eq!(report.dirs_removed, 2, "must evict tied_c and reap 5-day-old orphan");
+    assert!(few.exists(), "single 36h incremental dir (< N, < orphan cutoff) must survive");
+    assert!(exact1.exists() && exact2.exists(), "exactly N 36h dirs must survive");
+    assert!(!orphan.exists(), "orphaned crate dir older than 72h must be reaped even when <= N");
     assert!(tie_a.exists() && tie_b.exists(), "deterministic tie-breaker keeps first 2 paths");
     assert!(!tie_c.exists(), "3rd tied dir must be evicted");
 
@@ -379,53 +411,57 @@ fn sweep_incremental_respects_rustc_session_locks() {
     let (root, target) = new_target("sweep-incr-locks");
     let debug = target.join("debug");
     let now = SystemTime::now();
-    let mins = |m: u64| now - Duration::from_secs(m * 60);
+    let hours = |h: u64| now - Duration::from_secs(h * 3600);
     let old_5d = now - Duration::from_secs(5 * 86400);
 
     // 1. Locked oldest dir (shared lock, simulating rustc reading a -final session).
-    let ol_old = write_incr_dir(&debug, "oldest_locked-0000000000001-main", &[("s-hpcv1-1111111-final", mins(30), 4096)], mins(30));
-    let ol_mid = write_incr_dir(&debug, "oldest_locked-0000000000002-main", &[("s-hpcv2-2222222-final", mins(20), 4096)], mins(20));
-    let ol_new = write_incr_dir(&debug, "oldest_locked-0000000000003-main", &[("s-hpcv3-3333333-final", mins(10), 4096)], mins(10));
+    let ol_old = write_incr_dir(&debug, "oldest_locked-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
+    let ol_mid = write_incr_dir(&debug, "oldest_locked-0000000000002-main", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4));
+    let ol_new = write_incr_dir(&debug, "oldest_locked-0000000000003-main", &[("s-hpcv3-3333333-final", hours(3), 4096)], hours(3));
 
     // 2. Locked newest dir (exclusive lock, simulating rustc writing a -working session).
-    let nl_old = write_incr_dir(&debug, "newest_locked-0000000000001-main", &[("s-hpcv1-1111111-final", mins(30), 4096)], mins(30));
-    let nl_mid = write_incr_dir(&debug, "newest_locked-0000000000002-main", &[("s-hpcv2-2222222-final", mins(20), 4096)], mins(20));
-    let nl_new = write_incr_dir(&debug, "newest_locked-0000000000003-main", &[("s-hpcv3-3333333-working", mins(10), 4096)], mins(10));
+    let nl_old = write_incr_dir(&debug, "newest_locked-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
+    let nl_mid = write_incr_dir(&debug, "newest_locked-0000000000002-main", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4));
+    let nl_new = write_incr_dir(&debug, "newest_locked-0000000000003-main", &[("s-hpcv3-3333333-working", hours(3), 4096)], hours(3));
 
     // 3. Kept dir with a locked old inner session: must not delete the locked session or its lock file.
     let li_dir = write_incr_dir(
         &debug,
         "locked_inner-0000000000001-main",
-        &[("s-hpcv1-1111111-final", old_5d, 4096), ("s-hpcv2-2222222-final", mins(5), 4096)],
-        mins(5),
+        &[("s-hpcv1-1111111-final", old_5d, 4096), ("s-hpcv2-2222222-final", hours(2), 4096)],
+        hours(2),
     );
 
-    // 4. Crate dir with a locked `.lock` file before its `-working` session dir exists yet
-    // (mirrors rustc locking the session lock file prior to creating the session dir).
-    let pre_old = write_incr_dir(&debug, "pre_session_lock-0000000000001-main", &[], mins(30));
+    // 4. Crate dir with a locked `.lock` file before its `-working` session dir exists yet.
+    let pre_old = write_incr_dir(&debug, "pre_session_lock-0000000000001-main", &[], hours(5));
     fs::write(pre_old.join("s-hpcv9-9999999.lock"), b"").unwrap();
-    set_mtime(&pre_old, mins(30));
-    let pre_mid = write_incr_dir(&debug, "pre_session_lock-0000000000002-main", &[("s-hpcv2-2222222-final", mins(20), 4096)], mins(20));
-    let pre_new = write_incr_dir(&debug, "pre_session_lock-0000000000003-main", &[("s-hpcv3-3333333-final", mins(10), 4096)], mins(10));
+    set_mtime(&pre_old, hours(5));
+    let pre_mid = write_incr_dir(&debug, "pre_session_lock-0000000000002-main", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4));
+    let pre_new = write_incr_dir(&debug, "pre_session_lock-0000000000003-main", &[("s-hpcv3-3333333-final", hours(3), 4096)], hours(3));
 
     // 5. Kept dir with an unlocked old inner session: both session dir and its `.lock` file are removed.
     let ui_dir = write_incr_dir(
         &debug,
         "unlocked_inner-0000000000001-main",
-        &[("s-hpcv1-1111111-final", old_5d, 4096), ("s-hpcv2-2222222-final", mins(5), 4096)],
-        mins(5),
+        &[("s-hpcv1-1111111-final", old_5d, 4096), ("s-hpcv2-2222222-final", hours(2), 4096)],
+        hours(2),
     );
+
+    // 6. Locked orphaned dir (5 days old >= 72h): must survive while locked.
+    let lo_dir = write_incr_dir(&debug, "locked_orphan-0000000000001-main", &[("s-hpcv1-1111111-final", old_5d, 4096)], old_5d);
 
     let lock_ol = fs::OpenOptions::new().read(true).write(true).open(ol_old.join("s-hpcv1-1111111.lock")).unwrap();
     let lock_nl = fs::OpenOptions::new().read(true).write(true).open(nl_new.join("s-hpcv3-3333333.lock")).unwrap();
     let lock_li = fs::OpenOptions::new().read(true).write(true).open(li_dir.join("s-hpcv1-1111111.lock")).unwrap();
     let lock_pre = fs::OpenOptions::new().read(true).write(true).open(pre_old.join("s-hpcv9-9999999.lock")).unwrap();
+    let lock_lo = fs::OpenOptions::new().read(true).write(true).open(lo_dir.join("s-hpcv1-1111111.lock")).unwrap();
     // SAFETY: each file is a valid open descriptor held for the duration of the check.
     unsafe {
         assert_eq!(libc::flock(lock_ol.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB), 0);
         assert_eq!(libc::flock(lock_nl.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB), 0);
         assert_eq!(libc::flock(lock_li.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB), 0);
         assert_eq!(libc::flock(lock_pre.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB), 0);
+        assert_eq!(libc::flock(lock_lo.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB), 0);
     }
 
     // Dry-run must not count locked dirs/sessions.
@@ -439,6 +475,7 @@ fn sweep_incremental_respects_rustc_session_locks() {
 
     assert!(ol_old.exists() && ol_mid.exists() && ol_new.exists(), "locked oldest session dir must survive");
     assert!(pre_old.exists() && pre_mid.exists() && pre_new.exists(), "dir with locked pre-session .lock must survive");
+    assert!(lo_dir.exists(), "locked 5d orphan dir must survive");
     assert!(!nl_old.exists(), "oldest unlocked dir of newest_locked must be evicted");
     assert!(nl_mid.exists() && nl_new.exists(), "newest (locked) and 2nd newest must survive");
     assert!(li_dir.join("s-hpcv1-1111111-final").exists(), "locked old inner session must survive");
@@ -447,17 +484,19 @@ fn sweep_incremental_respects_rustc_session_locks() {
     assert!(!ui_dir.join("s-hpcv1-1111111.lock").exists(), "unlocked old inner rustc .lock file must be removed");
     assert!(ui_dir.join("s-hpcv2-2222222-final").exists());
 
-    // Once released, the previously locked oldest dirs and inner session can be swept.
+    // Once released, the previously locked oldest dirs, orphan, and inner session can be swept.
     drop(lock_ol);
     drop(lock_nl);
     drop(lock_li);
     drop(lock_pre);
+    drop(lock_lo);
 
     let after = sweep_target_at(&target, &SweepOpts::default(), now);
-    assert_eq!(after.dirs_removed, 3);
+    assert_eq!(after.dirs_removed, 4);
     assert_eq!(after.files_removed, 1);
     assert!(!ol_old.exists(), "released oldest dir must now be evicted");
     assert!(!pre_old.exists(), "released pre-session lock dir must now be evicted");
+    assert!(!lo_dir.exists(), "released 5d orphan dir must now be reaped");
     assert!(!li_dir.join("s-hpcv1-1111111-final").exists(), "released old inner session must now be evicted");
     assert!(!li_dir.join("s-hpcv1-1111111.lock").exists());
 
@@ -469,44 +508,47 @@ fn sweep_incremental_handles_empty_dirs_stray_files_and_names_with_dashes_or_suf
     let (root, target) = new_target("sweep-incr-names-strays");
     let debug = target.join("debug");
     let now = SystemTime::now();
-    let mins = |m: u64| now - Duration::from_secs(m * 60);
-    let old_5d = now - Duration::from_secs(5 * 86400);
+    let hours = |h: u64| now - Duration::from_secs(h * 3600);
+    let age_36h = now - Duration::from_secs(36 * 3600);
 
-    // Dir with no session (< N): must survive.
-    let empty_only = write_incr_dir(&debug, "empty_only-0000000000001-main", &[], old_5d);
+    // Dir with no session (< N, < 72h): must survive.
+    let empty_only = write_incr_dir(&debug, "empty_only-0000000000001-main", &[], age_36h);
 
     // 3 dirs where the oldest has no session (falls back to dir mtime): oldest evicted.
-    let empty_old = write_incr_dir(&debug, "empty_extra-0000000000001-main", &[], mins(30));
-    let empty_mid = write_incr_dir(&debug, "empty_extra-0000000000002-main", &[("s-hpcv2-2222222-final", mins(20), 4096)], mins(20));
-    let empty_new = write_incr_dir(&debug, "empty_extra-0000000000003-main", &[("s-hpcv3-3333333-final", mins(10), 4096)], mins(10));
+    let empty_old = write_incr_dir(&debug, "empty_extra-0000000000001-main", &[], hours(5));
+    let empty_mid = write_incr_dir(&debug, "empty_extra-0000000000002-main", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4));
+    let empty_new = write_incr_dir(&debug, "empty_extra-0000000000003-main", &[("s-hpcv3-3333333-final", hours(3), 4096)], hours(3));
 
-    // Stray file & non-incremental dir directly under `incremental/`, plus stray file in kept crate dir.
+    // Stray file & non-incremental dirs directly under `incremental/`, plus stray file in kept crate dir.
     let stray_root_file = debug.join("incremental/.DS_Store");
     fs::write(&stray_root_file, b"stray").unwrap();
     let stray_root_dir = debug.join("incremental/not_a_crate_hash");
     fs::create_dir_all(&stray_root_dir).unwrap();
     fs::write(stray_root_dir.join("keep.txt"), b"keep").unwrap();
+    // Non-rustc suffix (`-backup`) must NOT be treated as an incremental dir (P3).
+    let stray_suffix_old = write_incr_dir(&debug, "mycrate-0000000000001-backup", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
+    let stray_suffix_mid = write_incr_dir(&debug, "mycrate-0000000000002-backup", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4));
+    let stray_suffix_new = write_incr_dir(&debug, "mycrate-0000000000003-backup", &[("s-hpcv3-3333333-final", hours(3), 4096)], hours(3));
     let stray_inner_file = empty_new.join("README.txt");
     fs::write(&stray_inner_file, b"keep").unwrap();
 
     // Crate name with dashes.
-    let dash_old = write_incr_dir(&debug, "my-dashed-crate-0000000000001-main", &[("s-hpcv1-1111111-final", mins(30), 4096)], mins(30));
-    let dash_mid = write_incr_dir(&debug, "my-dashed-crate-0000000000002-main", &[("s-hpcv2-2222222-final", mins(20), 4096)], mins(20));
-    let dash_new = write_incr_dir(&debug, "my-dashed-crate-0000000000003-main", &[("s-hpcv3-3333333-final", mins(10), 4096)], mins(10));
+    let dash_old = write_incr_dir(&debug, "my-dashed-crate-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
+    let dash_mid = write_incr_dir(&debug, "my-dashed-crate-0000000000002-main", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4));
+    let dash_new = write_incr_dir(&debug, "my-dashed-crate-0000000000003-main", &[("s-hpcv3-3333333-final", hours(3), 4096)], hours(3));
 
-    // Crate name with underscores having BOTH `-main` and `-lto` suffixes:
-    // `-main` and `-lto` must be grouped separately so LTO sessions never evict main sessions.
-    let u_main_old = write_incr_dir(&debug, "my_under_crate-0000000000001-main", &[("s-hpcv1-1111111-final", mins(35), 4096)], mins(35));
-    let u_main_mid = write_incr_dir(&debug, "my_under_crate-0000000000002-main", &[("s-hpcv2-2222222-final", mins(25), 4096)], mins(25));
-    let u_main_new = write_incr_dir(&debug, "my_under_crate-0000000000003-main", &[("s-hpcv3-3333333-final", mins(15), 4096)], mins(15));
-    let u_lto_old = write_incr_dir(&debug, "my_under_crate-0000000000001-lto", &[("s-hpcv4-4444444-final", mins(12), 4096)], mins(12));
-    let u_lto_mid = write_incr_dir(&debug, "my_under_crate-0000000000002-lto", &[("s-hpcv5-5555555-final", mins(8), 4096)], mins(8));
-    let u_lto_new = write_incr_dir(&debug, "my_under_crate-0000000000003-lto", &[("s-hpcv6-6666666-final", mins(4), 4096)], mins(4));
+    // Crate name with underscores having BOTH `-main` and `-lto` suffixes.
+    let u_main_old = write_incr_dir(&debug, "my_under_crate-0000000000001-main", &[("s-hpcv1-1111111-final", hours(7), 4096)], hours(7));
+    let u_main_mid = write_incr_dir(&debug, "my_under_crate-0000000000002-main", &[("s-hpcv2-2222222-final", hours(6), 4096)], hours(6));
+    let u_main_new = write_incr_dir(&debug, "my_under_crate-0000000000003-main", &[("s-hpcv3-3333333-final", hours(5), 4096)], hours(5));
+    let u_lto_old = write_incr_dir(&debug, "my_under_crate-0000000000001-lto", &[("s-hpcv4-4444444-final", hours(4), 4096)], hours(4));
+    let u_lto_mid = write_incr_dir(&debug, "my_under_crate-0000000000002-lto", &[("s-hpcv5-5555555-final", hours(3), 4096)], hours(3));
+    let u_lto_new = write_incr_dir(&debug, "my_under_crate-0000000000003-lto", &[("s-hpcv6-6666666-final", hours(2), 4096)], hours(2));
 
     // Legacy no-suffix incremental dirs (`<crate>-<hash>`).
-    let leg_old = write_incr_dir(&debug, "legacy_crate-0000000000001", &[("s-hpcv1-1111111-final", mins(30), 4096)], mins(30));
-    let leg_mid = write_incr_dir(&debug, "legacy_crate-0000000000002", &[("s-hpcv2-2222222-final", mins(20), 4096)], mins(20));
-    let leg_new = write_incr_dir(&debug, "legacy_crate-0000000000003", &[("s-hpcv3-3333333-final", mins(10), 4096)], mins(10));
+    let leg_old = write_incr_dir(&debug, "legacy_crate-0000000000001", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
+    let leg_mid = write_incr_dir(&debug, "legacy_crate-0000000000002", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4));
+    let leg_new = write_incr_dir(&debug, "legacy_crate-0000000000003", &[("s-hpcv3-3333333-final", hours(3), 4096)], hours(3));
 
     let report = sweep_target_at(&target, &SweepOpts::default(), now);
     assert_eq!(report.dirs_removed, 5);
@@ -514,6 +556,7 @@ fn sweep_incremental_handles_empty_dirs_stray_files_and_names_with_dashes_or_suf
     assert!(!empty_old.exists() && empty_mid.exists() && empty_new.exists());
     assert!(stray_root_file.exists(), "stray file under incremental/ must survive");
     assert!(stray_root_dir.join("keep.txt").exists(), "stray non-crate dir under incremental/ must survive");
+    assert!(stray_suffix_old.exists() && stray_suffix_mid.exists() && stray_suffix_new.exists(), "non-main/lto suffix dirs must survive");
     assert!(stray_inner_file.exists(), "stray file inside kept crate dir must survive");
     assert!(!dash_old.exists() && dash_mid.exists() && dash_new.exists());
     assert!(!u_main_old.exists() && u_main_mid.exists() && u_main_new.exists(), "-main group keeps newest 2");
@@ -531,19 +574,16 @@ fn sweep_incremental_across_profiles_triples_nested_targets_and_all() {
     let target2 = root.join("proj2/target");
     for t in [&target1, &target2] {
         fs::create_dir_all(t).unwrap();
-        fs::write(t.join("CACHEDIR.TAG"), b"Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+        fs::write(t.join("CACHEDIR.TAG"), CARGO_CACHEDIR_TAG).unwrap();
     }
 
-    // Nested target roots inside target1:
-    // 1. Direct nested target root without dash (`target/ra/debug/incremental`)
+    // Nested Cargo target roots inside target1:
     let nested_ra = target1.join("ra");
     fs::create_dir_all(&nested_ra).unwrap();
-    fs::write(nested_ra.join("CACHEDIR.TAG"), b"Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
-    // 2. Subproject nested target root (`target/subproj/target/debug/incremental` + triple)
+    fs::write(nested_ra.join("CACHEDIR.TAG"), CARGO_CACHEDIR_TAG).unwrap();
     let nested_sub = target1.join("subproj/target");
     fs::create_dir_all(&nested_sub).unwrap();
-    fs::write(nested_sub.join("CACHEDIR.TAG"), b"Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
-    // 3. Nested target root recognized via sibling `Cargo.toml` without `CACHEDIR.TAG`.
+    fs::write(nested_sub.join("CACHEDIR.TAG"), CARGO_CACHEDIR_TAG).unwrap();
     let nested_toml = target1.join("toolproj/target");
     fs::create_dir_all(&nested_toml).unwrap();
     fs::write(target1.join("toolproj/Cargo.toml"), b"[package]\nname = \"toolproj\"\n").unwrap();
@@ -554,7 +594,7 @@ fn sweep_incremental_across_profiles_triples_nested_targets_and_all() {
     fs::write(&scratch_file, b"keep").unwrap();
 
     let now = SystemTime::now();
-    let mins = |m: u64| now - Duration::from_secs(m * 60);
+    let hours = |h: u64| now - Duration::from_secs(h * 3600);
 
     let profiles = [
         target1.join("debug"),
@@ -570,9 +610,9 @@ fn sweep_incremental_across_profiles_triples_nested_targets_and_all() {
     let mut evicted_expected = Vec::new();
     let mut kept_expected = Vec::new();
     for p in &profiles {
-        evicted_expected.push(write_incr_dir(p, "app-0000000000001-main", &[("s-hpcv1-1111111-final", mins(30), 4096)], mins(30)));
-        kept_expected.push(write_incr_dir(p, "app-0000000000002-main", &[("s-hpcv2-2222222-final", mins(20), 4096)], mins(20)));
-        kept_expected.push(write_incr_dir(p, "app-0000000000003-main", &[("s-hpcv3-3333333-final", mins(10), 4096)], mins(10)));
+        evicted_expected.push(write_incr_dir(p, "app-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5)));
+        kept_expected.push(write_incr_dir(p, "app-0000000000002-main", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4)));
+        kept_expected.push(write_incr_dir(p, "app-0000000000003-main", &[("s-hpcv3-3333333-final", hours(3), 4096)], hours(3)));
     }
 
     record_target(&store_dir, &target1);
@@ -606,6 +646,8 @@ fn parses_incremental_group_keys() {
     assert_eq!(parse_incremental_group("mycrate-1111111111111111"), Some(("mycrate", "")));
     assert_eq!(parse_incremental_group("my-dashed-crate-0rkph1biu2iyr-main"), Some(("my-dashed-crate", "main")));
     assert_eq!(parse_incremental_group("my-dashed-crate-0rkph1biu2iyr"), Some(("my-dashed-crate", "")));
+    assert_eq!(parse_incremental_group("mycrate-0rkph1biu2iyr-backup"), None);
+    assert_eq!(parse_incremental_group("mycrate-0rkph1biu2iyr-keep"), None);
     assert_eq!(parse_incremental_group("not-incremental"), None);
     assert_eq!(parse_incremental_group("-0rkph1biu2iyr-main"), None);
     assert_eq!(parse_incremental_group("mycrate-0rkph1biu2iyr-"), None);
@@ -618,14 +660,14 @@ fn sweep_cmd_supports_all_and_dry_run_flags() {
     let store_dir = root.join("store");
     let target = root.join("proj/target");
     fs::create_dir_all(&target).unwrap();
-    fs::write(target.join("CACHEDIR.TAG"), b"Signature: 8a477f597d28d172789f06886806bc55\n").unwrap();
+    fs::write(target.join("CACHEDIR.TAG"), CARGO_CACHEDIR_TAG).unwrap();
 
     let now = SystemTime::now();
-    let mins = |m: u64| now - Duration::from_secs(m * 60);
+    let hours = |h: u64| now - Duration::from_secs(h * 3600);
     let debug = target.join("debug");
-    let d1 = write_incr_dir(&debug, "app-0000000000001-main", &[("s-hpcv1-1111111-final", mins(30), 4096)], mins(30));
-    let d2 = write_incr_dir(&debug, "app-0000000000002-main", &[("s-hpcv2-2222222-final", mins(20), 4096)], mins(20));
-    let d3 = write_incr_dir(&debug, "app-0000000000003-main", &[("s-hpcv3-3333333-final", mins(10), 4096)], mins(10));
+    let d1 = write_incr_dir(&debug, "app-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
+    let d2 = write_incr_dir(&debug, "app-0000000000002-main", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4));
+    let d3 = write_incr_dir(&debug, "app-0000000000003-main", &[("s-hpcv3-3333333-final", hours(3), 4096)], hours(3));
     record_target(&store_dir, &target);
 
     let dry_args: Vec<String> = ["--all", "--dry-run", "--keep-hashes", "2", "--keep-hours", "24"]
@@ -641,6 +683,253 @@ fn sweep_cmd_supports_all_and_dry_run_flags() {
         .collect();
     assert_eq!(run_cmd(&run_args, &root, Some(&store_dir)), 0);
     assert!(!d1.exists() && d2.exists() && d3.exists(), "--all must sweep recorded target");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// P1-3: Older rustc finalizes sessions as `s-<ts>-<rand>-<25-char-hash>` with lock `s-<ts>-<rand>.lock`.
+#[cfg(unix)]
+#[test]
+fn sweep_incremental_hashed_session_lock_names() {
+    use std::os::fd::AsRawFd;
+
+    assert_eq!(
+        session_lock_names("s-hpaabf0tvp-1489k61-bzke56h2jbwpsj8aoh6etx4y7")[0].as_deref(),
+        Some("s-hpaabf0tvp-1489k61.lock")
+    );
+    assert_eq!(
+        session_lock_names("s-hpcv4jf3gn-18mb173-final")[0].as_deref(),
+        Some("s-hpcv4jf3gn-18mb173.lock")
+    );
+    assert_eq!(
+        session_lock_names("s-hpcv4jf3gn-18mb173-working")[0].as_deref(),
+        Some("s-hpcv4jf3gn-18mb173.lock")
+    );
+
+    let (root, target) = new_target("sweep-incr-hashed-sess");
+    let debug = target.join("debug");
+    let now = SystemTime::now();
+    let old_5d = now - Duration::from_secs(5 * 86400);
+    let age_2h = now - Duration::from_secs(2 * 3600);
+
+    let dir = write_incr_dir(
+        &debug,
+        "nativeview_blur_tui-0ud5pqro1fxwk",
+        &[
+            ("s-hpaabf0tvp-1489k61-bzke56h2jbwpsj8aoh6etx4y7", old_5d, 4096),
+            ("s-hpaabf9999-9999999-127kf6l4zaqj2epgyf87nsgar", age_2h, 4096),
+        ],
+        age_2h,
+    );
+
+    // While locked, old hashed session and its lock survive.
+    let lock = fs::OpenOptions::new().read(true).write(true).open(dir.join("s-hpaabf0tvp-1489k61.lock")).unwrap();
+    // SAFETY: `lock` is a valid open file descriptor.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) }, 0);
+    let r_locked = sweep_target_at(&target, &SweepOpts::default(), now);
+    assert_eq!(r_locked.dirs_removed, 0);
+    assert!(dir.join("s-hpaabf0tvp-1489k61-bzke56h2jbwpsj8aoh6etx4y7").exists());
+    assert!(dir.join("s-hpaabf0tvp-1489k61.lock").exists());
+
+    // Once unlocked, both old hashed session and `s-hpaabf0tvp-1489k61.lock` are removed.
+    drop(lock);
+    let r_free = sweep_target_at(&target, &SweepOpts::default(), now);
+    assert_eq!(r_free.dirs_removed, 1);
+    assert_eq!(r_free.files_removed, 1);
+    assert!(!dir.join("s-hpaabf0tvp-1489k61-bzke56h2jbwpsj8aoh6etx4y7").exists());
+    assert!(!dir.join("s-hpaabf0tvp-1489k61.lock").exists());
+    assert!(dir.join("s-hpaabf9999-9999999-127kf6l4zaqj2epgyf87nsgar").exists());
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// P2-4 & P3: Never treat SwiftPM CACHEDIR.TAG dirs or Xcode DerivedData `Build/`
+/// (on case-insensitive APFS) as Cargo targets/profiles, and never create `.flint-trash`
+/// when nothing is moved. Also verify per-run `.flint-trash/<stamp>-<pid>` reaping.
+#[test]
+fn sweep_ignores_swiftpm_xcode_skips_empty_trash_and_reaps_dead_pid_trash() {
+    let (root, target) = new_target("sweep-p2-4-p3-trash");
+    let now = SystemTime::now();
+    let hours = |h: u64| now - Duration::from_secs(h * 3600);
+
+    // 1. SwiftPM build dir with SwiftPM CACHEDIR.TAG + `debug/incremental` lookalike.
+    let swift_pkg = target.join("nv-check-build/backend-apple");
+    fs::create_dir_all(&swift_pkg).unwrap();
+    fs::write(swift_pkg.join("CACHEDIR.TAG"), SWIFTPM_CACHEDIR_TAG).unwrap();
+    let swift_d1 = write_incr_dir(&swift_pkg.join("debug"), "app-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
+    let swift_d2 = write_incr_dir(&swift_pkg.join("debug"), "app-0000000000002-main", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4));
+    let swift_d3 = write_incr_dir(&swift_pkg.join("debug"), "app-0000000000003-main", &[("s-hpcv3-3333333-final", hours(3), 4096)], hours(3));
+
+    // 2. Xcode DerivedData `target/apple-ios-tests/Build/...` (capital `Build/` matches `build` on APFS!).
+    let xcode_root = target.join("apple-ios-tests");
+    let xcode_artifact = xcode_root.join("Build/Products/0075f06bcd928b19/out");
+    let xcode_artifact2 = xcode_root.join("Build/Products/018969925817cb83/out");
+    let xcode_artifact3 = xcode_root.join("Build/Products/0443a48ee93d341b/out");
+    for d in [&xcode_artifact, &xcode_artifact2, &xcode_artifact3] {
+        fs::create_dir_all(d).unwrap();
+        fs::write(d.join("App.o"), b"macho").unwrap();
+        set_mtime(d.parent().unwrap(), hours(50));
+    }
+
+    // 3. Idle Cargo profile with nothing to remove -> `.flint-trash` must NOT be created.
+    let release = target.join("release");
+    let rel_keep = write_incr_dir(&release, "app-0000000000001-main", &[("s-hpcv1-1111111-final", hours(2), 4096)], hours(2));
+
+    // 4. Per-run `.flint-trash/<stamp>-<pid>/`: dead PID reaped, live PID preserved.
+    let debug = target.join("debug");
+    let _dbg_keep = write_incr_dir(&debug, "app-0000000000001-main", &[("s-hpcv1-1111111-final", hours(2), 4096)], hours(2));
+    let dead_trash = debug.join(".flint-trash/1000-999999999");
+    let live_trash = debug.join(format!(".flint-trash/1000-{}", std::process::id()));
+    fs::create_dir_all(&dead_trash).unwrap();
+    fs::write(dead_trash.join("stale"), b"x").unwrap();
+    fs::create_dir_all(&live_trash).unwrap();
+    fs::write(live_trash.join("active"), b"y").unwrap();
+
+    let report = sweep_target_at(&target, &SweepOpts::default(), now);
+    assert_eq!(report.dirs_removed, 0);
+    assert!(swift_d1.exists() && swift_d2.exists() && swift_d3.exists(), "SwiftPM dirs must never be swept");
+    assert!(xcode_artifact.exists() && xcode_artifact2.exists() && xcode_artifact3.exists(), "Xcode DerivedData Build/ must never be swept");
+    assert!(!xcode_root.join(".flint-trash").exists(), "Xcode dir must not get .flint-trash");
+    assert!(rel_keep.exists());
+    assert!(!release.join(".flint-trash").exists(), "empty sweep must not create .flint-trash");
+    assert!(!dead_trash.exists(), "orphaned trash subdir of dead PID must be reaped");
+    assert!(live_trash.exists(), "in-flight trash subdir of live PID must NOT be deleted");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// P1-2: A new `.lock` or `*-working` session appearing between planning and execution
+/// must abort eviction of that crate dir so a concurrent rustc is never deleted.
+#[cfg(unix)]
+#[test]
+fn sweep_incremental_toctou_new_session_between_plan_and_execute_is_spared() {
+    let (root, target) = new_target("sweep-p1-2-toctou");
+    let debug = target.join("debug");
+    let now = SystemTime::now();
+    let hours = |h: u64| now - Duration::from_secs(h * 3600);
+
+    let d1 = write_incr_dir(&debug, "app-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
+    let d2 = write_incr_dir(&debug, "app-0000000000002-main", &[("s-hpcv2-2222222-final", hours(4), 4096)], hours(4));
+    let _d3 = write_incr_dir(&debug, "app-0000000000003-main", &[("s-hpcv3-3333333-final", hours(3), 4096)], hours(3));
+    let _d4 = write_incr_dir(&debug, "app-0000000000004-main", &[("s-hpcv4-4444444-final", hours(2), 4096)], hours(2));
+
+    let mut plan = Plan::default();
+    plan_incremental(&debug, &SweepOpts::default(), now, &mut plan);
+
+    // Simulate concurrent rustc starting in d1 (new .lock) and d2 (new -working dir) AFTER planning!
+    fs::write(d1.join("s-new999-aaaaaaa.lock"), b"").unwrap();
+    fs::create_dir_all(d2.join("s-new888-bbbbbbb-working")).unwrap();
+
+    let mut report = SweepReport::default();
+    let exec = execute(&debug, plan, &mut report);
+    finalize_trash(&debug, exec, &mut report);
+
+    assert!(d1.exists(), "dir where a new .lock appeared after planning must survive");
+    assert!(d2.exists(), "dir where a new -working dir appeared after planning must survive");
+    assert_eq!(report.dirs_removed, 0);
+
+    // Part B: Post-rename TOCTOU check restores a moved dir back to its original path
+    // if a lock becomes held on a `.lock` file inside the moved inode before deletion.
+    use std::os::fd::AsRawFd;
+    let d5 = write_incr_dir(&debug, "restore_me-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 4096)], hours(5));
+    let moved_trash = debug.join(".flint-trash/test-restore/incr-0");
+    fs::create_dir_all(moved_trash.parent().unwrap()).unwrap();
+    fs::rename(&d5, &moved_trash).unwrap();
+    let lock = fs::OpenOptions::new().read(true).write(true).open(moved_trash.join("s-hpcv1-1111111.lock")).unwrap();
+    // SAFETY: `lock` is a valid open descriptor.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+    let moved = MovedIncrDir {
+        orig_path: d5.clone(),
+        trashed_path: moved_trash.clone(),
+        known_locks: [OsString::from("s-hpcv1-1111111.lock")].into_iter().collect(),
+        known_working: HashSet::new(),
+    };
+    let mut r2 = SweepReport { dirs_removed: 1, ..SweepReport::default() };
+    finalize_trash(
+        &debug,
+        ExecResult {
+            run_trash: Some(debug.join(".flint-trash/test-restore")),
+            moved_incr_dirs: vec![moved],
+            moved_incr_sessions: Vec::new(),
+        },
+        &mut r2,
+    );
+    drop(lock);
+    assert!(d5.exists(), "trashed incremental dir that became locked must be moved back before deletion");
+    assert!(!moved_trash.exists());
+    assert_eq!(r2.dirs_removed, 0);
+
+    // Part C: `FileLock::Missing` for an enumerated `.lock` is treated as busy.
+    assert!(is_enumerated_lock_busy(&debug.join("nonexistent-enumerated.lock")));
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// P1-1: Sweeping many incremental dirs under a low `RLIMIT_NOFILE` (like launchd's 256)
+/// must not exhaust FDs or fail open on locked dirs; `read_dir` errors must fail closed.
+#[cfg(unix)]
+#[test]
+fn sweep_incremental_low_rlimit_nofile_and_unreadable_dir_fail_closed() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+
+    if let Ok(target_path) = std::env::var("FLINT_SWEEP_LOW_NOFILE_TARGET") {
+        // Child mode: lower RLIMIT_NOFILE to 64 (far below 300 crate dirs) and run sweep.
+        let lim = libc::rlimit { rlim_cur: 64, rlim_max: 64 };
+        // SAFETY: valid rlimit struct for RLIMIT_NOFILE.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lim) }, 0);
+        let report = sweep_target(Path::new(&target_path), &SweepOpts::default());
+        assert_eq!(report.dirs_removed, 297, "expected 297 unlocked excess dirs evicted under RLIMIT_NOFILE=64");
+        return;
+    }
+
+    let (root, target) = new_target("sweep-p1-1-nofile");
+    let debug = target.join("debug");
+    let now = SystemTime::now();
+
+    // 300 incremental dirs (far exceeding RLIMIT_NOFILE=64), all past 1h hot grace.
+    let mut dirs = Vec::with_capacity(300);
+    for i in 0..300u64 {
+        let t = now - Duration::from_secs(2 * 3600 + (300 - i) * 10);
+        let d = write_incr_dir(
+            &debug,
+            &format!("many-{i:013}-main"),
+            &[(&format!("s-hpcv{i:04}-1111111-final"), t, 512)],
+            t,
+        );
+        dirs.push(d);
+    }
+
+    // Hold a shared lock on the oldest dir (index 0) from the parent process.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dirs[0].join("s-hpcv0000-1111111.lock"))
+        .unwrap();
+    // SAFETY: `held` is a valid open descriptor.
+    assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) }, 0);
+
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "sweep::tests::sweep_incremental_low_rlimit_nofile_and_unreadable_dir_fail_closed", "--nocapture"])
+        .env("FLINT_SWEEP_LOW_NOFILE_TARGET", &target)
+        .status()
+        .unwrap();
+    assert!(status.success(), "low-RLIMIT_NOFILE child sweep failed: {status}");
+    assert!(dirs[0].exists(), "locked oldest dir must survive under low RLIMIT_NOFILE");
+    assert!(dirs[298].exists() && dirs[299].exists(), "2 newest dirs must survive");
+    assert!(!dirs[1].exists(), "excess unlocked dirs must be evicted");
+    drop(held);
+
+    // Part B: `read_dir` error (0o000) must fail CLOSED (keep the unreadable dir).
+    let hours = |h: u64| now - Duration::from_secs(h * 3600);
+    let u_old = write_incr_dir(&debug, "unreadable-0000000000001-main", &[("s-hpcv1-1111111-final", hours(5), 512)], hours(5));
+    let _u_mid = write_incr_dir(&debug, "unreadable-0000000000002-main", &[("s-hpcv2-2222222-final", hours(4), 512)], hours(4));
+    let _u_new = write_incr_dir(&debug, "unreadable-0000000000003-main", &[("s-hpcv3-3333333-final", hours(3), 512)], hours(3));
+    fs::set_permissions(&u_old, fs::Permissions::from_mode(0o000)).unwrap();
+    let r = sweep_target_at(&target, &SweepOpts::default(), now);
+    fs::set_permissions(&u_old, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(u_old.exists(), "dir whose read_dir fails must fail closed and survive");
+    assert_eq!(r.dirs_removed, 1, "only dirs[0] (now unlocked) should be evicted, not u_old");
 
     fs::remove_dir_all(root).unwrap();
 }
