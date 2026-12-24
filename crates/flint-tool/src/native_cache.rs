@@ -50,17 +50,23 @@ pub(super) fn configure(cmd: &mut Command, path: OsString, no_store: bool) {
     } else {
         path
     };
+    let mode = std::env::var_os("FLINT_NATIVE_CACHE");
+    let use_ccache = mode.as_deref() == Some(OsStr::new("ccache"));
     let cache = find(&dirs, OsStr::new("ccache"));
-    if enabled && (cache.is_none() || std::env::var_os("FLINT_NATIVE_CACHE").as_deref() == Some(OsStr::new("1"))) {
-        if let Ok(executable) = std::env::current_exe()
-            && let Ok(root) = std::path::absolute(native_objects::default_root())
-            && let Some(wrappers) = make_wrappers(&dirs, &executable)
-            && let Ok(path) = std::env::join_paths(std::iter::once(&wrappers).chain(&dirs))
-        {
-            cmd.env(WRAPPERS, wrappers).env("PATH", path).env(native_objects::STORE, root);
-            return;
-        }
-    } else if enabled
+    // Prefer flint's built-in cloning native object store over external ccache
+    // so C/C++ objects share blocks in `~/.flint/store` instead of copying into ccache.
+    // Set `FLINT_NATIVE_CACHE=ccache` to opt back into external ccache.
+    if enabled
+        && !use_ccache
+        && let Ok(executable) = std::env::current_exe()
+        && let Ok(root) = std::path::absolute(native_objects::default_root())
+        && let Some(wrappers) = make_wrappers(&dirs, &executable)
+        && let Ok(path) = std::env::join_paths(std::iter::once(&wrappers).chain(&dirs))
+    {
+        cmd.env(WRAPPERS, wrappers).env("PATH", path).env(native_objects::STORE, root);
+        return;
+    }
+    if enabled
         && let Some(cache) = cache
         && respects_path(&cache, &path)
         && let Some(wrappers) = make_wrappers(&dirs, &cache)
@@ -329,5 +335,51 @@ mod tests {
         fs::write(settings, b"SDK build B").unwrap();
         assert_ne!(fingerprint().unwrap(), first);
         fs::remove_dir_all(sdk).unwrap();
+    }
+
+    #[test]
+    fn configure_prefers_builtin_store_over_ccache_by_default() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::store::test_dir("native-cache-pref");
+        let bin_dir = dir.join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        // Real binary magic (not `#!`) for `cc`, and a stub `ccache` that passes respects_path.
+        let cc = bin_dir.join("cc");
+        fs::write(&cc, b"\xcf\xfa\xed\xfe\x00\x00\x00\x00").unwrap();
+        fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).unwrap();
+        let ccache = bin_dir.join("ccache");
+        fs::write(&ccache, b"#!/bin/sh\nprintf '\\n\\n'\n").unwrap();
+        fs::set_permissions(&ccache, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let prev = std::env::var_os("FLINT_NATIVE_CACHE");
+
+        // 1. Default (unset) selects built-in native_objects store even when ccache is on PATH.
+        let mut cmd_default = Command::new("true");
+        // SAFETY: restores env var before returning.
+        unsafe { std::env::remove_var("FLINT_NATIVE_CACHE"); }
+        configure(&mut cmd_default, bin_dir.as_os_str().to_os_string(), false);
+        let has_builtin = cmd_default.get_envs().any(|(k, v)| k == native_objects::STORE && v.is_some());
+
+        // 2. FLINT_NATIVE_CACHE=ccache opts back into external ccache.
+        let mut cmd_ccache = Command::new("true");
+        unsafe { std::env::set_var("FLINT_NATIVE_CACHE", "ccache"); }
+        configure(&mut cmd_ccache, bin_dir.as_os_str().to_os_string(), false);
+        let ccache_no_builtin = !cmd_ccache.get_envs().any(|(k, v)| k == native_objects::STORE && v.is_some());
+        let ccache_check = cmd_ccache.get_envs().any(|(k, v)| k == "CCACHE_COMPILERCHECK" && v.is_some());
+
+        // 3. FLINT_NATIVE_CACHE=0 disables both.
+        let mut cmd_off = Command::new("true");
+        unsafe { std::env::set_var("FLINT_NATIVE_CACHE", "0"); }
+        configure(&mut cmd_off, bin_dir.as_os_str().to_os_string(), false);
+        let off_no_wrappers = !cmd_off.get_envs().any(|(k, v)| k == WRAPPERS && v.is_some());
+
+        match prev {
+            Some(v) => unsafe { std::env::set_var("FLINT_NATIVE_CACHE", v); },
+            None => unsafe { std::env::remove_var("FLINT_NATIVE_CACHE"); },
+        }
+        assert!(has_builtin, "default native_cache::configure must select built-in native_objects store");
+        assert!(ccache_no_builtin && ccache_check, "FLINT_NATIVE_CACHE=ccache must select external ccache");
+        assert!(off_no_wrappers, "FLINT_NATIVE_CACHE=0 must disable native caching");
+        fs::remove_dir_all(dir).unwrap();
     }
 }
