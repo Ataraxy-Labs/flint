@@ -4685,6 +4685,8 @@ mod tests {
 
         // Another backend can replace the artifact without changing either
         // field of the old length/mtime stamp.
+        // (Later than the clock tick it was written in: the change time is what tells the two apart.)
+        settle(&artifact);
         let md = fs::metadata(&artifact).unwrap();
         fs::write(&artifact, b"LLVM").unwrap();
         fs::File::options().write(true).open(&artifact).unwrap().set_modified(md.modified().unwrap()).unwrap();
