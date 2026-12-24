@@ -1209,7 +1209,7 @@ impl Record {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n")
+    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
 }
 
 fn unesc(s: &str) -> String {
@@ -1220,6 +1220,7 @@ fn unesc(s: &str) -> String {
             match chars.next() {
                 Some('t') => out.push('\t'),
                 Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
                 Some(other) => out.push(other),
                 None => out.push('\\'),
             }
@@ -1244,6 +1245,22 @@ mod tests {
             artifacts: vec![Output { rel: "rg".into(), sha: "ab".repeat(32), size: 42, exec: true }],
             inputs: vec![("ws:gen/out.rs".into(), "cd".repeat(32)), ("/usr/include/zlib.h".into(), "-".into())],
             env: vec![("OPENSSL_DIR".into(), Some("/opt/ssl\tx".into())), ("NOPE".into(), None)],
+        };
+        assert_eq!(Record::parse(&rec.to_text()), Some(rec));
+    }
+
+    /// An env value is the last field of its line, and `str::lines()` drops a
+    /// trailing `\r` from every line: a value ending in one must still be
+    /// read back as it was recorded. Otherwise a build made with
+    /// `FOO="x\r"` is recorded as `FOO="x"`, and a later build with
+    /// `FOO="x"` replays its artifacts.
+    #[test]
+    fn a_record_keeps_a_carriage_return() {
+        let rec = Record {
+            tree: None,
+            artifacts: vec![Output { rel: "bin".into(), sha: "ab".repeat(32), size: 1, exec: false }],
+            inputs: vec![("ws:gen/out.rs".into(), "-".into())],
+            env: vec![("FOO".into(), Some("x\r".into())), ("ONLY_CR".into(), Some("\r".into())), ("UNSET".into(), None)],
         };
         assert_eq!(Record::parse(&rec.to_text()), Some(rec));
     }
